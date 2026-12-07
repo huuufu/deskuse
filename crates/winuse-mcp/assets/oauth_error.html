@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="{{lang}}" translate="no" class="notranslate" data-title-key="title.oauth_error" data-docs-base="{{docs_base}}" data-docs-locales="{{docs_locales}}">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="color-scheme" content="dark light" />
+<meta name="google" content="notranslate" />
+<title>{{t:title.oauth_error}}</title>
+<link rel="icon" href="{{&favicon_href}}" />
+<script>
+{{include:theme.js}}
+</script>
+<style>
+{{include:tokens.css}}
+{{include:base.css}}
+{{include:page.css}}
+</style>
+</head>
+<body class="page">
+{{include:icons.svg}}
+  <header class="page-top">
+    <span class="gwu-logo">{{include:logo.svg}}</span>
+    <div class="util needs-js">
+      <select class="select" data-lang-switch data-i18n-aria-label="web.lang.label"></select>
+      <div class="seg" role="group" data-i18n-aria-label="web.theme.label">
+        <button type="button" data-theme-set="system" data-i18n-title="web.theme.system" data-i18n-aria-label="web.theme.system"><svg class="icon" aria-hidden="true"><use href="#i-pc"/></svg></button>
+        <button type="button" data-theme-set="light" data-i18n-title="web.theme.light" data-i18n-aria-label="web.theme.light"><svg class="icon" aria-hidden="true"><use href="#i-sun"/></svg></button>
+        <button type="button" data-theme-set="dark" data-i18n-title="web.theme.dark" data-i18n-aria-label="web.theme.dark"><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg></button>
+      </div>
+    </div>
+  </header>
+  <main class="page-main">
+    <div class="sheet sheet--error">
+      <div class="sheet-icon" aria-hidden="true"><svg class="icon"><use href="#i-alert"/></svg></div>
+      <div class="sheet-head">
+        <h1 data-i18n="web.oauth_error.heading"></h1>
+      </div>
+      <p class="hint" data-i18n="web.oauth_error.hint"></p>
+      <div>
+        <p class="eyebrow" data-i18n="web.oauth_error.detail"></p>
+        <div class="err mono" data-i18n-texts="{{error_texts}}">{{error}}</div>
+      </div>
+      <p><a class="link-ext" data-doc="concepts/remote-auth/" href="{{docs_url}}concepts/remote-auth/" target="_blank" rel="noopener noreferrer"><span data-i18n="web.oauth_error.learn"></span><svg class="icon" aria-hidden="true"><use href="#i-ext"/></svg></a></p>
+    </div>
+  </main>
+  <footer class="page-foot"><p data-i18n="web.foot.notice"></p></footer>
+<script type="application/json" id="winuse-i18n">{{&i18n_json}}</script>
+<script>
+{{include:i18n.js}}
+</script>
+</body>
+</html>

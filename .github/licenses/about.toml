@@ -1,0 +1,46 @@
+# cargo-about configuration for the third-party notices of deskuse.exe.
+# Used by .github/workflows/ci.yml (check) and .github/workflows/release.yml (attach).
+# Run locally from the repository root:
+#   cargo about generate --locked --workspace --fail \
+#     -c .github/licenses/about.toml -o THIRD-PARTY-LICENSES-rust.txt \
+#     .github/licenses/about.hbs
+# Reference: https://embarkstudios.github.io/cargo-about/
+
+# Only the shipped Windows target. Crates used only on other platforms are not
+# compiled into the release binary.
+targets = ["x86_64-pc-windows-msvc"]
+
+# Dev- and build-only crates are not part of the shipped binary.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+ignore-transitive-dependencies = false
+
+# Keep in sync with [licenses].allow in deny.toml. Order is the preference used
+# when a crate offers a choice of licenses.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "BSD-2-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unlicense",
+    "MIT-0",
+    "0BSD",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "MPL-2.0",
+]
+
+# Workspace crates are covered by the repository LICENSE. This skips them once
+# their manifests set `publish = false` (same rule as [licenses.private] in deny.toml).
+private = { ignore = true }
+
+# Built-in clarifications shipped with cargo-about for crates whose license
+# files are hard to detect automatically.
+workarounds = [
+    "ring",
+    "rustls",
+]

@@ -1,0 +1,9 @@
+---
+/** Starlight's page footer (edit link, last updated, prev/next) plus the site-wide footer. */
+import Default from '@astrojs/starlight/components/Footer.astro';
+import SiteFooter from '../SiteFooter.astro';
+const isLanding = Astro.locals.starlightRoute.entry.data.landing === true;
+---
+
+{!isLanding && <Default />}
+<SiteFooter />

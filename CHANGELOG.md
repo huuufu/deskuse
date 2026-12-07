@@ -1,0 +1,355 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+Nothing yet. Changes merged after the `v2.0.0` tag are recorded here.
+
+## [2.0.0]
+
+Not yet tagged. The release date will be added when the `v2.0.0` tag is created.
+
+Version 2.0.0 is the first public release. It is a rewrite of the earlier
+Python implementation as a Rust workspace of eight crates plus a Go sidecar,
+and it reads `config.json` files written by the Python version.
+
+Builds made from this repository before the first release called themselves
+"Gemini WinUse RS" and came as separate Japanese and Chinese packages. If you
+ran one of them, read [Changed](#changed) first: it lists what behaves
+differently now.
+
+### Added
+
+- Single `deskuse.exe` binary with the subcommands `serve`, `doctor`,
+  `benchmark`, `tools`, `config`, `autostart`, `build-skill` and `guest-agent`.
+- MCP server over Streamable HTTP (`/mcp`) and over stdio
+  (`deskuse serve --stdio`) for local coding agents.
+- Desktop tools: screen capture with Set-of-Mark element labels, UI Automation
+  tree reading, offline Windows OCR fallback, mouse and keyboard input with a
+  UI Automation first / background message / `SendInput` fallback chain,
+  window control, clipboard and app launch.
+- Shell tools: interactive PowerShell and CMD sessions with paged output.
+  Processes started by the server are tracked in Job Objects so they can be
+  stopped together.
+- File tools: list, read, write, exact-match edit and fast search that respects
+  `.gitignore`.
+- Document tools: read Excel (`.xlsx`, `.xls`), Word (`.docx`) and PDF text,
+  query CSV files, and create simple new `.xlsx` and `.docx` files, without
+  Office installed.
+- Browser tools: control of a running Chrome through the DevTools protocol and a
+  browserless HTML scraper.
+- By default `tools/list` shows a single `deskuse` tool that dispatches to all
+  other tools (with `winuse` kept as a backward-compatible alias), so a client
+  only has to allow one tool. `--full-tools` lists 35 tools: `deskuse` plus 34
+  fine-grained ones.
+- OAuth 2.1 authorization server for remote clients: protected-resource and
+  authorization-server metadata (RFC 9728, RFC 8414), dynamic client
+  registration (RFC 7591), PKCE S256, refresh-token rotation with a 60-second
+  idempotent retry grace window, token revocation (RFC 7009) and a 6-digit
+  pairing code shown only on the local machine.
+- Tunnel modes for remote access: `auto`, an embedded Tailscale Funnel sidecar
+  (`deskuse-tsfunnel.exe`, built on `tsnet`, no VPN driver needed), an installed
+  Tailscale client, Cloudflare quick tunnels, Cloudflare named tunnels and `none`.
+  The sidecar requests the TLS certificate before the first client connects.
+- The Console, a local web page at `/ui`: control status with pause, resume and
+  emergency stop; pending approvals with a countdown; where the server is
+  reachable from, whether a client is active and whether approval prompts are
+  on; the MCP address, the pairing code and connection steps per kind of
+  client; the latest observation; the activity log; settings. Dark and light
+  themes. It loads nothing from the network.
+- A consent page for remote clients that says who is asking, what is granted
+  and that approval prompts are off unless strict approval mode is on.
+- A Windows tray icon and optional start at sign-in through the per-user
+  `HKCU\...\Run` key (no administrator rights needed).
+- UI languages chosen at run time: English (default and fallback), Simplified
+  Chinese (`zh-CN`) and Japanese (`ja`). The language comes from
+  `--lang <tag>`, the `DESKUSE_LANG` environment variable (falling back to
+  `GEMINI_WINUSE_LANG`), the `"language"` key in `config.json`
+  (`deskuse config --language <tag>`), or the Windows display language,
+  in that order. The browser pages have their own language switcher. Text
+  sent to the AI model is English only.
+- UI text lives in one JSON catalog per language in `locales/`; the build
+  validates every catalog. `deskuse doctor` reports
+  `ui_locale_untranslated_keys`, the number of keys still shown in English per
+  language. Each translation is a `locale-<tag>` Cargo feature, on by default;
+  `--no-default-features` builds an English-only binary.
+- Isolation mode setting with the values `host`, `vdesktop`, `sandbox` and
+  `hyperv`. Only `host` is fully implemented: `vdesktop` currently behaves like
+  `host`, and `sandbox` / `hyperv` send desktop actions (not shell, file or
+  browser actions) to a guest agent (`deskuse guest-agent`) that you run
+  inside the VM or Windows Sandbox yourself.
+- `filter` on `desktop_list_windows` and `browser_list_tabs` (a
+  case-insensitive substring, matched after redaction) and `recent_limit` on
+  `desktop_status` (1 to 50, default 12).
+- `scripts/build-release.ps1` builds one universal release zip,
+  `DeskUse-v<version>-win64-universal.zip`, with every UI language, a
+  readme in English, Japanese and Chinese, `SHA256SUMS.txt` and the
+  `deskuse-computer-use.zip` skill bundle.
+- A release workflow that publishes the zip, `SHA256SUMS`, build attestations
+  and third-party license notices, together with an MCP Bundle (`.mcpb`), an
+  MCP Registry `server.json`, winget manifests and a Scoop manifest rendered
+  with the hashes of the published files. The workflow submits nothing to any
+  registry or package manager; see `packaging/README.md`.
+- Continuous integration: rustfmt, clippy with `-D warnings`, the tests of four
+  language variants (universal, English only, Japanese only, Simplified Chinese
+  only), the Go sidecar, cargo-deny and the third-party notices.
+- A documentation site in English, Simplified Chinese and Japanese.
+
+### Changed
+
+Compared with builds made before the first release:
+
+- The product is renamed to **DeskUse** (`deskuse.exe`, `deskuse-tsfunnel.exe`,
+  default data folder `%LOCALAPPDATA%\DeskUse`, unified tool `deskuse`,
+  release zip `DeskUse-v<version>-win64-universal.zip`) across the Console,
+  consent page, tray, approval dialog, startup banner, CLI and docs. Window
+  titles of the server's own pages start with `DeskUse · ` (while earlier
+  `Gemini WinUse · ` and `Gemini WinUse RS ` titles remain protected).
+- What MCP clients read follows: `serverInfo.name` in the `initialize` result
+  is `DeskUse` (it was "Gemini WinUse RS — Windows 11 Super Computer Use"),
+  the first sentence of `instructions` and the OAuth `resource_name` lost their
+  hype wording, and so did the Gemini skill and the `--help` text. Legacy
+  aliases (`winuse` tool name, `GEMINI_WINUSE_DATA_DIR`, `GEMINI_WINUSE_LANG`,
+  `WINUSE_PRINT_CONSOLE_KEY`, `winuse-tsfunnel.exe`) continue to work as
+  fallbacks.
+- The description of the `deskuse` tool states the approval mode the server
+  runs in. It no longer promises "zero internal confirmation dialogs", which
+  was wrong with `--strict-approvals`.
+- `desktop_request_human` is no longer annotated as read-only: it starts a
+  human takeover.
+- A remote client that registered without a name appears on the consent page
+  as "Unnamed MCP client" (it was "Google Gemini Custom Connector").
+- The executables link the C runtime statically and no longer need the Visual
+  C++ Redistributable (`VCRUNTIME140.dll`). The release script checks the
+  import table of both executables.
+- The local page is now the Console (it was the "Control Center") and has a new
+  layout; the consent, error and sign-in pages were redesigned with it.
+- The UI language is chosen when the program starts and English is the default.
+  One universal package replaces the separate Japanese and Chinese packages,
+  and the `lang-zh` Cargo feature is gone. A copy that used to start in
+  Japanese or Chinese now follows the Windows display language unless you set
+  one.
+- One default policy for every build, `config/default_policy.yaml`. It contains
+  the risk keywords, sensitive window titles and chat and mail programs of
+  English, Japanese and Chinese, and both national ID redaction rules
+  (`JP_MY_NUMBER` and `CN_ID_CARD`). The launch allow-list no longer includes
+  WPS Office (`wps`, `et`, `wpp`). An existing `policy.yaml` in a data folder is
+  not rewritten and does not receive the new lists; see SECURITY.md.
+- `desktop_clipboard` (the fine-grained tool): `action` is required. A missing
+  or unknown value is `INVALID_PARAMS`; it used to be treated as "read". The
+  unified `deskuse` tool still infers read or write when `clipboard_action` is
+  left out.
+- `desktop_drag`: `duration_ms` is limited to 60–3000 ms, as its schema says
+  (the code used to accept 50–5000).
+- `desktop_request_human`: `prompt` is optional in the schema, as it already
+  was in the code.
+- `fs_search`: a call without `max_results` returns at most 150 matches, the
+  default its schema advertises (the built-in value of
+  `system_tools.max_search_results` was 200). A `config.json` that stores
+  another value keeps it, and the schema then shows that value.
+- The status text of the `vdesktop` isolation mode says that it is the same as
+  `host` and isolates nothing, and the `--full-tools` help text counts the
+  tools correctly.
+- `browser_list_tabs`, and `browser_navigate` with `new_tab`, return only the
+  id, type, title and address of a tab. The `webSocketDebuggerUrl` field is
+  gone, titles and addresses are scrubbed, and the result is wrapped as
+  untrusted content.
+- `deskuse guest-agent` refuses to start with an empty token.
+- Start at sign-in registers the `--config` file of the running instance, so a
+  separate instance comes back as itself. Other command-line options are still
+  not carried over.
+- The Gemini skill ZIP has `SKILL.md` at its root (it was inside a
+  `winuse-computer-use` folder). Not yet tried with the Gemini app.
+- The model-facing descriptions of `include_ocr` (what happens when it is left
+  out) and of `observe` with `target_window` (the window is brought to the
+  front, the whole monitor is captured) say what the code does.
+- `scripts/build-release.ps1` takes `-Locales`, `-OutDir`, `-SkipChecks`,
+  `-SidecarExe` and `-SelfTest` instead of `-Target`. It writes to
+  `release-artifacts\` by default, refuses `dist\` and `dist-zh\`, and never
+  stops running processes. `SHA256SUMS.txt` uses lowercase hex and LF line
+  endings.
+- The minimum Rust version is 1.89, declared in `Cargo.toml` and inherited by
+  every crate.
+- Dependencies: `zip` 9, `quick-xml` 0.42, `lopdf` 0.47 and `rust_xlsxwriter`
+  0.105; `chrono` is replaced by a small UTC timestamp type on top of `time`.
+  The JSON form of timestamps is unchanged.
+- `switch_mode` to `sandbox` or `hyperv` fails with `POLICY_DENIED` and an
+  explanation unless a guest agent is configured (`isolation.guest_agent_host`
+  names an address that is not a loopback address, or `isolation.default_mode`
+  is a guest mode). A setup
+  that forwards a port of this PC to a VM sets `isolation.default_mode`
+  instead. `status` reports these modes as available only when configured.
+- In HTTP mode the terminal window of the server is titled
+  "DeskUse · Server" while it runs; the old title comes back on exit.
+- The tray ignores a double-click, "Open console" and "Resume AI control" for
+  1.5 seconds after the AI's own mouse or keyboard input, unless you used the
+  mouse or keyboard in between. Try again if a click there does nothing.
+- The document readers refuse files above fixed limits with `INVALID_PARAMS`:
+  Word and spreadsheet files over 64 MiB, PDFs over 256 MiB, `.xlsx`, `.xlsm`
+  and `.xlsb` sheets whose used area exceeds 5,000,000 cells, and CSV rows
+  over 16 MiB. `doc_pdf_read` stops
+  at `max_chars`, and its `extracted_pages` lists the pages actually read.
+  `browser_scrape` reads at most 8 MiB of a page.
+- The Console, sign-in, consent and error pages ask the browser not to
+  translate them.
+
+### Security
+
+- YAML policy engine that classifies every action from L0 (read-only) to
+  L4 (always denied), with rate limiting and hot reload. The policy is evaluated
+  locally and does not trust risk levels reported by the model.
+- L4 rules deny destructive shell commands (disk formatting, recursive deletes of
+  system folders, boot configuration changes and similar), file-tool writes to
+  protected system folders, and access to the server's own config, OAuth store
+  and Tailscale state and changes to its policy, including through PowerShell
+  `-EncodedCommand`; the file tools can still read `policy.yaml`. The rules are
+  text patterns, not a sandbox.
+- Approval broker with native and web approval prompts that fail closed on
+  timeout. Prompts are off by default (`autonomous_mode` is `true`) and are
+  turned on with `--strict-approvals`; see SECURITY.md.
+- Emergency stop on Ctrl+Alt+F12 / Ctrl+Alt+Pause, and "human yield": physical
+  mouse or keyboard input during an AI input action pauses the AI until it is
+  resumed, and input between actions blocks AI input for a short cooldown. An
+  amber border is shown on the primary monitor while an input action runs.
+- Redaction before data leaves the machine: windows of password managers and
+  other sensitive windows are blacked out in screenshots and excluded from UI
+  Automation and OCR results; API keys, private keys, card numbers and national
+  ID numbers are replaced in text; the server's own secrets are scrubbed from
+  tool output, including shell output read across page boundaries.
+- Pairing-code and client-registration rate limits; the pairing code rotates
+  after 5 failed attempts.
+- The local bearer token is accepted only on direct loopback connections without
+  proxy headers; requests that arrive through a tunnel need an OAuth access
+  token. The Console uses a separate in-memory session key.
+- Browser tools accept only `http(s)` URLs and refuse the server's own Console;
+  `browser_scrape` also refuses loopback addresses and redirects to them.
+- `desktop_launch_app` runs launched programs from `System32` as the working
+  directory, resolves Windows script hosts to absolute paths, and only trusts
+  allow-listed executables with a path when they are under administrator-owned
+  install folders.
+- A single-instance mutex prevents two servers from sharing one data folder.
+- Release binaries are checked for leaked local paths before packaging.
+
+Hardening before the first release:
+
+- "Allow similar for 10 minutes" grants end at every emergency stop and human
+  takeover, and resuming does not bring them back. They used to last their full
+  time. Approval requests that are still waiting at that moment are denied
+  (`APPROVAL_DENIED`), and a later answer to them is ignored.
+- The screenshot returned after each action masks password fields, not only
+  sensitive windows. It asks UI Automation once and waits a bounded time; a
+  window that answers slowly is masked from its previous answer. SECURITY.md
+  describes the frame this can still miss.
+- Typing without a target is checked against the focused control: a password
+  field is denied, and the call is refused if UI Automation cannot say which
+  control has the focus (no answer in time, an error, or an unreadable
+  password flag). Hotkeys and pastes into a focused password field are still
+  not checked.
+- `window_control` refuses blocked and sensitive windows, as clicks and typing
+  already did.
+- `browser_navigate` is rated by the policy engine like launching the same
+  address: it counts toward the action rate limit, and a loopback address needs
+  approval in strict mode.
+- The destructive-command deny rules no longer depend on the order of the
+  arguments (`Remove-Item <path> -Recurse -Force`, `rd <path> /s`,
+  `format /q c:`, `net user /add <name>`, `reg delete /f HKLM\...`,
+  `cipher /e /w:...`, `rm <root> -rf`).
+- The default risk keywords gain common English button labels: buy, donate,
+  submit, post, remove, discard and install at the start of a short control
+  name, and more payment, order, account and data phrases. "OK", "Confirm",
+  "Yes" and "Next" are left out on purpose. Only new installations get them.
+- The windows the server refuses to automate (Console, sign-in page, consent
+  and error pages, approval dialog, the server's terminal) are recognized by
+  the title prefix `DeskUse · `, whatever follows it, so a translated or
+  renamed page name keeps its protection, and by the titles used before the
+  rename (`Gemini WinUse · ` and `Gemini WinUse RS `).
+- `switch_mode` is rated high risk: with strict approvals every mode change
+  asks, without "allow similar".
+- Shell and launch tools refuse to start this program as a server or guest
+  agent (`serve`, `guest-agent` or no subcommand).
+- A new policy list, `input_control_shell_patterns`: shell commands that send
+  keyboard or mouse input or drive other windows ask every time in strict
+  mode, without "allow similar". `high_risk_shell_patterns` gains deletes
+  through the .NET file API, `robocopy /MIR`, Python and Node delete calls,
+  `git clean` and similar. Both lists also see backtick, caret and
+  `-EncodedCommand` spellings. An existing `policy.yaml` gets the new entries
+  on load.
+- The Console shows the whole shell command up to 6,000 characters, the
+  Windows dialog up to 900; a longer command shows both ends and offers no
+  "allow similar". "Allow similar"
+  on a shell command covers only commands with the same high-risk commands
+  (any arguments), not every high-risk shell command.
+- With strict approvals, Enter and Space (in any key combination), a line
+  break in typed text and `press_enter` are rated by the control they would
+  activate. A hotkey asks when that control cannot be determined; a `type`
+  call without a target is refused (`STALE_ELEMENT`). Risk keywords are
+  tested against the control's name and automation ID separately as well as
+  joined.
+- A Yes on the Windows approval dialog given during or within 1.5 seconds of
+  the AI's own input counts as No. In the Console, approve buttons ignore
+  clicks for 0.8 seconds after a card appears or goes away, and the keyboard
+  focus never moves to an approve button.
+- An "allow similar" answer that races an emergency stop no longer survives
+  the stop.
+- `fs_search` skips the server's secret files before opening them, the save
+  copy `config.json.tmp` is protected like `config.json`, and the `fs_edit`
+  preview is scrubbed. Protected paths are refused through any `\\host\C$\`
+  share and through `\\?\` and `\\.\` names that are not a drive or `UNC\`.
+- Refusals name the program instead of the title of a sensitive window;
+  `target_window` and `wait` no longer match hidden titles; a sensitive Chrome
+  tab is listed without its title and cannot be read with
+  `browser_dom_snapshot`; `window_control` also checks the top-level and owner
+  window and refuses a handle it cannot describe.
+- Error messages and the `status` result are scrubbed, `status` is wrapped as
+  untrusted content, and every spelling of the untrusted-content tags is
+  neutralized.
+- `browser_scrape` refuses host names that resolve to a loopback address when
+  it connects, and `browser_navigate` rates a name that resolves to a loopback
+  address like a loopback address.
+- Screenshots mask sensitive windows where they were before and after the
+  capture.
+- Document readers check file sizes, zip containers, the nesting depth of
+  Word XML, the used area of `.xlsx`, `.xlsm` and `.xlsb` sheets and the size
+  of a CSV record before or while they parse, and `browser_scrape` reads at
+  most 8 MiB of a body. A PDF of up to 256 MiB is still loaded whole by the PDF
+  library, and `.xls` and `.ods` workbooks are parsed in full.
+- No dependency has an open RustSec advisory: `cargo deny check` passes for
+  advisories, licenses, bans and sources with no ignore entry.
+
+### Fixed
+
+- The tunnel no longer blocks the HTTP server and setup page while the
+  certificate is being issued.
+- The sidecar reports the real Funnel URL instead of a documentation link.
+- Same-process foreground windows, stale Set-of-Mark observations,
+  `PrintWindow` offsets on DWM-composed windows, UI Automation cancellation,
+  drag aborts and double invocation of UI Automation actions.
+- Focus is restored to the target window when the browser running the AI client
+  takes focus.
+- Popups and dropdowns of the target process are included in screenshots.
+- Redaction of Chinese, Japanese and Korean text next to ID numbers.
+- Shutdown now stops the tunnel sidecar and all shell sessions.
+- A custom `--config` file without `data_dir` or `policy_path` now keeps its data
+  next to the config file instead of in `%LOCALAPPDATA%\DeskUse`.
+- A PDF with deeply nested objects no longer crashes the server when it is read
+  (fixed by the `lopdf` upgrade).
+- Console: a pending approval is shown as "AI in control"; the stop, pause and
+  resume buttons are never disabled; the pairing code is hidden, with a
+  warning, when pairing or authentication is switched off in `config.json`,
+  and the connection steps no longer ask for it then; one confirmation of
+  "Switch Tailscale account" sends exactly one request.
+- The Console and the startup banner name the emergency-stop hotkey only when
+  Windows registered it, and say so when it is not active or the server runs
+  with `--no-guards`. `/api/local/status` reports `guards_enabled` and
+  `hotkey_registered` for this.
+- Four Console and consent texts that no longer matched the server: what ends
+  an "allow similar" grant, where the pairing code is shown (the tray menu
+  copies it and never displays it), when password fields are masked, and what
+  start at sign-in registers.
+
+[Unreleased]: https://github.com/huuufu/deskuse/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/huuufu/deskuse/releases/tag/v2.0.0

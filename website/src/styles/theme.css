@@ -1,0 +1,241 @@
+/*
+ * Starlight theme = the brand tokens. Every --sl-* colour below points at a --gwu-* token, and the
+ * tokens switch with [data-theme], so one block serves dark and light.
+ * Amber is reserved for "the AI is in control": links, buttons and focus use the blue action colour.
+ */
+:root,
+:root[data-theme='light'],
+::backdrop,
+[data-theme='light'] ::backdrop {
+	--sl-color-white: var(--gwu-text);
+	--sl-color-gray-1: var(--gwu-text);
+	--sl-color-gray-2: var(--gwu-text);
+	--sl-color-gray-3: var(--gwu-text-muted);
+	--sl-color-gray-4: var(--gwu-border-control);
+	--sl-color-gray-5: var(--gwu-border-strong);
+	--sl-color-gray-6: var(--gwu-bg-raised);
+	--sl-color-gray-7: var(--gwu-bg-sunken);
+	--sl-color-black: var(--gwu-bg);
+
+	--sl-color-accent-low: var(--gwu-action-bg);
+	--sl-color-accent: var(--gwu-action);
+	--sl-color-accent-high: var(--gwu-action-text);
+
+	--sl-color-text: var(--gwu-text);
+	--sl-color-text-accent: var(--gwu-action-text);
+	--sl-color-text-invert: var(--gwu-on-fill);
+	--sl-color-bg: var(--gwu-bg);
+	--sl-color-bg-nav: var(--gwu-bg);
+	--sl-color-bg-sidebar: var(--gwu-bg);
+	--sl-color-bg-inline-code: var(--gwu-bg-overlay);
+	--sl-color-bg-accent: var(--gwu-action);
+	--sl-color-hairline-light: var(--gwu-border-strong);
+	--sl-color-hairline: var(--gwu-border);
+	--sl-color-hairline-shade: var(--gwu-bg-sunken);
+
+	/* Asides: note = action blue, tip = success green, caution = warn (never amber), danger = red. */
+	--sl-color-blue-low: var(--gwu-action-bg);
+	--sl-color-blue: var(--gwu-action);
+	--sl-color-blue-high: var(--gwu-action-text);
+	--sl-color-purple-low: var(--gwu-success-bg);
+	--sl-color-purple: var(--gwu-success);
+	--sl-color-purple-high: var(--gwu-success-text);
+	--sl-color-green-low: var(--gwu-success-bg);
+	--sl-color-green: var(--gwu-success);
+	--sl-color-green-high: var(--gwu-success-text);
+	--sl-color-orange-low: var(--gwu-warn-bg);
+	--sl-color-orange: var(--gwu-warn);
+	--sl-color-orange-high: var(--gwu-warn-text);
+	--sl-color-red-low: var(--gwu-danger-bg);
+	--sl-color-red: var(--gwu-danger);
+	--sl-color-red-high: var(--gwu-danger-text);
+
+	--sl-shadow-sm: var(--gwu-shadow-sm);
+	--sl-shadow-md: var(--gwu-shadow-md);
+	--sl-shadow-lg: var(--gwu-shadow-lg);
+
+	--sl-font: var(--gwu-font-sans);
+	--sl-font-mono: var(--gwu-font-mono);
+	--sl-line-height: var(--gwu-leading-normal);
+}
+
+/* The font stacks are resolved per language (see tokens.css), so re-declare them where lang is set. */
+:lang(zh),
+:lang(ja),
+:lang(ko),
+:lang(en) {
+	--sl-font: var(--gwu-font-sans);
+	--sl-font-mono: var(--gwu-font-mono);
+}
+
+html {
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
+}
+
+body {
+	font-family: var(--gwu-font-sans);
+	text-rendering: optimizeLegibility;
+}
+
+/* Headings: tight tracking for Latin only; CJK keeps normal tracking and never breaks mid-phrase. */
+h1,
+h2,
+h3,
+h4 {
+	text-wrap: balance;
+}
+:lang(en) :is(h1, h2, h3) {
+	letter-spacing: var(--gwu-tracking-tight);
+}
+:lang(zh),
+:lang(ja) {
+	line-break: strict;
+}
+:lang(ja) :is(h1, h2, h3, h4, .gwu-phrase) {
+	word-break: auto-phrase;
+}
+:lang(zh) :is(h1, h2, h3, h4),
+:lang(ja) :is(h1, h2, h3, h4) {
+	letter-spacing: 0;
+}
+/* Chinese headings break at spaces and punctuation, not inside a word; a heading with no such place
+   may still break anywhere instead of overflowing. (Japanese uses auto-phrase above.) */
+:lang(zh) :is(h1, h2, h3, h4) {
+	word-break: keep-all;
+	overflow-wrap: anywhere;
+}
+
+/* One focus ring everywhere (keyboard only). */
+:focus-visible {
+	outline: 2px solid var(--gwu-focus);
+	outline-offset: 2px;
+	border-radius: var(--gwu-radius-sm);
+}
+
+::selection {
+	background: var(--gwu-action);
+	color: var(--gwu-on-fill);
+}
+
+/* Header: flat and opaque (page text must not show through it while scrolling), hairline underneath. */
+header.header {
+	background: var(--gwu-bg);
+	border-bottom: 1px solid var(--gwu-border);
+}
+.site-title img {
+	height: 1.75rem;
+	width: auto;
+}
+
+/* Sidebar: quiet group labels, clear current page. */
+.sidebar-pane {
+	border-inline-end: 1px solid var(--gwu-border);
+}
+.sidebar-content .large {
+	font-size: var(--gwu-text-md);
+	font-weight: var(--gwu-weight-strong);
+	color: var(--gwu-text);
+}
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:hover,
+.sidebar-content a[aria-current='page']:focus {
+	background: var(--gwu-action-bg);
+	color: var(--gwu-action-text);
+	font-weight: var(--gwu-weight-strong);
+}
+
+/* Links in prose: readable in both themes. */
+.sl-markdown-content a:not(:where(.not-content *)) {
+	color: var(--gwu-action-text);
+	text-underline-offset: 0.18em;
+	text-decoration-thickness: 1px;
+}
+.sl-markdown-content a:hover:not(:where(.not-content *)) {
+	text-decoration-thickness: 2px;
+}
+
+/* Code: brand code surface. */
+.sl-markdown-content code:not(:where(.not-content *, pre *)) {
+	border-radius: var(--gwu-radius-sm);
+	padding: 0.1em 0.35em;
+}
+.expressive-code {
+	--ec-brdRad: var(--gwu-radius-md);
+}
+
+/* Tables: full-width, comfortable cells, horizontal scroll on phones instead of page overflow. */
+.sl-markdown-content table:not(:where(.not-content *)) {
+	display: block;
+	max-width: 100%;
+	overflow-x: auto;
+	border-collapse: collapse;
+	font-size: var(--gwu-text-md);
+}
+.sl-markdown-content :is(th, td):not(:where(.not-content *)) {
+	padding: 0.6rem 0.85rem;
+	border-bottom: 1px solid var(--gwu-border);
+	vertical-align: top;
+	/* A column never gets narrower than a short phrase. Without this, Chinese and Japanese cells
+	   (which may break after every character) are squeezed into two-character lines; the table
+	   scrolls sideways instead. */
+	min-width: 7.5em;
+}
+/* The first column usually carries the longest text: keep it readable on phones too. */
+.sl-markdown-content :is(th, td):first-child:not(:where(.not-content *)) {
+	min-width: min(12em, 50vw);
+}
+/* Chinese and Japanese, where the content column is at least 37rem wide: a short cell value (a status
+   of seven to ten characters, such as a bold "runs without asking") must not break in the middle.
+   Tables with up to three columns get room for ten characters per cell, tables with four columns for
+   eight; wider tables keep the base minimum so that they still fit the content column.
+   The widths: Starlight shows the left sidebar from 50rem and the right one from 72rem, so the
+   content column is narrow just above each of those (29rem at 50rem, 31.5rem at 72rem) and reaches
+   37rem at 58.5rem and again at 78rem. In the narrow ranges and on phones the base minimum stays:
+   a column cut off by sideways scrolling is worse than a status on two lines. */
+@media (min-width: 58.5rem) and (max-width: 71.99rem), (min-width: 78rem) {
+	:is(:lang(zh), :lang(ja)) .sl-markdown-content :is(th, td):nth-last-child(4):first-child ~ :is(th, td):not(:where(.not-content *)) {
+		min-width: 10em;
+	}
+	:is(:lang(zh), :lang(ja)) .sl-markdown-content :is(th, td):nth-last-child(-n + 3):first-child ~ :is(th, td):not(:where(.not-content *)) {
+		min-width: 12em;
+	}
+}
+/* Inline code in a table cell stays on one line where it can; long values still wrap. */
+.sl-markdown-content :is(th, td) code:not(:where(.not-content *)) {
+	overflow-wrap: anywhere;
+}
+.sl-markdown-content th:not(:where(.not-content *)) {
+	text-align: start;
+	color: var(--gwu-text);
+	background: var(--gwu-bg-sunken);
+	white-space: nowrap;
+}
+/* Column headings at desktop widths, tables with up to five columns: a short heading stays on one
+   line (cell minimum above); a long one wraps between words or phrases, never inside one, instead of
+   forcing the whole table to scroll sideways. Tables with six or more columns keep one-line headings
+   and scroll: squeezing them into the content column chops file paths and short phrases into
+   four-line cells. On phones headings stay on one line and the table scrolls. */
+@media (min-width: 50rem) {
+	.sl-markdown-content th:first-child:nth-last-child(-n + 5):not(:where(.not-content *)),
+	.sl-markdown-content th:first-child:nth-last-child(-n + 5) ~ th:not(:where(.not-content *)) {
+		white-space: normal;
+	}
+	:lang(zh) .sl-markdown-content th:not(:where(.not-content *)) {
+		word-break: keep-all;
+	}
+	:lang(ja) .sl-markdown-content th:not(:where(.not-content *)) {
+		word-break: auto-phrase;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 1ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 1ms !important;
+		scroll-behavior: auto !important;
+	}
+}

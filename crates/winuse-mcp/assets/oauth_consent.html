@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="{{lang}}" translate="no" class="notranslate" data-title-key="title.oauth_consent" data-docs-base="{{docs_base}}" data-docs-locales="{{docs_locales}}">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="color-scheme" content="dark light" />
+<meta name="google" content="notranslate" />
+<title>{{t:title.oauth_consent}}</title>
+<link rel="icon" href="{{&favicon_href}}" />
+<script>
+{{include:theme.js}}
+</script>
+<style>
+{{include:tokens.css}}
+{{include:base.css}}
+{{include:page.css}}
+</style>
+</head>
+<body class="page">
+{{include:icons.svg}}
+  <header class="page-top">
+    <span class="gwu-logo">{{include:logo.svg}}</span>
+    <!-- The language switcher and the theme buttons stay outside the form and have no name:
+         they are never submitted. The page works without them (and without JavaScript). -->
+    <div class="util needs-js">
+      <select class="select" data-lang-switch data-i18n-aria-label="web.lang.label"></select>
+      <div class="seg" role="group" data-i18n-aria-label="web.theme.label">
+        <button type="button" data-theme-set="system" data-i18n-title="web.theme.system" data-i18n-aria-label="web.theme.system"><svg class="icon" aria-hidden="true"><use href="#i-pc"/></svg></button>
+        <button type="button" data-theme-set="light" data-i18n-title="web.theme.light" data-i18n-aria-label="web.theme.light"><svg class="icon" aria-hidden="true"><use href="#i-sun"/></svg></button>
+        <button type="button" data-theme-set="dark" data-i18n-title="web.theme.dark" data-i18n-aria-label="web.theme.dark"><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg></button>
+      </div>
+    </div>
+  </header>
+  <main class="page-main">
+    <div class="sheet sheet--consent">
+      <div class="sheet-head">
+        <h1 data-i18n="web.consent.heading"></h1>
+        <p data-i18n="web.consent.subtitle"></p>
+      </div>
+      {{#error}}<div class="err" role="alert" data-i18n-texts="{{error_texts}}">{{error}}</div>{{/error}}
+
+      <div class="consent-grid">
+      <div class="consent-info">
+      <section aria-labelledby="whoTitle">
+        <h2 id="whoTitle" class="eyebrow" data-i18n="web.consent.who"></h2>
+        <dl class="who">
+          <div><dt data-i18n="web.consent.client"></dt><dd><span class="who-name">{{client_name}}</span><p class="small" data-i18n="web.consent.client_note"></p></dd></div>
+          <div><dt data-i18n="web.consent.redirect"></dt><dd><strong class="who-host mono">{{redirect_host}}</strong><p class="small" data-i18n="web.consent.redirect_note"></p></dd></div>
+        </dl>
+      </section>
+
+      <section aria-labelledby="accessTitle">
+        <h2 id="accessTitle" class="eyebrow" data-i18n="web.consent.access_title"></h2>
+        <ul class="access">
+          <li><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg><span data-i18n="web.consent.access_see"></span></li>
+          <li><svg class="icon" aria-hidden="true"><use href="#i-pointer"/></svg><span data-i18n="web.consent.access_input"></span></li>
+          <li><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg><span data-i18n="web.consent.access_system"></span></li>
+        </ul>
+        <div class="note note--warn">
+          <svg class="icon" aria-hidden="true"><use href="#i-shield-off"/></svg>
+          <div>
+            <p data-i18n-html="web.consent.access_note"></p>
+            <p class="small"><a data-doc="concepts/security-model/" href="{{docs_url}}concepts/security-model/" target="_blank" rel="noopener noreferrer" data-i18n="web.consent.learn"></a></p>
+          </div>
+        </div>
+      </section>
+      </div>
+
+      <!-- IMPORTANT: the approve button MUST stay FIRST in DOM order so that pressing Enter after
+           typing the pairing code submits the approval. Field names and the POST target are the
+           contract with /oauth/authorize; do not rename them. -->
+      <form method="post" action="/oauth/authorize">
+      <div class="consent-form">
+        <input type="hidden" name="client_id" value="{{client_id}}" />
+        <input type="hidden" name="redirect_uri" value="{{redirect_uri}}" />
+        <input type="hidden" name="scope" value="{{scope}}" />
+        <input type="hidden" name="state" value="{{state}}" />
+        <input type="hidden" name="code_challenge" value="{{code_challenge}}" />
+        <input type="hidden" name="code_challenge_method" value="{{code_challenge_method}}" />
+        <input type="hidden" name="resource" value="{{resource}}" />
+        {{#pairing}}<label class="field-label" for="pairingCode" data-i18n="web.consent.pairing_label"></label>
+        <input id="pairingCode" class="input code-input" name="pairing_code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" placeholder="&middot;&middot;&middot;&middot;&middot;&middot;" aria-describedby="pairingHelp" required />
+        <p id="pairingHelp" class="field-help" data-i18n="web.consent.pairing_help"></p>{{/pairing}}
+        {{#no_pairing}}<div class="note note--danger"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><p data-i18n="web.consent.no_pairing"></p></div>{{/no_pairing}}
+        <p class="caution"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><span data-i18n="web.consent.warning"></span></p>
+        <div class="actions">
+          <button type="submit" name="decision" value="approve" class="btn btn--primary btn--lg" data-i18n="web.consent.approve"></button>
+          <button type="submit" name="decision" value="deny" class="btn btn--lg" formnovalidate data-i18n="web.consent.deny"></button>
+        </div>
+      </div>
+      </form>
+      </div>
+
+      <details class="tech">
+        <summary data-i18n="web.consent.details"></summary>
+        <dl>
+          <div><dt data-i18n="web.consent.client_id"></dt><dd class="mono">{{client_id}}</dd></div>
+          <div><dt><span data-i18n="web.consent.scope"></span> <span data-i18n="web.consent.scope_note"></span></dt><dd class="mono">{{scope}}</dd></div>
+        </dl>
+      </details>
+    </div>
+  </main>
+  <footer class="page-foot"><p data-i18n="web.foot.notice"></p></footer>
+<script type="application/json" id="winuse-i18n">{{&i18n_json}}</script>
+<script>
+{{include:i18n.js}}
+</script>
+<script>
+// Pairing code field: keep digits only, so a pasted "123 456" becomes 123456 instead of a
+// truncated wrong code (wrong codes count towards the lockout). Without this script the
+// pattern attribute blocks anything that is not six digits before it is sent.
+// The field takes the keyboard focus only when it is already on screen: the page must never
+// scroll past "who is asking" and "what you allow" by itself.
+(function () {
+  var input = document.getElementById('pairingCode');
+  if (!input) return;
+  var box = input.getBoundingClientRect();
+  if (box.top >= 0 && box.bottom <= (window.innerHeight || document.documentElement.clientHeight)) {
+    try { input.focus({ preventScroll: true }); } catch (_) {}
+  }
+  function digits(text) {
+    return String(text || '').replace(/[^0-9]/g, '').slice(0, 6);
+  }
+  input.addEventListener('paste', function (e) {
+    var data = e.clipboardData || window.clipboardData;
+    if (!data) return;
+    e.preventDefault();
+    input.value = digits(data.getData('text'));
+  });
+  input.addEventListener('input', function () {
+    var clean = digits(input.value);
+    if (clean !== input.value) input.value = clean;
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,140 @@
+name: Bug report
+description: Something does not work as described. For security problems, use the private form linked on the previous page instead.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a problem.
+
+        **Do not post security vulnerabilities here.** If the problem lets someone get around authentication, the policy engine, the emergency stop or the redaction of secrets, report it privately as described in [SECURITY.md](https://github.com/huuufu/deskuse/blob/main/SECURITY.md).
+
+        **Remove secrets before you paste anything.** This includes pairing codes, OAuth tokens, bearer tokens (`wu_...`), console keys, Tailscale auth keys, Cloudflare tunnel tokens, your public `*.ts.net` or tunnel URL, and personal folder names in paths.
+
+  - type: input
+    id: version
+    attributes:
+      label: DeskUse version
+      description: Output of `deskuse --version`, or the name of the release zip you downloaded.
+      placeholder: deskuse 2.0.0
+    validations:
+      required: true
+
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version and build
+      description: Run `winver` and copy the line with the version and OS build.
+      placeholder: Windows 11 Pro 24H2, OS build 26100.xxxx
+    validations:
+      required: true
+
+  - type: dropdown
+    id: client
+    attributes:
+      label: MCP client
+      description: Which AI client was connected when the problem happened?
+      options:
+        - Antigravity
+        - Claude Code
+        - Claude Desktop or claude.ai
+        - Cline
+        - Codex CLI or ChatGPT desktop
+        - Cursor
+        - Devin Desktop (formerly Windsurf)
+        - Gemini app (custom MCP app)
+        - Gemini CLI
+        - VS Code with GitHub Copilot
+        - Other (describe below)
+        - Not related to a client
+    validations:
+      required: true
+
+  - type: dropdown
+    id: transport
+    attributes:
+      label: Transport
+      options:
+        - Streamable HTTP through a tunnel (public URL)
+        - Streamable HTTP on localhost
+        - stdio (`deskuse serve --stdio`)
+        - Not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: tunnel
+    attributes:
+      label: Tunnel mode
+      description: The `tunnel.mode` value in config.json, or the `--tunnel` option you used.
+      options:
+        - auto (default)
+        - tsnet (embedded Tailscale sidecar)
+        - tailscale (installed Tailscale client)
+        - quick (Cloudflare quick tunnel)
+        - named (Cloudflare named tunnel)
+        - none
+        - Not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: approvals
+    attributes:
+      label: Approval mode
+      options:
+        - Default (autonomous_mode = true, no approval prompts)
+        - Strict approvals (`--strict-approvals` or autonomous_mode = false)
+        - Not sure
+    validations:
+      required: false
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest set of steps that shows the problem. Include the tool call or prompt if it matters.
+      placeholder: |
+        1. Start `deskuse serve --tunnel none`
+        2. Call `desktop_observe` from the client
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `deskuse doctor`
+      description: |
+        Run `deskuse doctor` in the folder that contains `deskuse.exe` and paste the JSON.
+        Before posting, replace `tailscale_permanent_mcp_url` with `<redacted>` and replace your Windows user name in `config_path`, `policy_path` and `tsnet_state_dir`.
+      render: json
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Console output or logs
+      description: |
+        The console window output around the failure, and the error JSON returned to the client if there was one.
+        Remove pairing codes, tokens, public URLs and personal paths first. `RUST_LOG=debug` gives more detail.
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else?
+      description: Isolation mode, multi-monitor or DPI scaling setup, the application that was being controlled, screenshots with private content removed.
+    validations:
+      required: false

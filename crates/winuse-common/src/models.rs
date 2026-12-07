@@ -1,0 +1,462 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::clock::UtcTimestamp;
+
+/// Bounds of a mouse drag's duration. The tool schema advertises exactly this range; the tool
+/// layer and the input layer both clamp to it (the guest agent receives the value directly).
+pub const DRAG_DURATION_MS_MIN: u64 = 60;
+pub const DRAG_DURATION_MS_MAX: u64 = 3000;
+pub const DRAG_DURATION_MS_DEFAULT: u64 = 280;
+
+/// Duration actually used for a drag: the default when none is requested, otherwise the
+/// request clamped to `DRAG_DURATION_MS_MIN..=DRAG_DURATION_MS_MAX`.
+pub fn clamp_drag_duration_ms(requested: Option<u64>) -> u64 {
+    requested
+        .unwrap_or(DRAG_DURATION_MS_DEFAULT)
+        .clamp(DRAG_DURATION_MS_MIN, DRAG_DURATION_MS_MAX)
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl Rect {
+    pub fn new(left: i32, top: i32, right: i32, bottom: i32) -> Self {
+        Self {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    #[inline]
+    pub fn width(&self) -> i32 {
+        (self.right - self.left).max(0)
+    }
+
+    #[inline]
+    pub fn height(&self) -> i32 {
+        (self.bottom - self.top).max(0)
+    }
+
+    #[inline]
+    pub fn center(&self) -> (i32, i32) {
+        ((self.left + self.right) / 2, (self.top + self.bottom) / 2)
+    }
+
+    #[inline]
+    pub fn area(&self) -> i64 {
+        self.width() as i64 * self.height() as i64
+    }
+
+    #[inline]
+    pub fn is_valid(&self) -> bool {
+        self.width() > 0 && self.height() > 0
+    }
+
+    pub fn intersects(&self, other: &Rect) -> bool {
+        self.left < other.right
+            && self.right > other.left
+            && self.top < other.bottom
+            && self.bottom > other.top
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MonitorInfo {
+    pub index: usize,
+    pub name: String,
+    pub is_primary: bool,
+    pub rect: Rect,
+    pub work_rect: Rect,
+    pub dpi_x: u32,
+    pub dpi_y: u32,
+    pub scale_factor: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WindowInfo {
+    pub hwnd: isize,
+    pub title: String,
+    pub process_name: String,
+    pub pid: u32,
+    pub class_name: String,
+    pub rect: Rect,
+    pub is_visible: bool,
+    pub is_minimized: bool,
+    pub is_maximized: bool,
+    pub is_foreground: bool,
+    pub is_responding: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ElementNode {
+    pub element_id: u32,
+    pub name: String,
+    pub control_type: String,
+    pub automation_id: String,
+    pub class_name: String,
+    pub value: Option<String>,
+    pub rect: Rect,
+    /// Bounding rect mapped into the resized screenshot coordinate space.
+    pub image_rect: Rect,
+    pub is_enabled: bool,
+    pub is_password: bool,
+    pub is_interactive: bool,
+    pub source: String, // "uia" | "ocr"
+    pub patterns: Vec<String>,
+    /// Top-level root window HWND (`GA_ROOT`) owning this element (used for freshness & occlusion checks).
+    pub hwnd: isize,
+    /// Control's own native Win32 child HWND when exposed by UIA (`0` for windowless / OCR elements).
+    /// Background `PostMessage` MUST ONLY target a non-zero child `native_hwnd`, never a top-level root `hwnd`.
+    #[serde(default)]
+    pub native_hwnd: isize,
+    pub runtime_id: Vec<i32>,
+}
+
+impl ElementNode {
+    /// Compact JSON representation sent to LLMs to minimize token overhead.
+    pub fn to_compact_json(&self) -> Value {
+        let mut map = serde_json::Map::new();
+        map.insert("id".into(), Value::from(self.element_id));
+        map.insert("type".into(), Value::from(self.control_type.clone()));
+        if !self.name.is_empty() {
+            map.insert("name".into(), Value::from(self.name.clone()));
+        }
+        if let Some(ref val) = self.value {
+            if !val.is_empty() && !self.is_password {
+                map.insert("value".into(), Value::from(val.clone()));
+            }
+        }
+        if !self.automation_id.is_empty() {
+            map.insert("aid".into(), Value::from(self.automation_id.clone()));
+        }
+        let (cx, cy) = self.image_rect.center();
+        map.insert(
+            "bbox".into(),
+            Value::Array(vec![
+                Value::from(self.image_rect.left),
+                Value::from(self.image_rect.top),
+                Value::from(self.image_rect.right),
+                Value::from(self.image_rect.bottom),
+            ]),
+        );
+        map.insert(
+            "center".into(),
+            Value::Array(vec![Value::from(cx), Value::from(cy)]),
+        );
+        if self.source != "uia" {
+            map.insert("src".into(), Value::from(self.source.clone()));
+        }
+        if !self.patterns.is_empty() {
+            map.insert(
+                "patterns".into(),
+                Value::Array(
+                    self.patterns
+                        .iter()
+                        .map(|p| Value::from(p.clone()))
+                        .collect(),
+                ),
+            );
+        }
+        Value::Object(map)
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CaptureTimingMs {
+    pub screenshot_ms: f64,
+    pub uia_ms: f64,
+    pub ocr_ms: f64,
+    pub redact_and_som_ms: f64,
+    pub encode_ms: f64,
+    pub total_ms: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ObservationResult {
+    pub observation_id: String,
+    pub timestamp: UtcTimestamp,
+    pub mode: IsolationMode,
+    pub target_hwnd: Option<isize>,
+    pub active_window: Option<WindowInfo>,
+    pub capture_rect: Rect,
+    pub image_width: u32,
+    pub image_height: u32,
+    pub scale_x: f64,
+    pub scale_y: f64,
+    pub mime_type: String,
+    #[serde(skip)]
+    pub image_bytes: Vec<u8>,
+    pub elements: Vec<ElementNode>,
+    pub redacted_regions: usize,
+    pub ocr_used: bool,
+    pub timing_ms: CaptureTimingMs,
+}
+
+impl ObservationResult {
+    /// Convert screenshot-space coordinates (x, y) back to physical desktop pixels,
+    /// clamping within the captured image bounds so out-of-range guesses never leak outside.
+    pub fn image_to_screen(&self, x: i32, y: i32) -> (i32, i32) {
+        self.image_to_screen_f64(x as f64, y as f64)
+    }
+
+    /// Convert floating-point screenshot coordinates (x, y) back to physical desktop pixels
+    /// with clamping inside `[0, image_width - 1]` x `[0, image_height - 1]`.
+    pub fn image_to_screen_f64(&self, x: f64, y: f64) -> (i32, i32) {
+        let cx = if self.image_width > 0 {
+            x.clamp(0.0, (self.image_width.saturating_sub(1)) as f64)
+        } else {
+            x
+        };
+        let cy = if self.image_height > 0 {
+            y.clamp(0.0, (self.image_height.saturating_sub(1)) as f64)
+        } else {
+            y
+        };
+        let sx = self.capture_rect.left + (cx * self.scale_x).round() as i32;
+        let sy = self.capture_rect.top + (cy * self.scale_y).round() as i32;
+        let clamped_sx = if self.capture_rect.is_valid() {
+            sx.clamp(
+                self.capture_rect.left,
+                self.capture_rect.right.saturating_sub(1),
+            )
+        } else {
+            sx
+        };
+        let clamped_sy = if self.capture_rect.is_valid() {
+            sy.clamp(
+                self.capture_rect.top,
+                self.capture_rect.bottom.saturating_sub(1),
+            )
+        } else {
+            sy
+        };
+        (clamped_sx, clamped_sy)
+    }
+
+    pub fn find_element(&self, element_id: u32) -> Option<&ElementNode> {
+        self.elements.iter().find(|e| e.element_id == element_id)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RiskLevel {
+    L0ReadOnly,
+    L1Low,
+    L2Medium,
+    L3HighApproval,
+    L4Deny,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PolicyAction {
+    Allow,
+    Approve,
+    Deny,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PolicyDecision {
+    pub action: PolicyAction,
+    pub risk_level: RiskLevel,
+    pub rule: String,
+    pub reason: String,
+    pub grant_scope_key: Option<String>,
+}
+
+impl PolicyDecision {
+    pub fn allow(
+        risk_level: RiskLevel,
+        rule: impl Into<String>,
+        reason: impl Into<String>,
+    ) -> Self {
+        Self {
+            action: PolicyAction::Allow,
+            risk_level,
+            rule: rule.into(),
+            reason: reason.into(),
+            grant_scope_key: None,
+        }
+    }
+
+    pub fn approve(
+        rule: impl Into<String>,
+        reason: impl Into<String>,
+        grant_scope_key: Option<String>,
+    ) -> Self {
+        Self {
+            action: PolicyAction::Approve,
+            risk_level: RiskLevel::L3HighApproval,
+            rule: rule.into(),
+            reason: reason.into(),
+            grant_scope_key,
+        }
+    }
+
+    pub fn deny(rule: impl Into<String>, reason: impl Into<String>) -> Self {
+        Self {
+            action: PolicyAction::Deny,
+            risk_level: RiskLevel::L4Deny,
+            rule: rule.into(),
+            reason: reason.into(),
+            grant_scope_key: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApprovalTicket {
+    pub ticket_id: String,
+    pub created_at: UtcTimestamp,
+    pub tool_name: String,
+    pub summary: String,
+    pub reason: String,
+    pub risk_rule: String,
+    pub target_process: String,
+    pub target_window_title: String,
+    pub grant_scope_key: Option<String>,
+    pub timeout_sec: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview_image_b64: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalDecisionKind {
+    ApproveOnce,
+    ApproveSession,
+    Deny,
+    Timeout,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApprovalResolution {
+    pub ticket_id: String,
+    pub decision: ApprovalDecisionKind,
+    pub user_feedback: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IsolationMode {
+    #[default]
+    Host,
+    VDesktop,
+    Sandbox,
+    HyperV,
+}
+
+impl IsolationMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Host => "host",
+            Self::VDesktop => "vdesktop",
+            Self::Sandbox => "sandbox",
+            Self::HyperV => "hyperv",
+        }
+    }
+
+    /// The modes that send GUI actions to a guest agent instead of acting on this desktop.
+    /// In these modes the host-side window checks do not run (the host cannot see the
+    /// guest's windows).
+    pub fn is_guest(&self) -> bool {
+        matches!(self, Self::Sandbox | Self::HyperV)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EngineState {
+    Ready,
+    Busy,
+    HumanTakeover,
+    UserYielded,
+    EmergencyStopped,
+}
+
+impl EngineState {
+    pub fn to_u8(self) -> u8 {
+        match self {
+            Self::Ready => 0,
+            Self::Busy => 1,
+            Self::HumanTakeover => 2,
+            Self::UserYielded => 3,
+            Self::EmergencyStopped => 4,
+        }
+    }
+
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            0 => Self::Ready,
+            1 => Self::Busy,
+            2 => Self::HumanTakeover,
+            3 => Self::UserYielded,
+            _ => Self::EmergencyStopped,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActionLogEntry {
+    pub timestamp: UtcTimestamp,
+    pub tool: String,
+    pub summary: String,
+    pub status: String,
+    pub elapsed_ms: f64,
+    pub risk_level: Option<RiskLevel>,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "event", content = "data", rename_all = "snake_case")]
+pub enum RuntimeEvent {
+    StateChanged {
+        state: EngineState,
+        reason: String,
+    },
+    ActionLogged(ActionLogEntry),
+    ObservationUpdated {
+        observation_id: String,
+        width: u32,
+        height: u32,
+        elements: usize,
+        total_ms: f64,
+    },
+    ApprovalRequested(ApprovalTicket),
+    ApprovalResolved(ApprovalResolution),
+    TunnelUpdated {
+        public_url: Option<String>,
+        provider: String,
+    },
+    PairingCodeRotated {
+        code: String,
+        expires_at: UtcTimestamp,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drag_duration_is_clamped_to_the_advertised_range() {
+        assert_eq!(clamp_drag_duration_ms(None), 280);
+        assert_eq!(clamp_drag_duration_ms(Some(0)), 60);
+        assert_eq!(clamp_drag_duration_ms(Some(59)), 60);
+        assert_eq!(clamp_drag_duration_ms(Some(60)), 60);
+        assert_eq!(clamp_drag_duration_ms(Some(1500)), 1500);
+        assert_eq!(clamp_drag_duration_ms(Some(3000)), 3000);
+        assert_eq!(clamp_drag_duration_ms(Some(3001)), 3000);
+        assert_eq!(clamp_drag_duration_ms(Some(5000)), 3000);
+        assert_eq!(clamp_drag_duration_ms(Some(u64::MAX)), 3000);
+    }
+}

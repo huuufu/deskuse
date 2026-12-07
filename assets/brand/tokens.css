@@ -1,0 +1,205 @@
+/*
+ * DeskUse design tokens v1. Shared by the web console, the docs site and README graphics.
+ * Dark is the default. Light applies when the OS asks for it, or with data-theme="light";
+ * data-theme="dark" pins dark (the console sets it on <html>). data-theme also works on any subtree.
+ * Contrast figures are WCAG 2.x ratios, computed, not estimated. Text tokens pass AA (4.5:1) on every surface.
+ */
+
+:root {
+  /* Brand constants (same in both themes) */
+  --gwu-amber: #f59e0b;      /* signature: AI in control. Fill, border, glow. Text on it: --gwu-on-amber, 8.72 */
+                             /* 9.05 on dark bg, only 2.05 on light bg: there, back it with a dark surface
+                                or use --gwu-amber-border / --gwu-amber-text. Never use amber for anything but AI control. */
+  --gwu-on-amber: #0b1220;   /* never white on amber: 2.15 */
+  --gwu-on-fill: #ffffff;    /* text on --gwu-action / -success / -warn / -danger fills */
+  --gwu-ink: #0b1220;        /* logo tile, darkest brand neutral */
+  --gwu-paper: #f8fafc;      /* logo pointer, lightest brand neutral */
+  --gwu-ai-border-width: 3px;
+  --gwu-shadow-ai: 0 0 0 var(--gwu-ai-border-width) var(--gwu-amber), 0 0 24px rgba(245, 158, 11, .45);
+
+  /* Type: system fonts only. Latin first, so a CJK system font never takes over Latin text. */
+  --gwu-font-latin: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial;
+  --gwu-font-cjk: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Source Han Sans SC";
+  --gwu-font-cjk-any: "Yu Gothic UI", "Hiragino Sans", "Malgun Gothic", "Apple SD Gothic Neo", "Microsoft JhengHei UI", "PingFang TC";
+  --gwu-font-emoji: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji";
+  --gwu-font-code: "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, "Liberation Mono";
+
+  --gwu-text-xs: .75rem;     /* 12px  captions, tags */
+  --gwu-text-sm: .8125rem;   /* 13px  console body, tables, code */
+  --gwu-text-md: .875rem;    /* 14px  UI default */
+  --gwu-text-lg: 1rem;       /* 16px  docs body */
+  --gwu-text-xl: 1.25rem;    /* 20px  h3 */
+  --gwu-text-2xl: 1.5rem;    /* 24px  h2 */
+  --gwu-text-3xl: 2rem;      /* 32px  h1 */
+  --gwu-text-4xl: 2.75rem;   /* 44px  hero */
+  --gwu-leading-tight: 1.2;  /* headings */
+  --gwu-leading-snug: 1.45;  /* UI */
+  --gwu-leading-normal: 1.7; /* body; roomy enough for CJK */
+  --gwu-weight-regular: 400;
+  --gwu-weight-strong: 600;  /* CJK system fonts have no 600 and fall to bold: fine */
+  --gwu-weight-bold: 700;
+  --gwu-tracking-tight: -.015em; /* Latin headings only; keep 0 for CJK */
+
+  /* Spacing (4px grid), radii, motion */
+  --gwu-space-1: 4px;  --gwu-space-2: 8px;  --gwu-space-3: 12px; --gwu-space-4: 16px;  --gwu-space-5: 20px;
+  --gwu-space-6: 24px; --gwu-space-8: 32px; --gwu-space-10: 40px; --gwu-space-12: 48px; --gwu-space-16: 64px;
+  --gwu-radius-sm: 6px;   /* tags, inputs */
+  --gwu-radius-md: 10px;  /* buttons, rows, window frame */
+  --gwu-radius-lg: 14px;  /* cards */
+  --gwu-radius-xl: 20px;  /* dialogs, hero panels */
+  --gwu-radius-full: 999px;
+  --gwu-dur-fast: 120ms;  /* hover, press */
+  --gwu-dur: 200ms;       /* most transitions */
+  --gwu-dur-slow: 320ms;  /* panels, dialogs */
+  --gwu-dur-pulse: 1600ms; /* AI-control border breathing */
+  --gwu-ease-out: cubic-bezier(.2, .8, .2, 1);
+  --gwu-ease-in-out: cubic-bezier(.4, 0, .2, 1);
+}
+
+/*
+ * Font stacks are re-declared per language so the right Han glyph forms win (one stack cannot serve SC, TC, JP
+ * and KR at once). Set lang on <html> and use font-family: var(--gwu-font-sans). On an element whose lang differs
+ * from its parent, set font-family again; the inherited value was resolved in the parent's language.
+ */
+:root, :lang(zh), :lang(ja), :lang(ko) {
+  --gwu-font-sans: var(--gwu-font-latin), var(--gwu-font-cjk), var(--gwu-font-cjk-any), sans-serif, var(--gwu-font-emoji);
+  --gwu-font-mono: var(--gwu-font-code), var(--gwu-font-cjk), var(--gwu-font-cjk-any), monospace;
+}
+:lang(zh) { --gwu-font-cjk: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Source Han Sans SC"; }
+:lang(zh-Hant), :lang(zh-TW), :lang(zh-HK), :lang(zh-MO) { --gwu-font-cjk: "Microsoft JhengHei UI", "Microsoft JhengHei", "PingFang TC", "PingFang HK", "Noto Sans CJK TC", "Source Han Sans TC"; }
+:lang(ja) { --gwu-font-cjk: "Yu Gothic UI", "Meiryo UI", Meiryo, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP", "Source Han Sans JP"; }
+:lang(ko) { --gwu-font-cjk: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Source Han Sans KR"; }
+
+/* ---- Dark theme (default) ---- */
+:root, [data-theme="dark"] {
+  color-scheme: dark;
+  /* Surfaces, lowest to highest */
+  --gwu-bg: #090d16;
+  --gwu-bg-raised: #111827;
+  --gwu-bg-sunken: #0b1120;
+  --gwu-bg-overlay: #1e293b;
+  --gwu-bg-code: #050811;
+  /* Borders */
+  --gwu-border: #1f2a44; /* decorative hairline, 1.36 on bg */
+  --gwu-border-strong: #334155; /* decorative hairline, 1.88 on bg */
+  --gwu-border-control: #64748b; /* non-text, needs 3:1 - 4.08 on bg, min 3.07 (on bg-overlay) */
+  /* Text - ratios vs every surface above */
+  --gwu-text: #e2e8f0; /* 15.76 on bg, min 11.87 (on bg-overlay) */
+  --gwu-text-muted: #94a3b8; /* 7.58 on bg, min 5.71 (on bg-overlay) */
+  --gwu-text-subtle: #8291a7; /* 6.07 on bg, min 4.57 (on bg-overlay) */
+  /* Brand amber = "AI is in control" (the fill itself is theme-independent, see :root) */
+  --gwu-amber-text: #fbbf24; /* 11.64 on bg, min 8.76 (on bg-overlay); 9.93 on --gwu-amber-bg */
+  --gwu-amber-bg: #2c1b07; /* tinted surface; --gwu-text on it 13.45 */
+  --gwu-amber-border: #d97706; /* non-text, needs 3:1 - 6.10 on bg, min 4.59 (on bg-overlay) */
+  /* Action (blue), success, warn, danger: -X is a solid fill for white text, -X-text is text/icon colour, -X-bg a tint */
+  --gwu-action: #2563eb; /* fill; white text 5.17 (the old console blue #3b82f6 gives only 3.68: graphics only) */
+  --gwu-action-hover: #1d4ed8; /* fill; white text 6.70 */
+  --gwu-action-text: #60a5fa; /* 7.64 on bg, min 5.75 (on bg-overlay); 6.35 on --gwu-action-bg */
+  --gwu-action-bg: #10203f; /* tinted surface; --gwu-text on it 13.10 */
+  --gwu-success: #047857; /* fill; white text 5.48 */
+  --gwu-success-text: #10b981; /* 7.66 on bg, min 5.77 (on bg-overlay); 6.04 on --gwu-success-bg */
+  --gwu-success-bg: #0c2a22; /* tinted surface; --gwu-text on it 12.43 */
+  --gwu-warn: #c2410c; /* fill; white text 5.18 */
+  --gwu-warn-text: #fb923c; /* 8.59 on bg, min 6.46 (on bg-overlay); 7.34 on --gwu-warn-bg */
+  --gwu-warn-bg: #2d1a0c; /* tinted surface; --gwu-text on it 13.47 */
+  --gwu-danger: #dc2626; /* fill; white text 4.83 */
+  --gwu-danger-text: #f87171; /* 7.02 on bg, min 5.29 (on bg-overlay); 6.28 on --gwu-danger-bg */
+  --gwu-danger-bg: #2d1215; /* tinted surface; --gwu-text on it 14.09 */
+  /* Focus ring and elevation */
+  --gwu-focus: #60a5fa; /* non-text, needs 3:1 - 7.64 on bg, min 5.75 (on bg-overlay) */
+  --gwu-focus-ring: 0 0 0 2px var(--gwu-bg), 0 0 0 4px var(--gwu-focus);
+  --gwu-shadow-sm: 0 1px 2px rgba(0, 0, 0, .5);
+  --gwu-shadow-md: 0 8px 24px rgba(0, 0, 0, .45);
+  --gwu-shadow-lg: 0 24px 60px rgba(0, 0, 0, .6);
+}
+
+/* ---- Light theme ---- */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+    /* Surfaces, lowest to highest */
+    --gwu-bg: #f8fafc;
+    --gwu-bg-raised: #ffffff;
+    --gwu-bg-sunken: #f1f5f9;
+    --gwu-bg-overlay: #e2e8f0;
+    --gwu-bg-code: #eef2f7;
+    /* Borders */
+    --gwu-border: #d8dee9; /* decorative hairline, 1.29 on bg */
+    --gwu-border-strong: #cbd5e1; /* decorative hairline, 1.42 on bg */
+    --gwu-border-control: #76859b; /* non-text, needs 3:1 - 3.59 on bg, min 3.04 (on bg-overlay) */
+    /* Text - ratios vs every surface above */
+    --gwu-text: #0f172a; /* 17.06 on bg, min 14.48 (on bg-overlay) */
+    --gwu-text-muted: #475569; /* 7.24 on bg, min 6.15 (on bg-overlay) */
+    --gwu-text-subtle: #566579; /* 5.68 on bg, min 4.82 (on bg-overlay) */
+    /* Brand amber = "AI is in control" (the fill itself is theme-independent, see :root) */
+    --gwu-amber-text: #92400e; /* 6.78 on bg, min 5.75 (on bg-overlay); 6.37 on --gwu-amber-bg */
+    --gwu-amber-bg: #fef3c7; /* tinted surface; --gwu-text on it 16.03 */
+    --gwu-amber-border: #b45309; /* non-text, needs 3:1 - 4.80 on bg, min 4.07 (on bg-overlay) */
+    /* Action (blue), success, warn, danger: -X is a solid fill for white text, -X-text is text/icon colour, -X-bg a tint */
+    --gwu-action: #2563eb; /* fill; white text 5.17 (the old console blue #3b82f6 gives only 3.68: graphics only) */
+    --gwu-action-hover: #1d4ed8; /* fill; white text 6.70 */
+    --gwu-action-text: #1d4ed8; /* 6.41 on bg, min 5.44 (on bg-overlay); 5.49 on --gwu-action-bg */
+    --gwu-action-bg: #dbeafe; /* tinted surface; --gwu-text on it 14.63 */
+    --gwu-success: #047857; /* fill; white text 5.48 */
+    --gwu-success-text: #065f46; /* 7.34 on bg, min 6.23 (on bg-overlay); 6.78 on --gwu-success-bg */
+    --gwu-success-bg: #d1fae5; /* tinted surface; --gwu-text on it 15.74 */
+    --gwu-warn: #c2410c; /* fill; white text 5.18 */
+    --gwu-warn-text: #9a3412; /* 6.98 on bg, min 5.93 (on bg-overlay); 6.38 on --gwu-warn-bg */
+    --gwu-warn-bg: #ffedd5; /* tinted surface; --gwu-text on it 15.58 */
+    --gwu-danger: #dc2626; /* fill; white text 4.83 */
+    --gwu-danger-text: #b91c1c; /* 6.18 on bg, min 5.25 (on bg-overlay); 5.30 on --gwu-danger-bg */
+    --gwu-danger-bg: #fee2e2; /* tinted surface; --gwu-text on it 14.61 */
+    /* Focus ring and elevation */
+    --gwu-focus: #2563eb; /* non-text, needs 3:1 - 4.94 on bg, min 4.19 (on bg-overlay) */
+    --gwu-focus-ring: 0 0 0 2px var(--gwu-bg), 0 0 0 4px var(--gwu-focus);
+    --gwu-shadow-sm: 0 1px 2px rgba(15, 23, 42, .08);
+    --gwu-shadow-md: 0 8px 24px rgba(15, 23, 42, .12);
+    --gwu-shadow-lg: 0 24px 60px rgba(15, 23, 42, .18);
+  }
+}
+/* Same values as the block above, for an explicit choice. Keep the two in sync. */
+[data-theme="light"] {
+  color-scheme: light;
+ 
+  --gwu-bg: #f8fafc;
+  --gwu-bg-raised: #ffffff;
+  --gwu-bg-sunken: #f1f5f9;
+  --gwu-bg-overlay: #e2e8f0;
+  --gwu-bg-code: #eef2f7;
+ 
+  --gwu-border: #d8dee9;
+  --gwu-border-strong: #cbd5e1;
+  --gwu-border-control: #76859b;
+ 
+  --gwu-text: #0f172a;
+  --gwu-text-muted: #475569;
+  --gwu-text-subtle: #566579;
+ 
+  --gwu-amber-text: #92400e;
+  --gwu-amber-bg: #fef3c7;
+  --gwu-amber-border: #b45309;
+ 
+  --gwu-action: #2563eb;
+  --gwu-action-hover: #1d4ed8;
+  --gwu-action-text: #1d4ed8;
+  --gwu-action-bg: #dbeafe;
+  --gwu-success: #047857;
+  --gwu-success-text: #065f46;
+  --gwu-success-bg: #d1fae5;
+  --gwu-warn: #c2410c;
+  --gwu-warn-text: #9a3412;
+  --gwu-warn-bg: #ffedd5;
+  --gwu-danger: #dc2626;
+  --gwu-danger-text: #b91c1c;
+  --gwu-danger-bg: #fee2e2;
+ 
+  --gwu-focus: #2563eb;
+  --gwu-focus-ring: 0 0 0 2px var(--gwu-bg), 0 0 0 4px var(--gwu-focus);
+  --gwu-shadow-sm: 0 1px 2px rgba(15, 23, 42, .08);
+  --gwu-shadow-md: 0 8px 24px rgba(15, 23, 42, .12);
+  --gwu-shadow-lg: 0 24px 60px rgba(15, 23, 42, .18);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --gwu-dur-fast: 1ms; --gwu-dur: 1ms; --gwu-dur-slow: 1ms; --gwu-dur-pulse: 1ms; }
+}

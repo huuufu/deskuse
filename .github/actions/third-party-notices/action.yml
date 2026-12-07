@@ -1,0 +1,66 @@
+name: Generate third-party notices
+description: >
+  Generates the license notices for deskuse.exe (cargo-about) and
+  deskuse-tsfunnel.exe (go-licenses). Expects a Rust toolchain and Go to be set up
+  and the Cargo dependencies to be fetched. Fails if a license cannot be determined.
+
+inputs:
+  output-dir:
+    description: Directory that receives THIRD-PARTY-LICENSES-rust.txt and THIRD-PARTY-LICENSES-go.txt.
+    required: true
+  go-build-tags:
+    description: Build tags used for the sidecar release build (must match scripts/build-release.ps1).
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install cargo-about
+      uses: taiki-e/install-action@v2
+      with:
+        tool: cargo-about@0.9.3
+
+    - name: Rust crate notices (cargo-about)
+      shell: pwsh
+      env:
+        OUT_DIR: ${{ inputs.output-dir }}
+      run: |
+        New-Item -ItemType Directory -Force -Path $env:OUT_DIR | Out-Null
+        $out = Join-Path $env:OUT_DIR 'THIRD-PARTY-LICENSES-rust.txt'
+        cargo about generate --locked --workspace --fail `
+          -c .github/licenses/about.toml `
+          -o $out `
+          .github/licenses/about.hbs
+        if ($LASTEXITCODE -ne 0) { throw "cargo about failed (exit $LASTEXITCODE)" }
+        if ((Get-Item $out).Length -lt 1024) { throw "$out is unexpectedly small" }
+
+    - name: Go module notices (go-licenses)
+      shell: pwsh
+      working-directory: sidecars/tsfunnel
+      env:
+        OUT_DIR: ${{ inputs.output-dir }}
+        GOOS: windows
+        GOARCH: amd64
+        CGO_ENABLED: '0'
+        GOFLAGS: -tags=${{ inputs.go-build-tags }}
+      run: |
+        go install github.com/google/go-licenses/v2@v2.0.1
+        if ($LASTEXITCODE -ne 0) { throw "go install go-licenses failed" }
+        $goLicenses = Join-Path (go env GOPATH) 'bin/go-licenses'
+        $out = Join-Path $env:OUT_DIR 'THIRD-PARTY-LICENSES-go.txt'
+        $tpl = Join-Path $env:GITHUB_WORKSPACE '.github/licenses/go-licenses.tpl'
+        # The sidecar module itself is covered by the repository LICENSE.
+        & $goLicenses report ./... --template $tpl --ignore deskuse-tsfunnel | Out-File -FilePath $out -Encoding utf8NoBOM
+        if ($LASTEXITCODE -ne 0) { throw "go-licenses report failed (exit $LASTEXITCODE)" }
+        if (-not (Select-String -Path $out -Pattern '^tailscale\.com ' -Quiet)) {
+          throw "go-licenses output does not list tailscale.com; refusing to publish incomplete notices"
+        }
+        $goRootLicense = Join-Path (go env GOROOT) 'LICENSE'
+        $goVersion = go env GOVERSION
+        Add-Content -Path $out -Encoding utf8NoBOM -Value @(
+          '--------------------------------------------------------------------------------',
+          "Go standard library and runtime ($goVersion)",
+          'License: BSD-3-Clause',
+          '',
+          (Get-Content -Raw $goRootLicense)
+        )

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="DeskUse">
+  <!-- DeskUse mark: an amber control border that opens at the pointer. Use at 32px and up; below that use favicon.svg / icon-*.png. -->
+  <title>DeskUse</title>
+  <defs><linearGradient id="gwu-tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#18233c"/><stop offset="1" stop-color="#0a0f1a"/></linearGradient><linearGradient id="gwu-glow" x1="1" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#f59e0b" stop-opacity=".26"/><stop offset=".55" stop-color="#f59e0b" stop-opacity="0"/></linearGradient></defs>
+  <rect width="64" height="64" rx="14" fill="url(#gwu-tile)"/>
+  <rect x="5" y="5" width="54" height="54" rx="9" fill="url(#gwu-glow)"/>
+  <path fill="#f59e0b" d="M44 2h6a12 12 0 0 1 12 12v36a12 12 0 0 1-12 12H14A12 12 0 0 1 2 50v-6l6-6v12a6 6 0 0 0 6 6h36a6 6 0 0 0 6-6V14a6 6 0 0 0-6-6H38z"/>
+  <path fill="#f8fafc" stroke="#f8fafc" stroke-width="2" stroke-linejoin="round" d="M10 10l31 10.5-14.5 6L20.5 41z"/>
+</svg>

@@ -1,0 +1,32 @@
+{
+    "version": "@@VERSION@@",
+    "description": "Computer use for Windows as an MCP server: lets AI clients see and operate the PC (screen, mouse, keyboard, shell, files, Office, Chrome).",
+    "homepage": "@@DOCS_URL@@",
+    "license": "MIT",
+    "notes": [
+        "Approval prompts are off by default: the AI acts without asking, with your rights.",
+        "Read what it may do: @@DOCS_URL@@concepts/security-model/",
+        "MCP clients: run apps\\deskuse\\current\\deskuse.exe in your Scoop folder with the arguments: serve --stdio",
+        "Emergency stop: Ctrl+Alt+F12. The binaries are not code-signed."
+    ],
+    "architecture": {
+        "64bit": {
+            "url": "@@ZIP_URL@@",
+            "hash": "@@ZIP_SHA256@@"
+        }
+    },
+    "bin": "deskuse.exe",
+    "checkver": {
+        "github": "@@REPO_URL@@"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "@@AUTOUPDATE_URL@@"
+            }
+        },
+        "hash": {
+            "url": "$baseurl/SHA256SUMS"
+        }
+    }
+}

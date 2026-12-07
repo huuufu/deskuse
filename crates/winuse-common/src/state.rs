@@ -1,0 +1,1120 @@
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use parking_lot::{Mutex, RwLock};
+use rand::Rng;
+use serde::Serialize;
+use tokio::sync::broadcast;
+
+use crate::clock::UtcTimestamp;
+use crate::config::random_token;
+use crate::error::{WinUseError, WinUseResult};
+use crate::i18n::{Locale, LocalizedText};
+use crate::models::{
+    ActionLogEntry, EngineState, IsolationMode, ObservationResult, RuntimeEvent, WindowInfo,
+};
+
+const MAX_ACTION_LOG: usize = 300;
+const MAX_RECENT_OBSERVATIONS: usize = 24;
+const PAIRING_CODE_TTL_SEC: i64 = 600;
+pub const SOM_OBSERVATION_TTL_SEC: i64 = 60;
+/// How long after the server's own mouse or keyboard input an answer on one of its own
+/// control surfaces (the tray icon, the Windows approval dialog) is not taken as coming from
+/// a person; see `RuntimeState::own_input_just_sent`. An injected event reaches the window it
+/// is aimed at within milliseconds, so this is a wide margin.
+pub const OWN_INPUT_GUARD_WINDOW: Duration = Duration::from_millis(1500);
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PairingCodeInfo {
+    pub code: String,
+    pub expires_at: UtcTimestamp,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct TunnelStateSnapshot {
+    pub provider: String,
+    /// "idle" | "starting" | "needs_login" | "needs_funnel_enable" | "ready" | "error"
+    pub phase: String,
+    pub public_url: Option<String>,
+    pub action_url: Option<String>,
+    /// Human-facing status text in the server's UI locale (tray, CLI, older console pages).
+    pub message: String,
+    /// The same status text in every compiled locale, so the web console can follow its own
+    /// language switcher. Empty for raw technical diagnostics, which exist in English only.
+    #[serde(default, skip_serializing_if = "LocalizedText::is_empty")]
+    pub message_i18n: LocalizedText,
+    pub permanent: bool,
+}
+
+impl TunnelStateSnapshot {
+    /// Copy for AI-model-facing output (`desktop_status`): the model always sees the English
+    /// text regardless of the UI locale, and never the per-locale map.
+    pub fn model_facing(&self) -> Self {
+        let mut out = self.clone();
+        if let Some(english) = self.message_i18n.english() {
+            out.message = english.to_string();
+        }
+        out.message_i18n = LocalizedText::default();
+        out
+    }
+}
+
+/// What the desktop guards of this process reported about themselves. Read-only facts for
+/// the local console and the start-up banner; nothing is decided from them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct GuardStatus {
+    /// The guard thread was started (emergency-stop hotkeys, human-yield hooks, border).
+    /// False with `--no-guards`.
+    pub guards_enabled: bool,
+    /// Ctrl+Alt+F12, the hotkey every hint names, is registered with Windows. `None` until
+    /// the guard thread has tried; `Some(false)` when the guards are off, the hotkey is
+    /// turned off in the configuration, or another program already owns the key.
+    pub hotkey_registered: Option<bool>,
+    /// The same for the second hotkey, Ctrl+Alt+Pause.
+    pub pause_hotkey_registered: Option<bool>,
+}
+
+const GUARD_HOTKEYS_REPORTED: u8 = 0b001;
+const GUARD_HOTKEY_F12: u8 = 0b010;
+const GUARD_HOTKEY_PAUSE: u8 = 0b100;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RuntimeSnapshot {
+    pub state: EngineState,
+    pub isolation_mode: IsolationMode,
+    pub locked_hwnd: Option<isize>,
+    pub public_url: Option<String>,
+    pub tunnel_provider: String,
+    pub tunnel: TunnelStateSnapshot,
+    pub has_observation: bool,
+    pub latest_observation_ms: Option<f64>,
+    pub total_actions: u64,
+    pub user_yield_reason: Option<String>,
+    pub recent_actions: Vec<ActionLogEntry>,
+}
+
+/// Lock-free hot-path runtime coordinator shared across MCP, Win32 guards, and UI.
+pub struct RuntimeState {
+    state: AtomicU8,
+    isolation_mode: RwLock<IsolationMode>,
+    locked_hwnd: AtomicIsize,
+    ai_input_active: AtomicBool,
+    ai_control_epoch: AtomicU64,
+    total_actions: AtomicU64,
+    last_human_input_ms: AtomicU64,
+    /// Input calls of the server's own tools that are running now; see `enter_own_input`.
+    own_input_calls: AtomicU32,
+    /// When such a call last started or ended (ms since `start_instant`; 0 = never).
+    last_own_input_ms: AtomicU64,
+    start_instant: Instant,
+    yield_reason: RwLock<Option<String>>,
+    public_url: RwLock<Option<String>>,
+    tunnel_provider: RwLock<String>,
+    tunnel_detail: RwLock<TunnelStateSnapshot>,
+    latest_som_observation: RwLock<Option<Arc<ObservationResult>>>,
+    latest_visual_observation: RwLock<Option<Arc<ObservationResult>>>,
+    recent_observations: RwLock<VecDeque<Arc<ObservationResult>>>,
+    last_target_window: RwLock<Option<WindowInfo>>,
+    action_log: RwLock<VecDeque<ActionLogEntry>>,
+    pairing_code: RwLock<PairingCodeInfo>,
+    console_token: String,
+    console_boot_tickets: Mutex<HashMap<String, Instant>>,
+    events_tx: broadcast::Sender<RuntimeEvent>,
+    active_control_sessions: AtomicU32,
+    /// Counts emergency stops and human takeovers; see `stop_generation`.
+    stop_generation: AtomicU64,
+    /// Set where the desktop guards are installed; see `guard_status`.
+    guards_enabled: AtomicBool,
+    /// `GUARD_HOTKEY_*` bits, written by the guard thread after it tried to register.
+    guard_hotkeys: AtomicU8,
+    ui_locale: RwLock<Locale>,
+}
+
+impl RuntimeState {
+    pub fn new(default_mode: IsolationMode) -> Arc<Self> {
+        let (events_tx, _) = broadcast::channel(256);
+        let initial_code = generate_pairing_code();
+        Arc::new(Self {
+            state: AtomicU8::new(EngineState::Ready.to_u8()),
+            isolation_mode: RwLock::new(default_mode),
+            locked_hwnd: AtomicIsize::new(0),
+            ai_input_active: AtomicBool::new(false),
+            ai_control_epoch: AtomicU64::new(0),
+            total_actions: AtomicU64::new(0),
+            last_human_input_ms: AtomicU64::new(0),
+            own_input_calls: AtomicU32::new(0),
+            last_own_input_ms: AtomicU64::new(0),
+            start_instant: Instant::now(),
+            yield_reason: RwLock::new(None),
+            public_url: RwLock::new(None),
+            tunnel_provider: RwLock::new("none".to_string()),
+            tunnel_detail: RwLock::new(TunnelStateSnapshot {
+                provider: "none".to_string(),
+                phase: "idle".to_string(),
+                public_url: None,
+                action_url: None,
+                message: "initializing".to_string(),
+                message_i18n: LocalizedText::default(),
+                permanent: false,
+            }),
+            latest_som_observation: RwLock::new(None),
+            latest_visual_observation: RwLock::new(None),
+            recent_observations: RwLock::new(VecDeque::with_capacity(MAX_RECENT_OBSERVATIONS)),
+            last_target_window: RwLock::new(None),
+            action_log: RwLock::new(VecDeque::with_capacity(MAX_ACTION_LOG)),
+            pairing_code: RwLock::new(initial_code),
+            console_token: random_token(32),
+            console_boot_tickets: Mutex::new(HashMap::new()),
+            events_tx,
+            active_control_sessions: AtomicU32::new(0),
+            stop_generation: AtomicU64::new(0),
+            guards_enabled: AtomicBool::new(false),
+            guard_hotkeys: AtomicU8::new(0),
+            ui_locale: RwLock::new(Locale::EN),
+        })
+    }
+
+    /// UI locale used for human-facing text produced by this process (tray, native dialog,
+    /// tunnel status, OAuth pages). Defaults to English until the CLI sets the resolved locale.
+    /// It never affects text sent to the AI model nor anything matched against the desktop.
+    pub fn locale(&self) -> Locale {
+        *self.ui_locale.read()
+    }
+
+    pub fn set_locale(&self, locale: Locale) {
+        *self.ui_locale.write() = locale;
+    }
+
+    /// Ephemeral in-memory secret token required for authenticated `/ui` and mutating `/api/local/*`
+    /// console actions. Never persisted to disk, never exposed through MCP tools, and NEVER rendered
+    /// to unauthenticated `GET /ui` callers.
+    pub fn console_token(&self) -> &str {
+        &self.console_token
+    }
+
+    /// Issue a short-lived (60s), single-use bootstrap ticket used when the local WinUse process
+    /// itself (startup auto-open or system tray click) opens `/ui/auth?ticket=...` in the user's browser.
+    pub fn issue_console_boot_ticket(&self) -> String {
+        let now = Instant::now();
+        let mut guard = self.console_boot_tickets.lock();
+        guard.retain(|_, exp| *exp > now);
+        if guard.len() >= 16 {
+            if let Some(oldest) = guard
+                .iter()
+                .min_by_key(|(_, exp)| *exp)
+                .map(|(k, _)| k.clone())
+            {
+                guard.remove(&oldest);
+            }
+        }
+        let ticket = random_token(32);
+        guard.insert(ticket.clone(), now + Duration::from_secs(60));
+        ticket
+    }
+
+    /// Atomically validate and consume a single-use console bootstrap ticket.
+    /// Replaying an already-used or expired ticket always returns `false`.
+    pub fn consume_console_boot_ticket(&self, ticket: &str) -> bool {
+        let trimmed = ticket.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let now = Instant::now();
+        let mut guard = self.console_boot_tickets.lock();
+        guard.retain(|_, exp| *exp > now);
+        guard.remove(trimmed).is_some_and(|exp| exp > now)
+    }
+
+    #[inline]
+    pub fn state(&self) -> EngineState {
+        EngineState::from_u8(self.state.load(Ordering::Acquire))
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<RuntimeEvent> {
+        self.events_tx.subscribe()
+    }
+
+    pub fn emit(&self, event: RuntimeEvent) {
+        let _ = self.events_tx.send(event);
+    }
+
+    /// Fast hot-path check before executing any mutating desktop action.
+    #[inline]
+    pub fn ensure_can_act(&self) -> WinUseResult<()> {
+        match self.state() {
+            EngineState::EmergencyStopped => Err(WinUseError::EmergencyStopped),
+            EngineState::HumanTakeover => Err(WinUseError::HumanTakeoverActive),
+            EngineState::UserYielded => {
+                let reason = self
+                    .yield_reason
+                    .read()
+                    .clone()
+                    .unwrap_or_else(|| "physical user input detected".to_string());
+                Err(WinUseError::UserControlYielded { reason })
+            }
+            EngineState::Ready | EngineState::Busy => Ok(()),
+        }
+    }
+
+    /// Called where the desktop guards are installed, before their thread starts.
+    pub fn mark_guards_enabled(&self) {
+        self.guards_enabled.store(true, Ordering::Release);
+    }
+
+    /// Called by the guard thread once it knows which emergency-stop hotkeys Windows gave
+    /// it (both false when the hotkeys are turned off in the configuration).
+    pub fn report_emergency_hotkeys(&self, f12: bool, pause: bool) {
+        let mut bits = GUARD_HOTKEYS_REPORTED;
+        if f12 {
+            bits |= GUARD_HOTKEY_F12;
+        }
+        if pause {
+            bits |= GUARD_HOTKEY_PAUSE;
+        }
+        self.guard_hotkeys.store(bits, Ordering::Release);
+    }
+
+    /// Whether the guards run and whether the emergency-stop hotkeys are really registered,
+    /// so that the console and the banner name a hotkey only when pressing it does something.
+    pub fn guard_status(&self) -> GuardStatus {
+        let guards_enabled = self.guards_enabled.load(Ordering::Acquire);
+        let bits = self.guard_hotkeys.load(Ordering::Acquire);
+        let hotkey = |bit: u8| -> Option<bool> {
+            if !guards_enabled {
+                Some(false)
+            } else if bits & GUARD_HOTKEYS_REPORTED == 0 {
+                None
+            } else {
+                Some(bits & bit != 0)
+            }
+        };
+        GuardStatus {
+            guards_enabled,
+            hotkey_registered: hotkey(GUARD_HOTKEY_F12),
+            pause_hotkey_registered: hotkey(GUARD_HOTKEY_PAUSE),
+        }
+    }
+
+    /// A number that changes every time a person stops the AI: on each emergency stop and each
+    /// start of a human takeover, whoever triggered it (hotkey, tray, console, or the AI asking
+    /// for a human). Anything that was granted to the AI "for a while" records this number and
+    /// is void once it has changed; resuming does not bring such grants back.
+    pub fn stop_generation(&self) -> u64 {
+        self.stop_generation.load(Ordering::Acquire)
+    }
+
+    pub fn trigger_emergency_stop(&self, reason: impl Into<String>) {
+        let reason = reason.into();
+        // Bumped before the state changes, so nobody can see the stop without the new number.
+        self.stop_generation.fetch_add(1, Ordering::AcqRel);
+        self.state
+            .store(EngineState::EmergencyStopped.to_u8(), Ordering::Release);
+        self.emit(RuntimeEvent::StateChanged {
+            state: EngineState::EmergencyStopped,
+            reason,
+        });
+    }
+
+    pub fn reset_emergency_stop(&self) {
+        *self.yield_reason.write() = None;
+        self.state
+            .store(EngineState::Ready.to_u8(), Ordering::Release);
+        self.emit(RuntimeEvent::StateChanged {
+            state: EngineState::Ready,
+            reason: "emergency stop cleared".to_string(),
+        });
+    }
+
+    pub fn set_human_takeover(&self, active: bool) {
+        if active {
+            self.stop_generation.fetch_add(1, Ordering::AcqRel);
+        }
+        let target_state = if active {
+            EngineState::HumanTakeover
+        } else {
+            EngineState::Ready
+        };
+        let mut cur = self.state.load(Ordering::Acquire);
+        loop {
+            if EngineState::from_u8(cur) == EngineState::EmergencyStopped {
+                return;
+            }
+            match self.state.compare_exchange(
+                cur,
+                target_state.to_u8(),
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break,
+                Err(actual) => cur = actual,
+            }
+        }
+        if !active {
+            *self.yield_reason.write() = None;
+        }
+        self.emit(RuntimeEvent::StateChanged {
+            state: target_state,
+            reason: if active {
+                "manual human takeover enabled".into()
+            } else {
+                "control returned to AI".into()
+            },
+        });
+    }
+
+    /// Record a physical human input timestamp (even between AI actions) for cooldown gating.
+    pub fn record_human_input_timestamp(&self) {
+        let now_ms = self.start_instant.elapsed().as_millis().max(1) as u64;
+        self.last_human_input_ms.store(now_ms, Ordering::Release);
+    }
+
+    /// Called from the ultra-low-latency Win32 LL hook when physical human input occurs
+    /// while an AI desktop control session is active.
+    pub fn notify_physical_human_input(&self, reason: &str) {
+        self.record_human_input_timestamp();
+
+        // Only interrupt if AI is actively controlling the desktop and not paused/stopped.
+        if self.active_control_sessions.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        if self.ai_input_active.load(Ordering::Acquire) {
+            return;
+        }
+        let mut cur = self.state.load(Ordering::Acquire);
+        loop {
+            let st = EngineState::from_u8(cur);
+            if st != EngineState::Busy && st != EngineState::Ready {
+                return;
+            }
+            match self.state.compare_exchange(
+                cur,
+                EngineState::UserYielded.to_u8(),
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => {
+                    *self.yield_reason.write() = Some(reason.to_string());
+                    self.emit(RuntimeEvent::StateChanged {
+                        state: EngineState::UserYielded,
+                        reason: reason.to_string(),
+                    });
+                    return;
+                }
+                Err(actual) => cur = actual,
+            }
+        }
+    }
+
+    pub fn clear_user_yield(&self) {
+        if self
+            .state
+            .compare_exchange(
+                EngineState::UserYielded.to_u8(),
+                EngineState::Ready.to_u8(),
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+        {
+            *self.yield_reason.write() = None;
+            self.emit(RuntimeEvent::StateChanged {
+                state: EngineState::Ready,
+                reason: "user yield cleared".into(),
+            });
+        }
+    }
+
+    pub fn millis_since_human_input(&self) -> Option<u64> {
+        let last = self.last_human_input_ms.load(Ordering::Acquire);
+        if last == 0 {
+            None
+        } else {
+            let now = self.start_instant.elapsed().as_millis().max(1) as u64;
+            Some(now.saturating_sub(last))
+        }
+    }
+
+    /// RAII guard marking an active AI desktop manipulation scope (triggers amber border + human yield).
+    pub fn enter_control_session(self: &Arc<Self>) -> WinUseResult<ControlSessionGuard> {
+        self.ensure_can_act()?;
+        self.active_control_sessions.fetch_add(1, Ordering::AcqRel);
+        self.ai_control_epoch.fetch_add(1, Ordering::AcqRel);
+        let _ = self.state.compare_exchange(
+            EngineState::Ready.to_u8(),
+            EngineState::Busy.to_u8(),
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+        // Re-check after transition in case EmergencyStop arrived concurrently.
+        if let Err(err) = self.ensure_can_act() {
+            self.active_control_sessions.fetch_sub(1, Ordering::AcqRel);
+            return Err(err);
+        }
+        Ok(ControlSessionGuard {
+            runtime: Arc::clone(self),
+        })
+    }
+
+    /// Marks one input call of the server's own tools (click, type, hotkey, scroll, drag),
+    /// whichever way it reaches the desktop: SendInput, a UI Automation pattern, a posted
+    /// message or a guest agent. The time is noted when the call starts and when the guard
+    /// is dropped. Nothing else reads these marks than `own_input_just_sent`; the human-yield
+    /// logic and its cooldown do not.
+    pub fn enter_own_input(self: &Arc<Self>) -> OwnInputGuard {
+        self.own_input_calls.fetch_add(1, Ordering::AcqRel);
+        self.stamp_own_input();
+        OwnInputGuard {
+            runtime: Arc::clone(self),
+        }
+    }
+
+    fn stamp_own_input(&self) {
+        let now_ms = self.start_instant.elapsed().as_millis().max(1) as u64;
+        self.last_own_input_ms.store(now_ms, Ordering::Release);
+    }
+
+    /// True when a click or key press that arrives right now may be the server's own: one of
+    /// its input calls is running, or one ended at most `window` ago and no physical input
+    /// has been seen since.
+    ///
+    /// The tray icon and the Windows approval dialog ask this before they do something only
+    /// a person should trigger (open a signed-in console, resume, approve). The server knows
+    /// exactly when it sent input, so the question needs no input hook and never refuses a
+    /// person only because their input does not look "physical" (remote-control software,
+    /// the on-screen keyboard and assistive tools inject theirs). A physical click or key
+    /// press after the server's input, which the hooks note when they are installed, shows
+    /// that a person is at the controls and ends the wait early.
+    pub fn own_input_just_sent(&self, window: Duration) -> bool {
+        own_input_precedes(
+            self.own_input_calls.load(Ordering::Acquire) > 0,
+            self.last_own_input_ms.load(Ordering::Acquire),
+            self.last_human_input_ms.load(Ordering::Acquire),
+            self.start_instant.elapsed().as_millis().max(1) as u64,
+            window.as_millis() as u64,
+        )
+    }
+
+    /// RAII guard marking synthetic SendInput injection so hooks never mistake AI input for user input.
+    pub fn enter_synthetic_input(self: &Arc<Self>) -> SyntheticInputGuard {
+        self.ai_input_active.store(true, Ordering::Release);
+        SyntheticInputGuard {
+            runtime: Arc::clone(self),
+        }
+    }
+
+    #[inline]
+    pub fn is_control_active(&self) -> bool {
+        self.active_control_sessions.load(Ordering::Acquire) > 0
+    }
+
+    #[inline]
+    pub fn is_synthetic_input_active(&self) -> bool {
+        self.ai_input_active.load(Ordering::Acquire)
+    }
+
+    pub fn isolation_mode(&self) -> IsolationMode {
+        *self.isolation_mode.read()
+    }
+
+    pub fn set_isolation_mode(&self, mode: IsolationMode) {
+        *self.isolation_mode.write() = mode;
+    }
+
+    pub fn locked_hwnd(&self) -> Option<isize> {
+        let v = self.locked_hwnd.load(Ordering::Acquire);
+        if v == 0 {
+            None
+        } else {
+            Some(v)
+        }
+    }
+
+    pub fn set_locked_hwnd(&self, hwnd: Option<isize>) {
+        self.locked_hwnd.store(hwnd.unwrap_or(0), Ordering::Release);
+    }
+
+    pub fn set_last_target_window(&self, win: Option<WindowInfo>) {
+        *self.last_target_window.write() = win;
+    }
+
+    pub fn last_target_window(&self) -> Option<WindowInfo> {
+        self.last_target_window.read().clone()
+    }
+
+    pub fn set_tunnel_status(&self, provider: impl Into<String>, public_url: Option<String>) {
+        let provider = provider.into();
+        let permanent = matches!(
+            provider.as_str(),
+            "tsnet_embedded" | "tailscale_funnel" | "cloudflare_named"
+        );
+        let phase = if public_url.is_some() {
+            "ready"
+        } else {
+            "idle"
+        };
+        self.set_tunnel_detail(TunnelStateSnapshot {
+            provider,
+            phase: phase.to_string(),
+            public_url,
+            action_url: None,
+            message: String::new(),
+            message_i18n: LocalizedText::default(),
+            permanent,
+        });
+    }
+
+    pub fn set_tunnel_detail(&self, detail: TunnelStateSnapshot) {
+        let provider = detail.provider.clone();
+        let public_url = detail.public_url.clone();
+        *self.tunnel_provider.write() = provider.clone();
+        *self.public_url.write() = public_url.clone();
+        *self.tunnel_detail.write() = detail;
+        self.emit(RuntimeEvent::TunnelUpdated {
+            public_url,
+            provider,
+        });
+    }
+
+    pub fn tunnel_detail(&self) -> TunnelStateSnapshot {
+        self.tunnel_detail.read().clone()
+    }
+
+    pub fn public_url(&self) -> Option<String> {
+        self.public_url.read().clone()
+    }
+
+    pub fn tunnel_provider(&self) -> String {
+        self.tunnel_provider.read().clone()
+    }
+
+    fn push_recent_observation(&self, obs: Arc<ObservationResult>) {
+        let mut recent = self.recent_observations.write();
+        if recent.len() >= MAX_RECENT_OBSERVATIONS {
+            recent.pop_front();
+        }
+        recent.push_back(obs);
+    }
+
+    /// Record a full `desktop_observe` result (with SoM elements). Updates both visual and SoM state.
+    pub fn record_som_observation(&self, obs: Arc<ObservationResult>) {
+        let ev = RuntimeEvent::ObservationUpdated {
+            observation_id: obs.observation_id.clone(),
+            width: obs.image_width,
+            height: obs.image_height,
+            elements: obs.elements.len(),
+            total_ms: obs.timing_ms.total_ms,
+        };
+        *self.latest_som_observation.write() = Some(Arc::clone(&obs));
+        *self.latest_visual_observation.write() = Some(Arc::clone(&obs));
+        self.push_recent_observation(obs);
+        self.emit(ev);
+    }
+
+    /// Record a fast post-action visual-only screenshot WITHOUT overwriting `latest_som_observation`.
+    pub fn record_visual_observation(&self, obs: Arc<ObservationResult>) {
+        let ev = RuntimeEvent::ObservationUpdated {
+            observation_id: obs.observation_id.clone(),
+            width: obs.image_width,
+            height: obs.image_height,
+            elements: obs.elements.len(),
+            total_ms: obs.timing_ms.total_ms,
+        };
+        *self.latest_visual_observation.write() = Some(Arc::clone(&obs));
+        self.push_recent_observation(obs);
+        self.emit(ev);
+    }
+
+    /// Backward-compatible setter: preserves SoM observations when given a visual-only frame.
+    pub fn set_latest_observation(&self, obs: Arc<ObservationResult>) {
+        if obs.elements.is_empty() {
+            self.record_visual_observation(obs);
+        } else {
+            self.record_som_observation(obs);
+        }
+    }
+
+    /// Return the most recent visual observation (used for coordinate mapping & live console preview).
+    pub fn latest_observation(&self) -> Option<Arc<ObservationResult>> {
+        self.latest_visual_observation
+            .read()
+            .clone()
+            .or_else(|| self.latest_som_observation.read().clone())
+    }
+
+    /// Return the most recent full SoM observation (preserved across post-action fast screenshots).
+    pub fn latest_som_observation(&self) -> Option<Arc<ObservationResult>> {
+        self.latest_som_observation.read().clone()
+    }
+
+    /// Explicitly invalidate the cached SoM observation (e.g. after major window/context transitions).
+    pub fn invalidate_som_observation(&self) {
+        *self.latest_som_observation.write() = None;
+    }
+
+    /// Look up a cached observation by `observation_id` (most recent frames + latest SoM/visual).
+    pub fn observation_by_id(&self, id: &str) -> Option<Arc<ObservationResult>> {
+        let id = id.trim();
+        if id.is_empty() {
+            return None;
+        }
+        if let Some(found) = self
+            .recent_observations
+            .read()
+            .iter()
+            .rev()
+            .find(|o| o.observation_id == id)
+        {
+            return Some(Arc::clone(found));
+        }
+        if let Some(ref som) = *self.latest_som_observation.read() {
+            if som.observation_id == id {
+                return Some(Arc::clone(som));
+            }
+        }
+        if let Some(ref vis) = *self.latest_visual_observation.read() {
+            if vis.observation_id == id {
+                return Some(Arc::clone(vis));
+            }
+        }
+        None
+    }
+
+    pub fn log_action(&self, entry: ActionLogEntry) {
+        self.total_actions.fetch_add(1, Ordering::Relaxed);
+        {
+            let mut log = self.action_log.write();
+            if log.len() >= MAX_ACTION_LOG {
+                log.pop_front();
+            }
+            log.push_back(entry.clone());
+        }
+        self.emit(RuntimeEvent::ActionLogged(entry));
+    }
+
+    pub fn current_pairing_code(&self) -> PairingCodeInfo {
+        let now = UtcTimestamp::now();
+        {
+            let guard = self.pairing_code.read();
+            if guard.expires_at > now.plus_seconds(15) {
+                return guard.clone();
+            }
+        }
+        self.rotate_pairing_code()
+    }
+
+    pub fn rotate_pairing_code(&self) -> PairingCodeInfo {
+        let fresh = generate_pairing_code();
+        *self.pairing_code.write() = fresh.clone();
+        self.emit(RuntimeEvent::PairingCodeRotated {
+            code: fresh.code.clone(),
+            expires_at: fresh.expires_at,
+        });
+        fresh
+    }
+
+    pub fn verify_pairing_code(&self, candidate: &str) -> bool {
+        let cleaned = candidate.trim();
+        let guard = self.pairing_code.read();
+        guard.expires_at > UtcTimestamp::now()
+            && constant_time_eq(guard.code.as_bytes(), cleaned.as_bytes())
+    }
+
+    /// Atomically verify and consume/rotate the one-time pairing code under a single write lock,
+    /// preventing concurrent authorization submissions from minting duplicate codes.
+    pub fn verify_and_rotate_pairing_code(&self, candidate: &str) -> bool {
+        let cleaned = candidate.trim();
+        let mut guard = self.pairing_code.write();
+        if guard.expires_at <= UtcTimestamp::now()
+            || !constant_time_eq(guard.code.as_bytes(), cleaned.as_bytes())
+        {
+            return false;
+        }
+        let fresh = generate_pairing_code();
+        *guard = fresh.clone();
+        drop(guard);
+        self.emit(RuntimeEvent::PairingCodeRotated {
+            code: fresh.code,
+            expires_at: fresh.expires_at,
+        });
+        true
+    }
+
+    /// Invalidate all cached observations (e.g., when switching isolation mode).
+    pub fn clear_observations(&self) {
+        *self.latest_som_observation.write() = None;
+        *self.latest_visual_observation.write() = None;
+        self.recent_observations.write().clear();
+    }
+
+    pub fn snapshot(&self, max_logs: usize) -> RuntimeSnapshot {
+        let obs = self.latest_observation();
+        let logs = self.action_log.read();
+        let recent_actions: Vec<ActionLogEntry> = logs
+            .iter()
+            .rev()
+            .take(max_logs)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        RuntimeSnapshot {
+            state: self.state(),
+            isolation_mode: self.isolation_mode(),
+            locked_hwnd: self.locked_hwnd(),
+            public_url: self.public_url(),
+            tunnel_provider: self.tunnel_provider(),
+            tunnel: self.tunnel_detail(),
+            has_observation: obs.is_some(),
+            latest_observation_ms: obs.as_ref().map(|o| o.timing_ms.total_ms),
+            total_actions: self.total_actions.load(Ordering::Relaxed),
+            user_yield_reason: self.yield_reason.read().clone(),
+            recent_actions,
+        }
+    }
+
+    pub fn uptime(&self) -> Duration {
+        self.start_instant.elapsed()
+    }
+}
+
+pub struct ControlSessionGuard {
+    runtime: Arc<RuntimeState>,
+}
+
+impl Drop for ControlSessionGuard {
+    fn drop(&mut self) {
+        let prev = self
+            .runtime
+            .active_control_sessions
+            .fetch_sub(1, Ordering::AcqRel);
+        if prev == 1 {
+            let _ = self.runtime.state.compare_exchange(
+                EngineState::Busy.to_u8(),
+                EngineState::Ready.to_u8(),
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        }
+    }
+}
+
+pub struct SyntheticInputGuard {
+    runtime: Arc<RuntimeState>,
+}
+
+/// See `RuntimeState::enter_own_input`.
+pub struct OwnInputGuard {
+    runtime: Arc<RuntimeState>,
+}
+
+impl Drop for OwnInputGuard {
+    fn drop(&mut self) {
+        self.runtime.stamp_own_input();
+        self.runtime.own_input_calls.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// The rule behind `RuntimeState::own_input_just_sent`, on plain numbers (milliseconds on
+/// one clock; 0 = never).
+fn own_input_precedes(
+    call_running: bool,
+    last_own_ms: u64,
+    last_human_ms: u64,
+    now_ms: u64,
+    window_ms: u64,
+) -> bool {
+    if call_running {
+        return true;
+    }
+    if last_own_ms == 0 || now_ms.saturating_sub(last_own_ms) > window_ms {
+        return false;
+    }
+    // Physical input strictly after the server's last input: a person is at the controls.
+    last_human_ms <= last_own_ms
+}
+
+impl Drop for SyntheticInputGuard {
+    fn drop(&mut self) {
+        self.runtime.ai_input_active.store(false, Ordering::Release);
+    }
+}
+
+fn generate_pairing_code() -> PairingCodeInfo {
+    let n: u32 = rand::thread_rng().gen_range(0..1_000_000);
+    PairingCodeInfo {
+        code: format!("{n:06}"),
+        expires_at: UtcTimestamp::now().plus_seconds(PAIRING_CODE_TTL_SEC),
+    }
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Security review S-07 / S-01: the tray icon and the approval dialog must not take the
+    /// server's own click or key press for a person's. The rule on plain numbers.
+    #[test]
+    fn own_input_rule_covers_running_calls_and_the_moment_after_them() {
+        let window = 1500;
+        // Never sent input: nothing to suspect.
+        assert!(!own_input_precedes(false, 0, 0, 10_000, window));
+        assert!(!own_input_precedes(false, 0, 9_990, 10_000, window));
+        // A call is running: always.
+        assert!(own_input_precedes(true, 0, 0, 10_000, window));
+        assert!(own_input_precedes(true, 100, 9_999, 10_000, window));
+        // Input ended a moment ago, no physical input since.
+        assert!(own_input_precedes(false, 9_990, 0, 10_000, window));
+        assert!(own_input_precedes(false, 8_500, 8_400, 10_000, window));
+        // Physical input in the same millisecond does not count as "after".
+        assert!(own_input_precedes(false, 9_990, 9_990, 10_000, window));
+        // Physical input after it: a person is there.
+        assert!(!own_input_precedes(false, 9_990, 9_995, 10_000, window));
+        // Longer ago than the window.
+        assert!(!own_input_precedes(false, 8_499, 0, 10_000, window));
+        assert!(!own_input_precedes(false, 1, 0, 10_000, window));
+        // A clock that went backwards is not "long ago".
+        assert!(own_input_precedes(false, 10_050, 0, 10_000, window));
+    }
+
+    /// The same through the runtime: an input call marks the time when it starts and when it
+    /// ends, calls may overlap, and the marks do not touch the human-yield state.
+    #[test]
+    fn own_input_marks_follow_the_input_calls() {
+        let rt = RuntimeState::new(IsolationMode::Host);
+        assert!(!rt.own_input_just_sent(OWN_INPUT_GUARD_WINDOW));
+
+        let first = rt.enter_own_input();
+        let second = rt.enter_own_input();
+        assert!(rt.own_input_just_sent(Duration::ZERO), "a call is running");
+        drop(first);
+        assert!(
+            rt.own_input_just_sent(Duration::ZERO),
+            "one call is still running"
+        );
+        drop(second);
+        assert!(rt.own_input_just_sent(OWN_INPUT_GUARD_WINDOW), "just ended");
+
+        // Nothing here is physical input: state, yield reason and cooldown are untouched.
+        assert_eq!(rt.state(), EngineState::Ready);
+        assert_eq!(rt.millis_since_human_input(), None);
+        assert!(!rt.is_synthetic_input_active());
+
+        // After the window the server's input is no longer suspected.
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(!rt.own_input_just_sent(Duration::from_millis(5)));
+        assert!(rt.own_input_just_sent(OWN_INPUT_GUARD_WINDOW));
+
+        // Physical input after the server's input ends the wait early.
+        rt.record_human_input_timestamp();
+        assert!(!rt.own_input_just_sent(OWN_INPUT_GUARD_WINDOW));
+        // ... until the server sends input again.
+        std::thread::sleep(Duration::from_millis(3));
+        drop(rt.enter_own_input());
+        assert!(rt.own_input_just_sent(OWN_INPUT_GUARD_WINDOW));
+    }
+
+    #[test]
+    fn human_yield_interrupts_active_session_and_recovers() {
+        let rt = RuntimeState::new(IsolationMode::Host);
+        // No active session -> physical input does not block future actions
+        rt.notify_physical_human_input("mouse_move");
+        assert!(rt.ensure_can_act().is_ok());
+
+        // Inside active session -> physical input yields control immediately
+        let _guard = rt.enter_control_session().unwrap();
+        rt.notify_physical_human_input("mouse_move");
+        let err = rt.ensure_can_act().unwrap_err();
+        assert_eq!(err.code(), "USER_CONTROL");
+
+        rt.clear_user_yield();
+        assert!(rt.ensure_can_act().is_ok());
+    }
+
+    /// The console showed "Emergency stop from any window: Ctrl+Alt+F12" whatever the guards
+    /// did. The status says what is true: off without guards, unknown until the guard thread
+    /// has asked Windows, then the answer for each key.
+    #[test]
+    fn guard_status_reports_only_what_the_guards_confirmed() {
+        // Started with --no-guards: nothing is registered, and that is known at once.
+        let rt = RuntimeState::new(IsolationMode::Host);
+        assert_eq!(
+            rt.guard_status(),
+            GuardStatus {
+                guards_enabled: false,
+                hotkey_registered: Some(false),
+                pause_hotkey_registered: Some(false),
+            }
+        );
+        // A report without running guards cannot turn the hotkey on.
+        rt.report_emergency_hotkeys(true, true);
+        assert_eq!(rt.guard_status().hotkey_registered, Some(false));
+
+        // Guards started, the thread has not answered yet: unknown, not "registered".
+        let rt = RuntimeState::new(IsolationMode::Host);
+        rt.mark_guards_enabled();
+        let status = rt.guard_status();
+        assert!(status.guards_enabled);
+        assert_eq!(status.hotkey_registered, None);
+        assert_eq!(status.pause_hotkey_registered, None);
+
+        // Another program owns Ctrl+Alt+F12, Ctrl+Alt+Pause was free.
+        rt.report_emergency_hotkeys(false, true);
+        let status = rt.guard_status();
+        assert_eq!(status.hotkey_registered, Some(false));
+        assert_eq!(status.pause_hotkey_registered, Some(true));
+
+        // Both registered.
+        rt.report_emergency_hotkeys(true, true);
+        let status = rt.guard_status();
+        assert_eq!(status.hotkey_registered, Some(true));
+        assert_eq!(status.pause_hotkey_registered, Some(true));
+
+        // Hotkeys turned off in the configuration (enable_global_hotkey = false).
+        rt.report_emergency_hotkeys(false, false);
+        assert_eq!(rt.guard_status().hotkey_registered, Some(false));
+
+        // The JSON form the console reads: true, false or null.
+        let json = serde_json::to_value(rt.guard_status()).unwrap();
+        assert_eq!(json["guards_enabled"], true);
+        assert_eq!(json["hotkey_registered"], false);
+    }
+
+    #[test]
+    fn stop_generation_changes_on_every_stop_and_takeover_but_not_on_resume() {
+        let rt = RuntimeState::new(IsolationMode::Host);
+        let g0 = rt.stop_generation();
+
+        rt.trigger_emergency_stop("test");
+        let g1 = rt.stop_generation();
+        assert_ne!(g1, g0);
+        rt.reset_emergency_stop();
+        assert_eq!(rt.stop_generation(), g1, "resuming is not a stop");
+
+        rt.set_human_takeover(true);
+        let g2 = rt.stop_generation();
+        assert_ne!(g2, g1);
+        rt.set_human_takeover(false);
+        assert_eq!(
+            rt.stop_generation(),
+            g2,
+            "handing control back is not a stop"
+        );
+
+        // A physical-input yield and its reset are a pause of one action, not a stop.
+        let guard = rt.enter_control_session().unwrap();
+        rt.notify_physical_human_input("mouse_move");
+        drop(guard);
+        rt.clear_user_yield();
+        assert_eq!(rt.stop_generation(), g2);
+
+        // A takeover request during an emergency stop changes the number too (it is still a
+        // person saying stop), even though the state stays EmergencyStopped.
+        rt.trigger_emergency_stop("again");
+        let g3 = rt.stop_generation();
+        rt.set_human_takeover(true);
+        assert_eq!(rt.state(), EngineState::EmergencyStopped);
+        assert_ne!(rt.stop_generation(), g3);
+    }
+
+    #[test]
+    fn pairing_code_verifies_and_rotates() {
+        let rt = RuntimeState::new(IsolationMode::Host);
+        let p = rt.current_pairing_code();
+        assert_eq!(p.code.len(), 6);
+        assert!(rt.verify_pairing_code(&p.code));
+        assert!(!rt.verify_pairing_code("000000_wrong"));
+    }
+
+    #[test]
+    fn fast_visual_observation_does_not_overwrite_som_and_id_lookup_works() {
+        use crate::models::{CaptureTimingMs, ElementNode, Rect};
+
+        let rt = RuntimeState::new(IsolationMode::Host);
+        let som_obs = Arc::new(ObservationResult {
+            observation_id: "som-001".into(),
+            timestamp: UtcTimestamp::now(),
+            mode: IsolationMode::Host,
+            target_hwnd: None,
+            active_window: None,
+            capture_rect: Rect::new(0, 0, 1920, 1080),
+            image_width: 1280,
+            image_height: 720,
+            scale_x: 1.5,
+            scale_y: 1.5,
+            mime_type: "image/jpeg".into(),
+            image_bytes: vec![1, 2, 3],
+            elements: vec![ElementNode {
+                element_id: 7,
+                name: "Send".into(),
+                control_type: "Button".into(),
+                rect: Rect::new(100, 100, 160, 130),
+                image_rect: Rect::new(66, 66, 106, 86),
+                ..Default::default()
+            }],
+            redacted_regions: 0,
+            ocr_used: false,
+            timing_ms: CaptureTimingMs::default(),
+        });
+        rt.record_som_observation(som_obs);
+
+        let vis_obs = Arc::new(ObservationResult {
+            observation_id: "vis-002".into(),
+            timestamp: UtcTimestamp::now(),
+            mode: IsolationMode::Host,
+            target_hwnd: None,
+            active_window: None,
+            capture_rect: Rect::new(0, 0, 1920, 1080),
+            image_width: 1280,
+            image_height: 720,
+            scale_x: 1.5,
+            scale_y: 1.5,
+            mime_type: "image/jpeg".into(),
+            image_bytes: vec![4, 5, 6],
+            elements: Vec::new(),
+            redacted_regions: 0,
+            ocr_used: false,
+            timing_ms: CaptureTimingMs::default(),
+        });
+        rt.record_visual_observation(vis_obs);
+
+        // Visual observation is now latest_observation, while SoM element #7 survives in latest_som_observation!
+        assert_eq!(rt.latest_observation().unwrap().observation_id, "vis-002");
+        assert_eq!(
+            rt.latest_som_observation().unwrap().observation_id,
+            "som-001"
+        );
+        assert!(rt
+            .latest_som_observation()
+            .unwrap()
+            .find_element(7)
+            .is_some());
+        assert!(rt
+            .observation_by_id("som-001")
+            .unwrap()
+            .find_element(7)
+            .is_some());
+        assert_eq!(
+            rt.observation_by_id("vis-002").unwrap().observation_id,
+            "vis-002"
+        );
+
+        // Clamped image_to_screen stays within capture_rect
+        let o = rt.observation_by_id("som-001").unwrap();
+        assert_eq!(o.image_to_screen(-50, -20), (0, 0));
+        assert_eq!(o.image_to_screen(99999, 99999), (1919, 1079));
+    }
+}

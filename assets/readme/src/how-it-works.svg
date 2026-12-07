@@ -1,0 +1,189 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 830 450" width="830" height="450" role="img" aria-labelledby="hiw-title hiw-desc">
+  <title id="hiw-title">Diagram: the path of one tool call through DeskUse</title>
+  <desc id="hiw-desc">An AI client connects over stdio, or over HTTPS with OAuth through an optional tunnel, to the MCP server on the PC. The call passes the checks and the policy. The policy lets it run, asks the person when strict approvals are on, or denies it. Calls that run go to the desktop (see and act) or to shell, files, documents and Chrome, and the result with a screenshot returns to the client. The person keeps the emergency stop, the pause on physical input, and the console and tray.</desc>
+  <!--
+    Editable source of how-it-works-dark / how-it-works-light. Units are pixels as shown
+    in the README (830 x 450); the PNG is exported at 2x. Build with render.mjs, see ../README.md.
+    The blue circles 1 to 5 are the five steps listed under the image in the README.
+    Amber appears once: the outline of the Desktop box (the AI is in control there).
+  -->
+  <style>
+    .card { fill: #090d16 }
+    .card-line { fill: none; stroke: #1f2a44 }
+    .cont { fill: #111827; stroke: #334155 }
+    .box { fill: #1e293b; stroke: #3b4a63 }
+    .tag { fill: #0b1120; stroke: #334155 }
+    .opt { fill: #090d16; stroke: #64748b }
+    .arrow { fill: none; stroke: #94a3b8 }
+    .head { fill: #94a3b8 }
+    .deny { fill: none; stroke: #dc2626 }
+    .deny-head { fill: #dc2626 }
+    .chip-stop { fill: #2d1215; stroke: #dc2626 }
+    .pill-deny { fill: #2d1215; stroke: #dc2626 }
+    .pill { fill: #111827; stroke: #64748b }
+    .knock { fill: none; stroke: #090d16 }
+    .knock-fill { fill: #090d16 }
+    .ink { fill: none; stroke: #e2e8f0 }
+    .ink-fill { fill: #e2e8f0 }
+    .t { fill: #e2e8f0 }
+    .t-muted { fill: #94a3b8 }
+    .t-danger { fill: #f87171 }
+    @media (prefers-color-scheme: light) {
+      .card { fill: #f8fafc }
+      .card-line { stroke: #d8dee9 }
+      .cont { fill: #ffffff; stroke: #cbd5e1 }
+      .box { fill: #f1f5f9; stroke: #cbd5e1 }
+      .tag { fill: #f1f5f9; stroke: #cbd5e1 }
+      .opt { fill: #f8fafc; stroke: #76859b }
+      .arrow { stroke: #475569 }
+      .head { fill: #475569 }
+      .deny { stroke: #dc2626 }
+      .deny-head { fill: #dc2626 }
+      .chip-stop { fill: #fee2e2; stroke: #dc2626 }
+      .pill-deny { fill: #fee2e2; stroke: #dc2626 }
+      .pill { fill: #ffffff; stroke: #76859b }
+      .knock { stroke: #f8fafc }
+      .knock-fill { fill: #f8fafc }
+      .ink { stroke: #0f172a }
+      .ink-fill { fill: #0f172a }
+      .t { fill: #0f172a }
+      .t-muted { fill: #475569 }
+      .t-danger { fill: #b91c1c }
+    }
+  </style>
+  <defs>
+    <clipPath id="card-clip"><rect width="830" height="450" rx="16"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#card-clip)">
+    <rect class="card" width="830" height="450"/>
+
+    <!-- Containers and boxes -->
+    <g id="client">
+      <rect class="cont" x="20.5" y="48.5" width="135" height="94" rx="10"/>
+      <rect class="tag" x="28.5" y="78.5" width="119" height="23" rx="11.5"/>
+      <rect class="tag" x="28.5" y="110.5" width="89" height="23" rx="11.5"/>
+    </g>
+    <g id="server">
+      <rect class="cont" x="270.5" y="48.5" width="269" height="263" rx="12"/>
+      <rect class="box" x="282.5" y="60.5" width="245" height="75" rx="8"/>
+      <rect class="box" x="282.5" y="152.5" width="245" height="65" rx="8"/>
+      <rect class="box" x="282.5" y="234.5" width="245" height="65" rx="8"/>
+      <rect class="pill-deny" x="294.5" y="261.5" width="112" height="24" rx="12"/>
+      <rect class="pill" x="414.5" y="261.5" width="47" height="24" rx="12" stroke-dasharray="4 3"/>
+      <rect class="pill" x="469.5" y="261.5" width="46" height="24" rx="12"/>
+    </g>
+    <g id="pc">
+      <rect class="cont" x="576.5" y="48.5" width="233" height="263" rx="12"/>
+      <rect class="box" x="588.5" y="60.5" width="209" height="167" rx="8"/>
+      <rect x="589" y="61" width="208" height="166" rx="7.5" fill="none" stroke="#f59e0b" stroke-width="2"/>
+      <rect class="box" x="588.5" y="246.5" width="209" height="53" rx="8"/>
+    </g>
+    <g id="you">
+      <rect class="cont" x="58.5" y="344.5" width="707" height="53" rx="12"/>
+      <circle class="ink" cx="81" cy="364.5" r="4.5" stroke-width="1.8"/>
+      <path class="ink" d="M72 381a9 9 0 0 1 18 0" stroke-width="1.8" stroke-linecap="round"/>
+      <rect class="chip-stop" x="187.5" y="350.5" width="141" height="41" rx="8"/>
+      <rect class="box" x="349.5" y="350.5" width="177" height="41" rx="8"/>
+      <rect class="box" x="547.5" y="350.5" width="196" height="41" rx="8"/>
+    </g>
+
+    <!-- Arrows -->
+    <g id="arrows" stroke-width="1.5">
+      <!-- client to server: stdio, and HTTPS + OAuth through the optional tunnel -->
+      <path class="arrow" d="M156 90h119M156 122h30M264 122h11"/>
+      <path class="head" d="M274 85.5l9 4.5-9 4.5zM274 117.5l9 4.5-9 4.5z"/>
+      <rect class="opt" x="186.5" y="102.5" width="77" height="39" rx="8" stroke-width="1" stroke-dasharray="4 3"/>
+      <!-- server, top to bottom -->
+      <path class="arrow" d="M405 136v9M405 218v9"/>
+      <path class="head" d="M400.5 144l4.5 9 4.5-9zM400.5 226l4.5 9 4.5-9z"/>
+      <!-- policy: runs, to the desktop and to shell, files, documents, Chrome -->
+      <path class="arrow" d="M528 273.5h52M558 273.5V154a10 10 0 0 1 10-10h12"/>
+      <circle class="head" cx="558" cy="273.5" r="2.5"/>
+      <path class="head" d="M579.5 269l9 4.5-9 4.5zM579.5 139.5l9 4.5-9 4.5z"/>
+      <!-- you act on the checks -->
+      <path class="arrow" d="M258 344V195a10 10 0 0 1 10-10h7"/>
+      <path class="head" d="M274 180.5l9 4.5-9 4.5z"/>
+      <!-- policy: asks, strict approvals only -->
+      <path class="arrow" d="M438 300v37" stroke-dasharray="4 3"/>
+      <path class="head" d="M433.5 336l4.5 9 4.5-9z"/>
+      <!-- policy: denied, back to the client -->
+      <path class="knock" d="M266 273.5h-16" stroke-width="7"/>
+      <path class="deny" d="M282 273.5H128a10 10 0 0 1-10-10V151"/>
+      <path class="deny-head" d="M113.5 152l4.5-9 4.5 9z"/>
+      <!-- result back to the client -->
+      <path class="arrow" d="M786 312v99a10 10 0 0 1-10 10H54a10 10 0 0 1-10-10V151"/>
+      <circle class="head" cx="786" cy="312" r="2.5"/>
+      <path class="head" d="M39.5 152l4.5-9 4.5 9z"/>
+      <rect class="knock-fill" x="154" y="408" width="522" height="26"/>
+    </g>
+
+    <!-- Step numbers: the five steps listed under the image in the README -->
+    <g id="steps" fill="#2563eb">
+      <circle cx="171" cy="106" r="10.5"/>
+      <circle cx="306.5" cy="167" r="10.5"/>
+      <circle cx="306.5" cy="249" r="10.5"/>
+      <circle cx="612.5" cy="106" r="10.5"/>
+      <circle cx="612.5" cy="172" r="10.5"/>
+      <circle cx="174.5" cy="421" r="10.5"/>
+    </g>
+
+    <!-- All words (one layer; translate here) -->
+    <g id="words" font-family="Inter, 'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="400">
+      <g class="t-muted" font-size="15" font-weight="600">
+        <text x="20" y="36">Your AI client</text>
+        <text class="t" x="270" y="36">DeskUse on your PC</text>
+        <text x="576" y="36">Your Windows PC</text>
+      </g>
+      <g font-weight="700" text-anchor="middle" fill="#ffffff">
+        <text x="171" y="111">1</text>
+        <text x="306.5" y="172">2</text>
+        <text x="306.5" y="254">2</text>
+        <text x="612.5" y="111">3</text>
+        <text x="612.5" y="177">4</text>
+        <text x="174.5" y="426">5</text>
+      </g>
+
+      <text class="t" x="32" y="69" font-size="16" font-weight="700">AI client</text>
+      <text class="t" x="88" y="95" text-anchor="middle">on the same PC</text>
+      <text class="t" x="73" y="127" text-anchor="middle">hosted app</text>
+      <text class="t-muted" x="225" y="83" font-weight="500" text-anchor="middle">stdio</text>
+      <text class="t" x="225" y="119" font-weight="600" text-anchor="middle">Tunnel</text>
+      <text class="t-muted" x="225" y="135" text-anchor="middle">(optional)</text>
+      <text class="t-muted" x="213" y="160" font-weight="500" text-anchor="middle">HTTPS + OAuth</text>
+
+      <text class="t" x="405" y="103.5" font-size="16" font-weight="700" text-anchor="middle">MCP server</text>
+      <text class="t" x="324" y="172" font-size="15" font-weight="700">Checks</text>
+      <text class="t-muted" x="296" y="191">stop state, your recent input,</text>
+      <text class="t-muted" x="296" y="208">window focus, element still valid</text>
+      <text class="t" x="324" y="254" font-size="15" font-weight="700">Policy</text>
+      <text class="t-danger" x="350.5" y="278.5" font-weight="500" text-anchor="middle">always denied</text>
+      <text class="t" x="438" y="278.5" font-weight="500" text-anchor="middle">asks</text>
+      <text class="t" x="492.5" y="278.5" font-weight="500" text-anchor="middle">runs</text>
+      <text class="t-danger" x="190" y="266" font-weight="600" text-anchor="middle">denied</text>
+      <text class="t-muted" x="450" y="333">asks (strict approvals only)</text>
+
+      <text class="t" x="602" y="83" font-size="16" font-weight="700">Desktop</text>
+      <text class="t" x="630" y="111" font-size="15" font-weight="700">See</text>
+      <text class="t-muted" x="602" y="131">screenshot · UI Automation</text>
+      <text class="t-muted" x="602" y="149">OCR · numbered marks</text>
+      <text class="t" x="630" y="177" font-size="15" font-weight="700">Act</text>
+      <text class="t-muted" x="602" y="197">UI Automation → message</text>
+      <text class="t-muted" x="602" y="215">→ mouse and keyboard</text>
+      <text class="t" x="693" y="269" font-weight="500" text-anchor="middle">Shell · Files</text>
+      <text class="t" x="693" y="287" font-weight="500" text-anchor="middle">Documents · Chrome</text>
+
+      <text class="t-muted" x="192" y="426">result + screenshot (sensitive windows hidden, secrets in text replaced)</text>
+
+      <text class="t" x="97" y="376.5" font-size="16" font-weight="700">You</text>
+      <text class="t-danger" x="258" y="367" font-weight="600" text-anchor="middle">Emergency stop</text>
+      <text class="t" x="258" y="384" font-weight="500" text-anchor="middle" font-family="'Cascadia Mono', Consolas, monospace">Ctrl+Alt+F12</text>
+      <text class="t" x="438" y="367" text-anchor="middle">Console and tray:</text>
+      <text class="t" x="438" y="384" text-anchor="middle">pair, approve, resume</text>
+      <text class="t" x="645.5" y="367" text-anchor="middle">Your mouse or keyboard</text>
+      <text class="t" x="645.5" y="384" text-anchor="middle">pauses the AI</text>
+    </g>
+
+    <rect class="card-line" x=".5" y=".5" width="829" height="449" rx="15.5"/>
+  </g>
+</svg>

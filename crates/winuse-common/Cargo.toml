@@ -1,0 +1,38 @@
+[package]
+name = "winuse-common"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+build = "build.rs"
+
+[features]
+# One feature per translated UI locale. English (`locales/en.json`) is always compiled in: it is
+# the default, the universal fallback and the only language the AI model ever sees.
+# A locale catalog `locales/<tag>.json` is embedded only when `locale-<tag in lowercase>` is on,
+# so `--no-default-features --features locale-ja` yields a binary without any other locale's text.
+# See `locales/README.md` for how to add a locale.
+default = ["locale-ja", "locale-zh-cn"]
+locale-ja = []
+locale-zh-cn = []
+
+[dependencies]
+anyhow.workspace = true
+dirs.workspace = true
+parking_lot.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+uuid.workspace = true
+
+[build-dependencies]
+serde.workspace = true
+serde_json.workspace = true

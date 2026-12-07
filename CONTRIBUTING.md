@@ -1,0 +1,399 @@
+# Contributing to DeskUse
+
+Thanks for your interest in improving DeskUse. This guide explains how to
+build, test and run the project, and what we look for in a pull request.
+
+By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+Please report security problems privately as described in
+[SECURITY.md](SECURITY.md), not in issues or pull requests.
+
+Contents:
+
+- [Ways to contribute](#ways-to-contribute)
+- [Repository layout](#repository-layout)
+- [Prerequisites](#prerequisites)
+- [Build](#build)
+- [Test](#test)
+- [Formatting and lints](#formatting-and-lints)
+- [Running a development instance safely](#running-a-development-instance-safely)
+- [Commit messages](#commit-messages)
+- [Pull requests](#pull-requests)
+- [Adding or changing a UI translation](#adding-or-changing-a-ui-translation)
+- [Adding a tool](#adding-a-tool)
+- [Security-sensitive areas](#security-sensitive-areas)
+- [License of contributions](#license-of-contributions)
+
+## Ways to contribute
+
+- Report bugs and client compatibility results with the
+  [issue forms](https://github.com/huuufu/deskuse/issues/new/choose).
+- Improve documentation and translations.
+- Add tests, especially for policy rules and fail-closed behavior.
+- Fix bugs or implement features that have been discussed in an issue.
+
+For anything larger than a small fix, please open an issue or a
+[discussion](https://github.com/huuufu/deskuse/discussions) first so we can
+agree on the approach before you spend time on it. Issues labeled
+[`good first issue`](https://github.com/huuufu/deskuse/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22)
+are a good place to start.
+
+## Repository layout
+
+| Path | Contents |
+| ---- | -------- |
+| `crates/winuse-common` | Configuration, runtime state, shared models, UI text, skill bundle builder |
+| `crates/winuse-security` | Policy engine, approval broker, OAuth 2.1 server, redaction |
+| `crates/winuse-win32` | Screen capture, UI Automation, OCR, input, tray, autostart, emergency-stop and human-yield guards |
+| `crates/winuse-sys` | Shell sessions, file tools, Office/PDF/CSV readers and writers |
+| `crates/winuse-browser` | Chrome DevTools client and HTML scraper |
+| `crates/winuse-isolation` | Isolation drivers (`host`, guest agent) |
+| `crates/winuse-mcp` | MCP protocol, tool registry and dispatch, HTTP server, the Console and consent pages (`assets/`), tunnels, guest-agent server |
+| `crates/winuse-cli` | The `deskuse` binary |
+| `sidecars/tsfunnel` | Go sidecar `deskuse-tsfunnel.exe` (embedded Tailscale `tsnet` Funnel) |
+| `locales/` | UI message catalogs (`en.json`, `ja.json`, `zh-CN.json`); see [`locales/README.md`](locales/README.md) |
+| `config/` | `default_policy.yaml`, the one default policy embedded into every build |
+| `scripts/` | Release packaging script, and the launchers and readme files shipped in the zip |
+| `packaging/` | Templates and scripts for the MCP Bundle, MCP Registry, winget and Scoop files of a release; see [`packaging/README.md`](packaging/README.md) |
+| `skill_template/` | Source of the `deskuse-computer-use.zip` skill bundle |
+| `assets/` | Brand files (logo, icons, design tokens) and the README images |
+| `website/` | The documentation site (Astro Starlight) in English, Simplified Chinese and Japanese |
+
+## Prerequisites
+
+- **Windows 11 x64.** The server only works on Windows. Other Windows versions
+  are untested.
+- **Rust, stable toolchain**, installed with [rustup](https://rustup.rs/), with
+  the `x86_64-pc-windows-msvc` target, `rustfmt` and `clippy`:
+
+  ```powershell
+  rustup toolchain install stable --component rustfmt --component clippy
+  ```
+
+  The minimum supported Rust version is 1.89 (`rust-version` in `Cargo.toml`).
+  It is the highest version that a dependency in `Cargo.lock` requires; a
+  workspace test fails when a dependency update raises it. CI builds with the
+  current stable toolchain.
+- **Microsoft C++ Build Tools** (the "Desktop development with C++" workload,
+  including a Windows SDK), required by the MSVC Rust target.
+- **Go**, only to build the tunnel sidecar. Use the version in
+  `sidecars/tsfunnel/go.mod` (Go downloads it for you if your installed Go is
+  older and `GOTOOLCHAIN` is left at its default).
+- Optional: [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) to run the
+  dependency checks locally (`cargo deny check`).
+
+## Build
+
+```powershell
+# Debug build of the whole workspace
+cargo build --workspace
+
+# Release build of the server binary -> target\release\deskuse.exe
+cargo build --release --locked -p winuse-cli
+
+# Tunnel sidecar -> target\release\deskuse-tsfunnel.exe, next to the server binary
+cd sidecars\tsfunnel
+$env:CGO_ENABLED = "0"
+go vet ./...
+go build -trimpath -o ..\..\target\release\deskuse-tsfunnel.exe .
+cd ..\..
+```
+
+The server looks for `deskuse-tsfunnel.exe` (falling back to `winuse-tsfunnel.exe`) at `tunnel.tsnet_path` in
+`config.json`, next to `deskuse.exe`, in the `bin\` folder of its data
+directory, and on `PATH`, in that order. Building it into `target\release\`
+puts it next to the release binary; `target\` is git-ignored. You only need the
+sidecar to test the `tsnet` and `auto` tunnel modes.
+
+The C runtime is linked statically, so the executables do not need the Visual
+C++ Redistributable. `.cargo/config.toml` sets the flag
+(`target-feature=+crt-static`) for every plain cargo command. Cargo ignores
+that file when `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` is set in the
+environment, so pass the flag yourself in that case; the release script does,
+and it checks the import table of both executables.
+
+### UI languages in a build
+
+English is always compiled in. Each translation is a Cargo feature
+`locale-<tag>` (currently `locale-ja` and `locale-zh-cn`), and the default
+features include all of them: a plain `cargo build` is the universal build that
+the release ships. A single-locale binary leaves the other catalogs out:
+
+```powershell
+cargo build --release --locked -p winuse-cli --no-default-features --features locale-ja
+cargo build --release --locked -p winuse-cli --no-default-features   # English only
+```
+
+The language is chosen at run time: `--lang <tag>`, then the environment
+variable `DESKUSE_LANG` (or `GEMINI_WINUSE_LANG`), then `"language"` in `config.json`, then the
+Windows display language, then English. Details are in
+[`locales/README.md`](locales/README.md).
+
+### Release packages
+
+`scripts\build-release.ps1` builds a distributable zip,
+`DeskUse-v<version>-win64-universal.zip`. It runs clippy and the
+tests (skip them with `-SkipChecks`), builds the server and the sidecar
+(or takes a prebuilt one with `-SidecarExe <path>`), checks the binary for
+leaked local paths, for text of left-out locales and for imports of a C/C++
+runtime DLL that Windows does not ship, and writes everything to
+`-OutDir` (default `release-artifacts\<universal|tags>`, git-ignored).
+`-Locales all` (the default) is the universal build; `-Locales ja` or
+`-Locales en` builds a single-locale package. `-SelfTest` checks the script's
+own helper functions and builds nothing. The script never stops a running
+process: it refuses an output folder that a running instance uses, refuses
+`dist\` and `dist-zh\`, and only empties a folder it created itself. For
+day-to-day work, `cargo build` is all you need.
+
+The release workflow (`.github/workflows/release.yml`) runs this script on a
+`v*` tag, adds the license notices, renders the files in `packaging/` and
+publishes everything with `SHA256SUMS` and build attestations. It submits
+nothing to a registry or package manager. A zip you build locally with the
+script therefore contains no `LICENSE.txt` and no third-party notice files,
+although the readme inside the zip points to them; only the release workflow
+adds them.
+
+## Test
+
+Always point `DESKUSE_DATA_DIR` at a scratch folder before running the
+tests:
+
+```powershell
+$env:DESKUSE_DATA_DIR = Join-Path $env:TEMP "deskuse-test-data"
+cargo test --workspace --locked
+```
+
+Without it, some tests use the default configuration and write into
+`%LOCALAPPDATA%\DeskUse`, the data folder of your real installation.
+A run executes about 130 tests, in each of the language variants below.
+
+What the tests do on your machine:
+
+- They do not open network sockets; HTTP and OAuth tests drive the router in
+  process.
+- They start hidden PowerShell processes and stop them again.
+- A few tests ask the server for real mouse or keyboard input and pass because
+  the server refuses it (stale observation, missing window, human-yield
+  cooldown). If one of them starts failing, the guard it checks may be broken
+  and the test may really send input to your desktop. Do not keep re-running
+  it; skip it with `cargo test -- --skip <test name>` and investigate.
+
+CI runs the tests for four language variants, the matrix of the `test` job in
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml): `universal`,
+`en-only`, `ja-only` and `zh-CN-only`. To run a variant yourself, keep `--workspace` and name the feature through `winuse-common`
+(a single-crate run such as `cargo test -p winuse-mcp` sees English only):
+
+```powershell
+cargo test --workspace --locked                                            # universal
+cargo test --workspace --locked --no-default-features                      # English only
+cargo test --workspace --locked --no-default-features --features winuse-common/locale-ja
+cargo test --workspace --locked --no-default-features --features winuse-common/locale-zh-cn
+```
+
+## Formatting and lints
+
+A pull request must pass these checks, which CI runs on every push:
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy --workspace --all-targets --locked --no-default-features -- -D warnings
+cargo test --workspace --locked          # with DESKUSE_DATA_DIR set
+cd sidecars\tsfunnel; go vet ./...; cd ..\..   # if you changed the sidecar
+```
+
+If you touch code behind a `locale-*` feature, also run the single-locale test
+variants listed under [Test](#test).
+
+The CI jobs are `rustfmt`, `clippy` (universal and en-only), `test` (the four
+variants), `Go sidecar`, `release script self-test`
+(`scripts\build-release.ps1 -SelfTest` under PowerShell 7 and Windows
+PowerShell 5.1), `cargo-deny` (advisories; bans, licenses and sources) and
+`third-party notices`, which checks that the license notices can be generated.
+`deny.toml` has no ignored advisory; keep it that way. If you add a
+dependency, make sure its license is in the `allow` list of
+[`deny.toml`](deny.toml) and explain in the pull request why the dependency is
+needed.
+
+## Running a development instance safely
+
+You can run a build from source next to an installed copy, but only some state
+is separate. Configuration, OAuth tokens and the single-instance lock are
+separated by giving the development instance its own `--config` file. The
+desktop, the clipboard, the file system and the autostart registry entry are
+shared.
+
+```powershell
+$dev = Join-Path $env:TEMP "deskuse-dev"
+New-Item -ItemType Directory -Force $dev | Out-Null
+$env:DESKUSE_PRINT_CONSOLE_KEY = "1"    # print the console key in the banner
+cargo run -p winuse-cli -- --config "$dev\config.json" serve `
+    --port 18799 --tunnel none --no-tray --no-auto-open-login --strict-approvals
+```
+
+Then open `http://127.0.0.1:18799/ui` and enter the console key from the
+banner.
+
+- **`--config` is what separates the instances.** It moves the data folder to
+  the folder of that file and uses a separate single-instance lock. Setting
+  only `DESKUSE_DATA_DIR` does not change the lock: the new process sees
+  the running installation, opens its console and exits.
+- **Always use `--tunnel none`.** In `auto` mode a development instance can
+  reconfigure the Funnel of an installed Tailscale client or register a second
+  Tailscale node. Do not press "Switch Tailscale account" in a development
+  console; it starts the sidecar regardless of the tunnel mode.
+- **Use a different `--port`.** The default is 18765.
+- **Do not touch autostart** (console button, tray checkbox or the `autostart`
+  subcommand). There is only one `HKCU\...\Run` entry for all copies, so the
+  development instance would overwrite the one of your installation.
+- **Global hotkeys go to whoever registered them first.** With another instance
+  running, Ctrl+Alt+F12 stops that instance, not your development one. Use the
+  emergency stop button in the development console instead. `--no-guards`
+  turns the hotkeys, human yield and amber border off completely.
+- **The desktop is real.** GUI tools move your mouse and type into your
+  windows; shell and file tools act on your files. `--strict-approvals` makes
+  risky actions wait for your approval in the console.
+- Stop the development instance with Ctrl+C in its terminal. Do not use
+  `Stop-Process -Name deskuse`, which also stops your installation.
+- Do not start development builds with the `.bat` or `.vbs` launchers or without
+  a subcommand; those open the console in your browser automatically.
+
+## Commit messages
+
+We use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/):
+
+```text
+<type>(<optional scope>): <summary in the imperative, lower case>
+
+<optional body: what changed and why>
+```
+
+- Types: `feat`, `fix`, `security` (hardening or a security fix), `refactor`,
+  `perf`, `test`, `docs`, `build`, `ci`, `chore`.
+- Scopes are usually a crate or area, for example `mcp`, `win32`, `security`,
+  `policy`, `oauth`, `tunnel`, `sidecar`, `cli`, `i18n`, `build`, `deps`.
+  Several scopes can be combined: `fix(tunnel,cli): ...`.
+- Mark breaking changes with `!` after the type or scope and a
+  `BREAKING CHANGE:` footer.
+- Do not put tokens, pairing codes, tunnel URLs or personal paths in commit
+  messages.
+
+## Pull requests
+
+1. Fork the repository and create a branch from `main`.
+2. Keep each pull request focused on one change. Separate pure formatting or
+   refactoring from behavior changes.
+3. Add or update tests. Security-relevant changes need tests that show the
+   unsafe case is refused.
+4. Update documentation and add an entry to [CHANGELOG.md](CHANGELOG.md) for
+   user-visible changes: in the `2.0.0` entry until the `v2.0.0` tag exists,
+   under `Unreleased` after that.
+5. Run the checks in [Formatting and lints](#formatting-and-lints).
+6. Fill in the pull request template, including the security impact section.
+
+A maintainer reviews every pull request. We may ask for changes or for a
+smaller scope; please do not take it personally. Give the pull request a title
+that follows the commit message convention, because it may become the commit
+message when the pull request is squashed.
+
+## Adding or changing a UI translation
+
+All user-facing text (the Console, its lock screen, the OAuth pages, tray menu,
+approval dialog, tunnel status and localized CLI lines) lives in one flat JSON
+catalog per language in `locales/`: `en.json` (English, the source of truth and
+fallback), `ja.json` and `zh-CN.json`, 305 keys each today. Text sent to the AI
+model (tool names, descriptions, results and errors) is English only and is not
+translated.
+
+The format rules and the full steps are in
+[`locales/README.md`](locales/README.md). In short:
+
+1. Open a [translation request](https://github.com/huuufu/deskuse/issues/new?template=translation.yml)
+   so that nobody else starts the same language.
+2. **Fix or complete an existing language:** edit its `locales/<tag>.json`. Only
+   translate values; keep every key, `{placeholder}` and `<strong>`/`<code>` tag
+   as in `en.json`.
+3. **Add a language:** copy `en.json` to `locales/<tag>.json` (a BCP 47 tag such
+   as `fr` or `pt-BR`) and translate it. Then add a `locale-<tag in lowercase>`
+   feature in `crates/winuse-common/Cargo.toml` and forward it in
+   `crates/winuse-cli/Cargo.toml`, listing it in `default` in both. The build
+   fails if a catalog has no feature, uses an unknown key or changes a
+   placeholder. Add a `<tag>-only` entry to the test matrix in
+   `.github/workflows/ci.yml`.
+4. Build and run the tests, then check the text in a development instance
+   started with `--lang <tag>` (see above). `deskuse doctor` reports
+   `ui_locale_untranslated_keys`, the number of keys still shown in English per
+   language.
+
+The four window titles `title.console`, `title.auth_bridge`,
+`title.oauth_consent` and `title.approval_dialog` are also used by a security
+check: the server refuses to automate, and masks in screenshots, any window
+whose title contains one of them, in every language compiled into the binary.
+They must start with `DeskUse · ` (the name, a space, a middle dot and a
+space); the build rejects titles that do not. Changes to them need the review
+described in [Security-sensitive areas](#security-sensitive-areas).
+
+The keyword lists that are matched against the desktop (risk keywords,
+sensitive window titles, chat and mail programs) are not UI text. They live in
+`config/default_policy.yaml`, hold every language at once and never depend on
+the UI language.
+
+## Adding a tool
+
+All MCP tools are defined and dispatched in `crates/winuse-mcp/src/tools.rs`; the
+work itself is done in the crate for that area.
+
+1. **Implement the operation** in the right crate: `winuse-win32` for desktop
+   work (exposed through the `IsolationDriver` trait in `winuse-isolation` so it
+   also works through a guest agent), `winuse-sys` for shell, files and
+   documents, `winuse-browser` for browser work.
+2. **Define the tool** in `build_tool_definitions` with `tool_def(...)`: a clear
+   description for the model, a JSON schema, and correct `read_only` and
+   `destructive` hints. Schemas are post-processed for Gemini's validator; check
+   the existing schema test still passes.
+3. **Dispatch it** in `dispatch_single`. Every tool that does more than read
+   must ask the `PolicyEngine` for a decision and pass it through
+   `enforce_policy`, so that L4 denials, approvals in strict mode and rate
+   limits apply. Do not add a path that skips this.
+4. **Protect the output.** Run text that comes from the screen, files, web pages
+   or processes through the policy's redaction, and wrap screen and web content
+   with `wrap_untrusted_screen_text` (in `winuse-security`) as the existing tools
+   do.
+5. **Expose it in the single `deskuse` tool**: add the action name (and any
+   aliases) to the action mapping and the advertised action list, and call
+   `ensure_enabled` with the `system_tools.enable_*` switch of its group.
+6. **Test it**: policy tests in `winuse-security` for new rules, dispatch tests
+   in `tools.rs`, and the end-to-end test in `crates/winuse-mcp/tests` when the
+   HTTP or OAuth path is involved.
+7. **Document it** in the CHANGELOG and, if models need guidance, in
+   `skill_template/deskuse-computer-use/SKILL.md`.
+
+## Security-sensitive areas
+
+Changes in these places get a slower, more careful review. Please explain the
+security impact in the pull request and include fail-closed tests.
+
+- `crates/winuse-security/`: policy engine, L4 rules, OAuth server, pairing
+  code, approvals, redaction.
+- `config/default_policy.yaml`: the shipped policy and L4 baseline.
+- `crates/winuse-common/src/config.rs`: default values, data folder and secret
+  handling. Changing a default (for example `autonomous_mode` or the tunnel
+  mode) needs a CHANGELOG entry under "Security" or "Changed".
+- `crates/winuse-mcp/src/http_server.rs`: authentication of `/mcp`, the console
+  loopback checks, CORS and security headers.
+- `crates/winuse-mcp/src/tools.rs`: policy enforcement, redaction, emergency
+  stop and human-yield checks in dispatch.
+- `crates/winuse-mcp/src/tunnel.rs` and `sidecars/tsfunnel/`: anything that
+  exposes the server to the internet.
+- `crates/winuse-win32/src/guards.rs` and `input.rs`: emergency stop, human
+  yield, app launching.
+- UI strings used as protected window titles (see above).
+- `scripts/build-release.ps1`, `packaging/` and `.github/workflows/`: what ends
+  up in a release.
+
+Never weaken a check to make a test pass, and never commit real tokens, pairing
+codes, tunnel host names or data-folder contents, including in test fixtures.
+
+## License of contributions
+
+DeskUse is licensed under the [MIT License](LICENSE). By submitting a
+contribution you agree that it is licensed under the same terms.

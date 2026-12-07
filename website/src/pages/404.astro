@@ -1,0 +1,37 @@
+---
+/**
+ * 404 page (GitHub Pages serves /404.html for every unknown URL, in every language).
+ * Starlight's own 404 route is disabled in astro.config.mjs so this page can carry links in all languages.
+ */
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { identity, locales, localePath } from '../../site.config.mjs';
+
+const homes = Object.entries(locales).map(([key, locale]) => ({ label: locale.label, lang: locale.lang, href: localePath(key, '') }));
+---
+
+<StarlightPage
+	frontmatter={{
+		title: 'Page not found',
+		description: `This page does not exist. Go back to the ${identity.name} home page or search the documentation.`,
+		template: 'splash',
+		pagefind: false,
+		lastUpdated: false,
+		editUrl: false,
+		prev: false,
+		next: false,
+	}}
+>
+	<p>The page you asked for does not exist, or it has moved. Use the search box above, or start again from the home page:</p>
+	<ul>
+		{homes.map((home) => (
+			<li>
+				<a href={home.href} lang={home.lang} hreflang={home.lang}>
+					{identity.name} · {home.label}
+				</a>
+			</li>
+		))}
+	</ul>
+	<p>
+		<a href={localePath('root', 'start/')}>Getting started</a> · <a href={localePath('root', 'help/')}>Help</a>
+	</p>
+</StarlightPage>

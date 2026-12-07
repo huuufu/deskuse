@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="DeskUse">
+  <!-- Small-size master (16-24px): flat tile, 2px border on the pixel grid, chunkier pointer. -->
+  <title>DeskUse</title>
+  <rect width="16" height="16" rx="3.5" fill="#0b1220"/>
+  <path fill="#f59e0b" d="M10 0H12.5A3.5 3.5 0 0 1 16 3.5V12.5A3.5 3.5 0 0 1 12.5 16H3.5A3.5 3.5 0 0 1 0 12.5V10H2V12.5A1.5 1.5 0 0 0 3.5 14H12.5A1.5 1.5 0 0 0 14 12.5V3.5A1.5 1.5 0 0 0 12.5 2H10z"/>
+  <path fill="#f8fafc" d="M2 2l8 2.5V6L7 7l-1 3H4.5z"/>
+</svg>

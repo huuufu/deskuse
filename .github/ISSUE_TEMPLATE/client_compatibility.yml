@@ -1,0 +1,76 @@
+name: Client compatibility report
+description: Report how DeskUse works (or fails) with a specific MCP client.
+labels: ["question"]
+title: "[client] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reports that a client works are as useful as reports that it fails. Remove pairing codes, tokens and your public tunnel URL before posting.
+
+  - type: input
+    id: client
+    attributes:
+      label: Client name and version
+      placeholder: Claude Desktop 1.x, Cursor 2.x, Gemini web (date tested)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: DeskUse version
+      placeholder: deskuse 2.0.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: transport
+    attributes:
+      label: Transport
+      options:
+        - Streamable HTTP through a tunnel (public URL)
+        - Streamable HTTP on localhost
+        - stdio (`deskuse serve --stdio`)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: tool-mode
+    attributes:
+      label: Tool mode
+      options:
+        - Default (single `deskuse` tool)
+        - Full tool list (`--full-tools`)
+        - Not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Works
+        - Works with workarounds
+        - Connects, but some tools fail
+        - Cannot connect or authenticate
+    validations:
+      required: true
+
+  - type: textarea
+    id: setup
+    attributes:
+      label: How you connected
+      description: The client-side configuration (with secrets removed) and the steps you took, including the OAuth pairing step if any.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: problems
+    attributes:
+      label: What did not work
+      description: Error messages from the client, failing tool names, schema errors, timeouts.
+    validations:
+      required: false

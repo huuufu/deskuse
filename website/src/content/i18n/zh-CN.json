@@ -1,0 +1,8 @@
+{
+	"gwu.footer.notice": "{{name}} 是以 {{license}} 许可证发布的独立开源项目，与 Google 无关联，非官方项目，也未获得 Google 的认可或赞助。Gemini 是 Google LLC 的商标，其他名称是其各自所有者的商标。",
+	"gwu.footer.source": "GitHub 源码",
+	"gwu.footer.nav": "站点",
+	"gwu.footer.docs": "文档",
+	"gwu.footer.issues": "反馈问题",
+	"gwu.footer.llms": "llms.txt"
+}

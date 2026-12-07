@@ -1,0 +1,21 @@
+[package]
+name = "winuse-isolation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+base64.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+winuse-common = { path = "../winuse-common", default-features = false }
+winuse-security = { path = "../winuse-security" }
+winuse-win32 = { path = "../winuse-win32" }

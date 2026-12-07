@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/huuufu/deskuse/security/advisories/new
+    about: Report vulnerabilities privately. Please read SECURITY.md first and do not open a public issue.
+  - name: Ask a question
+    url: https://github.com/huuufu/deskuse/discussions
+    about: Setup help, usage questions and ideas go to GitHub Discussions.
+  - name: Security policy
+    url: https://github.com/huuufu/deskuse/blob/main/SECURITY.md
+    about: What is in scope, how the security model works, and its known limits.

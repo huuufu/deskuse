@@ -1,0 +1,47 @@
+# Store text with LF in the repository and check it out with LF on every OS,
+# independent of each contributor's core.autocrlf setting.
+* text=auto eol=lf
+
+# Windows script hosts (cmd.exe, wscript.exe, PowerShell) are checked out with CRLF.
+# The repository copies stay LF, so this does not rewrite history.
+# build-release.ps1 copies these files into the release zip as they are checked out.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.vbs text eol=crlf
+*.ps1 text eol=crlf
+
+# Checksum files must stay LF: build-release.ps1 writes SHA256SUMS.txt and *.sha256
+# with LF on purpose so `sha256sum -c` works on any OS.
+SHA256SUMS* text eol=lf
+*.sha256 text eol=lf
+
+# Language-aware diffs.
+*.rs diff=rust
+*.go diff=golang
+*.md diff=markdown
+
+# Generated files: collapse in GitHub diffs and exclude from language statistics.
+Cargo.lock linguist-generated=true
+go.sum linguist-generated=true
+
+# Binary assets.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.mp4 binary
+*.webm binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.zip binary
+*.exe binary
+*.dll binary
+*.pdb binary
+*.pdf binary
+*.docx binary
+*.xlsx binary
+*.xls binary

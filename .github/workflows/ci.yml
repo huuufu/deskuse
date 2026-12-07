@@ -1,0 +1,206 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly run so new RustSec advisories show up even without new commits.
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: 1
+  # Build tags of the sidecar release build. Keep in sync with $omitTags in
+  # scripts/build-release.ps1 and with .github/workflows/release.yml.
+  GO_BUILD_TAGS: ts_omit_aws,ts_omit_ssh,ts_omit_webclient,ts_omit_taildrop,ts_omit_drive,ts_omit_bird,ts_omit_capture,ts_omit_kube,ts_omit_systray,ts_omit_tap,ts_omit_wakeonlan,ts_omit_tpm
+
+jobs:
+  fmt:
+    name: rustfmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt
+          rustup default stable
+      - run: cargo fmt --all -- --check
+
+  # UI locale variants. English is always compiled in; each translated locale is a
+  # `locale-<tag>` feature of winuse-common (see locales/README.md). The release
+  # ships the universal build (default features). Feature flags must be given as
+  # `winuse-common/locale-<tag>` together with `--workspace`: a single-crate run
+  # (`-p <crate>`) would build winuse-common with English only.
+  #
+  # Clippy: universal (every locale on) and en-only (every locale off) cover both
+  # sides of each `cfg(feature = "locale-...")`.
+  clippy:
+    name: clippy (${{ matrix.name }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: universal
+            cargo-features: ''
+          - name: en-only
+            cargo-features: '--no-default-features'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets --locked ${{ matrix.cargo-features }} -- -D warnings
+
+  test:
+    name: test (${{ matrix.name }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      # One entry per release variant. To add a locale, add
+      #   - name: <tag>-only
+      #     cargo-features: '--no-default-features --features winuse-common/locale-<tag in lowercase>'
+      matrix:
+        include:
+          - name: universal
+            cargo-features: ''
+          - name: en-only
+            cargo-features: '--no-default-features'
+          - name: ja-only
+            cargo-features: '--no-default-features --features winuse-common/locale-ja'
+          - name: zh-CN-only
+            cargo-features: '--no-default-features --features winuse-common/locale-zh-cn'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+      - name: cargo test
+        # Without DESKUSE_DATA_DIR some tests write into
+        # %LOCALAPPDATA%\DeskUse. The tests drive the HTTP router in process
+        # (no sockets); a few stand-ins (a Chrome DevTools endpoint, a guest agent)
+        # listen on an ephemeral 127.0.0.1 port. The tests also start hidden
+        # PowerShell processes. Five tests request
+        # real mouse/keyboard input and pass because the server refuses it; on a
+        # runner that input would go to the runner's own desktop session.
+        env:
+          DESKUSE_DATA_DIR: ${{ runner.temp }}\deskuse-test-data
+          GEMINI_WINUSE_DATA_DIR: ${{ runner.temp }}\deskuse-test-data
+        run: cargo test --workspace --locked ${{ matrix.cargo-features }}
+
+  sidecar:
+    name: Go sidecar
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: sidecars/tsfunnel
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: sidecars/tsfunnel/go.mod
+          cache-dependency-path: sidecars/tsfunnel/go.sum
+      - run: go mod verify
+      - run: go vet ./...
+      - name: go build (release tags)
+        run: go build -buildvcs=false -trimpath -tags "$env:GO_BUILD_TAGS" '-ldflags=-s -w' -o "$env:RUNNER_TEMP\deskuse-tsfunnel.exe" .
+
+  # scripts/build-release.ps1 checks its own helper functions (version lookup,
+  # locale scan rules, checksum format, readme list) without building anything.
+  # Windows PowerShell 5.1 is what `powershell -File` uses on a user's PC,
+  # PowerShell 7 is what the release workflow uses.
+  release-script:
+    name: release script self-test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Self-test (PowerShell 7)
+        shell: pwsh
+        run: ./scripts/build-release.ps1 -SelfTest
+      - name: Self-test (Windows PowerShell 5.1)
+        shell: powershell
+        run: ./scripts/build-release.ps1 -SelfTest
+
+  # Prerequisite for `licenses` here and for the `notices` job: every workspace
+  # crate must declare `license.workspace = true` and `publish = false`.
+  # Without them cargo-deny reports the eight workspace crates as unlicensed
+  # and cargo-about cannot resolve their license.
+  deny:
+    name: cargo-deny (${{ matrix.checks }})
+    # cargo-deny-action is a container action and needs a Linux runner.
+    # deny.toml limits the dependency graph to x86_64-pc-windows-msvc.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        checks:
+          - advisories
+          - bans licenses sources
+    # A new advisory can appear without any change in this repository, so it
+    # should not block unrelated pull requests. It still shows as failed.
+    continue-on-error: ${{ matrix.checks == 'advisories' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check ${{ matrix.checks }}
+          arguments: --all-features
+
+  notices:
+    name: third-party notices
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: sidecars/tsfunnel/go.mod
+          cache-dependency-path: sidecars/tsfunnel/go.sum
+      - run: cargo fetch --locked
+      - uses: ./.github/actions/third-party-notices
+        with:
+          output-dir: ${{ runner.temp }}/notices
+          go-build-tags: ${{ env.GO_BUILD_TAGS }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: third-party-notices
+          path: ${{ runner.temp }}/notices/
+          retention-days: 14

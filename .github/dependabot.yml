@@ -1,0 +1,53 @@
+# Dependabot version updates. Security updates are configured separately in the
+# repository settings (Settings > Code security) and are not limited by these groups.
+# Reference: https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference
+version: 2
+updates:
+  # Rust workspace (Cargo.toml / Cargo.lock at the repository root).
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    commit-message:
+      prefix: "chore(deps)"
+    open-pull-requests-limit: 5
+    # Breaking (semver-major) bumps, such as the `windows` crates or `rand`, need code
+    # changes and are done by hand, not as automatic pull requests that cannot pass CI.
+    # A security advisory, including one whose fix needs a breaking bump, still fails
+    # the `cargo-deny (advisories)` CI job, which also runs weekly.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      cargo-minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  # Go sidecar (Tailscale tsnet). Tailscale releases often bump many x/ modules at once.
+  - package-ecosystem: "gomod"
+    directory: "/sidecars/tsfunnel"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    commit-message:
+      prefix: "chore(deps)"
+    open-pull-requests-limit: 5
+    groups:
+      go-modules:
+        patterns:
+          - "*"
+
+  # Actions used in .github/workflows.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    commit-message:
+      prefix: "ci"
+    groups:
+      github-actions:
+        patterns:
+          - "*"

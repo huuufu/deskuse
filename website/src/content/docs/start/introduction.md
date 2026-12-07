@@ -1,0 +1,70 @@
+---
+title: "What is DeskUse? A Windows MCP server for computer use"
+description: DeskUse is an open-source MCP server that lets AI clients such as Claude Code, Cursor and the Gemini app see and operate a Windows PC.
+sidebar:
+  label: What is DeskUse?
+  order: 10
+---
+
+DeskUse is an open-source MCP server that lets AI clients such as Claude Code, Cursor, Codex and the Gemini app see and operate a Windows PC: the screen, mouse and keyboard, a shell, files, Office documents and Chrome.
+
+## What it is
+
+DeskUse is a native Windows program, `deskuse.exe`. It speaks MCP, the protocol AI clients use to call tools. Your AI client sends it tool calls; the server takes a screenshot, clicks, types or runs a command on the PC it runs on, and sends the result back.
+
+This is what people call computer use on Windows: the model works with real applications through what it sees on the screen, instead of through an app's API. [What is computer use?](../concepts/computer-use.md) explains the idea in general.
+
+- There is no Python, Node.js or .NET runtime to install. The built-in public HTTPS address uses a second bundled program, `deskuse-tsfunnel.exe`.
+- It runs on Windows only. It is developed on Windows 11. Windows 10 has not been tested, and the program does not check the Windows version.
+- It is released under the MIT license.
+
+## What your AI client can do with it
+
+| Capability | What it does | Limit |
+|---|---|---|
+| See the screen | A screenshot with a number on every button and field, read from Windows UI Automation. The model can say "click 7", and the server checks that element 7 is still there before it acts. | UI Automation reads only the foreground or target window, up to 120 elements. Numbers are valid for 60 seconds. |
+| Read text other tools miss | When an app exposes few UI elements, the OCR built into Windows reads the text on screen, offline. | Only languages installed for your Windows user are recognized. OCR gives text lines, not controls. |
+| Use the mouse and keyboard | Click, type, press shortcuts, scroll and drag. It tries UI Automation first, so many clicks and much typing do not move your pointer. | Coordinate clicks, right and double clicks, shortcuts and drags always use real input, so you share the mouse and keyboard with the AI. |
+| Run commands and work with files | PowerShell and cmd sessions; read, write, edit, list and search files. | Commands and file changes run with the rights of your Windows account. There is no sandbox. |
+| Work with documents | Reads Excel, Word, PDF and CSV files without Office installed, and creates new `.xlsx` and `.docx` files. | It does not edit existing documents. PDF reading is text extraction only. |
+| Read and navigate Chrome tabs | Lists tabs, opens a URL and reads page text in a Chrome you started yourself with a remote-debugging port. | The server never starts Chrome with that port for you. It cannot click or fill forms through Chrome's debugging port. |
+
+By default your client sees all of this as one tool, `deskuse`. Starting the server with `--full-tools` lists 35 tools instead: `deskuse` plus 34 fine-grained ones. The [tool reference](../reference/tools.md) has every action.
+
+The screen has to be unlocked: on a locked or non-interactive desktop, screen capture fails.
+
+## Two ways to connect
+
+| | Local (stdio) | Remote (HTTPS + OAuth) |
+|---|---|---|
+| Who it is for | AI clients that run on the same PC: Claude Code, Cursor, Codex, VS Code with GitHub Copilot, Gemini CLI, Antigravity, Cline | AI apps that run in the vendor's cloud, such as the Gemini app or claude.ai |
+| How it works | The client starts `deskuse.exe serve --stdio` itself and talks to it over standard input and output. | The server runs on your PC and is reached over Streamable HTTP. New clients sign in with OAuth 2.1 and a 6-digit pairing code shown only on your PC. |
+| What you need | The program and one block in the client's MCP configuration | A public HTTPS address. The bundled Tailscale Funnel sidecar can provide one; it needs a Tailscale account. |
+| Start here | [Quick start](./quickstart.md) | [Remote access](../guides/remote-access.md), then [the Gemini app](../clients/gemini-app.md) |
+
+The Gemini app limits custom MCP servers to some accounts (for example, users in the US who are 18 or older with a personal Google Account). The [Gemini app page](../clients/gemini-app.md) has the current conditions.
+
+None of the client setups has been tested end to end yet. Each is derived from the client vendor's documentation. [Connect your AI client](../clients/index.md) lists the status of each one.
+
+## What it does without asking
+
+By default, approval prompts are off: actions the policy rates as high risk, such as clicking a "Delete" button, typing into a terminal or running `Remove-Item`, run without asking you. Start the server with `--strict-approvals` to confirm each of them first. In stdio mode there is no dialog and no console, so approvals cannot be answered there.
+
+Some actions are always denied, such as formatting a disk or writing under `C:\Windows` with the file tools. These rules match text patterns; they are not a sandbox. The full defaults are in the [security model](../concepts/security-model.md).
+
+You stay able to stop it. <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> is an emergency-stop hotkey, and using your mouse or keyboard while the AI is acting pauses it. Both have limits; see [Staying in control](../concepts/human-control.md).
+
+## What it is not
+
+- **Not a sandbox.** Commands and file changes happen on your real PC, with your account's rights. The built-in isolation modes are limited; see [Isolation modes](../concepts/isolation-modes.md).
+- **Not a privacy filter for screenshots.** Password-manager windows are blacked out in every screenshot, and password fields in observation screenshots and, in most cases, in the screenshot returned after an action (see [known limitations](../help/known-limitations.md#security-limits)), but anything else visible on screen is sent to your AI client and its model provider as an image. See [What leaves your PC](../concepts/privacy.md).
+- **Not cross-platform.** Windows only.
+- **Not code-signed.** Windows SmartScreen warns the first time you run it. See ["Windows protected your PC"](../help/smartscreen.md).
+- **Not a Google product.** DeskUse is an independent open-source project. It is not affiliated with, endorsed by or sponsored by Google.
+
+## Next steps
+
+- [Quick start](./quickstart.md): connect Claude Code, Cursor or Codex on this PC.
+- [Install](./install.md): download, verify the checksum, choose a folder.
+- [Security model](../concepts/security-model.md): what the AI can do by default.
+- [Known limitations](../help/known-limitations.md): what it does not do yet.

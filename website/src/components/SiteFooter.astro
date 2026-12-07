@@ -1,0 +1,169 @@
+---
+/** Site-wide footer: project links, the non-affiliation notice and the licence. */
+import { identity, links, locales, localePath, localeKeys, path as sitePath } from '../../site.config.mjs';
+import { splitPath } from '../lib/content-map.mjs';
+import { getLanding } from '../i18n/landing';
+// Starlight's own theme menu: same `starlight-theme` storage key and script as the header one, and its
+// accessible name ("Select theme" / 选择主题 / テーマの選択) comes from Starlight's translations.
+import ThemeSelect from '@astrojs/starlight/components/ThemeSelect.astro';
+
+const { starlightRoute, t } = Astro.locals;
+const basePrefix = identity.base.replace(/\/+$/, '');
+let pathname = Astro.url.pathname;
+if (basePrefix && pathname.startsWith(basePrefix)) pathname = pathname.slice(basePrefix.length);
+const { locale, slug } = splitPath(pathname, localeKeys);
+const isLanding = starlightRoute.entry.data.landing === true;
+const updated = starlightRoute.lastUpdated;
+const tr = t as unknown as (key: string, options?: Record<string, string>) => string;
+// The same page in every language (the header's language menu is hidden on phones on the landing page).
+const is404 = slug === '404' || slug === '404.html';
+const languages = Object.entries(locales).map(([key, value]) => ({
+	key,
+	label: value.label,
+	lang: value.lang,
+	href: localePath(key, is404 || !slug ? '' : slug + '/'),
+}));
+---
+
+<footer class="gwu-footer not-content">
+	<div class="gwu-footer-top">
+		<a class="gwu-footer-brand" href={localePath(locale, '')}>
+			<svg viewBox="0 0 64 64" width="22" height="22" aria-hidden="true" fill="currentColor">
+				<path d="M44 2h6a12 12 0 0 1 12 12v36a12 12 0 0 1-12 12H14A12 12 0 0 1 2 50v-6l6-6v12a6 6 0 0 0 6 6h36a6 6 0 0 0 6-6V14a6 6 0 0 0-6-6H38z" />
+				<path stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M10 10l31 10.5-14.5 6L20.5 41z" />
+			</svg>
+			<span>{identity.name}</span>
+		</a>
+		<nav aria-label={tr('gwu.footer.nav')}>
+			<ul role="list">
+				<li><a href={localePath(locale, 'start/')}>{tr('gwu.footer.docs')}</a></li>
+				<li><a href={links.repo}>{tr('gwu.footer.source')}</a></li>
+				<li><a href={links.issues}>{tr('gwu.footer.issues')}</a></li>
+				<li><a href={sitePath('llms.txt')}>{tr('gwu.footer.llms')}</a></li>
+			</ul>
+		</nav>
+	</div>
+	<div class="gwu-footer-prefs">
+		<ul class="gwu-footer-langs" role="list" aria-label={t('languageSelect.accessibleLabel')}>
+			{languages.map((l) => (
+				<li>
+					<a href={l.href} lang={l.lang} hreflang={l.lang} aria-current={l.key === locale ? 'true' : undefined}>
+						{l.label}
+					</a>
+				</li>
+			))}
+		</ul>
+		{/* The landing page has no mobile menu, so below the header's breakpoint this is its only theme control. */}
+		{isLanding && (
+			<div class="gwu-footer-theme">
+				<ThemeSelect />
+			</div>
+		)}
+	</div>
+	<p>{tr('gwu.footer.notice', { name: identity.name, license: identity.license })}</p>
+	{
+		isLanding && updated && (
+			<p>
+				{getLanding(locale).footer.updated}{' '}
+				<time datetime={updated.toISOString()}>
+					{updated.toLocaleDateString(starlightRoute.lang, { dateStyle: 'medium', timeZone: 'UTC' })}
+				</time>
+			</p>
+		)
+	}
+</footer>
+
+<style>
+	.gwu-footer {
+		margin-top: 3rem;
+		padding-top: 1.5rem;
+		border-top: 1px solid var(--gwu-border);
+		font-size: var(--gwu-text-sm);
+		line-height: 1.6;
+		color: var(--gwu-text-subtle);
+	}
+	.gwu-footer-top {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem 2rem;
+		margin-bottom: 0.75rem;
+	}
+	.gwu-footer-brand {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		color: var(--gwu-text);
+		font-weight: var(--gwu-weight-strong);
+		font-size: var(--gwu-text-md);
+		text-decoration: none;
+	}
+	.gwu-footer-brand svg {
+		color: var(--gwu-text-muted);
+		stroke: none;
+	}
+	.gwu-footer ul {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem 1.25rem;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.gwu-footer-prefs {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.25rem 1.25rem;
+		margin-bottom: 0.75rem;
+	}
+	/* Shown only where the header's theme menu is hidden (Starlight's `md` breakpoint, 50rem). */
+	.gwu-footer-theme {
+		display: flex;
+		align-items: center;
+	}
+	@media (min-width: 50rem) {
+		.gwu-footer-theme {
+			display: none;
+		}
+	}
+	.gwu-footer-theme :global(label) {
+		color: var(--gwu-text-muted);
+	}
+	.gwu-footer-theme :global(label:hover),
+	.gwu-footer-theme :global(label:focus-within) {
+		color: var(--gwu-text);
+	}
+	.gwu-footer-theme :global(select) {
+		font-size: inherit;
+		line-height: inherit;
+		padding-block: 0.375rem;
+	}
+	.gwu-footer-langs a {
+		color: var(--gwu-text-muted);
+		text-decoration: none;
+	}
+	.gwu-footer-langs a[aria-current] {
+		color: var(--gwu-text);
+		font-weight: var(--gwu-weight-strong);
+	}
+	.gwu-footer-langs a:hover {
+		color: var(--gwu-text);
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
+	}
+	.gwu-footer nav a {
+		color: var(--gwu-text-muted);
+		text-decoration: none;
+	}
+	.gwu-footer nav a:hover {
+		color: var(--gwu-text);
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
+	}
+	.gwu-footer p {
+		margin: 0.35rem 0 0;
+		max-width: 60rem;
+	}
+</style>

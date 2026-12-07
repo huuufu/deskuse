@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.28.0.schema.json
+# Rendered by packaging/winget/render-winget.ps1 from packaging/winget/templates/.
+
+PackageIdentifier: @@PACKAGE_IDENTIFIER@@
+PackageVersion: @@VERSION@@
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.28.0

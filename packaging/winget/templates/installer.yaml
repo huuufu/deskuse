@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+# Rendered by packaging/winget/render-winget.ps1 from packaging/winget/templates/.
+#
+# Portable package inside the release zip. ArchiveBinariesDependOnPath puts the install folder
+# itself on PATH instead of a symlink in winget's links folder: deskuse.exe looks for its
+# sidecar deskuse-tsfunnel.exe next to its own path (std::env::current_exe), and how that path
+# resolves when started through a symlink has not been tested.
+# No package dependencies: the C runtime is linked statically, and the release build checks that
+# the executables import Windows system DLLs only.
+
+PackageIdentifier: @@PACKAGE_IDENTIFIER@@
+PackageVersion: @@VERSION@@
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+- RelativeFilePath: deskuse.exe
+ArchiveBinariesDependOnPath: true
+Commands:
+- deskuse
+ReleaseDate: @@RELEASE_DATE@@
+Installers:
+- Architecture: x64
+  InstallerUrl: @@INSTALLER_URL@@
+  InstallerSha256: @@INSTALLER_SHA256@@
+ManifestType: installer
+ManifestVersion: 1.28.0

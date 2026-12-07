@@ -1,0 +1,8 @@
+{
+	"gwu.footer.notice": "{{name}} は {{license}} ライセンスで公開されている、Google とは提携・関係のない独立したプロジェクトです。Google による承認や後援も受けていません。Gemini は Google LLC の商標です。その他の名称は各所有者の商標です。",
+	"gwu.footer.source": "GitHub のソースコード",
+	"gwu.footer.nav": "サイト",
+	"gwu.footer.docs": "ドキュメント",
+	"gwu.footer.issues": "不具合を報告",
+	"gwu.footer.llms": "llms.txt"
+}

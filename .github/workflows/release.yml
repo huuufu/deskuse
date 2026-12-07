@@ -1,0 +1,236 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-*'
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # Keep in sync with $omitTags in scripts/build-release.ps1 and with ci.yml.
+  GO_BUILD_TAGS: ts_omit_aws,ts_omit_ssh,ts_omit_webclient,ts_omit_taildrop,ts_omit_drive,ts_omit_bird,ts_omit_capture,ts_omit_kube,ts_omit_systray,ts_omit_tap,ts_omit_wakeonlan,ts_omit_tpm
+
+jobs:
+  build:
+    name: Build and package
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check that the tag matches the workspace version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $tag = $env:TAG
+          $toml = Get-Content -Raw Cargo.toml
+          $m = [regex]::Match($toml, '(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"')
+          if (-not $m.Success) { throw 'Could not read [workspace.package] version from Cargo.toml' }
+          $version = $m.Groups[1].Value
+          if ($tag -ne "v$version") { throw "Tag $tag does not match Cargo.toml version $version" }
+          Write-Host "Releasing version $version"
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: sidecars/tsfunnel/go.mod
+          cache-dependency-path: sidecars/tsfunnel/go.sum
+
+      # ------------------------------------------------------------------
+      # PACKAGING. Keep this step small and in sync with
+      # scripts/build-release.ps1. What it relies on (re-check whenever the
+      # script changes):
+      #   - `-Locales all` is the universal build (default cargo features);
+      #     the script runs clippy and the tests itself, with
+      #     DESKUSE_DATA_DIR pointed at its own temp folder;
+      #   - it builds deskuse-tsfunnel.exe with the Go on PATH (setup-go above);
+      #   - everything goes into -OutDir, which must not exist yet or be empty:
+      #     deskuse.exe, deskuse-tsfunnel.exe, SHA256SUMS.txt (checksums of
+      #     the files inside the zip) and
+      #     DeskUse-v<Cargo.toml version>-win64-universal.zip (+ .sha256).
+      # The script's .sha256 file is not published: notices are added to the
+      # zip below, and the publish job writes SHA256SUMS for the final files.
+      # ------------------------------------------------------------------
+      - name: Build universal release with scripts/build-release.ps1
+        run: ./scripts/build-release.ps1 -Locales all -OutDir "$env:RUNNER_TEMP\build-universal"
+
+      - name: Collect artifacts
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $build = Join-Path $env:RUNNER_TEMP 'build-universal'
+          $out = Join-Path $env:RUNNER_TEMP 'release'
+          $bin = Join-Path $env:RUNNER_TEMP 'binaries\universal'
+          New-Item -ItemType Directory -Force -Path $out, $bin | Out-Null
+          # The tag was checked against Cargo.toml above, and the script names the
+          # zip after the Cargo.toml version, so the expected name is exact.
+          $zipName = "DeskUse-$env:TAG-win64-universal.zip"
+          $zip = Join-Path $build $zipName
+          if (-not (Test-Path $zip)) {
+            $found = (Get-ChildItem $build -Filter *.zip -File | ForEach-Object Name) -join ', '
+            throw "Expected '$zipName' in $build; found: $found. Update this step or scripts/build-release.ps1"
+          }
+          Copy-Item $zip $out
+          # Binaries are attested individually so users can verify extracted files.
+          foreach ($exe in 'deskuse.exe', 'deskuse-tsfunnel.exe') {
+            Copy-Item (Join-Path $build $exe) $bin
+          }
+          Get-ChildItem -Recurse $out, $bin | Format-Table FullName, Length
+
+      - run: cargo fetch --locked
+
+      - uses: ./.github/actions/third-party-notices
+        with:
+          output-dir: ${{ runner.temp }}/notices
+          go-build-tags: ${{ env.GO_BUILD_TAGS }}
+
+      - name: Add notices to the zip
+        run: |
+          $notices = Join-Path $env:RUNNER_TEMP 'notices'
+          Copy-Item LICENSE (Join-Path $notices 'LICENSE.txt')
+          $files = Get-ChildItem $notices -File
+          foreach ($z in Get-ChildItem (Join-Path $env:RUNNER_TEMP 'release') -Filter *.zip) {
+            Compress-Archive -Path $files.FullName -DestinationPath $z.FullName -Update
+          }
+          Copy-Item (Join-Path $notices 'THIRD-PARTY-LICENSES-*.txt') (Join-Path $env:RUNNER_TEMP 'release')
+
+      # ------------------------------------------------------------------
+      # CHANNEL FILES. Runs after the notices were added, so every hash is
+      # the hash of the file that is published. packaging/render-all.ps1
+      # writes into release/ (kept flat for sha256sum and gh release):
+      #   deskuse-v<version>-win64.mcpb        MCP Bundle (exe, sidecar, notices)
+      #   server.json                          MCP Registry entry for that .mcpb
+      #   deskuse.json                         Scoop manifest for the zip
+      #   winget-manifests-v<version>.zip      winget manifests for the zip
+      # Nothing is published to any registry or package repository here;
+      # those submissions are manual (packaging/README.md).
+      # ------------------------------------------------------------------
+      - name: Build the MCP Bundle and render the registry, winget and Scoop files
+        env:
+          TAG: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          $version = $env:TAG.Substring(1)
+          ./packaging/render-all.ps1 `
+            -BuildDir (Join-Path $env:RUNNER_TEMP 'build-universal') `
+            -NoticesDir (Join-Path $env:RUNNER_TEMP 'notices') `
+            -ReleaseDir (Join-Path $env:RUNNER_TEMP 'release') `
+            -WorkDir (Join-Path $env:RUNNER_TEMP 'packaging-work') `
+            -Version $version `
+            -Repository $env:REPOSITORY
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: binaries
+          path: ${{ runner.temp }}/binaries/
+          if-no-files-found: error
+
+  # Checks the channel files against the schemas the channels publish, and the
+  # bundle manifest with the official MCPB CLI. Separate job without write
+  # permissions: the tools it downloads never touch what gets published.
+  verify-packaging:
+    name: Validate channel files
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
+
+      - name: Validate against the published schemas
+        env:
+          TAG: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --disable-pip-version-check jsonschema==4.26.0 PyYAML==6.0.3
+          "$RUNNER_TEMP/venv/bin/python" packaging/validate_packaging.py release \
+            --version "${TAG#v}" \
+            --repository "$REPOSITORY" \
+            --schema-cache "$RUNNER_TEMP/schemas"
+
+      - name: Validate the bundle manifest with the official MCPB CLI
+        env:
+          TAG: ${{ github.ref_name }}
+          npm_config_ignore_scripts: 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/mcpb"
+          unzip -q "release/deskuse-${TAG}-win64.mcpb" manifest.json icon.png -d "$RUNNER_TEMP/mcpb"
+          npx --yes @anthropic-ai/mcpb@2.1.2 validate "$RUNNER_TEMP/mcpb/manifest.json"
+
+  publish:
+    name: Attest and publish
+    needs: [build, verify-packaging]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
+      - uses: actions/download-artifact@v8
+        with:
+          name: binaries
+          path: binaries
+
+      - name: Write SHA256SUMS
+        working-directory: release
+        run: |
+          sha256sum -- * > ../SHA256SUMS
+          mv ../SHA256SUMS .
+          cat SHA256SUMS
+
+      - name: Attest build provenance
+        uses: actions/attest@v4
+        with:
+          # The release zip, the MCP Bundle and the two programs. The winget
+          # manifests zip is metadata; it and the other channel files are
+          # covered by SHA256SUMS.
+          subject-path: |
+            release/DeskUse-*.zip
+            release/*.mcpb
+            binaries/**/*.exe
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          prerelease=()
+          if [[ "$TAG" == *-* ]]; then prerelease=(--prerelease); fi
+          gh release create "$TAG" release/* \
+            --verify-tag \
+            --title "DeskUse $TAG" \
+            --generate-notes \
+            "${prerelease[@]}"

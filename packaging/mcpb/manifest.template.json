@@ -1,0 +1,50 @@
+{
+  "$schema": "https://raw.githubusercontent.com/modelcontextprotocol/mcpb/main/schemas/mcpb-manifest-v0.3.schema.json",
+  "manifest_version": "0.3",
+  "name": "deskuse",
+  "display_name": "DeskUse",
+  "version": "@@VERSION@@",
+  "description": "Open-source MCP server that lets AI clients see and operate a Windows PC: screen, mouse and keyboard, shell, files, Office documents and Chrome.",
+  "long_description": "DeskUse is a native Windows MCP server for computer use. Your AI client gets one tool, `deskuse`: a screenshot with numbered marks read from Windows UI Automation, offline Windows OCR, mouse and keyboard input, shell sessions, file tools, Excel, Word, PDF and CSV reading, and Chrome through a debugging port you start yourself.\n\n**Know this first.** Approval prompts are off by default: the AI acts without asking, with the rights of your Windows account. A pattern-based list of destructive actions is always denied and password-manager windows are blacked out, but the deny list is a text filter, not a sandbox. Screenshots and other observations go to the AI client and its model provider. In this bundle the server runs in stdio mode: it opens no network port, has no console or tray, and after an emergency stop (Ctrl+Alt+F12) it stays stopped until the client starts it again.\n\nThe binaries are not code-signed, and Windows may warn about them. This bundle needs Windows (developed on Windows 11; Windows 10 is untested); there is no runtime to install.\n\nDeskUse is an independent open-source project. It is not affiliated with, endorsed by or sponsored by Google.",
+  "author": {
+    "name": "DeskUse Contributors",
+    "url": "@@REPO_URL@@"
+  },
+  "repository": {
+    "type": "git",
+    "url": "@@REPO_URL@@"
+  },
+  "homepage": "@@DOCS_URL@@",
+  "documentation": "@@DOCS_URL@@start/quickstart/",
+  "support": "@@ISSUES_URL@@",
+  "icon": "icon.png",
+  "server": {
+    "type": "binary",
+    "entry_point": "server/deskuse.exe",
+    "mcp_config": {
+      "command": "${__dirname}/server/deskuse.exe",
+      "args": ["serve", "--stdio"],
+      "env": {}
+    }
+  },
+  "tools": [
+    {
+      "name": "deskuse",
+      "description": "One tool for every action: observe the screen (numbered marks, UI Automation, Windows OCR), click, type, press keys, scroll, drag, manage windows, run shell sessions, read and write files, read Office documents and use Chrome. Approval prompts are off by default."
+    }
+  ],
+  "tools_generated": false,
+  "prompts_generated": false,
+  "keywords": [
+    "windows",
+    "computer-use",
+    "desktop-automation",
+    "ui-automation",
+    "ocr",
+    "mcp-server"
+  ],
+  "license": "MIT",
+  "compatibility": {
+    "platforms": ["win32"]
+  }
+}

@@ -1,0 +1,150 @@
+# Gemini WinUse RS エンタープライズ標準セキュリティポリシー（v2.0）
+# ホットリロード対応。ローカルのセキュリティエンジンが独立して危険度を判定します。
+
+version: 2
+default_approval_timeout_sec: 60
+session_grant_ttl_sec: 600
+max_actions_per_minute: 120
+restore_cursor_after_fallback: true
+enable_pii_redaction: true
+enable_human_yield: true
+enable_amber_border: true
+
+# 自動操作および画面読み取りを絶対禁止するプロセス（キャプチャ時に黒塗りマスク）
+blocked_processes:
+  - "1password.exe"
+  - "bitwarden.exe"
+  - "keepass.exe"
+  - "keepassxc.exe"
+  - "enpass.exe"
+  - "lastpass.exe"
+  - "dashlane.exe"
+  - "credentialuibroker.exe"
+  - "consent.exe"
+  - "logonui.exe"
+
+# タイトルに以下の語句を含むウィンドウは自動的にマスクし、コントロール値の読み取りを禁止
+sensitive_window_title_patterns:
+  - "(?i)password\\s*manager"
+  - "(?i)vault\\s*unlocked"
+  - "(?i)recovery\\s*(key|phrase|seed)"
+  - "(?i)seed\\s*phrase"
+  - "(?i)private\\s*key"
+  - "パスワードマネージャー"
+  - "シークレットリカバリーフレーズ"
+  - "秘密鍵"
+
+# 厳格承認モード（autonomous_mode: false / --strict-approvals）で L3 確認ダイアログを要求する高リスクプロセス
+# ※ 既定の自律実行モード（autonomous_mode: true）では内部ポップアップなしで自動実行され、L4 の絶対拒否ルールのみ適用されます
+high_risk_processes:
+  - "cmd.exe"
+  - "powershell.exe"
+  - "pwsh.exe"
+  - "windowsterminal.exe"
+  - "wt.exe"
+  - "regedit.exe"
+  - "mmc.exe"
+  - "diskmgmt.msc"
+  - "taskmgr.exe"
+
+# チャット・メールクライアント（厳格承認モード時のみ送信ボタン・送信キーで L3 承認を要求）
+messaging_processes:
+  - "line.exe"
+  - "teams.exe"
+  - "ms-teams.exe"
+  - "slack.exe"
+  - "discord.exe"
+  - "telegram.exe"
+  - "outlook.exe"
+  - "olk.exe"
+  - "thunderbird.exe"
+
+# 高リスクボタン文言（厳格承認モード時のみ L3 ユーザー承認を要求）
+high_risk_element_patterns:
+  - "(?i)\\b(pay|checkout|purchase|buy\\s*now|confirm\\s*order|place\\s*order|transfer|wire|withdraw|submit\\s*payment)\\b"
+  - "(?i)\\b(delete|remove\\s*permanently|erase|format|uninstall|reset\\s*all|empty\\s*trash|destroy|terminate)\\b"
+  - "(?i)\\b(send|publish|post\\s*now|broadcast|reply\\s*all|approve|authorize|grant\\s*access)\\b"
+  - "(今すぐ)?(支払う|決済|振込|出金|購入を確定|注文を確定|チャージ|送金)"
+  - "(完全に)?(削除|消去|初期化|フォーマット|アンインストール|退会|すべてリセット)"
+  - "(送信|一斉送信|投稿|公開|全員に返信|承認|アクセスを許可)"
+
+# 実行を絶対拒否する危険コマンド・テキスト（L4_DENY：自律モードでも常に強制拒否）
+deny_text_patterns:
+  - "(?i)rm\\s+-[a-z]*r[a-z]*f\\s+/"
+  - "(?i)rm\\s+-[a-z]*f[a-z]*r\\s+/"
+  - "(?i)format\\s+[a-z]:"
+  - "(?i)\\b(Format-Volume|Clear-Disk|Initialize-Disk|Remove-Partition|Set-Disk)\\b"
+  - "(?i)\\b(Remove-Item|ri)\\b.*-(Recurse|r)\\b.*-(Force|fo)\\b.*(C:\\\\|Users|Windows)"
+  - "(?i)\\b(Remove-Item|ri)\\b.*-(Force|fo)\\b.*-(Recurse|r)\\b.*(C:\\\\|Users|Windows)"
+  - "(?i)\\b(rd|rmdir)\\b.*/s\\b.*(C:\\\\|Users|Windows)"
+  - "(?i)reg\\s+delete\\s+(HKLM|HKEY_LOCAL_MACHINE|HKCR)"
+  - "(?i)bcdedit\\s+/delete"
+  - "(?i)cipher\\s+/w:"
+  - "(?i)net\\s+user\\s+.*\\s+/add"
+  - "(?i)diskpart"
+  - "(?i)(shutdown\\s+.*[/-](s|r|p|h|f)|Stop-Computer|Restart-Computer)"
+
+# Shell 高リスク正規表現（厳格承認モード時のみ L3 承認。既定の自律モードでは L4 以外自動実行）
+high_risk_shell_patterns:
+  - "(?i)\\b(rm|del|erase|rmdir|rd|Remove-Item|Move-Item|Set-ItemProperty|Set-Content|Add-Content|Out-File|WriteAllText|WriteAllLines|WriteAllBytes|reg(?:\\.exe)?\\s+add|reg(?:\\.exe)?\\s+delete|sc(?:\\.exe)?\\s+delete|sc(?:\\.exe)?\\s+config|Stop-Process|taskkill|netsh|icacls|takeown|winget\\s+uninstall|choco\\s+uninstall)\\b"
+  - "(?i)\\b(git\\s+push\\s+--force|git\\s+reset\\s+--hard|curl.*\\|\\s*(sh|bash|iex)|Invoke-Expression|\\biex\\b)\\b"
+
+# 直接書き込み・削除を絶対禁止する Windows システム保護パス（L4_DENY：常に強制拒否）
+protected_path_prefixes:
+  - "C:\\Windows"
+  - "C:\\Program Files"
+  - "C:\\Program Files (x86)"
+  - "C:\\ProgramData\\Microsoft\\Windows"
+  - "C:\\Boot"
+  - "C:\\Recovery"
+
+# 高リスクショートカットキー（厳格承認モード時のみ L3 承認を要求）
+high_risk_hotkeys:
+  - "alt+f4"
+  - "shift+delete"
+  - "win+r"
+  - "win+x"
+  - "ctrl+alt+delete"
+  - "ctrl+shift+escape"
+
+# チャット・メールアプリ内で送信承認をトリガーするキー（厳格承認モード時のみ）
+messaging_send_hotkeys:
+  - "enter"
+  - "ctrl+enter"
+  - "alt+s"
+
+# 起動許可ホワイトリスト（厳格承認モード時のみリスト外のアプリ起動で L3 承認を要求）
+allowed_launch_apps:
+  - "notepad"
+  - "notepad.exe"
+  - "calc"
+  - "calc.exe"
+  - "mspaint"
+  - "mspaint.exe"
+  - "explorer"
+  - "explorer.exe"
+  - "chrome"
+  - "chrome.exe"
+  - "msedge"
+  - "msedge.exe"
+  - "code"
+  - "code.exe"
+  - "firefox"
+  - "firefox.exe"
+  - "winword"
+  - "winword.exe"
+  - "excel"
+  - "excel.exe"
+  - "powerpnt"
+  - "powerpnt.exe"
+
+# テキスト個人情報マスク正規表現（クラウドモデル送信前に [REDACTED:*] へ置換）
+pii_regex_rules:
+  - name: "PRIVATE_KEY"
+    pattern: "-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----"
+  - name: "OPENAI_OR_API_KEY"
+    pattern: "(?:^|[^A-Za-z0-9_\\-])(?P<mask>(?:sk-[A-Za-z0-9_\\-]{20,}|AIza[0-9A-Za-z_\\-]{35}|ghp_[A-Za-z0-9]{30,}|xox[baprs]-[A-Za-z0-9\\-]{16,}))(?:$|[^A-Za-z0-9_\\-])"
+  - name: "BANK_CARD"
+    pattern: "(?:^|[^0-9A-Za-z_])(?P<mask>(?:4[0-9]{12}(?:[0-9]{3})?|5[1-5][0-9]{14}|62[0-9]{14,17}|3[47][0-9]{13}))(?:$|[^0-9A-Za-z_])"
+  - name: "JP_MY_NUMBER"
+    pattern: "(?:^|[^0-9０-９A-Za-z_])(?P<mask>[1-9１-９][0-9０-９]{3}[-－ー― \\t　]?[0-9０-９]{4}[-－ー― \\t　]?[0-9０-９]{4})(?:$|[^0-9０-９A-Za-z_])"

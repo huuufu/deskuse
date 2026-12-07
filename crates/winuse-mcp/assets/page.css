@@ -1,0 +1,81 @@
+/* DeskUse single-card pages: OAuth consent, OAuth error, sign-in bridge. Inlined after the
+   brand tokens and base.css. Colours, type, spacing and radii are var(--gwu-*) only. */
+
+.page { display: flex; flex-direction: column; min-height: 100vh; background: radial-gradient(60% 50% at 50% 0%, var(--gwu-action-bg), transparent 70%), var(--gwu-bg); }
+.page-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gwu-space-3); width: 100%; max-width: 60rem; margin: 0 auto; padding: var(--gwu-space-4) var(--gwu-space-5); }
+.page-top .gwu-logo { height: 1.75rem; }
+.page-main { display: flex; flex: 1; align-items: flex-start; justify-content: center; padding: var(--gwu-space-4) var(--gwu-space-4) var(--gwu-space-8); }
+.page-main--center { align-items: center; }
+.page-foot { padding: 0 var(--gwu-space-5) var(--gwu-space-6); color: var(--gwu-text-subtle); font-size: var(--gwu-text-sm); text-align: center; }
+
+.sheet { display: grid; gap: var(--gwu-space-6); width: min(33rem, 100%); padding: var(--gwu-space-8); border: 1px solid var(--gwu-border); border-radius: var(--gwu-radius-xl); background: var(--gwu-bg-raised); box-shadow: var(--gwu-shadow-lg); }
+.sheet h1 { font-size: var(--gwu-text-2xl); letter-spacing: var(--gwu-tracking-tight); }
+:lang(zh) .sheet h1, :lang(ja) .sheet h1 { letter-spacing: 0; }
+.sheet-head p { margin-top: var(--gwu-space-2); color: var(--gwu-text-muted); font-size: var(--gwu-text-lg); line-height: 1.5; }
+.sheet .eyebrow { margin-bottom: var(--gwu-space-3); }
+
+/* Server message: wrong or expired code, lockout, invalid request. */
+.err { padding: var(--gwu-space-3) var(--gwu-space-4); border: 1px solid var(--gwu-danger-text); border-radius: var(--gwu-radius-md); background: var(--gwu-danger-bg); color: var(--gwu-text); font-weight: var(--gwu-weight-strong); overflow-wrap: anywhere; }
+
+/* Who is asking */
+.who { display: grid; gap: 0; border: 1px solid var(--gwu-border-strong); border-radius: var(--gwu-radius-md); background: var(--gwu-bg-sunken); }
+.who > div { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: var(--gwu-space-3); padding: var(--gwu-space-3) var(--gwu-space-4); }
+.who > div + div { border-top: 1px solid var(--gwu-border-strong); }
+.who dt { color: var(--gwu-text-muted); font-size: var(--gwu-text-sm); padding-top: .1rem; }
+.who dd { min-width: 0; overflow-wrap: anywhere; }
+.who-name { font-weight: var(--gwu-weight-strong); }
+.who-host { font-size: var(--gwu-text-lg); font-weight: var(--gwu-weight-bold); }
+.who dd p { margin-top: 2px; color: var(--gwu-text-muted); }
+
+/* What you allow */
+.access { list-style: none; display: grid; gap: var(--gwu-space-3); margin-bottom: var(--gwu-space-4); }
+.access li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--gwu-space-3); align-items: start; line-height: 1.5; }
+.access .icon { margin-top: .1em; color: var(--gwu-text-muted); }
+.note p + p { margin-top: var(--gwu-space-2); }
+
+/* Wide screens: what is asked on the left, the decision on the right, all in one view. */
+.sheet--consent { width: min(60rem, 100%); }
+.consent-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: start; gap: var(--gwu-space-8); }
+.consent-info { display: grid; gap: var(--gwu-space-6); min-width: 0; }
+
+/* Pairing code and decision */
+.consent-form { display: grid; gap: var(--gwu-space-4); padding: var(--gwu-space-5); border: 1px solid var(--gwu-border-strong); border-radius: var(--gwu-radius-lg); background: var(--gwu-bg-sunken); }
+.consent-form .field-label { margin-bottom: 0; font-size: var(--gwu-text-lg); }
+.code-input { min-height: 3.5rem; padding: .4rem .75rem; border-width: 2px; border-radius: var(--gwu-radius-md); background: var(--gwu-bg-raised); font-family: var(--gwu-font-mono); font-size: 1.75rem; font-weight: var(--gwu-weight-bold); font-variant-numeric: tabular-nums; letter-spacing: .32em; text-align: center; text-indent: .32em; }
+.code-input:user-invalid { border-color: var(--gwu-danger-text); }
+.consent-form .field-help { margin-top: 0; }
+.caution { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--gwu-space-3); color: var(--gwu-text); line-height: 1.5; }
+.caution .icon { margin-top: .1em; color: var(--gwu-warn-text); }
+/* Allow is first in the markup, so Enter in the code field submits it and the focus order is
+   the visual order (affirmative button first, as in Windows dialogs). */
+.actions { display: flex; flex-direction: column; gap: var(--gwu-space-3); }
+
+.tech { color: var(--gwu-text-muted); font-size: var(--gwu-text-sm); }
+.tech summary { width: fit-content; cursor: pointer; border-radius: var(--gwu-radius-sm); font-weight: var(--gwu-weight-strong); }
+.tech dl { display: grid; gap: var(--gwu-space-2); margin-top: var(--gwu-space-3); }
+.tech dd { color: var(--gwu-text); overflow-wrap: anywhere; }
+
+/* Error page */
+.sheet--error { border-color: var(--gwu-danger-text); }
+.sheet-icon { display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: 50%; background: var(--gwu-danger-bg); color: var(--gwu-danger-text); }
+.sheet-icon .icon { width: 1.5rem; height: 1.5rem; }
+.sheet--error .hint { color: var(--gwu-text-muted); line-height: 1.6; }
+.sheet--error .err { font-weight: var(--gwu-weight-regular); }
+
+/* Sign-in bridge */
+.sheet--mini { justify-items: center; width: min(22rem, 100%); text-align: center; }
+.sheet--mini .gwu-logo { height: 2rem; }
+.spinner { width: 1.75rem; height: 1.75rem; border: 3px solid var(--gwu-border-strong); border-top-color: var(--gwu-action-text); border-radius: 50%; animation: gwu-spin .9s linear infinite; }
+@keyframes gwu-spin { to { transform: rotate(360deg); } }
+
+@media (max-width: 54rem) {
+  .sheet--consent { width: min(33rem, 100%); }
+  .consent-grid { grid-template-columns: minmax(0, 1fr); gap: var(--gwu-space-6); }
+}
+@media (max-width: 30rem) {
+  .sheet { padding: var(--gwu-space-6) var(--gwu-space-5); gap: var(--gwu-space-5); }
+  .who > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .consent-form { padding: var(--gwu-space-4); }
+  .code-input { font-size: 1.5rem; letter-spacing: .26em; text-indent: .26em; }
+  .page-top .gwu-logo { height: 1.5rem; }
+}

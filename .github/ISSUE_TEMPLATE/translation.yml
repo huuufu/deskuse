@@ -1,0 +1,52 @@
+name: Translation or new language
+description: Request a new UI language, offer to translate, or report a wrong or missing translation.
+labels: ["enhancement"]
+title: "[i18n] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The UI is available in English (default and fallback), Japanese (`ja`) and Simplified Chinese (`zh-CN`). Each language is one JSON catalog in `locales/`; text sent to the AI model is English only and is not translated.
+        The steps for adding or changing a translation are in [CONTRIBUTING.md](https://github.com/huuufu/deskuse/blob/main/CONTRIBUTING.md#adding-or-changing-a-ui-translation) and [locales/README.md](https://github.com/huuufu/deskuse/blob/main/locales/README.md).
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Request type
+      options:
+        - Add a new language
+        - Fix a wrong or unclear translation
+        - Report untranslated text
+    validations:
+      required: true
+
+  - type: input
+    id: locale
+    attributes:
+      label: Language
+      description: Language name and BCP 47 tag.
+      placeholder: Korean (ko)
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: |
+        For a fix: where the text appears (console page, lock screen, OAuth page, tray menu, approval dialog, window title, CLI output), the catalog key if you know it, the current text, and the text you suggest.
+        Window titles (`title.*` keys) must keep the prefix `DeskUse · ` unchanged: the server recognizes its own windows by it, so only the part after it can be translated.
+        For untranslated text: `deskuse doctor` shows `ui_locale_untranslated_keys`, the number of keys still shown in English per language.
+        For a new language: whether you can translate it yourself and help keep it up to date.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: volunteer
+    attributes:
+      label: Contribution
+      options:
+        - label: I can submit the translation as a pull request.
+          required: false
+        - label: I am a fluent or native speaker of this language.
+          required: false

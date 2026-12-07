@@ -1,0 +1,103 @@
+---
+title: "Uninstall and remove all data"
+description: "Remove DeskUse completely: stop it, turn off autostart, delete the program and data folders, and remove the Tailscale node and client tokens."
+sidebar:
+  order: 50
+---
+
+To remove DeskUse completely, remove it from your AI clients, stop it, run `deskuse.exe autostart --disable`, delete the program folder and the data folder `%LOCALAPPDATA%\DeskUse`, and clean up the Tailscale node or Funnel it used.
+
+There is no installer, so there is no entry in Windows' installed-apps list. Do the steps in this order: step 3 needs the program, which step 4 deletes.
+
+The commands below use `C:\Tools\deskuse\deskuse.exe`. Use your own program folder.
+
+## 1. Remove it from your AI clients
+
+- **Local clients** (Claude Code, Cursor, Codex, VS Code, and others): delete the `deskuse` entry from the client's MCP configuration. The client then stops starting the server. Each [client page](../clients/index.md) shows where that entry is.
+- **The Gemini app:** remove the custom app from Connected Apps in Gemini's settings. If you uploaded the skill, delete it from your skills too. See [the Gemini app](../clients/gemini-app.md) and [the Gemini skill](../guides/gemini-skill.md).
+- **claude.ai or Claude Desktop custom connector:** remove the connector. See [Claude Desktop and claude.ai](../clients/claude-desktop.md).
+- **Other remote clients:** remove the server from their settings.
+
+The server has no screen that lists or revokes paired clients. Deleting the data folder in step 5 deletes every stored token on the PC side.
+
+## 2. Stop the server
+
+- **Tray copy:** open the tray menu and choose **Exit DeskUse**. If you started it in a console window, press <kbd>Ctrl</kbd>+<kbd>C</kbd> there.
+- **stdio copies:** close the AI clients that started them.
+
+Exiting normally also stops the tunnel. If the server had turned on the Funnel of your installed Tailscale client, it turns it off again.
+
+## 3. Turn off autostart
+
+Run:
+
+```powershell
+C:\Tools\deskuse\deskuse.exe autostart --disable
+```
+
+This deletes the per-user startup entry. It does not need administrator rights. To check, run `autostart --status`; `enabled` should be `false`.
+
+If you already deleted the program, remove the entry by hand. It is the value `DeskUseRS` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`:
+
+```powershell
+Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'DeskUseRS'
+```
+
+There is one such entry per Windows user, shared by every copy of the program.
+
+## 4. Delete the program folder
+
+Delete the folder you unzipped, for example `C:\Tools\deskuse`. Apart from the data folder and the startup entry, the server keeps no files of its own. Files that were created at the AI client's request stay where they were saved.
+
+## 5. Delete the data folder
+
+By default the data folder is `%LOCALAPPDATA%\DeskUse`:
+
+```powershell
+Remove-Item -Recurse -Force "$env:LOCALAPPDATA\DeskUse"
+```
+
+It may be elsewhere:
+
+- If you started the server with `--config <path>\config.json`, the data is in the folder of that `config.json` (unless the file sets `data_dir` or `policy_path`).
+- If you set the environment variable `DESKUSE_DATA_DIR`, the data is in that folder. Remove the variable afterwards.
+
+In those folders, delete the items in the table below. Delete the folder itself only if nothing else is in it.
+
+What you are deleting:
+
+| Item | Content |
+|---|---|
+| `config.json` | Settings and secrets in plain text: the local bearer token, OAuth client secret, tunnel tokens |
+| `policy.yaml` | The active policy, including your own edits |
+| `oauth\store.json` | Paired remote clients and their access and refresh tokens, in plain text |
+| `tsnet_state\` | The login of the bundled Tailscale node |
+| `cf_quick_home\` | Only if you used a Cloudflare quick tunnel |
+| `exports\`, `logs\`, `sandbox_share\` | The skill ZIP if you built it there; the other two are empty |
+
+Back up `policy.yaml` first if you want to keep your changes.
+
+## 6. Clean up Tailscale or Cloudflare
+
+What to do depends on which tunnel the server used. With the default tunnel mode `auto`: if the Tailscale client was installed and running, the server used it; otherwise it used the bundled sidecar. If you only used stdio or `--tunnel none`, skip this step.
+
+| Tunnel | What to remove |
+|---|---|
+| Bundled sidecar (`deskuse-tsfunnel.exe`) | The sidecar joined your tailnet as its own machine, named `deskuse` unless you changed `tunnel.tsnet_hostname`. Remove that machine in the Tailscale admin console. If you ever used **Switch Tailscale account…** in the local DeskUse console, the sidecar may have joined more than one tailnet: check each Tailscale account you signed in with. |
+| Your installed Tailscale client | There is no extra machine. **Do not remove your own PC from the tailnet.** If Funnel is still on (for example after a crash), turn it off with `tailscale funnel --https=443 off`. |
+| Cloudflare named tunnel | Delete the tunnel and its hostname in your Cloudflare account if you no longer need them. |
+| Cloudflare quick tunnel or `--tunnel none` | Nothing. |
+
+## Checklist
+
+- [ ] No AI client lists `deskuse` any more.
+- [ ] No `deskuse.exe` or `deskuse-tsfunnel.exe` process in Task Manager.
+- [ ] `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` has no `DeskUseRS` value.
+- [ ] The program folder and the data folder are gone.
+- [ ] No `deskuse` machine in your Tailscale admin console (sidecar users).
+
+## Related
+
+- [Install](../start/install.md): where files go.
+- [Configuration reference](../reference/config.md)
+- [Remote access](../guides/remote-access.md)

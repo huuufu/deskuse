@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="{{lang}}" translate="no" class="notranslate" data-title-key="title.auth_bridge">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="color-scheme" content="dark light" />
+<meta name="google" content="notranslate" />
+<title>{{t:title.auth_bridge}}</title>
+<link rel="icon" href="{{&favicon_href}}" />
+<script>
+{{include:theme.js}}
+</script>
+<style>
+{{include:tokens.css}}
+{{include:base.css}}
+{{include:page.css}}
+</style>
+</head>
+<body class="page">
+  <main class="page-main page-main--center">
+    <div class="sheet sheet--mini">
+      <span class="gwu-logo">{{include:logo.svg}}</span>
+      <div class="spinner needs-js" aria-hidden="true"></div>
+      <p role="status" data-i18n="web.bridge.redirecting"></p>
+      <noscript><p class="note note--warn" data-i18n="web.bridge.noscript"></p></noscript>
+    </div>
+  </main>
+<script type="application/json" id="winuse-i18n">{{&i18n_json}}</script>
+<script>
+{{include:i18n.js}}
+</script>
+<script>
+try { sessionStorage.setItem('winuse_console_token', {{&token_json}}); } catch(_) {}
+location.replace('/ui');
+</script>
+</body>
+</html>

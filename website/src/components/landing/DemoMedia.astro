@@ -1,0 +1,582 @@
+---
+/**
+ * Demo-media slot of the landing page.
+ *
+ * While `demoMedia.src` in site.config.mjs is null, this renders an illustration in the same visual
+ * language as the README hero (assets/readme/src/hero.svg): an AI client panel with two tool calls,
+ * an MCP link, and an app window inside the amber "AI is in control" border in which every control
+ * carries a numbered mark. Rules shared with the README art:
+ *   - one mark colour (action blue); only the acted-on element, number 7, is emphasised;
+ *   - amber appears on the window border and nowhere else;
+ *   - the window is dark in both themes (amber needs a dark surface; matches brand/frame-window.svg);
+ *   - invented, generic content: no third-party product names or look-alike interfaces;
+ *   - no text smaller than 14 px. That is why this is HTML and CSS, not a scaled SVG: the words keep
+ *     their size at every width, and the layout reflows on phones.
+ *
+ * Set `demoMedia.src` to a file in public/ to show a real screenshot (<img>) or clip (<video>)
+ * instead. Nothing else has to change.
+ */
+import { demoMedia, path as sitePath } from '../../../site.config.mjs';
+import { rich, type Landing } from '../../i18n/landing';
+
+interface Props {
+	t: Landing['demo'];
+}
+const { t } = Astro.props;
+
+const src = demoMedia.src;
+const isVideo = !!src && /\.(mp4|webm)$/i.test(src);
+const videoType = src?.toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/mp4';
+---
+
+{
+	src ? (
+		<figure class="gwu-demo gwu-demo--media">
+			{isVideo ? (
+				<video
+					controls
+					muted
+					playsinline
+					preload="none"
+					poster={demoMedia.poster ? sitePath(demoMedia.poster) : undefined}
+					width={demoMedia.width}
+					height={demoMedia.height}
+					aria-label={t.mediaAlt}
+				>
+					<source src={sitePath(src)} type={videoType} />
+				</video>
+			) : (
+				<img
+					src={sitePath(src)}
+					alt={t.mediaAlt}
+					width={demoMedia.width}
+					height={demoMedia.height}
+					fetchpriority="high"
+					decoding="async"
+				/>
+			)}
+		</figure>
+	) : (
+		<figure class="gwu-demo">
+			<div class="gwu-ill" role="img" aria-label={t.alt}>
+				{/* AI client panel */}
+				<div class="gwu-ill-client">
+					<p class="gwu-ill-head">
+						<span class="gwu-ill-dot" />
+						{t.clientLabel}
+					</p>
+					<p class="gwu-ill-bubble">{t.prompt}</p>
+					<p class="gwu-ill-calls">
+						<code class="gwu-ill-call">observe</code>
+						<code class="gwu-ill-call gwu-ill-call--on">click 7</code>
+					</p>
+					<p class="gwu-ill-input">
+						<span />
+					</p>
+				</div>
+
+				{/* MCP link */}
+				<div class="gwu-ill-link">
+					<span class="gwu-ill-mcp">{t.mcp}</span>
+				</div>
+
+				{/* App window: dark in both themes, amber border = the AI is in control */}
+				<div class="gwu-ill-window">
+					<div class="gwu-ill-titlebar">
+						<span class="gwu-ill-appicon" />
+						<span>{t.windowTitle}</span>
+						<svg class="gwu-ill-controls" viewBox="0 0 58 12" width="58" height="12">
+							<path d="M1 6.5h10M47 1l10 10m0-10L47 11" style="fill:none;stroke:#94a3b8;stroke-width:1.3" />
+							<rect x="24.5" y="1.5" width="10" height="10" rx="1.5" style="fill:none;stroke:#94a3b8;stroke-width:1.3" />
+						</svg>
+					</div>
+					<div class="gwu-ill-toolbar">
+						{[1, 2, 3, 4].map((n) => (
+							<span class="gwu-ill-mark gwu-ill-tool">
+								<b class="gwu-ill-n">{n}</b>
+								<i />
+							</span>
+						))}
+					</div>
+					<div class="gwu-ill-body">
+						<div class="gwu-ill-mark gwu-ill-text">
+							<b class="gwu-ill-n">9</b>
+							<i />
+							<i />
+							<div class="gwu-ill-dialog">
+								<p class="gwu-ill-dialog-title">{t.dialogTitle}</p>
+								<p class="gwu-ill-row">
+									<span class="gwu-ill-label">{t.fileLabel}</span>
+									<span class="gwu-ill-mark gwu-ill-field">
+										<b class="gwu-ill-n">5</b>report.txt
+									</span>
+								</p>
+								<p class="gwu-ill-row gwu-ill-row--actions">
+									<span class="gwu-ill-mark gwu-ill-select">
+										<b class="gwu-ill-n">6</b>
+										<i />
+										<svg viewBox="0 0 12 8" width="12" height="8">
+											<path d="M1 1.5l5 5 5-5" style="fill:none;stroke:#94a3b8;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round" />
+										</svg>
+									</span>
+									<span class="gwu-ill-mark gwu-ill-mark--on gwu-ill-btn gwu-ill-btn--save">
+										<b class="gwu-ill-n">7</b>
+										{t.save}
+										<svg class="gwu-ill-pointer" viewBox="-2 -2 36 36" width="27" height="27">
+											<path d="M0 0l31 10.5-14.5 6L10.5 31z" style="fill:#f8fafc;stroke:#0b1220;stroke-width:2.4;stroke-linejoin:round" />
+										</svg>
+									</span>
+									<span class="gwu-ill-mark gwu-ill-btn">
+										<b class="gwu-ill-n">8</b>
+										{t.cancel}
+									</span>
+								</p>
+							</div>
+						</div>
+					</div>
+				</div>
+			</div>
+
+			<ul class="gwu-ill-captions" role="list">
+				<li>
+					<svg viewBox="0 0 24 22" width="24" height="22" aria-hidden="true">
+						<rect x="5" y="6" width="18" height="14" rx="3.5" style="fill:none;stroke:var(--gwu-action-text);stroke-width:2" />
+						<rect x="1" y="1" width="11" height="10" rx="2.5" style="fill:var(--gwu-action-text);stroke:none" />
+					</svg>
+					{t.captions[0]}
+				</li>
+				<li>
+					<svg viewBox="-2 -2 36 36" width="20" height="20" aria-hidden="true">
+						<path d="M0 0l31 10.5-14.5 6L10.5 31z" style="fill:var(--gwu-text);stroke:var(--gwu-text);stroke-width:2;stroke-linejoin:round" />
+					</svg>
+					{t.captions[1]}
+				</li>
+				<li>
+					<svg viewBox="0 0 22 22" width="22" height="22" aria-hidden="true">
+						<circle cx="11" cy="11" r="10.5" style="fill:#dc2626;stroke:none" />
+						<rect x="7" y="7" width="8" height="8" rx="1.5" style="fill:#ffffff;stroke:none" />
+					</svg>
+					{t.captions[2]}
+				</li>
+			</ul>
+			<figcaption set:html={rich(t.caption)} />
+		</figure>
+	)
+}
+
+<style>
+	.gwu-demo {
+		margin: 0 auto;
+	}
+	/* The illustration has a natural size; a real image or video may use the full column. */
+	.gwu-demo:not(.gwu-demo--media) {
+		max-width: 40rem;
+	}
+
+	/* ---- layout: client | window, with the MCP link under the client ---- */
+	.gwu-ill {
+		display: grid;
+		grid-template-columns: minmax(0, 12.5rem) minmax(0, 1fr);
+		grid-template-rows: auto 1fr;
+		column-gap: 1rem;
+		align-items: start;
+		font-family: var(--gwu-font-sans);
+		font-size: 0.875rem; /* 14 px: the smallest text in the picture */
+		line-height: 1.35;
+		color: var(--gwu-text);
+	}
+	.gwu-ill :global(p) {
+		margin: 0;
+	}
+
+	/* ---- AI client panel (follows the page theme) ---- */
+	.gwu-ill-client {
+		grid-column: 1;
+		grid-row: 1;
+		padding-bottom: 0.75rem;
+		border: 1px solid var(--gwu-border-strong);
+		border-radius: 14px;
+		background: var(--gwu-bg-raised);
+	}
+	.gwu-ill-head {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		padding: 0.7rem 0.85rem;
+		border-bottom: 1px solid var(--gwu-border);
+		font-size: 0.9375rem;
+		font-weight: var(--gwu-weight-strong);
+	}
+	.gwu-ill-dot {
+		width: 1rem;
+		height: 1rem;
+		border-radius: 50%;
+		background: var(--gwu-action);
+		flex: none;
+	}
+	.gwu-ill-bubble {
+		width: fit-content;
+		max-width: calc(100% - 1.5rem);
+		margin: 0.75rem 0.75rem 0 auto !important;
+		padding: 0.6rem 0.8rem;
+		border-radius: 14px;
+		background: var(--gwu-bg-overlay);
+		font-size: 0.9375rem;
+		overflow-wrap: anywhere;
+	}
+	.gwu-ill-calls {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 0.6rem;
+		margin: 0.85rem 0.75rem 0 !important;
+	}
+	.gwu-ill-call {
+		padding: 0.45rem 0.8rem;
+		border: 1px solid var(--gwu-action);
+		border-radius: 12px;
+		background: var(--gwu-action-bg);
+		color: var(--gwu-action-text);
+		font-family: var(--gwu-font-mono);
+		font-size: 0.9375rem;
+		font-weight: 500;
+		white-space: nowrap;
+	}
+	.gwu-ill-call--on {
+		background: var(--gwu-action);
+		color: var(--gwu-on-fill);
+		font-size: 1.0625rem;
+		font-weight: 700;
+	}
+	.gwu-ill-input {
+		display: flex;
+		align-items: center;
+		height: 1.9rem;
+		margin: 1rem 0.75rem 0 !important;
+		padding-inline: 0.85rem;
+		border: 1px solid var(--gwu-border);
+		border-radius: 1rem;
+		background: var(--gwu-bg-sunken);
+	}
+	.gwu-ill-input span {
+		width: 4rem;
+		height: 6px;
+		border-radius: 3px;
+		background: var(--gwu-border-strong);
+	}
+
+	/* ---- MCP link: down from the client, then right into the window ---- */
+	.gwu-ill-link {
+		position: relative;
+		grid-column: 1;
+		grid-row: 2;
+		height: 3rem;
+		margin-inline: 45% calc(-1rem + 9px);
+		border-inline-start: 2px dashed var(--gwu-action-text);
+		border-bottom: 2px dashed var(--gwu-action-text);
+		border-end-start-radius: 12px;
+	}
+	.gwu-ill-link::after {
+		content: '';
+		position: absolute;
+		inset-inline-end: -9px;
+		bottom: -8px;
+		border: 7px solid transparent;
+		border-inline-start: 10px solid var(--gwu-action-text);
+		border-inline-end: 0;
+	}
+	.gwu-ill-mcp {
+		position: absolute;
+		inset-inline-start: 22%;
+		bottom: -0.85rem;
+		padding: 0.1rem 0.7rem;
+		border: 1px solid var(--gwu-action);
+		border-radius: 999px;
+		background: var(--gwu-action-bg);
+		color: var(--gwu-action-text);
+		font-weight: 700;
+	}
+
+	/* ---- App window (fixed dark colours, as in brand/frame-window.svg) ---- */
+	.gwu-ill-window {
+		grid-column: 2;
+		grid-row: 1 / span 2;
+		min-width: 0;
+		border: 4px solid var(--gwu-amber);
+		border-radius: 10px;
+		background: #0b1120;
+		box-shadow:
+			0 0 18px rgba(245, 158, 11, 0.45),
+			var(--gwu-shadow-md);
+		color: #e2e8f0;
+	}
+	.gwu-ill-titlebar {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+		height: 2.125rem;
+		padding-inline: 0.75rem;
+		border-bottom: 1px solid #1f2a44;
+		border-radius: 6px 6px 0 0;
+		background: #111827;
+		color: #94a3b8;
+	}
+	.gwu-ill-appicon {
+		width: 14px;
+		height: 14px;
+		border-radius: 3.5px;
+		background: #334155;
+		flex: none;
+	}
+	.gwu-ill-controls {
+		margin-inline-start: auto;
+		flex: none;
+	}
+	.gwu-ill-toolbar {
+		display: flex;
+		gap: 0.9rem;
+		padding: 1.05rem 1rem 0.6rem;
+		border-bottom: 1px solid #1f2a44;
+		background: #0f172a;
+	}
+	.gwu-ill-tool {
+		display: grid;
+		place-items: center;
+		flex: 1 1 0;
+		max-width: 4.5rem;
+		height: 1.625rem;
+		border-radius: 6px;
+		background: #1e293b;
+	}
+	.gwu-ill-tool i {
+		width: 50%;
+		height: 6px;
+		border-radius: 3px;
+		background: #475569;
+	}
+	.gwu-ill-body {
+		padding: 1.15rem 0.8rem 0.8rem;
+	}
+	.gwu-ill-text {
+		padding: 1rem 0.75rem 0.75rem;
+		border-radius: 8px;
+	}
+	.gwu-ill-text > i {
+		display: block;
+		width: 62%;
+		height: 8px;
+		margin-bottom: 0.6rem;
+		border-radius: 4px;
+		background: #334155;
+	}
+	.gwu-ill-text > i + i {
+		width: 40%;
+	}
+
+	/* Numbered marks: one colour; outline + badge */
+	.gwu-ill-mark {
+		position: relative;
+		outline: 2px solid #60a5fa;
+		outline-offset: 2px;
+	}
+	.gwu-ill-n {
+		position: absolute;
+		top: -0.85rem;
+		inset-inline-start: -5px;
+		z-index: 1;
+		display: grid;
+		place-items: center;
+		min-width: 1.35rem;
+		height: 1.2rem;
+		padding-inline: 0.25rem;
+		border: 1.5px solid #60a5fa;
+		border-radius: 4px;
+		background: #10203f;
+		color: #60a5fa;
+		font-size: 0.875rem;
+		font-weight: 700;
+		line-height: 1;
+	}
+	/* The element the AI acts on: stronger outline and a filled badge. Still blue, never amber. */
+	.gwu-ill-mark--on {
+		box-shadow: 0 0 0 6px rgba(37, 99, 235, 0.45);
+	}
+	.gwu-ill-mark--on > .gwu-ill-n {
+		top: -1.15rem;
+		min-width: 1.7rem;
+		height: 1.45rem;
+		border-color: #2563eb;
+		background: #2563eb;
+		color: #ffffff;
+		font-size: 1rem;
+	}
+
+	/* "Save as" dialog */
+	.gwu-ill-dialog {
+		margin-top: 0.9rem;
+		padding: 0.75rem 0.85rem 0.9rem;
+		border: 1px solid #334155;
+		border-radius: 10px;
+		background: #111827;
+		box-shadow: 0 8px 20px rgba(2, 6, 23, 0.6);
+	}
+	.gwu-ill-dialog-title {
+		font-size: 0.9375rem;
+		font-weight: 600;
+	}
+	.gwu-ill-row {
+		display: flex;
+		align-items: center;
+		gap: 0.65rem;
+		margin-top: 1rem !important;
+	}
+	.gwu-ill-row--actions {
+		gap: 0.8rem;
+		margin-top: 1.5rem !important;
+	}
+	.gwu-ill-label {
+		color: #94a3b8;
+		white-space: nowrap;
+	}
+	.gwu-ill-field {
+		display: flex;
+		align-items: center;
+		flex: 1;
+		min-width: 0;
+		height: 1.875rem;
+		padding-inline: 0.65rem;
+		border: 1px solid #334155;
+		border-radius: 6px;
+		background: #0b1120;
+	}
+	.gwu-ill-select {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.4rem;
+		flex: 1 1 2.5rem;
+		min-width: 2.5rem;
+		max-width: 9.5rem;
+		height: 1.875rem;
+		padding-inline: 0.55rem;
+		border: 1px solid #334155;
+		border-radius: 6px;
+		background: #0b1120;
+	}
+	.gwu-ill-select i {
+		flex: 1;
+		max-width: 4.4rem;
+		height: 6px;
+		border-radius: 3px;
+		background: #475569;
+	}
+	.gwu-ill-btn {
+		display: inline-flex;
+		align-items: center;
+		height: 2rem;
+		padding-inline: 0.85rem;
+		border-radius: 6px;
+		background: #1e293b;
+		white-space: nowrap;
+	}
+	.gwu-ill-btn--save {
+		margin-inline-start: auto;
+		background: #10203f;
+		font-weight: 600;
+	}
+	.gwu-ill-pointer {
+		position: absolute;
+		inset-inline-end: -0.95rem;
+		bottom: -1rem;
+		z-index: 2;
+	}
+
+	/* ---- captions under the picture ---- */
+	.gwu-ill-captions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem 1.5rem;
+		margin: 1.25rem 0 0 !important;
+		padding: 0;
+		list-style: none;
+		font-size: 0.9375rem;
+		font-weight: var(--gwu-weight-strong);
+		color: var(--gwu-text);
+	}
+	.gwu-ill-captions li {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	.gwu-ill-captions svg {
+		flex: none;
+	}
+	.gwu-demo figcaption {
+		margin-top: var(--gwu-space-3);
+		font-size: var(--gwu-text-md);
+		line-height: var(--gwu-leading-snug);
+		color: var(--gwu-text-subtle);
+	}
+	.gwu-demo figcaption :global(code) {
+		font-family: var(--gwu-font-mono);
+		font-size: 1em; /* keep the 14 px minimum */
+		background: none;
+		padding: 0;
+		color: var(--gwu-text-muted);
+	}
+
+	/* ---- phones: client on top, link straight down, window below ---- */
+	@media (max-width: 36rem) {
+		.gwu-ill {
+			grid-template-columns: minmax(0, 1fr);
+			grid-template-rows: auto;
+		}
+		.gwu-ill-calls {
+			flex-direction: row;
+			align-items: center;
+			flex-wrap: wrap;
+		}
+		.gwu-ill-input {
+			display: none;
+		}
+		.gwu-ill-link {
+			grid-column: 1;
+			grid-row: 2;
+			height: 2.6rem;
+			margin-inline: 2.5rem 0;
+			border-bottom: 0;
+			border-radius: 0;
+		}
+		.gwu-ill-link::after {
+			inset-inline: -8px auto;
+			bottom: -2px;
+			border: 7px solid transparent;
+			border-top: 10px solid var(--gwu-action-text);
+			border-bottom: 0;
+		}
+		.gwu-ill-mcp {
+			inset-inline-start: 0.9rem;
+			bottom: 0.55rem;
+		}
+		.gwu-ill-window {
+			grid-column: 1;
+			grid-row: 3;
+			margin-top: 0.35rem;
+		}
+		.gwu-ill-captions {
+			flex-direction: column;
+			gap: 0.6rem;
+		}
+	}
+
+	.gwu-demo--media :global(img),
+	.gwu-demo--media :global(video) {
+		display: block;
+		width: 100%;
+		height: auto;
+		border-radius: var(--gwu-radius-md);
+		border: 1px solid var(--gwu-border-strong);
+		box-shadow: var(--gwu-shadow-lg);
+		background: var(--gwu-bg-sunken);
+	}
+</style>

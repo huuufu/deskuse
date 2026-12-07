@@ -1,0 +1,30 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "@@REGISTRY_NAME@@",
+  "title": "DeskUse",
+  "description": "Windows computer-use MCP server: screen, mouse, keyboard, shell, files, Office and Chrome.",
+  "repository": {
+    "url": "@@REPO_URL@@",
+    "source": "github"
+  },
+  "websiteUrl": "@@DOCS_URL@@",
+  "icons": [
+    {
+      "src": "@@ICON_URL@@",
+      "mimeType": "image/png",
+      "sizes": ["512x512"]
+    }
+  ],
+  "version": "@@VERSION@@",
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "@@MCPB_URL@@",
+      "version": "@@VERSION@@",
+      "fileSha256": "@@MCPB_SHA256@@",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

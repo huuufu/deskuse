@@ -1,0 +1,46 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
+# Rendered by packaging/winget/render-winget.ps1 from packaging/winget/templates/.
+
+PackageIdentifier: @@PACKAGE_IDENTIFIER@@
+PackageVersion: @@VERSION@@
+PackageLocale: en-US
+Publisher: DeskUse Contributors
+PublisherUrl: @@REPO_URL@@
+PublisherSupportUrl: @@ISSUES_URL@@
+PackageName: DeskUse
+PackageUrl: @@DOCS_URL@@
+License: MIT
+LicenseUrl: @@LICENSE_URL@@
+Copyright: Copyright (c) 2026 DeskUse Contributors
+CopyrightUrl: @@LICENSE_URL@@
+ShortDescription: 'Computer use for Windows as an MCP server: let Gemini, Claude, ChatGPT, Cursor or Codex operate your PC.'
+Description: |-
+  DeskUse is an open-source MCP server that lets AI clients such as Gemini (web & mobile), Claude, ChatGPT, Claude Code, Cursor and Codex see and operate a Windows PC: screen, mouse and keyboard, shell, files, Office documents and Chrome.
+  Your AI client starts it with "deskuse serve --stdio", or you run it as a local HTTP server with a tray icon and built-in HTTPS tunnel for remote clients.
+  Approval prompts are off by default: the AI acts without asking, with the rights of your Windows account. A pattern-based list of destructive actions is always denied; it is not a sandbox.
+  DeskUse is an independent open-source project. It is not affiliated with, endorsed by or sponsored by Google.
+Moniker: @@MONIKER@@
+Tags:
+- mcp
+- mcp-server
+- model-context-protocol
+- computer-use
+- desktop-automation
+- windows-automation
+- ui-automation
+- gui-automation
+- ocr
+- ai-agents
+ReleaseNotesUrl: @@RELEASE_NOTES_URL@@
+InstallationNotes: |-
+  Approval prompts are off by default: the AI acts without asking. Read what it may do before you connect a client: @@DOCS_URL@@concepts/security-model/
+  The binaries are not code-signed. Emergency stop: Ctrl+Alt+F12.
+Documentations:
+- DocumentLabel: Quick start
+  DocumentUrl: @@DOCS_URL@@start/quickstart/
+- DocumentLabel: Security model
+  DocumentUrl: @@DOCS_URL@@concepts/security-model/
+- DocumentLabel: Uninstall and remove all data
+  DocumentUrl: @@DOCS_URL@@help/uninstall/
+ManifestType: defaultLocale
+ManifestVersion: 1.28.0

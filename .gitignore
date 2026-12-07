@@ -1,0 +1,66 @@
+# Rust build output
+/target
+**/*.rs.bk
+*.pdb
+
+# Release packaging output (scripts/build-release.ps1)
+dist/
+dist-zh/
+release-artifacts/
+
+# Go sidecar build output
+/sidecars/tsfunnel/*.exe
+/sidecars/tsfunnel/deskuse-tsfunnel
+/sidecars/tsfunnel/winuse-tsfunnel
+
+# Local tool output (cargo-about / go-licenses runs, coverage)
+/third-party/
+/lcov.info
+*.profraw
+
+# Website / docs site
+node_modules/
+website/dist/
+website/.astro/
+website/.vercel/
+website/.netlify/
+.npm/
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+
+# Local configuration and secrets. A data folder holds OAuth secrets, bearer
+# tokens and Tailscale node keys in plain text. Keep dev data folders outside
+# the repository; these patterns catch one copied or created at the root.
+.env
+.env.*
+!.env.example
+/dev-data/
+/*.local.json
+/config.json
+/policy.yaml
+/oauth/
+/tsnet_state/
+/cf_quick_home/
+/sandbox_share/
+/exports/
+
+# Logs
+*.log
+
+# Editors and IDEs
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.iml
+*.swp
+*.swo
+*~
+.vs/
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,29 @@
+{
+  "name": "deskuse-website",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "description": "Documentation site and landing page (Astro Starlight). Site identity lives in site.config.mjs.",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "dev": "astro dev",
+    "start": "astro dev",
+    "prebuild": "node scripts/sync-brand.mjs",
+    "build": "astro build",
+    "build:ci": "npm run build -- --force && node scripts/check-seo.mjs && node scripts/check-links.mjs",
+    "preview": "astro preview",
+    "check:links": "node scripts/check-links.mjs",
+    "check:seo": "node scripts/check-seo.mjs",
+    "social": "node scripts/render-social.mjs",
+    "astro": "astro"
+  },
+  "dependencies": {
+    "@astrojs/sitemap": "^3.7.7",
+    "@astrojs/starlight": "^0.43.2",
+    "astro": "^7.4.14",
+    "sharp": "^0.35.6",
+    "starlight-llms-txt": "^0.12.0"
+  }
+}

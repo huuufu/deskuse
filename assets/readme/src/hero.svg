@@ -1,0 +1,214 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 830 467" width="830" height="467" role="img" aria-labelledby="hero-title hero-desc">
+  <title id="hero-title">Illustration: an AI client operates a Windows app through numbered elements</title>
+  <desc id="hero-desc">An AI client panel with a request and two tool calls, observe and click 7. An MCP link leads to an app window with an amber border, where every control carries a numbered mark and a pointer rests on the Save button, number 7. Captions: sees numbered elements; clicks, types, runs commands; Ctrl+Alt+F12 stops it.</desc>
+  <!--
+    Editable source of hero-dark / hero-light. Units are pixels as shown in the README
+    (830 x 467); the PNG is exported at 2x. Build with render.mjs, see ../README.md.
+    Theme colours come from the classes below (assets/brand/tokens.css). The app window is drawn dark in
+    both themes on purpose: amber needs a dark surface, and it matches assets/brand/frame-window.svg.
+    Its chrome is the brand window frame redrawn at README scale (the template scaled into this slot
+    would put the title at 7 px).
+  -->
+  <style>
+    .card { fill: #090d16 }
+    .card-line { fill: none; stroke: #1f2a44 }
+    .panel { fill: #111827; stroke: #334155 }
+    .hair { stroke: #1f2a44 }
+    .bubble-me { fill: #1e293b }
+    .bubble-ai { fill: #10203f; stroke: #2563eb }
+    .well { fill: #0b1120; stroke: #1f2a44 }
+    .dim { fill: #334155 }
+    .link { fill: none; stroke: #60a5fa }
+    .link-head { fill: #60a5fa }
+    .pill { fill: #10203f; stroke: #2563eb }
+    .t { fill: #e2e8f0 }
+    .t-muted { fill: #94a3b8 }
+    .t-action { fill: #60a5fa }
+    .icon-mark { fill: none; stroke: #60a5fa }
+    .icon-fill { fill: #60a5fa }
+    .icon-ink { fill: #e2e8f0; stroke: #e2e8f0 }
+    @media (prefers-color-scheme: light) {
+      .card { fill: #f8fafc }
+      .card-line { stroke: #d8dee9 }
+      .panel { fill: #ffffff; stroke: #cbd5e1 }
+      .hair { stroke: #d8dee9 }
+      .bubble-me { fill: #e2e8f0 }
+      .bubble-ai { fill: #dbeafe; stroke: #2563eb }
+      .well { fill: #f1f5f9; stroke: #d8dee9 }
+      .dim { fill: #cbd5e1 }
+      .link { stroke: #2563eb }
+      .link-head { fill: #2563eb }
+      .pill { fill: #dbeafe; stroke: #2563eb }
+      .t { fill: #0f172a }
+      .t-muted { fill: #475569 }
+      .t-action { fill: #1d4ed8 }
+      .icon-mark { stroke: #1d4ed8 }
+      .icon-fill { fill: #1d4ed8 }
+      .icon-ink { fill: #0f172a; stroke: #0f172a }
+    }
+  </style>
+  <defs>
+    <clipPath id="card-clip"><rect width="830" height="467" rx="16"/></clipPath>
+    <clipPath id="win-clip"><rect x="292" y="28" width="514" height="344" rx="10"/></clipPath>
+    <filter id="win-shadow" x="252" y="8" width="594" height="424" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#020617" flood-opacity=".4"/>
+    </filter>
+    <filter id="win-halo" x="262" y="-2" width="574" height="404" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+    <filter id="dialog-shadow" x="314" y="168" width="492" height="230" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#020617" flood-opacity=".6"/>
+    </filter>
+  </defs>
+
+  <g clip-path="url(#card-clip)">
+    <rect class="card" width="830" height="467"/>
+
+    <!-- AI client panel -->
+    <g id="client">
+      <rect class="panel" x="24.5" y="28.5" width="243" height="289" rx="14"/>
+      <circle cx="45" cy="53" r="8" fill="#2563eb"/>
+      <path class="hair" d="M25 77.5h242"/>
+      <rect class="bubble-me" x="100" y="91" width="156" height="62" rx="14"/>
+      <rect class="bubble-ai" x="36.5" y="167.5" width="95" height="36" rx="12"/>
+      <rect x="36" y="214" width="112" height="42" rx="12" fill="#2563eb"/>
+      <rect class="well" x="36.5" y="276.5" width="219" height="29" rx="14.5"/>
+      <rect class="dim" x="50" y="288" width="64" height="6" rx="3"/>
+    </g>
+
+    <!-- MCP link, under the panel -->
+    <g id="mcp-link">
+      <path class="link" d="M146 318v20a10 10 0 0 0 10 10h116" stroke-width="2" stroke-dasharray="5 5"/>
+      <path class="link-head" d="M271 341.5l11 6.5-11 6.5z"/>
+      <rect class="pill" x="188.5" y="335.5" width="52" height="25" rx="12.5"/>
+    </g>
+
+    <!-- App window: brand frame at README scale, amber "AI in control" border on -->
+    <g id="window">
+      <rect x="292" y="28" width="514" height="344" rx="10" fill="#0b1120" filter="url(#win-shadow)"/>
+      <g clip-path="url(#win-clip)">
+        <rect x="292" y="28" width="514" height="344" fill="#0b1120"/>
+        <rect x="292" y="28" width="514" height="34" fill="#111827"/>
+        <rect x="292" y="62" width="514" height="52" fill="#0f172a"/>
+        <path d="M292 62.5h514M292 114.5h514" stroke="#1f2a44"/>
+      </g>
+      <rect x="306" y="38" width="14" height="14" rx="3.5" fill="#334155"/>
+      <g fill="none" stroke="#94a3b8" stroke-width="1.3">
+        <path d="M731 45.5h10M778 40l10 10m0-10l-10 10"/>
+        <rect x="754.5" y="40.5" width="10" height="10" rx="1.5"/>
+      </g>
+
+      <!-- Toolbar: four buttons, marks 1 to 4 -->
+      <g fill="#1e293b">
+        <rect x="314" y="79" width="72" height="26" rx="6"/>
+        <rect x="406" y="79" width="72" height="26" rx="6"/>
+        <rect x="498" y="79" width="72" height="26" rx="6"/>
+        <rect x="590" y="79" width="72" height="26" rx="6"/>
+      </g>
+      <g fill="#475569">
+        <rect x="332" y="89" width="36" height="6" rx="3"/>
+        <rect x="424" y="89" width="36" height="6" rx="3"/>
+        <rect x="516" y="89" width="36" height="6" rx="3"/>
+        <rect x="608" y="89" width="36" height="6" rx="3"/>
+      </g>
+
+      <!-- Text area, mark 9: two lines of placeholder text -->
+      <g fill="#334155">
+        <rect x="324" y="146" width="252" height="8" rx="4"/>
+        <rect x="324" y="164" width="168" height="8" rx="4"/>
+      </g>
+
+      <!-- Marks: 2 px outline + badge, action blue -->
+      <g id="marks" fill="none" stroke="#60a5fa" stroke-width="2">
+        <rect x="311" y="76" width="78" height="32" rx="8"/>
+        <rect x="403" y="76" width="78" height="32" rx="8"/>
+        <rect x="495" y="76" width="78" height="32" rx="8"/>
+        <rect x="587" y="76" width="78" height="32" rx="8"/>
+        <rect x="307" y="129" width="484" height="229" rx="8"/>
+      </g>
+      <g id="badges" fill="#10203f" stroke="#60a5fa" stroke-width="1.5">
+        <rect x="310.75" y="65.75" width="21.5" height="18.5" rx="4"/>
+        <rect x="402.75" y="65.75" width="21.5" height="18.5" rx="4"/>
+        <rect x="494.75" y="65.75" width="21.5" height="18.5" rx="4"/>
+        <rect x="586.75" y="65.75" width="21.5" height="18.5" rx="4"/>
+        <rect x="306.75" y="119.75" width="21.5" height="18.5" rx="4"/>
+      </g>
+
+      <!-- "Save as" dialog: marks 5 to 8, number 7 emphasised -->
+      <g id="dialog">
+        <rect x="344.5" y="188.5" width="431" height="157" rx="10" fill="#111827" stroke="#334155" filter="url(#dialog-shadow)"/>
+        <rect x="436.5" y="232.5" width="321" height="29" rx="6" fill="#0b1120" stroke="#334155"/>
+        <rect x="362.5" y="292.5" width="149" height="29" rx="6" fill="#0b1120" stroke="#334155"/>
+        <rect x="374" y="304" width="70" height="6" rx="3" fill="#475569"/>
+        <path d="M490 304.5l5 5 5-5" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="588" y="291" width="80" height="32" rx="6" fill="#10203f"/>
+        <rect x="684" y="291" width="74" height="32" rx="6" fill="#1e293b"/>
+        <g fill="none" stroke="#60a5fa" stroke-width="2">
+          <rect x="433" y="229" width="328" height="36" rx="8"/>
+          <rect x="359" y="289" width="156" height="36" rx="8"/>
+          <rect x="681" y="288" width="80" height="38" rx="8"/>
+        </g>
+        <rect x="582" y="285" width="92" height="44" rx="11" fill="none" stroke="#2563eb" stroke-width="4" opacity=".45"/>
+        <rect x="585" y="288" width="86" height="38" rx="8" fill="none" stroke="#60a5fa" stroke-width="2"/>
+        <g fill="#10203f" stroke="#60a5fa" stroke-width="1.5">
+          <rect x="432.75" y="218.75" width="21.5" height="18.5" rx="4"/>
+          <rect x="358.75" y="278.75" width="21.5" height="18.5" rx="4"/>
+          <rect x="680.75" y="277.75" width="21.5" height="18.5" rx="4"/>
+        </g>
+        <rect x="582" y="272" width="27" height="23" rx="5" fill="#2563eb"/>
+        <path d="M0 0l31 10.5-14.5 6L10.5 31z" transform="translate(651 313) scale(.82)" fill="#f8fafc" stroke="#0b1220" stroke-width="2.4" stroke-linejoin="round"/>
+      </g>
+
+      <!-- AI in control -->
+      <g id="ai-border" fill="none" stroke="#f59e0b">
+        <rect x="292" y="28" width="514" height="344" rx="10" stroke-width="9" opacity=".45" filter="url(#win-halo)"/>
+        <rect x="294" y="30" width="510" height="340" rx="8" stroke-width="4"/>
+      </g>
+    </g>
+
+    <!-- Caption icons -->
+    <g id="caption-icons">
+      <rect class="icon-mark" x="27" y="415" width="18" height="14" rx="3.5" stroke-width="2"/>
+      <rect class="icon-fill" x="23" y="410" width="11" height="10" rx="2.5"/>
+      <path class="icon-ink" d="M0 0l31 10.5-14.5 6L10.5 31z" transform="translate(305 412) scale(.6)" stroke-width="2" stroke-linejoin="round"/>
+      <circle cx="631" cy="422" r="10.5" fill="#dc2626"/>
+      <rect x="627" y="418" width="8" height="8" rx="1.5" fill="#ffffff"/>
+    </g>
+
+    <!-- All words (one layer; translate here) -->
+    <g id="words" font-family="Inter, 'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="400">
+      <text class="t" x="61" y="58.5" font-size="15" font-weight="600">AI client</text>
+      <text class="t" x="114" y="116" font-size="16">Save this note as</text>
+      <text class="t" x="114" y="138" font-size="16">report.txt</text>
+      <text class="t-action" x="51" y="191" font-size="16" font-weight="500" font-family="'Cascadia Mono', Consolas, monospace">observe</text>
+      <text x="55" y="241.5" font-size="18" font-weight="700" font-family="'Cascadia Mono', Consolas, monospace" fill="#ffffff">click 7</text>
+      <text class="t-action" x="214.5" y="353" font-weight="700" text-anchor="middle">MCP</text>
+
+      <text x="330" y="50" fill="#94a3b8">Notes</text>
+      <g font-weight="700" text-anchor="middle" fill="#60a5fa">
+        <text x="321.5" y="80">1</text>
+        <text x="413.5" y="80">2</text>
+        <text x="505.5" y="80">3</text>
+        <text x="597.5" y="80">4</text>
+        <text x="443.5" y="233">5</text>
+        <text x="369.5" y="293">6</text>
+        <text x="691.5" y="292">8</text>
+        <text x="317.5" y="134">9</text>
+      </g>
+      <text x="595.5" y="289.5" font-size="16" font-weight="700" text-anchor="middle" fill="#ffffff">7</text>
+      <text x="362" y="215" font-size="15" font-weight="600" fill="#e2e8f0">Save as</text>
+      <text x="362" y="252" fill="#94a3b8">File name</text>
+      <text x="448" y="252" fill="#e2e8f0">report.txt</text>
+      <text x="628" y="312" font-weight="600" text-anchor="middle" fill="#e2e8f0">Save</text>
+      <text x="721" y="312" text-anchor="middle" fill="#e2e8f0">Cancel</text>
+
+      <g font-size="16" font-weight="600">
+        <text class="t" x="54" y="428">Sees numbered elements</text>
+        <text class="t" x="332" y="428">Clicks, types, runs commands</text>
+        <text class="t" x="649" y="428">Ctrl+Alt+F12 stops it</text>
+      </g>
+    </g>
+
+    <rect class="card-line" x=".5" y=".5" width="829" height="466" rx="15.5"/>
+  </g>
+</svg>

@@ -1,0 +1,40 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.locale.1.28.0.schema.json
+# Rendered by packaging/winget/render-winget.ps1 from packaging/winget/templates/.
+
+PackageIdentifier: @@PACKAGE_IDENTIFIER@@
+PackageVersion: @@VERSION@@
+PackageLocale: zh-CN
+Publisher: DeskUse Contributors
+PublisherUrl: @@REPO_URL@@
+PublisherSupportUrl: @@ISSUES_URL@@
+PackageName: DeskUse
+PackageUrl: @@DOCS_URL@@zh-cn/
+License: MIT
+LicenseUrl: @@LICENSE_URL@@
+ShortDescription: Windows 上的 Computer Use MCP 服务器，让 Gemini、Claude、ChatGPT、Cursor 或 Codex 远程及本地操作你的电脑。
+Description: |-
+  DeskUse 是一个开源的 MCP 服务器，让 Gemini（网页与手机端）、Claude、ChatGPT、Claude Code、Cursor、Codex 等 AI 客户端查看并操作一台 Windows 电脑：屏幕、鼠标和键盘、Shell、文件、Office 文档和 Chrome。
+  本地客户端用 "deskuse serve --stdio" 启动它；也可以作为带托盘图标与内置公网隧道的本地 HTTP 服务器运行，供远程客户端连接。
+  审批默认关闭：AI 会无需确认直接执行操作，权限与你的 Windows 账户相同。一组破坏性操作始终拒绝，但它是基于文本模式的过滤，不是沙箱。
+  DeskUse 是独立的开源项目，与 Google 无关联，非官方项目，也未获得 Google 的认可或赞助。
+Tags:
+- mcp
+- mcp-server
+- computer-use
+- desktop-automation
+- windows-automation
+- ui-automation
+- ocr
+ReleaseNotesUrl: @@RELEASE_NOTES_URL@@
+InstallationNotes: |-
+  审批默认关闭：AI 会无需确认直接执行操作。连接客户端之前，请先了解它能做什么：@@DOCS_URL@@zh-cn/concepts/security-model/
+  程序没有做代码签名。紧急停止：Ctrl+Alt+F12。
+Documentations:
+- DocumentLabel: 快速开始
+  DocumentUrl: @@DOCS_URL@@zh-cn/start/quickstart/
+- DocumentLabel: 安全模型
+  DocumentUrl: @@DOCS_URL@@zh-cn/concepts/security-model/
+- DocumentLabel: 卸载并删除所有数据
+  DocumentUrl: @@DOCS_URL@@zh-cn/help/uninstall/
+ManifestType: locale
+ManifestVersion: 1.28.0

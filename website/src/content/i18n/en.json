@@ -1,0 +1,8 @@
+{
+	"gwu.footer.notice": "{{name}} is an independent open-source project released under the {{license}} license. It is not affiliated with, endorsed by or sponsored by Google. Gemini is a trademark of Google LLC. Other names are trademarks of their owners.",
+	"gwu.footer.source": "Source on GitHub",
+	"gwu.footer.nav": "Site",
+	"gwu.footer.docs": "Documentation",
+	"gwu.footer.issues": "Report an issue",
+	"gwu.footer.llms": "llms.txt"
+}

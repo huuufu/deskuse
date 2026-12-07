@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" role="img" aria-label="DeskUse">
+  <!-- Single-colour mark. Inherits `color` when inlined; renders black when loaded through <img>. -->
+  <title>DeskUse</title>
+  <path d="M44 2h6a12 12 0 0 1 12 12v36a12 12 0 0 1-12 12H14A12 12 0 0 1 2 50v-6l6-6v12a6 6 0 0 0 6 6h36a6 6 0 0 0 6-6V14a6 6 0 0 0-6-6H38z"/>
+  <path stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M10 10l31 10.5-14.5 6L20.5 41z"/>
+</svg>

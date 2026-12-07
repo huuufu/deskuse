@@ -1,0 +1,37 @@
+[package]
+name = "winuse-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[features]
+# UI locales compiled into the binary (English is always included). The default build is
+# universal; `--no-default-features --features locale-ja` builds an English + Japanese binary
+# that embeds no other locale's text. See `locales/README.md`.
+default = ["locale-ja", "locale-zh-cn"]
+locale-ja = ["winuse-common/locale-ja"]
+locale-zh-cn = ["winuse-common/locale-zh-cn"]
+
+[[bin]]
+name = "deskuse"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+dashmap.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+winuse-browser = { path = "../winuse-browser" }
+winuse-common = { path = "../winuse-common", default-features = false }
+winuse-isolation = { path = "../winuse-isolation" }
+winuse-mcp = { path = "../winuse-mcp" }
+winuse-security = { path = "../winuse-security" }
+winuse-sys = { path = "../winuse-sys" }
+winuse-win32 = { path = "../winuse-win32" }

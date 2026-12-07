@@ -1,0 +1,211 @@
+---
+title: "Configuration reference (config.json)"
+description: Every key of config.json with type, default and effect, the data folder layout, environment variables, and which keys are read but unused.
+sidebar:
+  label: Configuration
+  order: 30
+---
+
+DeskUse reads its settings once at start from `config.json` in the data folder (`%LOCALAPPDATA%\DeskUse` by default); `serve` flags override some keys for one run.
+
+This page documents version 2.0.0 and was checked against its source code, `crates/winuse-common/src/config.rs`. The policy file `policy.yaml` has its own page: [policy reference](./policy.md).
+
+## Where configuration comes from
+
+1. **`config.json`.** Default path `%LOCALAPPDATA%\DeskUse\config.json`. If the environment variable `DESKUSE_DATA_DIR` is set and not empty, the default data folder is that folder instead. The global option `--config <path>` uses any other file.
+2. **`serve` flags** override keys in memory for that run; they are not saved. See [`serve`](./cli.md#serve).
+3. **The UI language** is the one setting with more sources: `--lang`, then `DESKUSE_LANG`, then `language` below. See [UI language](./cli.md#ui-language).
+4. **`policy.yaml`**, a separate file at `policy_path`. See [policy reference](./policy.md).
+
+There are no other sources: no registry settings and no `.env` file.
+
+Rules for `config.json`:
+
+- **Created on first start.** `serve`, `guest-agent` and the writing forms of `config` create the file with defaults and newly generated random secrets if it does not exist, and fill in an empty secret or path.
+- **Missing keys take their defaults.** You can write only the keys you want to change. Keys the program does not know are ignored.
+- **Read once.** Changes take effect at the next start; there is no reload while running (unlike `policy.yaml`).
+- **Saved atomically** through `config.json.tmp`, then renamed.
+- **Invalid JSON** stops every command with `failed parsing config JSON at <path>`; a value of the wrong type gives `failed decoding config JSON at <path>`.
+- **No `autonomous_mode` key** (a file from an older version): it is treated as `true` and a warning is logged.
+- **With `--config`:** `data_dir`, `policy_path` and `isolation.sandbox_shared_dir` that are not set in the file are placed in the folder that contains the file. Commands that write the configuration save those values into it.
+- **Without `--config`:** a `data_dir` set in the file moves the data folder (policy, OAuth store, tunnel state), but the configuration file itself is still read from the default path.
+
+A minimal file that changes two settings:
+
+```json
+{
+  "autonomous_mode": false,
+  "system_tools": { "enable_browser": false }
+}
+```
+
+## Keys
+
+Types: `string`, `bool`, integer types (`u8`, `u16`, `u32`, `u64`, `usize`, unsigned), `f64` (number), `string[]` (array of strings). **Secret** marks a value that grants access; keep it private.
+
+### Top level
+
+| Key | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `data_dir` | string | `%LOCALAPPDATA%\DeskUse` (see above) | Folder for all state. Layout: [data folder](#data-folder-layout). |
+| `policy_path` | string | `<data_dir>\policy.yaml` | Policy file. |
+| `autonomous_mode` | bool | `true` | `true`: high-risk (L3) actions run without asking, so approvals are off. `false`: they need your approval, as with `--strict-approvals`. What this means in practice: [security model](../concepts/security-model.md), [strict approvals](../guides/strict-approvals.md). |
+| `compact_tool_mode` | bool | `true` | `true`: `tools/list` shows only `deskuse`. `false`: 35 tools, as with `--full-tools`. See [tool reference](./tools.md#one-tool-or-35). |
+| `auto_open_pip` | bool | `true` | Not used in this version. |
+| `start_minimized` | bool | `false` | Not used in this version. |
+| `log_level` | string | `"INFO"` | Log filter (case-insensitive, for example `debug`, `warn`), used when `RUST_LOG` is not set. Logs go to stderr only; no log file is written. |
+| `language` | string | `"auto"` | UI language: `"auto"` follows the Windows display language; otherwise a tag such as `"en"`, `"ja"` or `"zh-CN"`. `--lang` and `DESKUSE_LANG` take precedence. A value that selects no supported language is skipped with a warning in the log. Set with `config --language`. Rules: [UI language](./cli.md#ui-language). A file from an older version without this key reads as `"auto"`. |
+
+### `server`
+
+| Key | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `host` | string | `"127.0.0.1"` | Bind address. `serve --host` overrides it. |
+| `port` | u16 | `18765` | Bind port. Also used to recognize the local console address, which the AI is not allowed to open. `serve --port` overrides it. |
+| `public_base_url` | string | `""` | Public origin to advertise (for example `https://<name>.example.com`) when no tunnel provides one, for example behind your own reverse proxy with `tunnel.mode` `none`. Set with `config --public-base-url`. |
+| `allowed_origins` | string[] | `["https://gemini.google.com", "https://aistudio.google.com", "http://127.0.0.1", "http://localhost"]` | Not used in this version. The MCP and OAuth endpoints answer any origin (`Access-Control-Allow-Origin: *`). |
+
+### `auth`
+
+How remote clients use these values: [remote authentication](../concepts/remote-auth.md).
+
+| Key | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `require_auth` | bool | `true` | `false` removes authentication from `/mcp` entirely, for every client that can reach the port or the tunnel. |
+| `oauth_signing_secret` | string | 48 random letters and digits | **Secret.** Not used to sign anything in this version (tokens are random strings looked up in the store); only removed from tool output. |
+| `static_client_id` | string | `winuse-` + 16 hex digits | A pre-registered OAuth client, with redirect URIs `https://gemini.google.com` and `http://127.0.0.1` and client authentication `client_secret_post`. |
+| `static_client_secret` | string | 32 random letters and digits | **Secret.** Secret of that client. |
+| `local_bearer_token` | string | `wu_` + 36 random letters and digits | **Secret.** Bearer token accepted on `/mcp` only for direct loopback connections without proxy headers (refused through the bundled Tailscale sidecar; untested through other tunnels), and on the read and maintenance console APIs. See [HTTP reference](./http-api.md#authentication). |
+| `access_token_ttl_sec` | u64 | `43200` (12 hours) | Lifetime of OAuth access tokens. |
+| `refresh_token_ttl_sec` | u64 | `2592000` (30 days) | Lifetime of OAuth refresh tokens. |
+| `require_pairing_code` | bool | `true` | Require the 6-digit pairing code on the consent page. |
+
+### `tunnel`
+
+How the modes work: [remote access](../guides/remote-access.md), [Cloudflare tunnel](../guides/cloudflare-tunnel.md).
+
+| Key | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `enabled` | bool | `true` | Master switch for the tunnel. |
+| `mode` | string | `"auto"` | `auto`, `tsnet` (also accepted: `tsnet_embedded`, `embedded`), `tailscale` (`tailscale_funnel`, `funnel`), `quick` (`cloudflare_quick`), `named` (`cloudflare_named`), `none`. Set with `config --tunnel-mode`; `serve --tunnel` overrides it. |
+| `cloudflared_path` | string | `""` | Path of `cloudflared.exe`. Empty: `C:\Program Files (x86)\cloudflared\`, then `C:\Program Files\cloudflared\`, then `PATH`. |
+| `tailscale_path` | string | `""` | Path of `tailscale.exe`. Empty: `C:\Program Files\Tailscale\`, then `C:\Program Files (x86)\Tailscale\`, then `PATH`. |
+| `tsnet_path` | string | `""` | Path of the bundled sidecar `deskuse-tsfunnel.exe`. Empty: next to `deskuse.exe`, then `<data_dir>\bin\`, then `PATH`. |
+| `tsnet_hostname` | string | `"deskuse"` | Name of the bundled Tailscale node; the first part of the `https://<name>.<tailnet>.ts.net` address. |
+| `tsnet_auth_key` | string | `""` | **Secret.** Optional Tailscale auth key for signing in without a browser. It is passed to the sidecar on its command line, where other local programs can read it. |
+| `auto_open_login_url` | bool | `true` | Open the Tailscale sign-in or Funnel-enable page in the browser automatically. `serve --no-auto-open-login` and `--silent` turn it off for one run. |
+| `named_tunnel_token` | string | `""` | **Secret.** Cloudflare named-tunnel token. A non-empty value makes `auto` choose the named tunnel. Passed to `cloudflared` on its command line. |
+| `public_hostname` | string | `""` | Host name of the Cloudflare named tunnel, used only to show and advertise the address (`https://<public_hostname>`); it is not checked against Cloudflare. |
+| `auto_restart` | bool | `true` | Restart a tunnel process that exits unexpectedly, after 3, 6, 12, 24, then 30 seconds. |
+
+### `capture`
+
+How these are used: [observation](../concepts/observation.md).
+
+| Key | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `max_image_edge` | u32 | `1280` | Longest edge, in pixels, of screenshots sent to the client. |
+| `image_format` | string | `"JPEG"` | `"PNG"` (any case) sends PNG; any other value sends JPEG. |
+| `jpeg_quality` | u8 | `78` | JPEG quality, limited to 40 to 98. |
+| `som_max_elements` | usize | `120` | Maximum numbered elements per observation (UI Automation plus OCR). |
+| `enable_ocr_fallback` | bool | `true` | Run OCR automatically when UI Automation finds too few elements. |
+| `ocr_min_uia_elements` | usize | `8` | "Too few" for that fallback. |
+| `uia_max_depth` | u32 | `14` | How deep the UI Automation tree is walked. |
+| `uia_timeout_sec` | f64 | `2.5` | Time limit for collecting UI Automation elements. |
+
+### `isolation`
+
+Only `host` is a complete mode. Read [isolation modes](../concepts/isolation-modes.md) before changing these.
+
+| Key | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `default_mode` | string | `"host"` | Mode at start: `host`, `vdesktop`, `sandbox`, `hyperv`. A guest mode here also allows `switch_mode` to the guest modes. |
+| `guest_agent_host` | string | `"127.0.0.1"` | Address of the guest agent, used by both `sandbox` and `hyperv`. `switch_mode` to a guest mode is refused while it is a loopback address in any spelling (the default `127.0.0.1`, `localhost`, `[::1]`, `0.0.0.0` and similar), empty or not a plain host name or address, unless `default_mode` is a guest mode. |
+| `guest_agent_port` | u16 | `18945` | Port of the guest agent. |
+| `guest_agent_token` | string | 32 random letters and digits | **Secret.** Bearer token for the guest agent; also the default `--token` of [`guest-agent`](./cli.md#guest-agent). |
+| `hyperv_vm_name` | string | `""` | Not used in this version. |
+| `sandbox_shared_dir` | string | `<data_dir>\sandbox_share` | The folder is created at start; it is not otherwise used in this version. |
+| `vdesktop_name` | string | `"DeskUseDesktop"` | Not used in this version. |
+
+### `control_guard`
+
+What these protect: [human control](../concepts/human-control.md). `serve --no-guards` turns off the first, second and fifth key for one run.
+
+| Key | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `enable_human_yield` | bool | `true` | Watch the physical mouse and keyboard: input during an AI action pauses the AI until you resume; input just before an action makes it wait (see the next key). |
+| `enable_amber_border` | bool | `true` | Show the amber border while the AI sends input. |
+| `consent_countdown_sec` | u32 | `0` | Not used in this version. |
+| `human_yield_cooldown_ms` | u64 | `1500` | After physical input, GUI input actions (click, type, hotkey, scroll, drag) are refused with `USER_CONTROL` for this long. This wait ends by itself; a pause caused by input during an action does not. |
+| `enable_global_hotkey` | bool | `true` | Register the emergency-stop hotkeys Ctrl+Alt+F12 and Ctrl+Alt+Pause. |
+
+### `system_tools`
+
+| Key | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `enable_shell` | bool | `true` | Offer the shell tools (`shell_start`, `shell_read`, `shell_input`, `shell_kill`, `sys_list_processes`). |
+| `enable_filesystem` | bool | `true` | Offer the file tools (`fs_*`). |
+| `enable_documents` | bool | `true` | Offer the document tools (`doc_*`). |
+| `enable_browser` | bool | `true` | Offer the browser tools (`browser_*`). |
+| `shell_default_timeout_sec` | u64 | `30` | How long `shell_start` waits before returning when the call gives no `timeout_ms`. |
+| `max_file_read_bytes` | usize | `2097152` (2 MiB) | Largest file `fs_read` accepts. Values below 65536 act as 65536. |
+| `max_search_results` | usize | `150` | Matches returned by `fs_search` when the call gives no `max_results`, limited to 1 to 500. The `fs_search` schema advertises the same number as its default. |
+| `allowed_roots` | string[] | `[]` | When not empty, writes (`fs_write`, `fs_edit`, `doc_excel_write`, `doc_word_write`) outside these folders are denied. It does not limit reading or shell commands. |
+| `chrome_cdp_url` | string | `"http://127.0.0.1:9222"` | Chrome DevTools endpoint for the browser tools and `doctor`. |
+
+A disabled group is removed from the tool list and its calls fail with `POLICY_DENIED`; `sys_list_processes` still runs when called by name. See [tool reference](./tools.md#one-tool-or-35).
+
+### Keys that are read but not used
+
+In this version these keys are parsed and saved but change nothing: `auto_open_pip`, `start_minimized`, `server.allowed_origins`, `control_guard.consent_countdown_sec`, `isolation.hyperv_vm_name`, `isolation.vdesktop_name`. `isolation.sandbox_shared_dir` only causes the folder to be created. `auth.oauth_signing_secret` is only removed from tool output.
+
+## Secrets and what is stored in plain text
+
+`config.json` stores all values in plain text, including the six secrets marked above: `auth.oauth_signing_secret`, `auth.static_client_secret`, `auth.local_bearer_token`, `tunnel.tsnet_auth_key`, `tunnel.named_tunnel_token`, `isolation.guest_agent_token`. `oauth\store.json` stores OAuth clients and their access and refresh tokens in plain text. Any program running under your Windows account can read both files. `deskuse config --show` prints the configuration with these six secrets masked.
+
+Through the tools, the policy denies reading `config.json`, `oauth\` and `tsnet_state\` in the data folder, and denies shell working folders inside the data folder. `policy.yaml` can be read but not written. `fs_list` makes no policy check and can list the file names. Details: [policy reference](./policy.md). Background: [security model](../concepts/security-model.md).
+
+## Data folder layout
+
+| Path under `data_dir` | Created by | Content |
+| --- | --- | --- |
+| `config.json` | first start | All settings, including secrets, in plain text. |
+| `policy.yaml` | first `serve` | Copy of the built-in default policy; you can edit it; reloaded when it changes. |
+| `oauth\store.json` | first OAuth registration or token | Authorized OAuth clients and all tokens, in plain text. |
+| `logs\` | every start | Created but empty: nothing writes log files. |
+| `exports\` | every start | Default output folder of `build-skill`. |
+| `sandbox_share\` | every start | Created; not otherwise used. |
+| `tsnet_state\` | tunnel mode `tsnet` (or `auto` choosing it) | Identity and state of the bundled Tailscale node. Deleted by "Switch Tailscale account" in the console. |
+| `cf_quick_home\` | tunnel mode `quick` | Separate home folder for `cloudflared`. |
+| `bin\deskuse-tsfunnel.exe` | never created by the program | Optional place for the tunnel sidecar. |
+
+The action log (last 300 entries) and screenshots (last 24 observations) are kept in memory only and are lost when the server exits. Keep the program files in another folder than the data folder.
+
+## Environment variables
+
+Variables the program reads:
+
+| Variable | Effect |
+| --- | --- |
+| `DESKUSE_DATA_DIR` | When set and not empty, the default data folder, and with it the default `config.json` location. `--config` still takes precedence. Legacy `GEMINI_WINUSE_DATA_DIR` is also accepted as a fallback. |
+| `DESKUSE_LANG` | UI language, for example `ja`. Used when `--lang` is not given; takes precedence over `language` in `config.json`. Empty or `auto` means not set. Legacy `GEMINI_WINUSE_LANG` is also accepted as a fallback. See [UI language](./cli.md#ui-language). |
+| `DESKUSE_PRINT_CONSOLE_KEY` | When `1`, `serve` prints the console key (kept only in memory) in its start-up summary. Legacy `WINUSE_PRINT_CONSOLE_KEY` is also accepted. Guide: [run a second instance](../guides/dev-instance.md). |
+| `RUST_LOG` | Log filter; overrides `log_level`. |
+| `LOCALAPPDATA` | Location of the default data folder, which the policy also protects. |
+| `USERPROFILE` | Working folder for shell commands when the server's own folder is inside its data folder. |
+| `TMP`, `TEMP` | Read indirectly through the Windows temp folder: the second choice for that working folder. |
+| `SystemRoot`, `ProgramFiles`, `ProgramFiles(x86)` | Trusted installation folders for the launch allow-list, and locating Windows programs such as `wscript.exe`. |
+| `PATH` | Finding `tailscale.exe`, `cloudflared.exe` and `deskuse-tsfunnel.exe`, and the Python launcher for script launches. |
+
+There are no other `DESKUSE_*`, `WINUSE_*` or `GEMINI_WINUSE_*` variables. The Windows display language is read through the Windows API, not from an environment variable. (Only a build for another operating system, used for development, reads `LC_ALL`, `LC_MESSAGES` and `LANG` instead.)
+
+Variables passed on to child processes:
+
+- The tunnel sidecar `deskuse-tsfunnel.exe` inherits the server's environment. The Tailscale library inside it reads `TS_AUTHKEY`, `TS_AUTH_KEY`, `TS_CONTROL_URL`, `TS_CLIENT_ID`, `TS_CLIENT_SECRET`, `TS_ID_TOKEN` and `TS_AUDIENCE`, so these can affect its sign-in if they are set. Their precedence over `tunnel.tsnet_auth_key` is not determined.
+- `cloudflared` in `quick` mode runs with `HOME` and `USERPROFILE` set to `<data_dir>\cf_quick_home`.
+
+## Related pages
+
+- [Command-line reference](./cli.md)
+- [Policy reference](./policy.md)
+- [Security model](../concepts/security-model.md)

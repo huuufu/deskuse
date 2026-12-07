@@ -1,0 +1,39 @@
+[package]
+name = "winuse-sys"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+calamine.workspace = true
+csv.workspace = true
+dashmap.workspace = true
+globset.workspace = true
+ignore.workspace = true
+lopdf.workspace = true
+parking_lot.workspace = true
+quick-xml.workspace = true
+regex.workspace = true
+rust_xlsxwriter.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+similar.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+walkdir.workspace = true
+zip.workspace = true
+winuse-common = { path = "../winuse-common", default-features = false }
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.58"
+features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+]

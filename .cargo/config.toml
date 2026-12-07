@@ -1,0 +1,13 @@
+# Link the C runtime into the executables instead of loading VCRUNTIME140.dll at start.
+#
+# That DLL belongs to the Visual C++ Redistributable, which is not part of Windows: without
+# this setting deskuse.exe fails to start on a PC that never had it installed, while the
+# project says no runtime has to be installed.
+#
+# These flags apply to every plain cargo command in this repository (build, test, clippy) and
+# to CI. They do NOT apply when RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS is set in the environment:
+# cargo then uses only the environment value. scripts/build-release.ps1 sets
+# CARGO_ENCODED_RUSTFLAGS (path remapping) and therefore passes the same flag itself, and it
+# checks the import table of the finished executables.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -1,0 +1,72 @@
+# cargo-deny configuration (checked with cargo-deny 0.22).
+# Run locally with: cargo deny check
+# Reference: https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+# The product is Windows-only. Limiting the graph to the shipped target keeps
+# crates that are only used on Linux, macOS, WASM or other Windows ABIs out of
+# the license and advisory checks.
+targets = ["x86_64-pc-windows-msvc"]
+all-features = false
+no-default-features = false
+
+[output]
+feature-depth = 1
+
+[advisories]
+# Every vulnerability advisory is an error. Unmaintained and unsound advisories
+# are errors when a workspace crate depends on the affected crate directly.
+unmaintained = "workspace"
+unsound = "workspace"
+yanked = "warn"
+# Each ignored advisory needs a reason and, ideally, an expiry date.
+ignore = []
+
+[licenses]
+# Licenses found in Cargo.lock for the x86_64-pc-windows-msvc target.
+# MPL-2.0 is file-level copyleft: it is used by cssparser, cssparser-macros,
+# dtoa-short, selectors (via scraper) and option-ext (via dirs). Shipping them
+# unmodified in a binary is fine; modified copies of their source files must be
+# published under MPL-2.0. See THIRD_PARTY_NOTICES.md.
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+    "0BSD",
+]
+confidence-threshold = 0.8
+exceptions = []
+
+[licenses.private]
+# Workspace crates are not published to crates.io. This only takes effect for
+# crates that set `publish = false` in their manifest.
+ignore = true
+registries = []
+
+[bans]
+# The windows-* crates and a few others appear in more than one major version.
+multiple-versions = "warn"
+wildcards = "allow"
+highlight = "all"
+workspace-default-features = "allow"
+external-default-features = "allow"
+allow = []
+deny = []
+skip = []
+skip-tree = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

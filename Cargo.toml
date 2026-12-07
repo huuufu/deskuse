@@ -1,0 +1,68 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/winuse-common",
+    "crates/winuse-security",
+    "crates/winuse-win32",
+    "crates/winuse-sys",
+    "crates/winuse-browser",
+    "crates/winuse-isolation",
+    "crates/winuse-mcp",
+    "crates/winuse-cli",
+]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2021"
+authors = ["DeskUse Contributors"]
+license = "MIT"
+rust-version = "1.89"
+
+[workspace.dependencies]
+anyhow = "1"
+async-trait = "0.1"
+axum = { version = "0.8", features = ["json", "macros", "ws"] }
+base64 = "0.22"
+calamine = "0.39"
+clap = { version = "4", features = ["derive", "env"] }
+csv = "1"
+dashmap = "6"
+dirs = "6"
+fast_image_resize = { version = "5", features = ["image"] }
+futures-util = "0.3"
+globset = "0.4"
+ignore = "0.4"
+image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png"] }
+lopdf = { version = "0.47", default-features = false, features = ["rayon"] }
+parking_lot = "0.12"
+quick-xml = "0.42"
+rand = "0.8"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["charset", "http2", "json", "rustls-tls"] }
+rust_xlsxwriter = "0.105"
+scraper = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_urlencoded = "0.7"
+serde_yaml = "0.9"
+sha2 = "0.10"
+similar = "2"
+thiserror = "2"
+time = { version = "0.3.47", features = ["parsing"] }
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+url = "2"
+uuid = { version = "1", features = ["serde", "v4"] }
+walkdir = "2"
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

@@ -1,0 +1,40 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.locale.1.28.0.schema.json
+# Rendered by packaging/winget/render-winget.ps1 from packaging/winget/templates/.
+
+PackageIdentifier: @@PACKAGE_IDENTIFIER@@
+PackageVersion: @@VERSION@@
+PackageLocale: ja-JP
+Publisher: DeskUse Contributors
+PublisherUrl: @@REPO_URL@@
+PublisherSupportUrl: @@ISSUES_URL@@
+PackageName: DeskUse
+PackageUrl: @@DOCS_URL@@ja/
+License: MIT
+LicenseUrl: @@LICENSE_URL@@
+ShortDescription: Windows 向けの Computer Use MCP サーバー。Gemini、Claude、ChatGPT、Cursor、Codex からパソコンを操作できます。
+Description: |-
+  DeskUse は、Gemini（ウェブ・モバイル）、Claude、ChatGPT、Claude Code、Cursor、Codex などの AI クライアントに Windows パソコンの画面、マウスとキーボード、シェル、ファイル、Office 文書、Chrome を操作させるオープンソースの MCP サーバーです。
+  ローカルのクライアントからは "deskuse serve --stdio" で起動します。リモートのクライアント向けに、トレイアイコンと内蔵トンネル付きのローカル HTTP サーバーとして動かすこともできます。
+  承認は既定で無効です。AI は確認なしで、お使いの Windows アカウントと同じ権限で操作を実行します。破壊的な操作の一覧は常に拒否されますが、これはテキストのパターンによるフィルターで、サンドボックスではありません。
+  DeskUse は、Google とは提携・関係のない独立したオープンソースのプロジェクトです。Google による承認や後援も受けていません。
+Tags:
+- mcp
+- mcp-server
+- computer-use
+- desktop-automation
+- windows-automation
+- ui-automation
+- ocr
+ReleaseNotesUrl: @@RELEASE_NOTES_URL@@
+InstallationNotes: |-
+  承認は既定で無効です。AI は確認なしで操作を実行します。クライアントを接続する前に、AI が何をできるかを確認してください：@@DOCS_URL@@ja/concepts/security-model/
+  バイナリはコード署名されていません。緊急停止：Ctrl+Alt+F12。
+Documentations:
+- DocumentLabel: クイックスタート
+  DocumentUrl: @@DOCS_URL@@ja/start/quickstart/
+- DocumentLabel: セキュリティモデル
+  DocumentUrl: @@DOCS_URL@@ja/concepts/security-model/
+- DocumentLabel: アンインストールとデータの削除
+  DocumentUrl: @@DOCS_URL@@ja/help/uninstall/
+ManifestType: locale
+ManifestVersion: 1.28.0
