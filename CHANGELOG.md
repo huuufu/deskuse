@@ -9,9 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Nothing yet. Changes merged after the `v2.0.0` tag are recorded here.
 
-## [2.0.0]
-
-Not yet tagged. The release date will be added when the `v2.0.0` tag is created.
+## [2.0.0] - 2026-12-07
 
 Version 2.0.0 is the first public release. It is a rewrite of the earlier
 Python implementation as a Rust workspace of eight crates plus a Go sidecar,

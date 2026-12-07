@@ -152,7 +152,7 @@ cd sidecars\tsfunnel; go vet ./...; cd ..\..   # only if you changed the sidecar
 3. Go のサイドカーをビルドします。Go は `PATH` 上（またはリポジトリのフォルダーの隣にある `..\.toolchain\go\bin\go.exe`）にある必要があります。Go がなければ、`-SidecarExe` を指定しない限り、スクリプトは停止します。
 4. ユーザーやリポジトリのパスが埋め込まれないように、静的な C ランタイムと `--remap-path-prefix` を使ってリリースバイナリをビルドします。次の場合は失敗します。どちらかの実行ファイルが Windows に含まれない C ランタイムの DLL を必要とする場合、バイナリ内にそうしたパスが見つかった場合、選んだ言語が含まれていない場合、除外した言語のテキストが見つかった場合です。
 5. バイナリ、サイドカー、3 つのランチャー、`policy.sample.yaml` という名前にした既定のポリシー、`README_EN.txt`（組み込んだ言語に応じて `README_JA.txt` / `README_ZH.txt` も）、スキルのバンドル `deskuse-computer-use.zip`（`build-skill` で作成）を出力フォルダーにコピーします。
-6. チェックサムを小文字で記した `SHA256SUMS.txt` と、zip ファイル `DeskUse-RS-v<version>-win64-universal.zip`（単一ロケールのビルドでは `universal` の代わりにタグが入ります）、およびその `.sha256` ファイルを書き出します。
+6. チェックサムを小文字で記した `SHA256SUMS.txt` と、zip ファイル `DeskUse-v<version>-win64-universal.zip`（単一ロケールのビルドでは `universal` の代わりにタグが入ります）、およびその `.sha256` ファイルを書き出します。
 
 :::caution[リリース用スクリプトを実行する前に]
 - `-SkipChecks` を指定しない限り、スクリプトは clippy とテスト一式を実行します。テストは非表示の PowerShell プロセスを起動します（[テストを実行する](#run-the-tests)）。

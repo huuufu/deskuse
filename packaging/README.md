@@ -17,7 +17,7 @@ left unreplaced.
 | Scoop Extras bucket | the same manifest | **No** (not eligible yet, see below) | No |
 | punkpeye/awesome-mcp-servers, Glama, Smithery and other directories | nothing extra | **No** | No |
 
-No release has been tagged yet. Nothing in this folder or in the release workflow publishes to a
+Nothing in this folder or in the release workflow publishes to a
 registry, opens a pull request or pushes to another repository. Each submission below is a manual
 step by a person.
 

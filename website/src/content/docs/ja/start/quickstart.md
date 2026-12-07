@@ -19,7 +19,7 @@ Claude Code、Cursor、Codex などのローカルの AI クライアントに W
 
 ## 1. ダウンロードして展開する
 
-1. [Releases ページ](https://github.com/huuufu/deskuse/releases)を開き、最新のリリースから Windows 用の zip（`DeskUse-RS-v<version>-win64-universal.zip`）と `SHA256SUMS` をダウンロードします。Releases ページが空の場合は、最初のリリースがまだ公開されていません。代わりに[ソースからビルド](../guides/build-from-source.md)してください。
+1. [Releases ページ](https://github.com/huuufu/deskuse/releases)を開き、最新のリリースから Windows 用の zip（`DeskUse-v<version>-win64-universal.zip`）と `SHA256SUMS` をダウンロードします。Releases ページが空の場合は、最初のリリースがまだ公開されていません。代わりに[ソースからビルド](../guides/build-from-source.md)してください。
 2. zip を `SHA256SUMS` と照合して検証します。手順は[インストール：ダウンロードを検証する](./install.md#verify-the-download)にあります。
 3. 通常のフォルダー（たとえば `C:\Tools\deskuse`）に展開します。ファイルはすべて同じ場所にまとめておいてください。
 

@@ -151,7 +151,7 @@ cd sidecars\tsfunnel; go vet ./...; cd ..\..   # only if you changed the sidecar
 3. 构建 Go 边车程序。Go 必须在 `PATH` 上（或位于仓库文件夹旁边的 `..\.toolchain\go\bin\go.exe`）；没有 Go 时脚本会停止，除非你传入了 `-SidecarExe`。
 4. 用静态 C 运行时和 `--remap-path-prefix` 构建发布版二进制文件，避免嵌入你的用户路径和仓库路径。出现以下任一情况时构建会失败：任一可执行文件需要不属于 Windows 的 C 运行时 DLL；在二进制文件中发现这类路径；缺少所选的某种语言；或者发现了未包含的语言的文本。
 5. 把二进制文件、边车程序、三个启动器、重命名为 `policy.sample.yaml` 的默认策略、`README_EN.txt`（以及所含语言对应的 `README_JA.txt` / `README_ZH.txt`），和用 `build-skill` 打包的 `deskuse-computer-use.zip` 技能包复制到输出文件夹。
-6. 写出使用小写校验和的 `SHA256SUMS.txt`，以及 zip 包 `DeskUse-RS-v<version>-win64-universal.zip`（单语言构建时用所选标签代替 `universal`）和对应的 `.sha256` 文件。
+6. 写出使用小写校验和的 `SHA256SUMS.txt`，以及 zip 包 `DeskUse-v<version>-win64-universal.zip`（单语言构建时用所选标签代替 `universal`）和对应的 `.sha256` 文件。
 
 :::caution[运行发布脚本之前]
 - 除非你传入 `-SkipChecks`，它会运行 clippy 和全部测试，测试会启动隐藏的 PowerShell 进程（[运行测试](#run-the-tests)）。

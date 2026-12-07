@@ -7,7 +7,7 @@ sidebar:
 
 DeskUse 2.0.0 has real gaps: approval prompts are off by default, the isolation modes are limited, the binaries are not code-signed, and no AI client has been tested end to end; this page lists what is not implemented, what works only under conditions, what behaves differently from its description, the security limits, and what is untested.
 
-This list describes version 2.0.0 as prepared for its first release; no release has been published yet. Each item links to the page with the details. If you hit a gap that is not listed here, please [report it](./support.md).
+This list describes version 2.0.0, the first release (published on 2026-12-07). Each item links to the page with the details. If you hit a gap that is not listed here, please [report it](./support.md).
 
 ## Not implemented
 
@@ -125,6 +125,6 @@ The full defaults are in the [security model](../concepts/security-model.md). Th
 
 **Unsigned binaries.** `deskuse.exe` and `deskuse-tsfunnel.exe` are not code-signed, so SmartScreen warns and Smart App Control may block them. Verify downloads with `SHA256SUMS` and the build attestation. See ["Windows protected your PC"](./smartscreen.md).
 
-**No release yet.** No release has been published. The release workflow builds one zip for every interface language, `DeskUse-RS-v<version>-win64-universal.zip`; download it from the latest release once one exists, and check it against `SHA256SUMS`. See [verify the download](../start/install.md#verify-the-download).
+**First release.** 2.0.0, published on 2026-12-07, is the first release, so there is no update history yet. There is one release zip for every interface language, `DeskUse-v<version>-win64-universal.zip`; download it from the latest release and check it against `SHA256SUMS`. See [verify the download](../start/install.md#verify-the-download).
 
 Related: [Troubleshooting](./troubleshooting.md) · [FAQ](./faq.md) · [Security model](../concepts/security-model.md) · [Help overview](./index.md)

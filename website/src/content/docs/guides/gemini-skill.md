@@ -31,7 +31,7 @@ The skill text also tells the model that you allow the `deskuse` tool once in Ge
 
 ## Get the skill file
 
-- **From the release:** the release zip (`DeskUse-RS-v<version>-win64-universal.zip`) contains `deskuse-computer-use.zip` next to `deskuse.exe`.
+- **From the release:** the release zip (`DeskUse-v<version>-win64-universal.zip`) contains `deskuse-computer-use.zip` next to `deskuse.exe`.
 - **Build it yourself** with the program you run:
 
   ```powershell

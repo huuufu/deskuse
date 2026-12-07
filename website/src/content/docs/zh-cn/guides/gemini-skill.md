@@ -31,7 +31,7 @@ Gemini 技能是一组说明，Gemini 在任务需要时可以按它行事。我
 
 ## 获取技能文件
 
-- **从发布包获取：** 发布 ZIP（`DeskUse-RS-v<version>-win64-universal.zip`）中，`deskuse.exe` 旁边就有 `deskuse-computer-use.zip`。
+- **从发布包获取：** 发布 ZIP（`DeskUse-v<version>-win64-universal.zip`）中，`deskuse.exe` 旁边就有 `deskuse-computer-use.zip`。
 - **自己构建：** 用你正在运行的那个程序执行：
 
   ```powershell

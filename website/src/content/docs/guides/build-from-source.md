@@ -151,7 +151,7 @@ A build does this:
 3. Builds the Go sidecar. Go must be on `PATH` (or at `..\.toolchain\go\bin\go.exe`, next to the repository folder); without Go the script stops unless you pass `-SidecarExe`.
 4. Builds the release binary with the static C runtime and `--remap-path-prefix`, so that your user and repository paths are not embedded. It fails if either executable needs a C runtime DLL that is not part of Windows, if it finds such a path in the binaries, if a chosen language is missing, or if it finds text of a language that was left out.
 5. Copies the binary, the sidecar, the three launchers, the default policy as `policy.sample.yaml`, `README_EN.txt` (and `README_JA.txt` / `README_ZH.txt` for the languages built in) and the `deskuse-computer-use.zip` skill bundle (made with `build-skill`) into the output folder.
-6. Writes `SHA256SUMS.txt` with lowercase checksums, and the zip `DeskUse-RS-v<version>-win64-universal.zip` (the tags instead of `universal` for a single-locale build) with a `.sha256` file.
+6. Writes `SHA256SUMS.txt` with lowercase checksums, and the zip `DeskUse-v<version>-win64-universal.zip` (the tags instead of `universal` for a single-locale build) with a `.sha256` file.
 
 :::caution[Before you run the release script]
 - Unless you pass `-SkipChecks`, it runs clippy and the whole test suite, which starts hidden PowerShell processes ([run the tests](#run-the-tests)).

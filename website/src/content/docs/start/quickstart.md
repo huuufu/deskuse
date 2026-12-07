@@ -19,7 +19,7 @@ This page sets up the local (stdio) connection: the client starts the server its
 
 ## 1. Download and unzip
 
-1. Open the [Releases page](https://github.com/huuufu/deskuse/releases) and download the Windows zip (`DeskUse-RS-v<version>-win64-universal.zip`) and `SHA256SUMS` from the latest release. If the Releases page is empty, the first release is not out yet: [build from source](../guides/build-from-source.md) instead.
+1. Open the [Releases page](https://github.com/huuufu/deskuse/releases) and download the Windows zip (`DeskUse-v<version>-win64-universal.zip`) and `SHA256SUMS` from the latest release. If the Releases page is empty, the first release is not out yet: [build from source](../guides/build-from-source.md) instead.
 2. Verify the zip against `SHA256SUMS`. The steps are in [Install: verify the download](./install.md#verify-the-download).
 3. Unzip it into a normal folder, for example `C:\Tools\deskuse`. Keep all files together.
 

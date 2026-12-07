@@ -21,10 +21,10 @@ on a computer that matters to you.
 | 2.0.x   | Yes       |
 | < 2.0   | No        |
 
-No release has been tagged yet; 2.0.0 will be the first. Until it exists,
-report against the `main` branch and name the commit you tested. After that,
-fixes are made on the latest release line only, so please reproduce the problem
-on the latest release before reporting.
+2.0.0, released on 2026-12-07, is the first release. Fixes are made on the
+latest release line only, so please reproduce the problem on the latest release
+before reporting, and name the version you tested (or the commit, if you built
+from `main`).
 
 ## Reporting a vulnerability
 

@@ -19,7 +19,7 @@ sidebar:
 
 ## 1. 下载并解压
 
-1. 打开 [Releases 页面](https://github.com/huuufu/deskuse/releases)，从最新版本里下载 Windows 版 zip（`DeskUse-RS-v<version>-win64-universal.zip`）和 `SHA256SUMS`。如果 Releases 页面是空的，说明第一个版本还没有发布，请改为[从源码构建](../guides/build-from-source.md)。
+1. 打开 [Releases 页面](https://github.com/huuufu/deskuse/releases)，从最新版本里下载 Windows 版 zip（`DeskUse-v<version>-win64-universal.zip`）和 `SHA256SUMS`。如果 Releases 页面是空的，说明第一个版本还没有发布，请改为[从源码构建](../guides/build-from-source.md)。
 2. 用 `SHA256SUMS` 校验 zip。步骤见[安装：校验下载的文件](./install.md#verify-the-download)。
 3. 解压到一个普通文件夹，例如 `C:\Tools\deskuse`。所有文件放在一起，不要拆开。
 

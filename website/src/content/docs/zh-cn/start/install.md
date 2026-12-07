@@ -20,7 +20,7 @@ sidebar:
 
 ## zip 里有什么
 
-所有界面语言共用同一个发布包 zip，文件名为 `DeskUse-RS-v<version>-win64-universal.zip`。2.0.0 版的 zip 中包含以下文件。如果 Releases 页面是空的，说明还没有发布过任何版本；这份清单来自发布构建脚本和发布工作流。
+所有界面语言共用同一个发布包 zip，文件名为 `DeskUse-v<version>-win64-universal.zip`。2.0.0 版的 zip 中包含以下文件。如果 Releases 页面是空的，说明还没有发布过任何版本；这份清单来自发布构建脚本和发布工作流。
 
 | 文件 | 作用 |
 |---|---|

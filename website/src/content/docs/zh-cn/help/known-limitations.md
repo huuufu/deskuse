@@ -7,7 +7,7 @@ sidebar:
 
 DeskUse 2.0.0 确实存在不足：审批提示默认关闭，隔离模式能力有限，程序没有做代码签名，也没有任何 AI 客户端做过端到端测试。本页列出尚未实现的功能、有条件才能用的功能、实际行为与描述不符之处、安全方面的限制，以及尚未测试的部分。
 
-本列表描述的是为首次发布准备的 2.0.0 版；目前还没有发布过任何版本。每一项都链接到有详细说明的页面。如果你遇到了这里没有列出的不足，请[报告给我们](./support.md)。
+本列表描述的是首个发布版本 2.0.0（2026-12-07 发布）。每一项都链接到有详细说明的页面。如果你遇到了这里没有列出的不足，请[报告给我们](./support.md)。
 
 ## 尚未实现
 
@@ -125,6 +125,6 @@ DeskUse 2.0.0 确实存在不足：审批提示默认关闭，隔离模式能力
 
 **未签名的程序。** `deskuse.exe` 和 `deskuse-tsfunnel.exe` 没有做代码签名，所以 SmartScreen 会发出警告，智能应用控制可能会阻止它们运行。请用 `SHA256SUMS` 和构建证明（build attestation）校验下载的文件。见[“Windows 已保护你的电脑”](./smartscreen.md)。
 
-**尚无发布版本。** 目前还没有发布过任何版本。发布工作流会构建一个所有界面语言共用的 zip，即 `DeskUse-RS-v<version>-win64-universal.zip`；等有了发布版本，请从最新发布页下载，并用 `SHA256SUMS` 校验。见[校验下载的文件](../start/install.md#verify-the-download)。
+**首个发布版本。** 2026-12-07 发布的 2.0.0 是第一个发布版本，还没有任何更新记录。所有界面语言共用一个发布 zip，即 `DeskUse-v<version>-win64-universal.zip`；请从最新发布页下载，并用 `SHA256SUMS` 校验。见[校验下载的文件](../start/install.md#verify-the-download)。
 
 相关页面：[故障排查](./troubleshooting.md) · [常见问题](./faq.md) · [安全模型](../concepts/security-model.md) · [帮助概览](./index.md)

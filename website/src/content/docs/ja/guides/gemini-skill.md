@@ -31,7 +31,7 @@ Gemini のスキルは、タスクで必要になったときに Gemini が従�
 
 ## スキルのファイルを入手する
 
-- **リリースから入手する：** リリースの zip（`DeskUse-RS-v<version>-win64-universal.zip`）には、`deskuse.exe` と同じ場所に `deskuse-computer-use.zip` が含まれています。
+- **リリースから入手する：** リリースの zip（`DeskUse-v<version>-win64-universal.zip`）には、`deskuse.exe` と同じ場所に `deskuse-computer-use.zip` が含まれています。
 - **自分でビルドする：** 実行しているプログラムで、次のコマンドを実行します。
 
   ```powershell

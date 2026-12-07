@@ -20,7 +20,7 @@ To install DeskUse, download the Windows zip from the project's GitHub releases,
 
 ## What is in the zip
 
-There is one release zip for every interface language, named `DeskUse-RS-v<version>-win64-universal.zip`. For version 2.0.0 it holds these files. If the Releases page is empty, no release has been published yet; the list comes from the release build script and workflow.
+There is one release zip for every interface language, named `DeskUse-v<version>-win64-universal.zip`. For version 2.0.0 it holds these files. If the Releases page is empty, no release has been published yet; the list comes from the release build script and workflow.
 
 | File | Role |
 |---|---|
