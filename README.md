@@ -251,6 +251,10 @@ Changes: [CHANGELOG.md](CHANGELOG.md).
 - **Report a vulnerability:** privately, as described in [SECURITY.md](SECURITY.md), not in a public issue.
 - **Get help:** [SUPPORT.md](SUPPORT.md), the [docs][docs] and [Discussions][discussions].
 
+## Community
+
+<a href="https://linux.do"><img src="https://linux.do/logo-128.svg" alt="LINUX DO" height="24" align="absmiddle"></a> This project recognizes and supports the [LINUX DO](https://linux.do) community.
+
 ## License and notices
 
 Released under the [MIT License](LICENSE). Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); the bundled helper embeds Tailscale's `tsnet` library. The numbered marks follow the Set-of-Mark prompting technique.

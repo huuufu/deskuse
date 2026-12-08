@@ -251,6 +251,10 @@ cargo build --release --locked -p winuse-cli
 - **报告漏洞**：请按 [SECURITY.md](SECURITY.md) 中的说明私下报告，不要公开提 issue。
 - **获取帮助**：[SUPPORT.md](SUPPORT.md)、[文档][docs]和 [Discussions][discussions]。
 
+## 社区与友链
+
+<a href="https://linux.do"><img src="https://linux.do/logo-128.svg" alt="LINUX DO" height="24" align="absmiddle"></a> 本项目认可并支持 [LINUX DO](https://linux.do) 社区。
+
 ## 许可证与声明
 
 以 [MIT 许可证](LICENSE)发布。第三方组件列在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 中；随包附带的边车程序内嵌了 Tailscale 的 `tsnet` 库。编号标记沿用 Set-of-Mark 提示技术。
