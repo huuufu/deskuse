@@ -2723,25 +2723,27 @@ mod tests {
         assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
 
         // The traffic log tells what each client asked and got, without arguments or tokens.
+        // Every line is appended by a blocking task of its own, so the line of an earlier
+        // request can arrive after the line of the last one: wait for all three lines.
+        let listed = "POST /mcp rpc=tools/list sid=3f0c-fro(unknown) auth=bearer -> 200";
+        let refused = "POST /mcp rpc=<not read, 48 bytes> sid=3f0c-fro(known) auth=none -> 401";
+        let ended = "DELETE /mcp  sid=";
         let log_path = tmp.join("logs").join("mcp-http.log");
         let mut log = String::new();
-        for _ in 0..50 {
+        for _ in 0..125 {
             log = std::fs::read_to_string(&log_path).unwrap_or_default();
-            if log.contains("sid=3f0c-fro(known) auth=none -> 401") {
+            if [listed, refused, ended]
+                .iter()
+                .all(|line| log.contains(*line))
+            {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(40)).await;
         }
-        assert!(
-            log.contains("POST /mcp rpc=tools/list sid=3f0c-fro(unknown) auth=bearer -> 200"),
-            "{log}"
-        );
+        assert!(log.contains(listed), "{log}");
         // The body of the request without a token was not parsed, only counted.
-        assert!(
-            log.contains("POST /mcp rpc=<not read, 48 bytes> sid=3f0c-fro(known) auth=none -> 401"),
-            "{log}"
-        );
-        assert!(log.contains("DELETE /mcp  sid="));
+        assert!(log.contains(refused), "{log}");
+        assert!(log.contains(ended), "{log}");
         assert!(!log.contains(&bearer["Bearer ".len()..]));
 
         // Non-object JSON-RPC body returns 400 + -32600 Invalid Request
