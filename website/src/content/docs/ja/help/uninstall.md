@@ -45,9 +45,19 @@ Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' 
 
 このエントリーは Windows ユーザーごとに 1 つで、プログラムのすべてのコピーで共有されます。
 
+**Chrome 拡張機能を設定していた場合は、** プログラムを削除する前に、次のコマンドも実行します。
+
+```powershell
+C:\Tools\deskuse\deskuse.exe chrome-uninstall
+```
+
+ネイティブ メッセージング ホストの登録と拡張機能のフォルダーが削除され、`config.json` の Chrome ツールがオフになります。そのあと、`chrome://extensions` で「DeskUse Browser Bridge」を削除します（Edge に読み込んでいた場合は `edge://extensions` でも削除します）。
+
+すでにプログラムを削除してしまった場合は、手動で片付けます。`%LOCALAPPDATA%\DeskUse` の `chrome-extension`、`chrome-host`、`chrome-bridge` フォルダー（データフォルダーが別の場所にあっても、ここに作られます）と、`HKCU\Software\Google\Chrome\NativeMessagingHosts`、`HKCU\Software\Microsoft\Edge\NativeMessagingHosts`、`HKCU\Software\Chromium\NativeMessagingHosts` の下にある `com.deskuse.chrome_bridge` キーを削除してください。詳しくは [Chrome 拡張機能のガイド](../guides/chrome-extension.md#uninstall)（英語）を参照してください。
+
 ## 4. プログラムフォルダーを削除する
 
-展開したフォルダー（たとえば `C:\Tools\deskuse`）を削除します。データフォルダーとスタートアップエントリーのほかに、サーバー自身が保持しているファイルはありません。AI クライアントの要求で作られたファイルは、保存された場所にそのまま残ります。
+展開したフォルダー（たとえば `C:\Tools\deskuse`）を削除します。データフォルダーとスタートアップエントリー、それに Chrome 拡張機能を設定した場合のフォルダーと登録（手順 3）のほかに、サーバー自身が保持しているファイルはありません。AI クライアントの要求で作られたファイルは、保存された場所にそのまま残ります。
 
 ## 5. データフォルダーを削除する
 
@@ -73,7 +83,7 @@ Remove-Item -Recurse -Force "$env:LOCALAPPDATA\DeskUse"
 | `oauth\store.json` | ペアリング済みのリモートクライアントと、そのアクセストークンとリフレッシュトークン（平文） |
 | `tsnet_state\` | 同梱の Tailscale ノードのサインイン情報 |
 | `cf_quick_home\` | Cloudflare のクイックトンネルを使った場合のみ |
-| `exports\`、`logs\`、`sandbox_share\` | スキルの ZIP をここに作成した場合はその ZIP。残りの 2 つは空です |
+| `exports\`、`logs\`、`sandbox_share\` | スキルの ZIP をここに作成した場合はその ZIP、HTTP リクエストのログ `mcp-http.log`、空のフォルダー |
 
 ポリシーの変更内容を残したい場合は、先に `policy.yaml` をバックアップしてください。
 
@@ -94,6 +104,7 @@ Remove-Item -Recurse -Force "$env:LOCALAPPDATA\DeskUse"
 - [ ] タスク マネージャーに `deskuse.exe` や `deskuse-tsfunnel.exe` のプロセスがない。
 - [ ] `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` に `DeskUseRS` の値がない。
 - [ ] プログラムフォルダーとデータフォルダーが削除されている。
+- [ ] Chrome 拡張機能を使っていた場合：`chrome://extensions` に「DeskUse Browser Bridge」がなく、`%LOCALAPPDATA%\DeskUse` に `chrome-extension`、`chrome-host`、`chrome-bridge` フォルダーがない。
 - [ ] Tailscale の管理コンソールに `deskuse` のマシンがない（サイドカーを使っていた場合）。
 
 ## 関連ページ

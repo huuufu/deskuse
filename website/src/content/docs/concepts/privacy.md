@@ -20,7 +20,7 @@ your screen, files, shell ──► DeskUse (on your PC) ──► your AI clien
 
 The server's own code sends no usage data, crash reports or update checks: a source audit on 2026-12-03 found outbound connections only where the AI client calls a browser tool, where you run `doctor`, and where a tunnel is in use. With the built-in tunnel, the bundled helper `deskuse-tsfunnel.exe` runs a Tailscale node that connects to Tailscale's coordination and relay servers, requests an HTTPS certificate from Let's Encrypt and uploads Tailscale's own client logs to `log.tailscale.com`; Tailscale's library reads an opt-out variable, `TS_NO_LOGS_NO_SUPPORT=true`, which the helper inherits from the server's environment (read in the library code, not tested). Screenshots and text the AI observes go to your AI client and its model provider, and through a tunnel they also pass through Tailscale or Cloudflare.
 
-The server itself keeps the last 24 observations and the last 300 action-log entries in memory only; they are gone when it exits. It writes no log files. Its log goes to standard error; in stdio mode your AI client receives that stream and may keep it in its own logs.
+The server itself keeps the last 24 observations and the last 300 action-log entries in memory only; they are gone when it exits. Its log goes to standard error, not to a file. In HTTP mode it also writes one line for each request to the MCP and OAuth endpoints to `logs\mcp-http.log` in the data folder: time, method, path, the JSON-RPC method and the tool action, the first 8 characters of the session ID, status, size, duration and user agent, but no arguments, results or tokens. As for the server's log: in stdio mode your AI client receives that stream and may keep it in its own logs.
 
 ## Screenshots
 
@@ -83,7 +83,7 @@ See the [threat model](./threat-model.md) for what this means for prompt injecti
 | `oauth\store.json` | Authorized OAuth clients, access and refresh tokens | Plain text |
 | `policy.yaml` | Your policy | Plain text |
 | `tsnet_state\` | The Tailscale node identity of the bundled sidecar | Tailscale's own files |
-| `logs\` | Created but empty | |
+| `logs\mcp-http.log` | In HTTP mode, one line for each request to the MCP and OAuth endpoints: method, path, JSON-RPC method and tool action, status, user agent. No arguments, results or tokens | Plain text; the AI can read it with its file tools |
 
 The AI cannot read `config.json` (nor the `config.json.tmp` copy written while it is saved), the OAuth store or the Tailscale state through its file tools, and `fs_search` skips them without opening them; `fs_list` still shows their names and sizes. The files are recognized by path, so a hard link or a custom network share that exposes them under another path is not refused. Any other program running as your Windows user can read them. Such a program can also fetch the latest screenshot from the local console API with the bearer token from `config.json`. Screenshots themselves are never written to disk by the server.
 

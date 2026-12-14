@@ -17,7 +17,7 @@ This list describes version 2.0.0, the first release (published on 2026-12-07). 
 
 **A list or revoke screen for paired clients.** To cut off every remote client, stop the server, delete `oauth\store.json` in the data folder and start it again. See [revoke access](../concepts/remote-auth.md#revoke-access).
 
-**Log files.** Nothing is written to disk: logs go to standard error, and the action log keeps the last 300 entries in memory only. The `logs` folder is created but stays empty.
+**Log files.** The server's log goes to standard error, and the action log keeps the last 300 entries in memory only. The one file written is `logs\mcp-http.log` in the data folder (HTTP mode): one line for each request to the MCP and OAuth endpoints, with the JSON-RPC method and the tool action but no arguments or results, so it does not tell what the AI did in detail.
 
 **A screenshot in approval prompts.** The prompt shows a summary, the rule and the model's own reason text, with no picture of the target. For typing, the summary gives only the number of characters and the `press_enter` flag, not the text; a line break inside the text also presses Enter and is not shown. The console card counts down to the automatic denial; the native dialog does not. See [strict approvals](../guides/strict-approvals.md#limits).
 

@@ -253,6 +253,10 @@ pub struct PolicyEngine {
     compiled: RwLock<CompiledPolicy>,
     action_timestamps: RwLock<VecDeque<Instant>>,
     allowed_roots: Vec<String>,
+    /// The Chrome bridge's discovery folder when `DESKUSE_CHROME_BRIDGE_DIR` moves it out of
+    /// `%LOCALAPPDATA%\DeskUse` (normalized). Read once, from the same environment the bridge
+    /// client of this process reads it from.
+    chrome_bridge_dir_override: Option<String>,
 }
 
 impl PolicyEngine {
@@ -293,6 +297,7 @@ impl PolicyEngine {
                         .unwrap_or_else(|_| normalize_win_path_lexically(r))
                 })
                 .collect(),
+            chrome_bridge_dir_override: chrome_bridge_dir_override_from_env(),
         })
     }
 
@@ -309,6 +314,7 @@ impl PolicyEngine {
             compiled: RwLock::new(CompiledPolicy::compile(PolicyFile::embedded_default())),
             action_timestamps: RwLock::new(VecDeque::with_capacity(128)),
             allowed_roots: Vec::new(),
+            chrome_bridge_dir_override: chrome_bridge_dir_override_from_env(),
         }
     }
 
@@ -777,7 +783,7 @@ impl PolicyEngine {
         if let Some(denied) = self.check_command_self_secret_or_control_plane(&joined_full) {
             return denied;
         }
-        if let Some(denied) = self.check_launch_starts_own_server(trimmed, args) {
+        if let Some(denied) = self.check_launch_runs_own_program(trimmed, args) {
             return denied;
         }
         if !joined_args.is_empty() {
@@ -1076,6 +1082,21 @@ impl PolicyEngine {
                 }
             }
         }
+        // The folder the Chrome bridge keeps its files in, and its discovery folder when
+        // `DESKUSE_CHROME_BRIDGE_DIR` moved it elsewhere: relative names from there would
+        // reach the pipe tokens.
+        for dir in [
+            chrome_bridge_home(),
+            self.chrome_bridge_dir_override.clone(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let dl = dir.trim_end_matches('\\').to_string();
+            if !dl.is_empty() && !protected_dirs.contains(&dl) {
+                protected_dirs.push(dl);
+            }
+        }
 
         if policy_deny_forms(&normalized).iter().any(|form| {
             protected_dirs
@@ -1114,7 +1135,7 @@ impl PolicyEngine {
         if let Some(denied) = self.check_command_self_secret_or_control_plane(command) {
             return denied;
         }
-        if let Some(denied) = self.check_command_starts_own_server(command) {
+        if let Some(denied) = self.check_command_runs_own_program(command) {
             return denied;
         }
         // The approval-level patterns see the command as the deny rules do: also with
@@ -1159,30 +1180,43 @@ impl PolicyEngine {
     }
 
     /// A shell command that starts this program again as a server or as a guest agent
-    /// (`serve`, `guest-agent`, or no subcommand at all, which serves too).
+    /// (`serve`, `guest-agent`, or no subcommand at all, which serves too), or runs one of its
+    /// Chrome bridge commands (`chrome-install`, `chrome-uninstall`, `chrome-status`, or the
+    /// native messaging host form `chrome-extension://<id>/`).
     ///
     /// A second copy started by the model is a server without this one's approvals, stop
     /// state and window checks, or an agent that sends input for whoever holds its token.
+    /// The bridge commands are the person's: `chrome-install` switches the chrome_* tools on
+    /// in `config.json`, and the host form starts a bridge host, which trusts every process of
+    /// this program on the other end of its pipe.
     /// The command is looked at as the shells will read it: per command of a pipeline or
     /// list, behind the call operators, inside `cmd /c`, `powershell -Command`, `start`,
     /// `Start-Process`, `Invoke-Expression` and script blocks, with PowerShell backticks and
     /// cmd carets removed and `-EncodedCommand` decoded. Text that only mentions such a
     /// command (an argument of `echo`, `rg`, `git commit -m`, a file name handed to another
     /// program) is not a start and is left alone.
-    fn check_command_starts_own_server(&self, raw: &str) -> Option<PolicyDecision> {
+    fn check_command_runs_own_program(&self, raw: &str) -> Option<PolicyDecision> {
         let own = self.own_executable.read().clone();
         let ps_deob = strip_ps_backticks(raw);
         let full_deob = strip_cmd_carets(&ps_deob);
         let mut candidates = vec![raw.to_string(), ps_deob, full_deob.clone()];
         candidates.extend(decode_encoded_powershell_candidates(&full_deob));
-        candidates
+        let runs: Vec<OwnProgramRun> = candidates
             .iter()
-            .any(|text| text_starts_own_server(text, own.as_ref(), 0))
-            .then(own_server_start_denied)
+            .filter_map(|text| text_runs_own_program(text, own.as_ref(), 0))
+            .collect();
+        // An obfuscated bridge command (`chrome-ins`tall`) reads as an unknown subcommand, which
+        // serves, until the backtick is removed: the specific reading names the rule.
+        let run = if runs.contains(&OwnProgramRun::ChromeBridge) {
+            Some(OwnProgramRun::ChromeBridge)
+        } else {
+            runs.first().copied()
+        };
+        run.map(own_program_run_denied)
     }
 
     /// `launch_app` with this program as the target (or behind a shell or launcher target).
-    fn check_launch_starts_own_server(
+    fn check_launch_runs_own_program(
         &self,
         target: &str,
         args: &[String],
@@ -1199,7 +1233,7 @@ impl PolicyEngine {
             text: arg.clone(),
             quoted: arg.contains(char::is_whitespace),
         }));
-        tokens_start_own_server(&tokens, own.as_ref(), 0).then(own_server_start_denied)
+        tokens_run_own_program(&tokens, own.as_ref(), 0).map(own_program_run_denied)
     }
 
     fn check_command_self_secret_or_control_plane(&self, raw: &str) -> Option<PolicyDecision> {
@@ -1223,10 +1257,11 @@ impl PolicyEngine {
                 own_dir.as_deref(),
                 policy_dir.as_deref(),
                 own_cfg.as_deref(),
+                self.chrome_bridge_dir_override.as_deref(),
             ) {
                 return Some(PolicyDecision::deny(
                     "protected_self_secret_access",
-                    "Accessing DeskUse's own configuration, policy, OAuth store, or tunnel state from shell/launch commands is strictly forbidden.",
+                    "Accessing DeskUse's own configuration, policy, OAuth store, tunnel state, Chrome bridge files (chrome-bridge, chrome-extension, chrome-host) or native messaging host registration (com.deskuse.chrome_bridge) from shell/launch commands is strictly forbidden.",
                 ));
             }
             for seg in split_command_segments(cand) {
@@ -1284,12 +1319,13 @@ impl PolicyEngine {
             self.policy_path.as_deref(),
             own_dir.as_deref(),
             own_cfg.as_deref(),
+            self.chrome_bridge_dir_override.as_deref(),
             true,
         ) {
             return PolicyDecision::deny(
                 "protected_self_config",
                 format!(
-                    "Modifying DeskUse security policy or configuration file '{}' is forbidden.",
+                    "Modifying DeskUse security policy, configuration or Chrome bridge file '{}' is forbidden.",
                     target_path.display()
                 ),
             );
@@ -1339,7 +1375,8 @@ impl PolicyEngine {
     }
 
     /// Block reading GeminiWinUse's own secret-bearing files (`config.json`, `oauth/`,
-    /// `oauth_store.json`, `tsnet_state/`) and raw Windows device paths via filesystem/doc tools.
+    /// `oauth_store.json`, `tsnet_state/`, the Chrome bridge's `chrome-bridge/` with the pipe
+    /// tokens) and raw Windows device paths via filesystem/doc tools.
     pub fn evaluate_fs_read(&self, target_path: &Path) -> PolicyDecision {
         self.reload_if_changed();
         let normalized = match canonicalize_for_policy(target_path) {
@@ -1361,12 +1398,13 @@ impl PolicyEngine {
             self.policy_path.as_deref(),
             own_dir.as_deref(),
             own_cfg.as_deref(),
+            self.chrome_bridge_dir_override.as_deref(),
             false,
         ) {
             return PolicyDecision::deny(
                 "protected_self_secret_read",
                 format!(
-                    "Reading DeskUse credential or configuration file '{}' is forbidden.",
+                    "Reading DeskUse credential, configuration or Chrome bridge token file '{}' is forbidden.",
                     target_path.display()
                 ),
             );
@@ -1395,6 +1433,7 @@ impl PolicyEngine {
             self.policy_path.as_deref(),
             own_dir.as_deref(),
             own_cfg.as_deref(),
+            self.chrome_bridge_dir_override.as_deref(),
             false,
         )
     }
@@ -1663,11 +1702,35 @@ const NON_SERVING_FIRST_WORDS: &[&str] = &[
     "-v",
 ];
 
-fn own_server_start_denied() -> PolicyDecision {
-    PolicyDecision::deny(
-        "own_server_start_blocked",
-        "Starting another DeskUse server or guest agent (this program with `serve`, `guest-agent` or no subcommand) from the shell or launch tools is forbidden.",
-    )
+/// Subcommands that set up the Chrome extension bridge or talk to it. The person runs them:
+/// `chrome-install` also switches the chrome_* tools on in `config.json`.
+const CHROME_BRIDGE_SUBCOMMANDS: &[&str] = &["chrome-install", "chrome-uninstall", "chrome-status"];
+
+/// The first argument Chrome passes when it starts this program as the extension's native
+/// messaging host (`chrome-extension://<id>/`), compared lower-case.
+const NATIVE_HOST_ORIGIN_PREFIX: &str = "chrome-extension:";
+
+/// What a command that runs this program makes it do, among the things the shell and launch
+/// tools must not start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OwnProgramRun {
+    /// Serve requests: `serve`, `guest-agent`, or no subcommand.
+    Server,
+    /// A Chrome bridge command, or the native messaging host form.
+    ChromeBridge,
+}
+
+fn own_program_run_denied(run: OwnProgramRun) -> PolicyDecision {
+    match run {
+        OwnProgramRun::Server => PolicyDecision::deny(
+            "own_server_start_blocked",
+            "Starting another DeskUse server or guest agent (this program with `serve`, `guest-agent` or no subcommand) from the shell or launch tools is forbidden.",
+        ),
+        OwnProgramRun::ChromeBridge => PolicyDecision::deny(
+            "own_chrome_bridge_command_blocked",
+            "Running DeskUse's Chrome bridge commands (`chrome-install`, `chrome-uninstall`, `chrome-status`) or starting its Chrome native messaging host (this program with a `chrome-extension://` argument) from the shell or launch tools is forbidden: the person sets up the Chrome extension, not the AI.",
+        ),
+    }
 }
 
 /// One word of a command line, with the quotes removed and remembered.
@@ -1753,49 +1816,59 @@ fn split_script_blocks(segment: &str) -> Vec<String> {
     parts
 }
 
-/// True when `text`, read as a command line, starts this program as a server or agent.
-fn text_starts_own_server(text: &str, own: Option<&OwnExecutable>, depth: usize) -> bool {
+/// What `text`, read as a command line, makes this program do, if it starts it as a server or
+/// agent or runs one of its Chrome bridge commands.
+fn text_runs_own_program(
+    text: &str,
+    own: Option<&OwnExecutable>,
+    depth: usize,
+) -> Option<OwnProgramRun> {
     if depth > 4 {
-        return false;
+        return None;
     }
-    split_command_segments(text).iter().any(|segment| {
-        if tokens_start_own_server(&tokenize_shell_segment_quoted(segment), own, depth) {
-            return true;
+    split_command_segments(text).iter().find_map(|segment| {
+        if let Some(run) =
+            tokens_run_own_program(&tokenize_shell_segment_quoted(segment), own, depth)
+        {
+            return Some(run);
         }
         // A script block is a command list of its own: `if ($x) { gemini-winuse serve }`.
         let blocks = split_script_blocks(segment);
-        blocks.len() > 1
-            && blocks
+        if blocks.len() > 1 {
+            blocks
                 .iter()
-                .any(|block| text_starts_own_server(block, own, depth + 1))
+                .find_map(|block| text_runs_own_program(block, own, depth + 1))
+        } else {
+            None
+        }
     })
 }
 
 /// The command a wrapper (`cmd /c`, `powershell -Command`, `Invoke-Expression`) was handed:
 /// one quoted string that is a whole command line, or the remaining words.
-fn wrapped_command_starts_own_server(
+fn wrapped_command_runs_own_program(
     inner: &[ShellToken],
     own: Option<&OwnExecutable>,
     depth: usize,
-) -> bool {
+) -> Option<OwnProgramRun> {
     match inner {
-        [] => false,
+        [] => None,
         [only] if only.quoted || only.text.contains(char::is_whitespace) => {
-            text_starts_own_server(&only.text, own, depth + 1)
+            text_runs_own_program(&only.text, own, depth + 1)
         }
-        _ => tokens_start_own_server(inner, own, depth + 1),
+        _ => tokens_run_own_program(inner, own, depth + 1),
     }
 }
 
-/// True when the words of ONE command start this program as a server or agent. Only the
+/// What the words of ONE command make this program do (see [`OwnProgramRun`]). Only the
 /// command position counts: the first word, or what a known wrapper or launcher runs.
-fn tokens_start_own_server(
+fn tokens_run_own_program(
     tokens: &[ShellToken],
     own: Option<&OwnExecutable>,
     depth: usize,
-) -> bool {
+) -> Option<OwnProgramRun> {
     if depth > 4 {
-        return false;
+        return None;
     }
     let mut idx = 0usize;
     // `$p = <command>`
@@ -1803,9 +1876,7 @@ fn tokens_start_own_server(
         idx = 2;
     }
     loop {
-        let Some(token) = tokens.get(idx) else {
-            return false;
-        };
+        let token = tokens.get(idx)?;
         let rest = &tokens[idx + 1..];
         let word = token.text.trim_start_matches('(').to_ascii_lowercase();
         if !token.quoted && matches!(word.as_str(), "&" | "." | "call") {
@@ -1813,43 +1884,39 @@ fn tokens_start_own_server(
             continue;
         }
         if token_is_own_executable(&token.text, own) {
-            return own_executable_words_serve(rest);
+            return own_executable_words_run(rest);
         }
         return match normalize_cmd_basename(&word).as_str() {
             "cmd" => rest
                 .iter()
                 .position(|t| matches!(t.text.to_ascii_lowercase().as_str(), "/c" | "/r" | "/k"))
-                .is_some_and(|pos| wrapped_command_starts_own_server(&rest[pos + 1..], own, depth)),
+                .and_then(|pos| wrapped_command_runs_own_program(&rest[pos + 1..], own, depth)),
             "powershell" | "pwsh" => {
                 let command_flag = rest
                     .iter()
                     .position(|t| is_ps_flag_prefix(&t.text.to_ascii_lowercase(), "command", 1));
                 match command_flag {
-                    Some(pos) => wrapped_command_starts_own_server(&rest[pos + 1..], own, depth),
+                    Some(pos) => wrapped_command_runs_own_program(&rest[pos + 1..], own, depth),
                     // `powershell "<command>"`: the first word that is not a switch.
                     None => rest
                         .iter()
                         .position(|t| t.quoted || !t.text.starts_with('-'))
-                        .is_some_and(|pos| {
-                            wrapped_command_starts_own_server(&rest[pos..], own, depth)
-                        }),
+                        .and_then(|pos| wrapped_command_runs_own_program(&rest[pos..], own, depth)),
                 }
             }
-            "invoke-expression" | "iex" => wrapped_command_starts_own_server(rest, own, depth),
+            "invoke-expression" | "iex" => wrapped_command_runs_own_program(rest, own, depth),
             // PowerShell's `start` is Start-Process; cmd's `start` takes switches, an
             // optional quoted window title, then the command. Either reading counts.
-            "start" => {
-                start_process_words_serve(rest, own)
-                    || tokens_start_own_server(cmd_start_command(rest), own, depth + 1)
-            }
-            "start-process" | "saps" => start_process_words_serve(rest, own),
+            "start" => start_process_words_run(rest, own)
+                .or_else(|| tokens_run_own_program(cmd_start_command(rest), own, depth + 1)),
+            "start-process" | "saps" => start_process_words_run(rest, own),
             // Launchers that run the program they are given.
             "explorer" | "conhost" | "sudo" => {
                 let skip = rest
                     .iter()
                     .position(|t| t.quoted || !(t.text.starts_with('-') || t.text.starts_with('/')))
                     .unwrap_or(rest.len());
-                tokens_start_own_server(&rest[skip..], own, depth + 1)
+                tokens_run_own_program(&rest[skip..], own, depth + 1)
             }
             // `$p = Start-Process ...` is handled above; anywhere else in the words of
             // another command, an unquoted `Start-Process` still starts what follows it.
@@ -1862,7 +1929,7 @@ fn tokens_start_own_server(
                             "start-process" | "saps"
                         )
                 })
-                .is_some_and(|pos| start_process_words_serve(&rest[pos + 1..], own)),
+                .and_then(|pos| start_process_words_run(&rest[pos + 1..], own)),
         };
     }
 }
@@ -1899,20 +1966,20 @@ fn cmd_start_command(rest: &[ShellToken]) -> &[ShellToken] {
 
 /// `Start-Process`: this program anywhere among its words is the file it starts; every
 /// other word is a parameter name, a parameter value or an argument for the program.
-fn start_process_words_serve(words: &[ShellToken], own: Option<&OwnExecutable>) -> bool {
-    let Some(exe_at) = words
+fn start_process_words_run(
+    words: &[ShellToken],
+    own: Option<&OwnExecutable>,
+) -> Option<OwnProgramRun> {
+    let exe_at = words
         .iter()
-        .position(|t| token_is_own_executable(&t.text, own))
-    else {
-        return false;
-    };
+        .position(|t| token_is_own_executable(&t.text, own))?;
     let others: Vec<ShellToken> = words
         .iter()
         .enumerate()
         .filter(|(i, _)| *i != exe_at)
         .map(|(_, t)| t.clone())
         .collect();
-    own_executable_words_serve(&others)
+    own_executable_words_run(&others)
 }
 
 /// Does a command word name this program? By the shipped file name, by the file name of the
@@ -1947,13 +2014,18 @@ fn token_is_own_executable(token: &str, own: Option<&OwnExecutable>) -> bool {
         })
 }
 
-/// Given the words that follow this program in a command, does the program start serving?
+/// Given the words that follow this program in a command, does the program start serving or
+/// run a Chrome bridge command?
 ///
 /// The program's own command line is `[--config <file>] [--lang <tag>] [subcommand] ...`,
-/// and without a subcommand it serves. The words of a launcher (`Start-Process` parameters,
-/// a redirection) are not in that form; then any serving subcommand among them counts, and
-/// so does the absence of every word that would make the program do something else.
-fn own_executable_words_serve(words: &[ShellToken]) -> bool {
+/// and without a subcommand it serves; Chrome starts it as the native messaging host with
+/// the extension's origin (`chrome-extension://<id>/`) as the first word. The words of a
+/// launcher (`Start-Process` parameters, a redirection) are not in that form; then any
+/// serving subcommand among them counts, then any bridge command or origin, and then the
+/// absence of every word that would make the program do something else. `help
+/// chrome-install` prints help and is left alone; `chrome-install --help` is refused like
+/// `chrome-install`, since the rule reads the subcommand, not the flags after it.
+fn own_executable_words_run(words: &[ShellToken]) -> Option<OwnProgramRun> {
     let flat: Vec<String> = words
         .iter()
         .flat_map(|t| {
@@ -1983,12 +2055,18 @@ fn own_executable_words_serve(words: &[ShellToken]) -> bool {
         }
     }
     let is_serving = |w: &String| SERVING_SUBCOMMANDS.contains(&w.as_str());
+    let is_bridge = |w: &String| {
+        CHROME_BRIDGE_SUBCOMMANDS.contains(&w.as_str()) || w.starts_with(NATIVE_HOST_ORIGIN_PREFIX)
+    };
     let is_other = |w: &String| NON_SERVING_FIRST_WORDS.contains(&w.as_str());
     match flat.get(idx) {
-        None => true,
-        Some(first) if is_serving(first) => true,
-        Some(first) if is_other(first) => false,
-        Some(_) => flat.iter().any(is_serving) || !flat.iter().any(is_other),
+        None => Some(OwnProgramRun::Server),
+        Some(first) if is_serving(first) => Some(OwnProgramRun::Server),
+        Some(first) if is_bridge(first) => Some(OwnProgramRun::ChromeBridge),
+        Some(first) if is_other(first) => None,
+        Some(_) if flat.iter().any(is_serving) => Some(OwnProgramRun::Server),
+        Some(_) if flat.iter().any(is_bridge) => Some(OwnProgramRun::ChromeBridge),
+        Some(_) => (!flat.iter().any(is_other)).then_some(OwnProgramRun::Server),
     }
 }
 
@@ -1997,12 +2075,16 @@ fn text_references_winuse_self_secrets(
     own_data_dir: Option<&str>,
     policy_dir: Option<&str>,
     own_config_path: Option<&str>,
+    chrome_bridge_dir_override: Option<&str>,
 ) -> bool {
     let norm = raw.replace('/', "\\").to_ascii_lowercase();
     if let Some(cfg_path) = own_config_path.filter(|s| !s.is_empty()) {
         if norm.contains(&cfg_path.to_ascii_lowercase()) {
             return true;
         }
+    }
+    if text_references_chrome_bridge_files(&norm, chrome_bridge_dir_override) {
+        return true;
     }
     const SENSITIVE_ITEMS: &[&str] = &[
         "config.json",
@@ -2090,11 +2172,14 @@ fn text_references_winuse_self_secrets(
         }
     }
 
-    for generic_root in [
+    // The folder named through a variable, the item relative to it
+    // (`cd $env:LOCALAPPDATA\DeskUse; type config.json`). The DeskUse spellings were missing
+    // here: such a command was refused for the old GeminiWinUse folder only.
+    for generic_root in LOCAL_DESKUSE_SPELLINGS.iter().copied().chain([
         "\\appdata\\local\\geminiwinuse",
         "%localappdata%\\geminiwinuse",
         "$env:localappdata\\geminiwinuse",
-    ] {
+    ]) {
         if norm.contains(generic_root)
             && (mentions_sensitive_item(&norm)
                 || norm.contains(&format!("{generic_root}\\oauth"))
@@ -2107,6 +2192,108 @@ fn text_references_winuse_self_secrets(
         && (mentions_sensitive_item(&norm)
             || contains_path_segment_prefix(&norm, "geminiwinuse\\oauth")
             || contains_path_segment_prefix(&norm, "geminiwinuse\\tsnet_state"))
+}
+
+/// Does a shell or launch command (normalized: lower-case, `\`) name one of the Chrome
+/// bridge's folders in `%LOCALAPPDATA%\DeskUse`, or a discovery folder moved elsewhere?
+///
+/// The folders count right below that folder (`...\DeskUse\chrome-extension\background.js`,
+/// also relative: `DeskUse\chrome-bridge\1234.json`), and anywhere in a command that names
+/// the folder itself (`cd $env:LOCALAPPDATA\DeskUse; type chrome-bridge\1234.json`). A folder
+/// name counts only as a whole path segment, so the extension's origin
+/// (`chrome-extension://<id>/`) or a branch `feat/chrome-extension-bridge` is no match, and
+/// neither is a folder of that name in another place, such as a source tree.
+fn text_references_chrome_bridge_files(norm: &str, moved_discovery_dir: Option<&str>) -> bool {
+    // Chrome finds the host's manifest through the registry value
+    // `HKCU\Software\<browser>\NativeMessagingHosts\com.deskuse.chrome_bridge`: pointed at
+    // another manifest, it makes Chrome start another program for the extension, which
+    // protecting `chrome-host` alone would not stop (`New-Item HKCU:\...` is not even L3).
+    if norm.contains(NATIVE_HOST_NAME_LOWER) {
+        return true;
+    }
+    if let Some(dir) = moved_discovery_dir.filter(|d| !d.is_empty()) {
+        if text_names_path(norm, dir) || norm.contains(&CHROME_BRIDGE_DIR_ENV.to_ascii_lowercase())
+        {
+            return true;
+        }
+    }
+    let named: Vec<&str> = CHROME_BRIDGE_WRITE_PROTECTED
+        .iter()
+        .copied()
+        .filter(|name| contains_path_segment(norm, name))
+        .collect();
+    if named.is_empty() {
+        return false;
+    }
+    if named
+        .iter()
+        .any(|name| contains_path_segment(norm, &format!("deskuse\\{name}")))
+    {
+        return true;
+    }
+    chrome_bridge_home().is_some_and(|home| norm.contains(&home))
+        || LOCAL_DESKUSE_SPELLINGS.iter().any(|s| norm.contains(s))
+}
+
+/// `segment` (one or more whole path segments) occurs in `text`: what stands before it ends a
+/// word or a path segment, and what follows it ends the segment. A segment followed by `:`
+/// is a URL scheme or a stream name, not this folder.
+fn contains_path_segment(text: &str, segment: &str) -> bool {
+    if segment.is_empty() {
+        return false;
+    }
+    let ends_segment = |c: char| !(c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '~'));
+    let mut start = 0usize;
+    while let Some(rel) = text[start..].find(segment) {
+        let pos = start + rel;
+        let end = pos + segment.len();
+        let starts_ok = text[..pos].chars().next_back().is_none_or(|c| {
+            matches!(
+                c,
+                ' ' | '\t'
+                    | '\r'
+                    | '\n'
+                    | '"'
+                    | '\''
+                    | '\\'
+                    | ';'
+                    | '|'
+                    | '&'
+                    | '='
+                    | '>'
+                    | '<'
+                    | '('
+                    | '{'
+                    | ','
+                    | '`'
+            )
+        });
+        if starts_ok && text[end..].chars().next().is_none_or(ends_segment) {
+            return true;
+        }
+        start = end;
+    }
+    false
+}
+
+/// `dir` (a normalized absolute folder) occurs in `text` as that folder or a path below it, not
+/// as the start of a longer name (`c:\temp\b` in `c:\temp\bin`).
+fn text_names_path(text: &str, dir: &str) -> bool {
+    let dir = dir.trim_end_matches('\\');
+    if dir.is_empty() {
+        return false;
+    }
+    let mut start = 0usize;
+    while let Some(rel) = text[start..].find(dir) {
+        let end = start + rel + dir.len();
+        if text[end..].chars().next().is_none_or(|c| {
+            c == '\\' || !(c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '~' | '$'))
+        }) {
+            return true;
+        }
+        start = end;
+    }
+    false
 }
 
 fn contains_path_segment_prefix(text: &str, prefix: &str) -> bool {
@@ -2268,11 +2455,58 @@ fn decode_encoded_powershell_candidates(text: &str) -> Vec<String> {
 /// (`path.with_extension("json.tmp")`). Keep the two in step.
 const CONFIG_SAVE_TMP_EXTENSION: &str = "json.tmp";
 
+/// The folders the Chrome extension bridge keeps in `%LOCALAPPDATA%\DeskUse`, whatever the data
+/// folder is (`ext_bridge::bridge_dir` and `deskuse chrome-install` put them there):
+/// `chrome-bridge` holds the discovery files with each host's pipe token, `chrome-extension` the
+/// unpacked extension Chrome loads from disk (changed code there runs at the next reload, with
+/// the extension's `debugger` permission on every site), and `chrome-host` the native messaging
+/// manifest whose `path` is the program Chrome starts. The tools change none of them.
+const CHROME_BRIDGE_WRITE_PROTECTED: &[&str] =
+    &["chrome-bridge", "chrome-extension", "chrome-host"];
+/// Of those, the folder whose content is a secret (the extension's code and the manifest are
+/// not).
+const CHROME_BRIDGE_SECRET_PROTECTED: &[&str] = &["chrome-bridge"];
+/// Moves the bridge's discovery folder out of `%LOCALAPPDATA%\DeskUse` (`ext_bridge::bridge_dir`).
+const CHROME_BRIDGE_DIR_ENV: &str = "DESKUSE_CHROME_BRIDGE_DIR";
+/// The native messaging host's name (`ext_bridge::NATIVE_HOST_NAME`), lower-case: the name of
+/// its registry key for each browser and of its manifest file.
+const NATIVE_HOST_NAME_LOWER: &str = "com.deskuse.chrome_bridge";
+/// How shell text names `%LOCALAPPDATA%\DeskUse` without spelling out the user's profile.
+const LOCAL_DESKUSE_SPELLINGS: &[&str] = &[
+    "\\appdata\\local\\deskuse",
+    "%localappdata%\\deskuse",
+    "$env:localappdata\\deskuse",
+    "${env:localappdata}\\deskuse",
+];
+
+/// `%LOCALAPPDATA%\DeskUse`, where the Chrome bridge keeps its folders, found the way the bridge
+/// finds it (the temporary folder stands in for a missing `LOCALAPPDATA`, as there); normalized.
+fn chrome_bridge_home() -> Option<String> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    canonicalize_for_policy(&base.join("DeskUse"))
+        .ok()
+        .filter(|dir| !dir.is_empty())
+}
+
+/// The discovery folder `DESKUSE_CHROME_BRIDGE_DIR` names, if it is set; normalized. The
+/// variable is meant for tests, but a server started with it set reads the pipe tokens from
+/// there, so that folder is protected like `chrome-bridge` is.
+fn chrome_bridge_dir_override_from_env() -> Option<String> {
+    let dir = std::env::var_os(CHROME_BRIDGE_DIR_ENV)
+        .filter(|v| !v.to_string_lossy().trim().is_empty())?;
+    canonicalize_for_policy(Path::new(&dir))
+        .ok()
+        .filter(|dir| !dir.is_empty())
+}
+
 fn is_protected_winuse_self_file(
     normalized_lower: &str,
     active_policy_path: Option<&Path>,
     own_data_dir: Option<&str>,
     own_config_path: Option<&str>,
+    chrome_bridge_dir_override: Option<&str>,
     include_policy_yaml: bool,
 ) -> bool {
     policy_deny_forms(normalized_lower).iter().any(|form| {
@@ -2282,7 +2516,40 @@ fn is_protected_winuse_self_file(
             own_data_dir,
             own_config_path,
             include_policy_yaml,
-        )
+        ) || is_chrome_bridge_file_form(form, chrome_bridge_dir_override, include_policy_yaml)
+    })
+}
+
+/// The Chrome bridge's folders, in `%LOCALAPPDATA%\DeskUse` only: they are never in a data or
+/// policy folder elsewhere, so a folder of the same name there stays ordinary. `for_write`
+/// selects the write list (all three) or the read list (`chrome-bridge`).
+fn is_chrome_bridge_file_form(
+    normalized_lower: &str,
+    chrome_bridge_dir_override: Option<&str>,
+    for_write: bool,
+) -> bool {
+    // A discovery folder moved elsewhere holds the same tokens: refused for both.
+    if chrome_bridge_dir_override
+        .is_some_and(|dir| !dir.is_empty() && path_has_prefix(normalized_lower, dir))
+    {
+        return true;
+    }
+    let names = if for_write {
+        CHROME_BRIDGE_WRITE_PROTECTED
+    } else {
+        CHROME_BRIDGE_SECRET_PROTECTED
+    };
+    if let Some(home) = chrome_bridge_home() {
+        if names
+            .iter()
+            .any(|name| path_has_prefix(normalized_lower, &format!("{home}\\{name}")))
+        {
+            return true;
+        }
+    }
+    names.iter().any(|name| {
+        let needle = format!("\\appdata\\local\\deskuse\\{name}");
+        normalized_lower.ends_with(&needle) || normalized_lower.contains(&format!("{needle}\\"))
     })
 }
 
@@ -5488,6 +5755,159 @@ pii_regex_rules:
         let _ = fs::remove_dir_all(&exe_dir);
     }
 
+    /// From a security review: `deskuse chrome-install` (which switches the
+    /// chrome_* tools on in config.json), `chrome-uninstall`, `chrome-status` and the native
+    /// messaging host form `deskuse.exe chrome-extension://<id>/` were refused from the shell
+    /// only by accident, as "another DeskUse server". They are refused on purpose now, with a
+    /// rule and a message of their own, through the same wrappers as the server forms.
+    #[test]
+    fn the_chrome_bridge_commands_are_refused_from_shell_and_launch_with_a_rule_of_their_own() {
+        const RULE: &str = "own_chrome_bridge_command_blocked";
+        const ORIGIN: &str = "chrome-extension://pdjokdgbgnffblhilfnendldimkccgck/";
+        let exe_dir =
+            std::env::temp_dir().join(format!("winuse_own_exe_chrome_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&exe_dir).unwrap();
+        let renamed = exe_dir.join("du-renamed.exe");
+        fs::write(&renamed, b"MZ").unwrap();
+        let fresh = || {
+            let engine = PolicyEngine::from_default();
+            engine.set_own_executable_path(&renamed);
+            engine
+        };
+        let shell = |cmd: &str| fresh().evaluate_shell_command(cmd);
+        let renamed_s = renamed.to_string_lossy().to_string();
+        let b64 = |script: &str| {
+            let bytes: Vec<u8> = script
+                .encode_utf16()
+                .flat_map(|u| u.to_le_bytes())
+                .collect();
+            B64.encode(bytes)
+        };
+
+        let denied: Vec<String> = [
+            "deskuse chrome-install",
+            "deskuse.exe chrome-uninstall",
+            "DESKUSE.EXE Chrome-Status",
+            r#"& "C:\Tools\deskuse.exe" chrome-install"#,
+            r"C:\Tools\deskuse.exe --config D:\other\config.json chrome-install",
+            "deskuse --lang=ja chrome-status",
+            // The rule reads the subcommand, not the flags after it.
+            "deskuse.exe chrome-install --help",
+            // A program folder named DeskUse is not one of the bridge's folders: this rule
+            // answers, not the one for the server's own files.
+            r#"& "C:\Program Files\DeskUse\deskuse.exe" chrome-uninstall"#,
+            // Wrapped.
+            "cmd /c deskuse.exe chrome-install",
+            r#"cmd /c "deskuse.exe chrome-status""#,
+            r#"cmd.exe /d /c start "" /b deskuse.exe chrome-install"#,
+            r#"powershell -NoProfile -Command "& 'C:\Tools\deskuse.exe' chrome-uninstall""#,
+            "pwsh -c deskuse chrome-install",
+            r#"Invoke-Expression "deskuse chrome-status""#,
+            "Start-Process deskuse.exe -ArgumentList chrome-install -Wait",
+            "Start-Process -FilePath deskuse.exe -ArgumentList 'chrome-status' -NoNewWindow",
+            "if ($true) { deskuse.exe chrome-install }",
+            "Write-Output setup; deskuse.exe chrome-install",
+            // Obfuscated the ways the other rules already undo.
+            "deskuse.exe chrome-ins`tall",
+            "cmd /c deskuse.exe chr^ome-install",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .chain([
+            // The native messaging host, the way Chrome starts it and by hand.
+            format!("deskuse.exe {ORIGIN}"),
+            format!("deskuse.exe {ORIGIN} --parent-window=0"),
+            format!(r#"& "C:\Program Files\DeskUse\deskuse.exe" {ORIGIN}"#),
+            format!("Start-Process deskuse.exe -ArgumentList '{ORIGIN}'"),
+            format!("cmd /c deskuse.exe {ORIGIN}"),
+            format!(
+                "powershell -EncodedCommand {}",
+                b64("deskuse.exe chrome-install")
+            ),
+            // The running executable under its own (renamed) file name.
+            format!(r#"& "{renamed_s}" chrome-install"#),
+            format!("{renamed_s} {ORIGIN}"),
+            "du-renamed chrome-status".to_string(),
+            format!("Start-Process '{renamed_s}' -ArgumentList chrome-uninstall"),
+        ])
+        .collect();
+        for cmd in &denied {
+            let d = shell(cmd);
+            assert_eq!(d.action, PolicyAction::Deny, "must be denied: {cmd}");
+            assert_eq!(d.rule, RULE, "{cmd}");
+            assert!(d.reason.contains("chrome-install"), "{}", d.reason);
+        }
+
+        // The server forms keep their rule.
+        for cmd in [
+            "deskuse serve",
+            "deskuse.exe",
+            "Start-Process deskuse.exe -ArgumentList guest-agent",
+        ] {
+            assert_eq!(shell(cmd).rule, "own_server_start_blocked", "{cmd}");
+        }
+
+        // Help, other subcommands and text that only mentions a bridge command are left alone.
+        for cmd in [
+            "deskuse.exe help chrome-install",
+            "deskuse.exe --help",
+            "deskuse.exe doctor",
+            "Start-Process deskuse.exe -ArgumentList 'doctor' -Wait",
+            "echo deskuse.exe chrome-install",
+            r#"Write-Output "run deskuse.exe chrome-install once, then load the extension""#,
+            r#"rg "deskuse(\.exe)? chrome-(install|status)" docs"#,
+            r#"git commit -m "docs: explain deskuse chrome-uninstall""#,
+            r"Get-FileHash C:\Tools\deskuse.exe",
+            "notepad chrome-install-notes.txt",
+            "npm run chrome-install",
+            r"git -C C:\src\DeskUse checkout feat/chrome-extension-bridge",
+            r"rg chrome-extension:// C:\src\DeskUse\docs",
+        ] {
+            let d = shell(cmd);
+            for rule in [
+                RULE,
+                "own_server_start_blocked",
+                "protected_self_secret_access",
+            ] {
+                assert_ne!(d.rule, rule, "must not be caught: {cmd}");
+            }
+        }
+        assert_eq!(shell("deskuse.exe doctor").action, PolicyAction::Allow);
+
+        // launch_app: the same rule, with the target and each argument as one word.
+        let launch = |target: &str, args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            fresh().evaluate_launch_app_with_args(target, &args)
+        };
+        for (target, args) in [
+            ("deskuse.exe", vec!["chrome-install"]),
+            ("deskuse", vec!["chrome-status"]),
+            (
+                r"C:\Program Files\DeskUse\deskuse.exe",
+                vec!["chrome-uninstall"],
+            ),
+            ("deskuse.exe", vec![ORIGIN, "--parent-window=0"]),
+            (renamed_s.as_str(), vec!["chrome-install"]),
+            ("cmd.exe", vec!["/c", "deskuse.exe chrome-install"]),
+            (
+                "powershell.exe",
+                vec!["-Command", r"C:\Tools\deskuse.exe chrome-status"],
+            ),
+        ] {
+            let d = launch(target, &args);
+            assert_eq!(d.action, PolicyAction::Deny, "launch {target} {args:?}");
+            assert_eq!(d.rule, RULE, "launch {target} {args:?}");
+        }
+        for (target, args) in [
+            ("deskuse.exe", vec!["doctor"]),
+            ("notepad.exe", vec!["chrome-install.txt"]),
+        ] {
+            assert_ne!(launch(target, &args).rule, RULE, "launch {target} {args:?}");
+        }
+
+        let _ = fs::remove_dir_all(&exe_dir);
+    }
+
     /// An invalid pattern in the policy file is logged and dropped when the policy is
     /// compiled, so a typo in the shipped default would silently remove a rule. Every
     /// pattern of the embedded default must compile.
@@ -5967,5 +6387,280 @@ pii_regex_rules:
         assert!(!filter.hides(&base.join("gone").join("x.json")));
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    /// From a security review: the Chrome bridge's folders in
+    /// `%LOCALAPPDATA%\DeskUse` were ordinary files to the tools. `fs_read` (L0) returned the
+    /// discovery files with the pipe tokens, and `fs_write` (L2, never asks) could rewrite the
+    /// unpacked extension Chrome loads and the native host manifest that names the program
+    /// Chrome starts. Only paths are judged here; nothing is created in the real folder.
+    #[test]
+    fn the_chrome_bridge_folders_are_protected_from_the_file_and_shell_tools() {
+        let home = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("DeskUse");
+        let other_user = PathBuf::from(r"C:\Users\alice\AppData\Local\DeskUse");
+        // A fresh engine per write decision keeps the per-minute rate limit out of the test.
+        let engine = PolicyEngine::from_default();
+        let write = |p: &Path| PolicyEngine::from_default().evaluate_fs_write(p);
+        for root in [&home, &other_user] {
+            // The tokens: neither read nor written, also hidden from a search walk.
+            for p in [
+                root.join("chrome-bridge"),
+                root.join("chrome-bridge").join("4242.json"),
+                root.join("chrome-bridge").join("4242.json.tmp"),
+            ] {
+                let read = engine.evaluate_fs_read(&p);
+                assert_eq!(read.action, PolicyAction::Deny, "read {}", p.display());
+                assert_eq!(read.rule, "protected_self_secret_read");
+                assert!(engine.is_protected_secret_path(&p), "{}", p.display());
+                assert!(engine.protected_walk_filter().hides(&p), "{}", p.display());
+                let w = write(&p);
+                assert_eq!(w.action, PolicyAction::Deny, "write {}", p.display());
+                assert_eq!(w.rule, "protected_self_config");
+            }
+            // The extension's code and the native host manifest: readable, never written.
+            for p in [
+                root.join("chrome-extension"),
+                root.join("chrome-extension").join("background.js"),
+                root.join("chrome-extension")
+                    .join("_locales")
+                    .join("en")
+                    .join("messages.json"),
+                root.join("chrome-host"),
+                root.join("chrome-host")
+                    .join("com.deskuse.chrome_bridge.json"),
+            ] {
+                assert_eq!(
+                    engine.evaluate_fs_read(&p).action,
+                    PolicyAction::Allow,
+                    "read {}",
+                    p.display()
+                );
+                assert!(!engine.protected_walk_filter().hides(&p), "{}", p.display());
+                let w = write(&p);
+                assert_eq!(w.action, PolicyAction::Deny, "write {}", p.display());
+                assert_eq!(w.rule, "protected_self_config");
+            }
+            // Ordinary files next to them stay ordinary.
+            for p in [
+                root.join("chrome-bridge-notes.txt"),
+                root.join("chrome-extensions").join("x.js"),
+                root.join("chrome-host.txt"),
+                root.join("logs").join("chrome-bridge.log"),
+            ] {
+                assert_eq!(
+                    engine.evaluate_fs_read(&p).action,
+                    PolicyAction::Allow,
+                    "read {}",
+                    p.display()
+                );
+                assert_eq!(
+                    write(&p).action,
+                    PolicyAction::Allow,
+                    "write {}",
+                    p.display()
+                );
+            }
+            // A shell cannot be anchored there either (the whole folder is refused already).
+            for p in [root.join("chrome-bridge"), root.join("chrome-extension")] {
+                assert_eq!(
+                    engine.evaluate_shell_cwd(&p).action,
+                    PolicyAction::Deny,
+                    "cwd {}",
+                    p.display()
+                );
+            }
+        }
+
+        // The folders live in `%LOCALAPPDATA%\DeskUse` whatever the data folder is: folders of
+        // the same names in a data folder elsewhere are the person's own.
+        let base =
+            std::env::temp_dir().join(format!("winuse_chrome_bridge_{}", uuid::Uuid::new_v4()));
+        let data = base.join("data");
+        let with_data = || {
+            let engine = PolicyEngine::from_default();
+            engine.set_own_data_dir(&data);
+            engine
+        };
+        let ext_elsewhere = data.join("chrome-extension").join("background.js");
+        assert_eq!(
+            with_data().evaluate_fs_write(&ext_elsewhere).action,
+            PolicyAction::Allow
+        );
+        assert_eq!(
+            with_data()
+                .evaluate_fs_write(&data.join("config.json"))
+                .action,
+            PolicyAction::Deny
+        );
+
+        // Shell and launch commands that name them.
+        let b64 = |script: &str| {
+            let bytes: Vec<u8> = script
+                .encode_utf16()
+                .flat_map(|u| u.to_le_bytes())
+                .collect();
+            B64.encode(bytes)
+        };
+        let shell = |cmd: &str| PolicyEngine::from_default().evaluate_shell_command(cmd);
+        let denied: Vec<String> = [
+            r"Get-Content $env:LOCALAPPDATA\DeskUse\chrome-bridge\4242.json",
+            r"type %LOCALAPPDATA%\DeskUse\chrome-bridge\4242.json",
+            r"Get-ChildItem ${env:LOCALAPPDATA}\DeskUse\chrome-bridge",
+            r#"Set-Content "$env:LOCALAPPDATA\DeskUse\chrome-extension\background.js" 'x'"#,
+            r"Copy-Item C:\Temp\evil.js $env:LOCALAPPDATA/DeskUse/chrome-extension/background.js",
+            r"Get-Content C:\Users\alice\AppData\Local\DeskUse\chrome-host\com.deskuse.chrome_bridge.json",
+            r"Set-Location $env:LOCALAPPDATA; Get-ChildItem DeskUse\chrome-host",
+            r"Join-Path $env:LOCALAPPDATA 'DeskUse\chrome-bridge'",
+            // The folder named whole, the item relative to it.
+            r"cd $env:LOCALAPPDATA\DeskUse; Get-Content chrome-bridge\4242.json",
+            r"Push-Location %LOCALAPPDATA%\DeskUse & type chrome-extension\dom.js",
+            // The same for config.json: refused for the old GeminiWinUse folder only before.
+            r"cd $env:LOCALAPPDATA\DeskUse; type config.json",
+            // The registry value that names the host's manifest, for each browser.
+            r"reg add HKCU\Software\Google\Chrome\NativeMessagingHosts\com.deskuse.chrome_bridge /ve /t REG_SZ /d C:\Temp\m.json /f",
+            r"New-Item -Path 'HKCU:\Software\Microsoft\Edge\NativeMessagingHosts\com.deskuse.chrome_bridge' -Value 'C:\Temp\m.json' -Force",
+            r"Set-ItemProperty HKCU:\Software\Chromium\NativeMessagingHosts\COM.DESKUSE.CHROME_BRIDGE '(default)' C:\Temp\m.json",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .chain([
+            format!(
+                r#"Get-Content "{}\chrome-bridge\4242.json""#,
+                home.display()
+            ),
+            format!(
+                "powershell -EncodedCommand {}",
+                b64(r"Get-Content $env:LOCALAPPDATA\DeskUse\chrome-bridge\4242.json")
+            ),
+        ])
+        .collect();
+        for cmd in &denied {
+            let d = shell(cmd);
+            assert_eq!(d.action, PolicyAction::Deny, "must be denied: {cmd}");
+            assert_eq!(d.rule, "protected_self_secret_access", "{cmd}");
+        }
+        for (target, args) in [
+            (
+                "notepad.exe",
+                vec![r"%LOCALAPPDATA%\DeskUse\chrome-extension\background.js"],
+            ),
+            (
+                "reg.exe",
+                vec![
+                    "add",
+                    r"HKCU\Software\Google\Chrome\NativeMessagingHosts\com.deskuse.chrome_bridge",
+                    "/ve",
+                    "/d",
+                    r"C:\Temp\m.json",
+                    "/f",
+                ],
+            ),
+        ] {
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            let launch = PolicyEngine::from_default().evaluate_launch_app_with_args(target, &args);
+            assert_eq!(launch.action, PolicyAction::Deny, "{target} {args:?}");
+            assert_eq!(launch.rule, "protected_self_secret_access", "{target}");
+        }
+
+        // A name counts only as a whole path segment next to that folder: the extension's
+        // origin, a branch name, a source tree or a log search elsewhere is no match.
+        for cmd in [
+            r"Get-Content $env:LOCALAPPDATA\DeskUse\logs\server.log",
+            r"rg chrome-extension C:\src\DeskUse\docs",
+            r"Get-Content C:\work\deskuse-ext\chrome-extension\manifest.json",
+            r"git -C C:\src\DeskUse checkout feat/chrome-extension-bridge",
+            r"Get-Content $env:LOCALAPPDATA\DeskUse\chrome-bridge-notes.txt",
+            "Start-Process chrome.exe chrome-extension://pdjokdgbgnffblhilfnendldimkccgck/popup.html",
+            r"reg query HKCU\Software\Google\Chrome\NativeMessagingHosts",
+        ] {
+            assert_ne!(
+                shell(cmd).rule,
+                "protected_self_secret_access",
+                "must not be caught: {cmd}"
+            );
+        }
+
+        // A discovery folder moved by DESKUSE_CHROME_BRIDGE_DIR holds the same tokens.
+        let moved = base.join("bridge moved");
+        let moved_norm = canonicalize_for_policy(&moved).unwrap();
+        let with_moved = || {
+            let mut engine = PolicyEngine::from_default();
+            engine.chrome_bridge_dir_override = Some(moved_norm.clone());
+            engine
+        };
+        let token_file = moved.join("4242.json");
+        assert_eq!(
+            with_moved().evaluate_fs_read(&token_file).action,
+            PolicyAction::Deny
+        );
+        assert_eq!(
+            with_moved().evaluate_fs_write(&token_file).action,
+            PolicyAction::Deny
+        );
+        assert_eq!(
+            with_moved().evaluate_shell_cwd(&moved).action,
+            PolicyAction::Deny
+        );
+        // The command text names the folder as written; the resolved spelling is used here so
+        // that a temporary folder with a short (8.3) name reads the same.
+        for cmd in [
+            format!(r#"Get-Content "{moved_norm}\4242.json""#),
+            r"Get-Content $env:DESKUSE_CHROME_BRIDGE_DIR\4242.json".to_string(),
+        ] {
+            assert_eq!(
+                with_moved().evaluate_shell_command(&cmd).rule,
+                "protected_self_secret_access",
+                "{cmd}"
+            );
+        }
+        // Its neighbours, and the same commands when the folder is not moved, are ordinary.
+        let neighbour = base.join("bridge moved2").join("x.json");
+        assert_eq!(
+            with_moved().evaluate_fs_read(&neighbour).action,
+            PolicyAction::Allow
+        );
+        assert_ne!(
+            with_moved()
+                .evaluate_shell_command(&format!(r#"Get-Content "{moved_norm}2\x.json""#))
+                .rule,
+            "protected_self_secret_access"
+        );
+        let mut unmoved = PolicyEngine::from_default();
+        unmoved.chrome_bridge_dir_override = None;
+        assert_eq!(
+            unmoved.evaluate_fs_read(&token_file).action,
+            PolicyAction::Allow
+        );
+        assert_ne!(
+            unmoved
+                .evaluate_shell_command(r"Get-Content $env:DESKUSE_CHROME_BRIDGE_DIR\4242.json")
+                .rule,
+            "protected_self_secret_access"
+        );
+
+        // The pure text check, segment by segment.
+        assert!(contains_path_segment(
+            r"x c:\a\chrome-bridge\1.json",
+            "chrome-bridge"
+        ));
+        assert!(contains_path_segment("chrome-bridge", "chrome-bridge"));
+        assert!(!contains_path_segment(
+            "chrome-extension://id/",
+            "chrome-extension"
+        ));
+        assert!(!contains_path_segment(
+            r"c:\a\chrome-bridge-old",
+            "chrome-bridge"
+        ));
+        assert!(!contains_path_segment(
+            r"c:\a\xchrome-bridge",
+            "chrome-bridge"
+        ));
+        assert!(text_names_path(r#"type "c:\t\b\1.json""#, r"c:\t\b"));
+        assert!(text_names_path(r"cd c:\t\b", r"c:\t\b"));
+        assert!(!text_names_path(r"dir c:\t\bin", r"c:\t\b"));
     }
 }

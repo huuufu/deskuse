@@ -107,7 +107,7 @@ The server works in physical pixels (per-monitor DPI awareness v2). The model se
 - the 6-digit pairing code and the console key;
 - the tunnel status.
 
-None of this is written to disk, and it is lost when the server stops. The server writes no log files; logs go to stderr. On disk there are only the data folder's `config.json`, `policy.yaml`, the OAuth store and the tunnel state ([configuration reference](../reference/config.md)).
+None of this is written to disk, and it is lost when the server stops. The server's log goes to stderr. On disk there are only the data folder's `config.json`, `policy.yaml`, the OAuth store, the tunnel state and, in HTTP mode, `logs\mcp-http.log`, one line for each request to the MCP and OAuth endpoints without arguments or results ([configuration reference](../reference/config.md)).
 
 ## The crates
 

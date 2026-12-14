@@ -27,6 +27,7 @@ deskuse.exe [--config <CONFIG>] [--lang <TAG>] [COMMAND] [OPTIONS]
 | [`build-skill`](#build-skill) | Writes the skill ZIP for the Gemini app | the ZIP (and its folder) only |
 | [`tools`](#tools) | Prints the tool list for the loaded configuration | no |
 | [`config`](#config) | Changes the tunnel mode, the public base URL or the UI language in `config.json`, or prints the configuration | yes, except `--show` alone |
+| [`chrome-install`, `chrome-uninstall`, `chrome-status`](#chrome-install-chrome-uninstall-chrome-status) | Sets up or removes the DeskUse Chrome extension for this Windows user, or shows whether it is connected | yes, except `chrome-status` (it only removes leftover files of hosts that ended) |
 | `help` | Prints help for the program or a command | no |
 
 The examples use the install path `C:\Tools\deskuse\deskuse.exe`:
@@ -267,6 +268,25 @@ C:\Tools\deskuse\deskuse.exe config --tunnel-mode none
 C:\Tools\deskuse\deskuse.exe config --language ja
 ```
 
+### `chrome-install`, `chrome-uninstall`, `chrome-status`
+
+Set up the DeskUse extension for Chrome, Edge and Chromium of the current Windows user. No flags. Guide: [Chrome extension](../guides/chrome-extension.md).
+
+| Command | What it does |
+| --- | --- |
+| `chrome-install` | Writes the extension to `%LOCALAPPDATA%\DeskUse\chrome-extension` and the native messaging manifest to `%LOCALAPPDATA%\DeskUse\chrome-host`, registers the host under `HKCU\Software\…\NativeMessagingHosts\com.deskuse.chrome_bridge` for the three browsers, and sets `system_tools.enable_chrome_extension` to `true`. A connected extension is asked to reload itself with the new files. |
+| `chrome-uninstall` | Sets `system_tools.enable_chrome_extension` to `false`, then removes the registration and the extension folder. A host of a browser that is still running keeps working until the extension is removed in `chrome://extensions` or the browser closes. |
+| `chrome-status` | Prints the discovery folder, the running hosts and what the extension answers: its version, whether it is stopped and the tabs it is debugging. |
+
+The manifest names the `deskuse.exe` that ran `chrome-install`, and the bridge serves only DeskUse servers started from that same file: after moving or updating the program, run `chrome-install` again. DeskUse servers that are running keep their tool list until they are restarted.
+
+These three commands, and the form in which Chrome starts the program as the host (`deskuse.exe chrome-extension://<id>/`), cannot be run through the shell or launch tools: the policy denies them with `own_chrome_bridge_command_blocked`.
+
+```powershell
+C:\Tools\deskuse\deskuse.exe chrome-install
+C:\Tools\deskuse\deskuse.exe chrome-status
+```
+
 ## Which commands write to disk
 
 | Command | Writes |
@@ -274,6 +294,8 @@ C:\Tools\deskuse\deskuse.exe config --language ja
 | no command, `serve`, `guest-agent`, `config --tunnel-mode`, `config --public-base-url`, `config --language` | Creates the data folder with `oauth\`, `logs\`, `exports\` and the sandbox share folder; writes `config.json` when it is new or a value was filled in. `serve` (HTTP and stdio) also creates `policy.yaml` if missing; in HTTP mode it writes `oauth\store.json` when clients register and tokens are issued, and the tunnel writes `tsnet_state\` or `cf_quick_home\`. |
 | `autostart --enable`, `autostart --disable` | The HKCU Run value only. |
 | `build-skill` | The ZIP, creating the output folder if needed; an existing ZIP is replaced. |
+| `chrome-install`, `chrome-uninstall` | `chrome-extension\` and `chrome-host\` in `%LOCALAPPDATA%\DeskUse`, the native messaging host values under HKCU, and `system_tools.enable_chrome_extension` in `config.json` (the configuration is loaded and created like `serve`). |
+| `chrome-status` | Nothing, except removing discovery files of hosts that no longer run from `%LOCALAPPDATA%\DeskUse\chrome-bridge`. |
 | `doctor`, `benchmark`, `tools`, `config --show`, `autostart --status` | Nothing. |
 
 Folder layout: [data folder](./config.md#data-folder-layout).

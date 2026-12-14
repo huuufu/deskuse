@@ -3157,6 +3157,7 @@ version = "2.0.0"
 dependencies = [
  "anyhow",
  "futures-util",
+ "rand 0.8.8",
  "reqwest",
  "scraper",
  "serde",
@@ -3165,6 +3166,7 @@ dependencies = [
  "tokio-tungstenite 0.26.2",
  "tracing",
  "url",
+ "windows",
  "winuse-common",
 ]
 
@@ -3174,9 +3176,11 @@ version = "2.0.0"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.22.1",
  "clap",
  "dashmap",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -3231,6 +3235,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "dashmap",
+ "image",
  "parking_lot",
  "regex",
  "reqwest",

@@ -53,7 +53,7 @@ Types: `string`, `bool`, integer types (`u8`, `u16`, `u32`, `u64`, `usize`, unsi
 | `compact_tool_mode` | bool | `true` | `true`: `tools/list` shows only `deskuse`. `false`: 35 tools, as with `--full-tools`. See [tool reference](./tools.md#one-tool-or-35). |
 | `auto_open_pip` | bool | `true` | Not used in this version. |
 | `start_minimized` | bool | `false` | Not used in this version. |
-| `log_level` | string | `"INFO"` | Log filter (case-insensitive, for example `debug`, `warn`), used when `RUST_LOG` is not set. Logs go to stderr only; no log file is written. |
+| `log_level` | string | `"INFO"` | Log filter (case-insensitive, for example `debug`, `warn`), used when `RUST_LOG` is not set. The log goes to stderr only. It is not the HTTP request log `logs\mcp-http.log` (see [data folder layout](#data-folder-layout)), which this key does not affect. |
 | `language` | string | `"auto"` | UI language: `"auto"` follows the Windows display language; otherwise a tag such as `"en"`, `"ja"` or `"zh-CN"`. `--lang` and `DESKUSE_LANG` take precedence. A value that selects no supported language is skipped with a warning in the log. Set with `config --language`. Rules: [UI language](./cli.md#ui-language). A file from an older version without this key reads as `"auto"`. |
 
 ### `server`
@@ -152,8 +152,11 @@ What these protect: [human control](../concepts/human-control.md). `serve --no-g
 | `max_search_results` | usize | `150` | Matches returned by `fs_search` when the call gives no `max_results`, limited to 1 to 500. The `fs_search` schema advertises the same number as its default. |
 | `allowed_roots` | string[] | `[]` | When not empty, writes (`fs_write`, `fs_edit`, `doc_excel_write`, `doc_word_write`) outside these folders are denied. It does not limit reading or shell commands. |
 | `chrome_cdp_url` | string | `"http://127.0.0.1:9222"` | Chrome DevTools endpoint for the browser tools and `doctor`. |
+| `enable_chrome_extension` | bool | `false` | Offer the `chrome_*` tools, which work in your own Chrome through the DeskUse extension. `deskuse chrome-install` sets it to `true` and `chrome-uninstall` back to `false`. Guide: [Chrome extension](../guides/chrome-extension.md). |
+| `chrome_blocked_sites` | string[] | 29 entries: `*bank*`, `paypal.com`, `alipay.com`, `dashboard.stripe.com`, `binance.com` and other banking, payment and crypto-exchange hosts | Hosts the `chrome_*` tools refuse, as a tab and as an embedded frame. `example.com` covers that host and its subdomains; `*word*` covers every host that contains `word`. A `config.json` without the key gets the default list; an empty list blocks nothing. |
+| `chrome_allow_javascript` | bool | `false` | Offer `chrome_javascript`, which runs the AI's script in your signed-in pages. Off, the action is not listed and its calls fail with `POLICY_DENIED`. See [JavaScript is off by default](../guides/chrome-extension.md#javascript-is-off-by-default). |
 
-A disabled group is removed from the tool list and its calls fail with `POLICY_DENIED`; `sys_list_processes` still runs when called by name. See [tool reference](./tools.md#one-tool-or-35).
+A disabled group is removed from the tool list and its calls fail with `POLICY_DENIED`; `sys_list_processes` still runs when called by name. `chrome_upload` reads local files, so it goes with `enable_filesystem`. See [tool reference](./tools.md#one-tool-or-35).
 
 ### Keys that are read but not used
 
@@ -172,7 +175,7 @@ Through the tools, the policy denies reading `config.json`, `oauth\` and `tsnet_
 | `config.json` | first start | All settings, including secrets, in plain text. |
 | `policy.yaml` | first `serve` | Copy of the built-in default policy; you can edit it; reloaded when it changes. |
 | `oauth\store.json` | first OAuth registration or token | Authorized OAuth clients and all tokens, in plain text. |
-| `logs\` | every start | Created but empty: nothing writes log files. |
+| `logs\mcp-http.log` | HTTP mode, first request | One line for every request to the MCP, OAuth and discovery endpoints: time, method, path, JSON-RPC method and tool action, the first 8 characters of the session ID, status, size, duration, user agent. No arguments, results or tokens. At 5 MiB it is renamed to `mcp-http.log.1`, replacing the one before. |
 | `exports\` | every start | Default output folder of `build-skill`. |
 | `sandbox_share\` | every start | Created; not otherwise used. |
 | `tsnet_state\` | tunnel mode `tsnet` (or `auto` choosing it) | Identity and state of the bundled Tailscale node. Deleted by "Switch Tailscale account" in the console. |
@@ -180,6 +183,16 @@ Through the tools, the policy denies reading `config.json`, `oauth\` and `tsnet_
 | `bin\deskuse-tsfunnel.exe` | never created by the program | Optional place for the tunnel sidecar. |
 
 The action log (last 300 entries) and screenshots (last 24 observations) are kept in memory only and are lost when the server exits. Keep the program files in another folder than the data folder.
+
+The Chrome extension's files are not in the data folder. They are always in `%LOCALAPPDATA%\DeskUse`, whatever `data_dir` and `--config` say, because Chrome starts the host with its own environment:
+
+| Path under `%LOCALAPPDATA%\DeskUse` | Created by | Content |
+| --- | --- | --- |
+| `chrome-extension\` | `chrome-install` | The unpacked extension that Chrome loads. |
+| `chrome-host\` | `chrome-install` | The native messaging manifest, which names the `deskuse.exe` that Chrome starts. |
+| `chrome-bridge\<pid>.json` | the host, while Chrome runs the extension | Pipe name and token of one running host. Removed when the host ends. |
+
+The policy protects these three folders from the tools; see [policy reference](./policy.md).
 
 ## Environment variables
 
@@ -191,7 +204,8 @@ Variables the program reads:
 | `DESKUSE_LANG` | UI language, for example `ja`. Used when `--lang` is not given; takes precedence over `language` in `config.json`. Empty or `auto` means not set. Legacy `GEMINI_WINUSE_LANG` is also accepted as a fallback. See [UI language](./cli.md#ui-language). |
 | `DESKUSE_PRINT_CONSOLE_KEY` | When `1`, `serve` prints the console key (kept only in memory) in its start-up summary. Legacy `WINUSE_PRINT_CONSOLE_KEY` is also accepted. Guide: [run a second instance](../guides/dev-instance.md). |
 | `RUST_LOG` | Log filter; overrides `log_level`. |
-| `LOCALAPPDATA` | Location of the default data folder, which the policy also protects. |
+| `LOCALAPPDATA` | Location of the default data folder, which the policy also protects, and of the Chrome extension's folders. |
+| `DESKUSE_CHROME_BRIDGE_DIR` | For tests: another folder for the Chrome bridge's discovery files instead of `%LOCALAPPDATA%\DeskUse\chrome-bridge`. The server and the host that Chrome starts must both see it. The policy protects that folder too. |
 | `USERPROFILE` | Working folder for shell commands when the server's own folder is inside its data folder. |
 | `TMP`, `TEMP` | Read indirectly through the Windows temp folder: the second choice for that working folder. |
 | `SystemRoot`, `ProgramFiles`, `ProgramFiles(x86)` | Trusted installation folders for the launch allow-list, and locating Windows programs such as `wscript.exe`. |

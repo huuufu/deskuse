@@ -36,7 +36,7 @@ DeskUse 是一个 Computer Use（让 AI 操作电脑）服务器：它的主要�
 | 远程使用 | 通过其托管服务 `mcp.desktopcommander.app` 提供的“Remote MCP”：你在电脑上运行一个“Remote Device”进程，再把 ChatGPT、Claude 网页版或其他 AI 服务连到托管端点。README 说明该服务会短暂保存工具参数和结果，用于转发调用。 | 从你的电脑提供 Streamable HTTP，自带 OAuth 2.1 服务器和配对码。流量由隧道服务（随包附带的 Tailscale Funnel 边车程序，或 `cloudflared`）承载；登录认证和工具调用都在你的电脑上处理 | README “ChatGPT / Claude Web (Remote MCP)”、“Remote calls and server-side retention” |
 | 执行限制 | 命令黑名单和 `allowedDirectories`；README 说明两者都“can be bypassed”（可以被绕过），而且目录限制不适用于终端命令 | 始终拒绝的破坏性命令清单（基于模式匹配）；`allowed_roots` 只限制文件写入；高风险操作的审批提示**默认关闭** | README “Configuration Management” |
 | 隔离 | 可选 Docker 安装 | 没有容器选项；隔离模式有限，如需隔离请使用虚拟机或单独的 Windows 账户 | README “Docker Support” |
-| 日志 | 磁盘上的本地工具调用历史和参数日志 | 内存中保留 300 条操作日志；没有日志文件 | README “Local Tool History and Audit Logs” |
+| 日志 | 磁盘上的本地工具调用历史和参数日志 | 内存中保留 300 条操作日志；磁盘上只有一份不含参数的 HTTP 请求日志（`logs\mcp-http.log`） | README “Local Tool History and Audit Logs” |
 | 遥测 | 假名化遥测；用 `telemetryEnabled: false` 关闭。README 说明不收集文件内容、路径和命令参数。 | 在源码中没有找到它自己的遥测、崩溃报告或更新检查（2026-12-03 审计）。随附的 Tailscale 辅助程序只要运行，就会把 Tailscale 自己的客户端日志上传给 Tailscale；启动时不加 `--stdio` 或 `--tunnel none`，就可能启动它。 | README “Data Collection & Privacy” |
 | 文档覆盖的客户端 | Claude Desktop、Claude Code、Cursor、Windsurf、VS Code、Cline、Roo Code、Trae、Kiro、Codex、JetBrains、Gemini CLI、Augment Code、Qwen Code、ChatGPT 和 Claude 网页版 | Claude Code、Claude Desktop 和 claude.ai、Cursor、VS Code、Codex 和 ChatGPT 桌面应用、Gemini CLI、Antigravity、Cline、Gemini 应用；都没有做过端到端测试 | README |
 | 获取渠道 | npm、Smithery、Docker Hub、MCP Registry | 仅 GitHub Releases；`.exe` 没有代码签名 | README；MCP Registry |

@@ -1,0 +1,48 @@
+{
+  "extName": {
+    "message": "DeskUse Browser Bridge"
+  },
+  "extDescription": {
+    "message": "Lets the DeskUse server on this PC work in the tabs of the DeskUse tab group, in the background, without moving your mouse."
+  },
+  "popupTitle": {
+    "message": "DeskUse Browser Bridge"
+  },
+  "statusConnected": {
+    "message": "Connected to DeskUse on this PC."
+  },
+  "statusDisconnected": {
+    "message": "Not connected to DeskUse. Run \"deskuse.exe chrome-install\" once, then reload this extension."
+  },
+  "statusPaused": {
+    "message": "Stopped. DeskUse cannot do anything in Chrome until you press Resume."
+  },
+  "statusWorking": {
+    "message": "DeskUse is working in $COUNT$ tab(s).",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusIdle": {
+    "message": "Idle."
+  },
+  "groupTabs": {
+    "message": "Tabs in the DeskUse group: $COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "btnStop": {
+    "message": "Stop"
+  },
+  "btnResume": {
+    "message": "Resume"
+  },
+  "hint": {
+    "message": "DeskUse only works in tabs of the \"DeskUse\" tab group. Drag a tab into that group to let DeskUse use it; drag it out to take it back."
+  }
+}

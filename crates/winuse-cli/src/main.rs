@@ -1,3 +1,5 @@
+mod chrome_setup;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -148,6 +150,14 @@ enum Commands {
     },
     /// Print all registered MCP tools and groups
     Tools,
+    /// Set up the DeskUse Chrome extension for this Windows user: write the extension folder,
+    /// register the native messaging host for Chrome/Edge/Chromium and turn on the chrome_* tools
+    ChromeInstall,
+    /// Remove the native messaging host registration and the extension folder, and turn the
+    /// chrome_* tools off
+    ChromeUninstall,
+    /// Show whether the Chrome extension is connected
+    ChromeStatus,
     /// Update persistent config defaults (e.g. switch tunnel mode to tailscale)
     Config {
         #[arg(long, value_enum)]
@@ -207,14 +217,34 @@ fn custom_config_mutex_scope(
     Some(format!("{hash:016x}"))
 }
 
+/// `chrome-uninstall` turns off the chrome_* tools that `chrome-install` turned on: without the
+/// extension they can only fail, and a later install should not find them already on. True
+/// when the setting changed (and was saved).
+fn turn_off_chrome_tools(cfg: &mut AppConfig) -> Result<bool> {
+    if !cfg.system_tools.enable_chrome_extension {
+        return Ok(false);
+    }
+    cfg.system_tools.enable_chrome_extension = false;
+    cfg.save()?;
+    Ok(true)
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
+    // Started by Chrome as the extension's native messaging host: stdout carries the messages,
+    // so nothing else may print, and none of the server start-up below runs.
+    let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if let Some(origin) = winuse_browser::ext_bridge::native_host_origin(&argv) {
+        return winuse_browser::ext_bridge::run_native_host(&origin).await;
+    }
     init_dpi_awareness();
     let cli = Cli::parse();
     let needs_writable_config = matches!(
         cli.command,
         None | Some(Commands::Serve { .. })
             | Some(Commands::GuestAgent { .. })
+            | Some(Commands::ChromeInstall)
+            | Some(Commands::ChromeUninstall)
             | Some(Commands::Config {
                 tunnel_mode: Some(_),
                 ..
@@ -740,6 +770,45 @@ async fn main() -> Result<()> {
             let out = build_skill_zip(&dir, None)?;
             println!("Built skill ZIP: {}", out.display());
         }
+        Commands::ChromeInstall => {
+            chrome_setup::install().await?;
+            if !cfg.system_tools.enable_chrome_extension {
+                cfg.system_tools.enable_chrome_extension = true;
+                cfg.save()?;
+                println!();
+                println!(
+                    "Turned on the chrome_* tools in {} (system_tools.enable_chrome_extension).",
+                    cfg.config_file_path().display()
+                );
+                println!(
+                    "Restart running DeskUse servers (and AI clients that start one) to get them."
+                );
+            }
+        }
+        Commands::ChromeUninstall => {
+            // Off before anything is removed, so that a removal that fails half-way does not
+            // leave the tools on.
+            let turned_off = turn_off_chrome_tools(&mut cfg)?;
+            chrome_setup::uninstall()?;
+            println!();
+            if turned_off {
+                println!(
+                    "Turned off the chrome_* tools in {} (system_tools.enable_chrome_extension).",
+                    cfg.config_file_path().display()
+                );
+            } else {
+                println!(
+                    "The chrome_* tools were already off in {}.",
+                    cfg.config_file_path().display()
+                );
+            }
+            println!(
+                "DeskUse servers that are running keep them until they are restarted (restart AI clients that start one)."
+            );
+        }
+        Commands::ChromeStatus => {
+            chrome_setup::status().await?;
+        }
         Commands::Tools => {
             let runtime = RuntimeState::new(cfg.isolation.default_mode);
             let policy = Arc::new(PolicyEngine::from_default());
@@ -864,5 +933,40 @@ mod tests {
         assert!(only_f12.contains("Ctrl+Alt+Pause is not available"));
 
         assert!(text(true, None, None).contains("not confirmed yet"));
+    }
+
+    /// From a security review: `chrome-uninstall` removed the extension but left
+    /// the chrome_* tools switched on in config.json. The configuration here lives in a
+    /// temporary folder.
+    #[test]
+    fn chrome_uninstall_turns_the_chrome_tools_off_in_the_saved_config() {
+        let dir = std::env::temp_dir().join(format!(
+            "deskuse-cli-uninstall-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        let mut cfg = AppConfig {
+            data_dir: dir.to_string_lossy().into_owned(),
+            loaded_config_path: Some(path.clone()),
+            ..AppConfig::default()
+        };
+        cfg.system_tools.enable_chrome_extension = true;
+
+        assert!(turn_off_chrome_tools(&mut cfg).unwrap());
+        assert!(!cfg.system_tools.enable_chrome_extension);
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["system_tools"]["enable_chrome_extension"], false);
+
+        // Already off: nothing is written.
+        std::fs::remove_file(&path).unwrap();
+        assert!(!turn_off_chrome_tools(&mut cfg).unwrap());
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

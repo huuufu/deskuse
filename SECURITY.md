@@ -76,6 +76,12 @@ permission we credit reporters in the published advisory and in
 - Ways for the AI (through tool calls) to read or change the server's own
   `config.json`, `policy.yaml`, OAuth store or Tailscale state, to reach the
   Console, or to turn off the emergency stop.
+- Ways for the AI (through tool calls) to read or change the files of the
+  Chrome extension bridge (`chrome-bridge`, `chrome-extension` and
+  `chrome-host` in `%LOCALAPPDATA%\DeskUse`), to use the `chrome_*` tools in a
+  tab outside the DeskUse tab group or on a page they refuse, to send text or
+  keys to a password field with them, or to keep them working after Stop. The
+  limits listed under [Known limitations](#known-limitations) apply.
 - Ways around an L4 rule, the protected-window checks, the sensitive-window
   masking or the text redaction of the server's own secrets. Because L4 rules
   are pattern checks (see below), we treat a bypass of a pattern as a hardening
@@ -188,6 +194,10 @@ text, clipboard writes and paths. They also decode PowerShell
 matching; the L3 shell lists see these forms too. Starting this program as a
 server or guest agent (`serve`, `guest-agent` or no subcommand) from the shell
 or launch tools is denied by a built-in rule that reads the command position.
+The same reading refuses this program's Chrome bridge commands
+(`chrome-install`, `chrome-uninstall`, `chrome-status`) and its start as
+Chrome's native messaging host (a `chrome-extension://` argument), under the
+rule `own_chrome_bridge_command_blocked`: you set up the extension, not the AI.
 
 - **Each rule applies to the channel that checks it.** The protected folders
   (`C:\Windows`, `C:\Program Files` and the others) and `allowed_roots` are
@@ -250,6 +260,17 @@ elevated.
 - There is no screen that lists or revokes authorized clients. To cut off all
   remote clients, stop the server and delete `oauth\store.json` in the data
   folder; clients then have to pair again.
+- Every request to the MCP, OAuth and discovery endpoints is written as one
+  line to `logs\mcp-http.log` in the data folder (rotated at 5 MiB, one older
+  file kept): the time, method and path, the JSON-RPC method names and, for a
+  tool call, the tool and its action, the first 8 characters of the session
+  ID, whether a bearer header was sent, the status, size and duration, the
+  first 160 characters of a JSON-RPC error message, and the first 60
+  characters of the client's user agent. It holds no tool arguments, results,
+  tokens or query strings, and it cannot be turned off. The body of a request
+  that is refused with `401` is counted, not parsed. Values that come from the
+  client are cut by characters and stripped of line breaks before they are
+  written. The file tools can read this log.
 
 ### The Console
 
@@ -357,6 +378,78 @@ sends input and for 1.5 seconds after it, unless physical input followed. See
   wrapped, and file contents, shell output, process lists and folder listings
   are not wrapped.
 
+### The Chrome extension
+
+The `chrome_*` tools work in your own signed-in Chrome through the DeskUse
+extension. They exist only after you ran `deskuse chrome-install` and loaded
+the extension; that command sets `system_tools.enable_chrome_extension`, and
+`chrome-uninstall` turns it off again.
+
+- **Where the tools work.** Only in tabs of the tab group named "DeskUse".
+  Cancel on Chrome's debugging bar or Stop in the extension's popup stops
+  everything until you press Resume. Emergency stop and human takeover stop
+  the Chrome tools too and detach the debugger; a yield to physical input does
+  not, because these tools do not use the mouse or the keyboard. In `sandbox`
+  and `hyperv` mode the tools are refused.
+- **Who decides.** The server, not the extension. Before each call it reads
+  the tab's address and title and refuses DeskUse's own Console and sign-in
+  pages, the hosts on `system_tools.chrome_blocked_sites` (banking, payment
+  and crypto-exchange sites by default) and tabs with a sensitive title. AI
+  chat pages can be read but not operated. Clicks, typing and keys are rated
+  like the desktop actions. Right before it acts, the extension checks that
+  the tab is still on the origin the server checked (for a tab that is not
+  `http(s)`, on the very same address) and refuses otherwise. After a read,
+  the server judges the address and title again, as the page and the tab
+  reported them together with the result.
+- **Frames from other sites.** A click or a key can land in an embedded frame
+  (a payment form, a sign-in box). For the point of a click and for the
+  keyboard focus the extension reports the element inside such frames and the
+  address of every frame around it. The address rules apply to each of those
+  addresses, and the extension refuses to act when the point or the focus is
+  in other frames by the time it acts. A frame it cannot look into is never
+  guessed at: typing and keys are refused there (except Tab, Shift+Tab and
+  Escape), and a click into it is an L3 action that is asked every time with
+  strict approvals.
+- **Password fields.** `chrome_type`, `chrome_form_input` and `chrome_key`
+  never send text or keys to one: while a password field has the keyboard
+  focus, only Tab, Shift+Tab and Escape are pressed. The extension checks the
+  focus again right before each text or key is sent. In screenshots, password
+  fields are blacked out, also inside frames from other sites; a frame that
+  shows a refused page, or a web page the extension could not look into, is
+  blacked out whole, and the result says what was hidden.
+- **`chrome_javascript` is off** unless you set
+  `system_tools.chrome_allow_javascript` to `true`. A script in a signed-in
+  page can read password fields, tokens in the page's storage and the cookies
+  scripts may read, and do whatever you can do on that site, so the rules
+  about elements mean nothing for it. When it is on it is an L3 action: it runs
+  without asking by default, and with strict approvals it is asked every time,
+  with no "allow similar"; the prompt shows the script the way it shows a
+  shell command (whole, up to 6,000 characters).
+- **`chrome_upload`** exists only while the file tools are on
+  (`enable_filesystem`). It refuses the files `fs_read` refuses and sends the
+  resolved path it checked. With strict approvals it is asked every time, with
+  the files listed and no "allow similar".
+- **The bridge.** Chrome starts `deskuse.exe` as the extension's native
+  messaging host, and the host serves only the extension with DeskUse's fixed
+  ID. DeskUse servers reach the host through a named pipe that only your
+  Windows account can open, with a token from a discovery file in
+  `%LOCALAPPDATA%\DeskUse\chrome-bridge`. The host answers only a process that
+  runs the same `deskuse.exe` file as itself, and a server sends its token only
+  to the process the discovery file names, and only if that process runs the
+  same file. A bridge set up from one copy of the program therefore serves
+  that copy only: run `chrome-install` again after you move or update it. A
+  server also refuses to drive an extension older than itself, which would
+  lack the checks above.
+- **The bridge's files.** `chrome-bridge` (the pipe tokens), `chrome-extension`
+  (the code Chrome loads) and `chrome-host` (the manifest that names the
+  program Chrome starts) in `%LOCALAPPDATA%\DeskUse` cannot be written with the
+  file and document tools, and `chrome-bridge` cannot be read with them. Shell
+  commands and launches that name these folders, or the host's registration
+  name `com.deskuse.chrome_bridge`, are denied (a text check, like the other
+  rules for the server's own files).
+
+See [Known limitations](#known-limitations) for what these checks do not cover.
+
 ### Isolation modes are limited
 
 Only `host` is fully implemented. `vdesktop` currently behaves exactly like
@@ -365,7 +458,9 @@ GUI actions over plain HTTP to a guest agent that you must install and start
 inside a VM or Windows Sandbox yourself; nothing creates or configures the VM.
 The guest agent refuses to start without a token and rejects requests that do
 not carry it. **Shell, file, document and browser tools always run on the
-host**, in every isolation mode. `switch_mode` is an L3 action (asked every
+host**, in every isolation mode. The `chrome_*` tools of the Chrome extension
+are refused in `sandbox` and `hyperv` mode: they would act in the Chrome of
+this PC, not in the guest. `switch_mode` is an L3 action (asked every
 time with strict approvals), and a switch to `sandbox` or `hyperv` is refused
 unless `isolation.guest_agent_host` is set to an address whose text is not a
 loopback address (names are not resolved) or a guest mode is the start mode.
@@ -495,6 +590,59 @@ item is removed when its fix is merged, and the fix is recorded in
   changes its answer in between gets through; a name that does not resolve in
   time is rated by its text; `launch_app <url>` still rates by spelling.
 
+**Chrome extension**
+
+- With approval prompts off (the default), every L3 Chrome action runs without
+  asking: `chrome_upload`, `chrome_javascript` once you turned it on, a click
+  on a "Pay" or "Delete" button, OK on a page dialog with such a text, and a
+  click into a frame the extension could not look into.
+- The page rules are not a containment boundary while the shell tools are on.
+  The rule against starting this program again matches command text, so a
+  script file or a command assembled at run time can start a second server
+  with a configuration of its own (no blocked sites, `chrome_allow_javascript`
+  on). That server runs the same `deskuse.exe`, so the bridge serves it. Any
+  other program running as your Windows user can do the same. The bridge's
+  check compares the path of the program file; it does not verify what is
+  loaded into the process.
+- `chrome_blocked_sites` is a list of host names and patterns. A bank or a
+  payment provider that is not on it is not refused: add the ones you use.
+- `chrome_read_page`, `chrome_find` and `chrome_get_text` do not read frames
+  from other sites, and element references, `chrome_form_input` and
+  `chrome_upload` do not reach into them. The AI works in such frames with
+  `chrome_screenshot` and x/y.
+- The element at a click point is rated before the click. Right before the
+  click the extension checks the tab's site and the frames around the point
+  again, not the element: a page that swaps the element inside the same frame
+  in between gets the click. A few milliseconds also pass between the
+  extension's last check and the input it sends, and between its search for
+  password fields and frames and the capture of a screenshot: a field that
+  appears in that moment is in the picture.
+- A page with more than 200 frames cannot be captured (the screenshot fails),
+  and a screenshot looks into at most 32 frames from other sites within 4
+  seconds; the rest are blacked out. To find password fields it reads the
+  whole document of each such frame, which took about 0.03 seconds per 1,000
+  elements on the one PC it was measured on (Chromium 145): ten frames of
+  3,000 elements added about a second to a screenshot, and beyond roughly
+  100,000 elements in such frames in total the time ran out. The AI cannot
+  see into a blacked-out frame; clicks into it are still checked at the
+  point.
+- The risk keywords are the same list the desktop actions use, read from the
+  page's element names: a button whose label is an icon, an image or a word in
+  another language is not rated high.
+- `chrome_network` returns the full address of each request, and
+  `chrome_console` what the page logged. Both are scrubbed with the same
+  patterns as other text; a token of an unknown format in an address or a log
+  line reaches the model.
+- While another extension shows a frame of its own inside a page (a password
+  manager's autofill menu or "save this login?" bar), Chrome ends DeskUse's
+  debugger session for that tab and refuses a new one. The acting tools and
+  screenshots then fail there instead of running unchecked, but a call that
+  was running when the frame appeared may have reached the page in part.
+- For a tab that is not in front, the picture of a frame from another site is
+  taken after a first capture that makes the frame draw. The black boxes are
+  placed from what the page reports between the two captures; a page that
+  moves a password field in the tenths of a second after that is not covered.
+
 **Remote access**
 
 - Refresh tokens rotate on every refresh with a 60-second idempotent replay
@@ -527,9 +675,17 @@ item is removed when its fix is merged, and the fix is recorded in
 - The minimum Windows version is unknown. The program does not check it;
   development happens on Windows 11 and Windows 10 is untested.
 - No performance has been measured in a way that could be published.
-- The Chrome tools need a Chrome started with a remote-debugging port, and
+- The `browser_*` tools need a Chrome started with a remote-debugging port, and
   Chrome 136 and later accept that port only with a separate profile folder.
   That combination is untested.
+- The Chrome extension's handling of frames from other sites was tested with
+  Chromium 145, by calling the extension's request handlers in a browser
+  started for the test, and once on Chrome 158 through the whole path (a
+  DeskUse server, the host that Chrome started, the installed extension) with
+  a script that is not part of this repository. Fenced frames, embedded PDF
+  documents and a page zoom other than 100% were not tested. No test in this
+  repository covers the whole path from an AI client through a host that
+  Chrome started to a page.
 
 ## Recommended setup
 

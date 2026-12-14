@@ -210,6 +210,74 @@ pub struct SystemToolsConfig {
     pub max_search_results: usize,
     pub allowed_roots: Vec<String>,
     pub chrome_cdp_url: String,
+    /// The chrome_* tools, which work in the person's own Chrome through the DeskUse extension
+    /// (`deskuse chrome-install`). Off unless turned on: with them, every connected AI client
+    /// can act on the sites that Chrome profile is signed in to.
+    pub enable_chrome_extension: bool,
+    /// Sites the chrome_* tools neither read nor operate (banking, payment, crypto exchanges).
+    /// `example.com` matches that host and its subdomains; `*word*` matches any host that
+    /// contains `word`.
+    pub chrome_blocked_sites: Vec<String>,
+    /// `chrome_javascript`: the AI's own JavaScript in the person's signed-in pages. Off unless
+    /// turned on: such a script can read password fields (also what Chrome filled in), tokens in
+    /// storage and cookies that scripts may read, and do anything the person can do on the
+    /// site, which makes the element-level rules of the other chrome_* tools moot.
+    pub chrome_allow_javascript: bool,
+}
+
+/// Default `chrome_blocked_sites`: money moves on these sites.
+pub fn default_chrome_blocked_sites() -> Vec<String> {
+    [
+        "*bank*",
+        "paypal.com",
+        "alipay.com",
+        "tenpay.com",
+        "pay.weixin.qq.com",
+        "dashboard.stripe.com",
+        "wise.com",
+        "payoneer.com",
+        "revolut.com",
+        "venmo.com",
+        "cash.app",
+        "paypay.ne.jp",
+        "smbc.co.jp",
+        "mufg.jp",
+        "netbk.co.jp",
+        "jp-bank.japanpost.jp",
+        "icbc.com.cn",
+        "ccb.com",
+        "abchina.com",
+        "boc.cn",
+        "cmbchina.com",
+        "95559.com.cn",
+        "binance.com",
+        "coinbase.com",
+        "okx.com",
+        "bybit.com",
+        "kraken.com",
+        "bitflyer.com",
+        "coincheck.com",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
+}
+
+/// Is `host` covered by one of the `chrome_blocked_sites` entries?
+pub fn host_is_blocked_site(host: &str, entries: &[String]) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    entries.iter().any(|entry| {
+        let e = entry.trim().to_ascii_lowercase();
+        if let Some(word) = e.strip_prefix('*').and_then(|w| w.strip_suffix('*')) {
+            !word.is_empty() && host.contains(word)
+        } else {
+            let e = e.trim_start_matches("*.").trim_end_matches('.');
+            !e.is_empty() && (host == e || host.ends_with(&format!(".{e}")))
+        }
+    })
 }
 
 impl Default for SystemToolsConfig {
@@ -224,6 +292,9 @@ impl Default for SystemToolsConfig {
             max_search_results: 150,
             allowed_roots: Vec::new(),
             chrome_cdp_url: "http://127.0.0.1:9222".to_string(),
+            enable_chrome_extension: false,
+            chrome_blocked_sites: default_chrome_blocked_sites(),
+            chrome_allow_javascript: false,
         }
     }
 }
@@ -258,7 +329,28 @@ pub struct AppConfig {
     /// Runtime-only record of the exact config file path loaded/created (for `--config` isolation).
     #[serde(skip)]
     pub loaded_config_path: Option<PathBuf>,
+    /// Runtime-only: whether this configuration was read by [`AppConfig::load_or_create`] or
+    /// [`AppConfig::load_readonly`] (see [`ConfigOrigin`]).
+    #[serde(skip)]
+    pub origin: ConfigOrigin,
 }
+
+/// Where a configuration came from. Only the loaders can mark one as read from disk; any other
+/// code (every test included) can only make the default, "made in code". The tool registry
+/// connects to the Chrome extension of the PC only for a configuration read from disk, so that
+/// no configuration built in code, whatever its fields say, can reach the person's Chrome.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ConfigOrigin {
+    from_disk: bool,
+}
+
+impl ConfigOrigin {
+    pub fn is_from_disk(&self) -> bool {
+        self.from_disk
+    }
+}
+
+const FROM_DISK: ConfigOrigin = ConfigOrigin { from_disk: true };
 
 impl Default for AppConfig {
     fn default() -> Self {
@@ -288,6 +380,7 @@ impl Default for AppConfig {
             language: crate::i18n::LANG_AUTO.to_string(),
             legacy_autonomous_upgraded: false,
             loaded_config_path: None,
+            origin: ConfigOrigin::default(),
         }
     }
 }
@@ -397,6 +490,7 @@ impl AppConfig {
                     .to_string();
             }
             parsed.loaded_config_path = Some(config_path);
+            parsed.origin = FROM_DISK;
             Ok(parsed)
         } else {
             let mut fresh = AppConfig::default();
@@ -408,6 +502,7 @@ impl AppConfig {
                     parent.join("sandbox_share").to_string_lossy().to_string();
             }
             fresh.loaded_config_path = Some(config_path);
+            fresh.origin = FROM_DISK;
             Ok(fresh)
         }
     }
@@ -502,6 +597,7 @@ impl AppConfig {
             dirty = true;
         }
         cfg.loaded_config_path = Some(config_path.clone());
+        cfg.origin = FROM_DISK;
         if cfg.auth.oauth_signing_secret.is_empty() {
             cfg.auth.oauth_signing_secret = random_token(48);
             dirty = true;
@@ -612,6 +708,48 @@ mod tests {
         assert_eq!(cfg.language, "auto");
         let with_lang: AppConfig = serde_json::from_str(r#"{ "language": "ja" }"#).unwrap();
         assert_eq!(with_lang.language, "ja");
+    }
+
+    #[test]
+    fn a_config_without_the_chrome_javascript_switch_loads_with_it_off() {
+        // A config.json written before the switch existed, with the extension turned on.
+        let older = r#"{ "system_tools": { "enable_chrome_extension": true, "chrome_blocked_sites": ["example.com"] } }"#;
+        let cfg: AppConfig = serde_json::from_str(older).expect("must parse");
+        assert!(cfg.system_tools.enable_chrome_extension);
+        assert!(!cfg.system_tools.chrome_allow_javascript);
+        assert_eq!(cfg.system_tools.chrome_blocked_sites, vec!["example.com"]);
+        assert!(!SystemToolsConfig::default().chrome_allow_javascript);
+        let on: AppConfig =
+            serde_json::from_str(r#"{ "system_tools": { "chrome_allow_javascript": true } }"#)
+                .unwrap();
+        assert!(on.system_tools.chrome_allow_javascript);
+        // Written back, the switch is in the file, so that the person can find it.
+        let text = serde_json::to_string(&AppConfig::default()).unwrap();
+        assert!(text.contains("\"chrome_allow_javascript\":false"), "{text}");
+        // Only the loaders mark a configuration as the person's own.
+        assert!(AppConfig::default().loaded_config_path.is_none());
+    }
+
+    #[test]
+    fn only_the_loaders_mark_a_configuration_as_read_from_disk() {
+        // Made in code, parsed from text, or with a file path set by hand: made in code.
+        assert!(!AppConfig::default().origin.is_from_disk());
+        let parsed: AppConfig = serde_json::from_str("{}").unwrap();
+        assert!(!parsed.origin.is_from_disk());
+        let by_hand = AppConfig {
+            loaded_config_path: Some(std::env::temp_dir().join("config.json")),
+            ..AppConfig::default()
+        };
+        assert!(!by_hand.origin.is_from_disk());
+        // Read by a loader (a configuration in a temporary folder, read only).
+        let tmp = std::env::temp_dir().join(format!("winuse_cfg_origin_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+        let path = tmp.join("custom.json");
+        fs::write(&path, "{}").unwrap();
+        let loaded = AppConfig::load_readonly(Some(&path)).unwrap();
+        assert!(loaded.origin.is_from_disk());
+        assert!(loaded.clone().origin.is_from_disk());
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]

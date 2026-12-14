@@ -1,0 +1,2077 @@
+// DeskUse Browser Bridge: service worker.
+//
+// The DeskUse MCP server (deskuse.exe) sends requests through its native messaging host;
+// this worker carries them out in tabs of the "DeskUse" tab group, in the background:
+//
+// * Clicks, keys and wheel events go to the page through the debugger (chrome.debugger),
+//   so the page sees real input while the system mouse and the keyboard focus stay with
+//   the person. While the debugger is attached, Chrome shows its "started debugging this
+//   browser" bar; the debugger is detached after IDLE_DETACH_MS without a request.
+// * Reading the page and filling in form fields use chrome.scripting in the extension's
+//   isolated world (dom.js) and need no debugger.
+// * Only tabs in a tab group titled "DeskUse" are touched. New tabs are opened there,
+//   inactive. The person can drag a tab into or out of the group.
+// * Cancel on Chrome's debugging bar, or Stop in the popup, stops everything until the
+//   person presses Resume in the popup.
+// * DeskUse (the server) takes every decision. This worker only checks that a request is for
+//   a tab of the group, that the person has not stopped it, and that the tab, the frames and
+//   the focused element are still what DeskUse checked (expect_origin / expect_url /
+//   expect_frames), right before it acts.
+'use strict';
+
+const HOST_NAME = 'com.deskuse.chrome_bridge';
+const GROUP_TITLE = 'DeskUse';
+const GROUP_COLOR = 'cyan';
+const CDP_VERSION = '1.3';
+const IDLE_DETACH_MS = 20000;
+const LOAD_TIMEOUT_MS = 20000;
+const SCREENSHOT_TIMEOUT_MS = 10000;
+const LOG_LIMIT = 500;
+// Version of the requests and answers between DeskUse and this extension. DeskUse refuses to
+// work with an extension that reports a lower one (it would lack checks DeskUse relies on).
+const BRIDGE_PROTOCOL = 2;
+
+class BridgeError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function withTimeout(promise, ms, makeError) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(makeError()), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+// ---------------------------------------------------------------------------------------
+// Stop / resume
+// ---------------------------------------------------------------------------------------
+
+let pausedCache = null;
+
+async function isPaused() {
+  if (pausedCache === null) {
+    const stored = await chrome.storage.local.get('paused');
+    pausedCache = !!stored.paused;
+  }
+  return pausedCache;
+}
+
+async function setPaused(paused) {
+  pausedCache = !!paused;
+  await chrome.storage.local.set({ paused: pausedCache });
+  if (pausedCache) await detachAll();
+  updateBadge();
+}
+
+async function ensureNotPaused() {
+  if (await isPaused()) {
+    throw new BridgeError(
+      'PAUSED',
+      'The person stopped DeskUse in Chrome (Stop in the DeskUse extension, or Cancel on ' +
+        "Chrome's debugging bar). Nothing can be done in the browser until they press Resume " +
+        'in the DeskUse extension. Do not retry; tell the person.',
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------------------
+// Native messaging port
+// ---------------------------------------------------------------------------------------
+
+let port = null;
+let reconnectTimer = null;
+let reconnectDelay = 1000;
+let lastPortError = '';
+
+function connect() {
+  if (port) return;
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  let p;
+  try {
+    p = chrome.runtime.connectNative(HOST_NAME);
+  } catch (e) {
+    lastPortError = String((e && e.message) || e);
+    scheduleReconnect();
+    return;
+  }
+  port = p;
+  p.onMessage.addListener((msg) => {
+    reconnectDelay = 1000;
+    lastPortError = '';
+    handleHostMessage(p, msg);
+  });
+  p.onDisconnect.addListener(() => {
+    lastPortError = (chrome.runtime.lastError && chrome.runtime.lastError.message) || 'disconnected';
+    if (port === p) port = null;
+    updateBadge();
+    scheduleReconnect();
+  });
+  updateBadge();
+}
+
+function scheduleReconnect() {
+  if (reconnectTimer) return;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connect();
+  }, reconnectDelay);
+  reconnectDelay = Math.min(reconnectDelay * 2, 60000);
+}
+
+async function handleHostMessage(p, msg) {
+  if (!msg || typeof msg !== 'object' || msg.id === undefined) return;
+  const { id, method, params } = msg;
+  let reply;
+  try {
+    const handler = HANDLERS[method];
+    if (!handler) throw new BridgeError('UNKNOWN_METHOD', `Unknown method "${method}".`);
+    const result = await handler(params || {});
+    reply = { id, ok: true, result: result === undefined ? null : result };
+  } catch (e) {
+    const code = (e && e.code) || 'ERROR';
+    const message = String((e && e.message) || e);
+    reply = { id, ok: false, error: { code, message } };
+  }
+  try {
+    p.postMessage(reply);
+  } catch (_) {
+    // The host went away; the request is lost with it.
+  }
+}
+
+// ---------------------------------------------------------------------------------------
+// The DeskUse tab group
+// ---------------------------------------------------------------------------------------
+
+async function groupIds() {
+  const groups = await chrome.tabGroups.query({});
+  return new Set(groups.filter((g) => g.title === GROUP_TITLE).map((g) => g.id));
+}
+
+async function groupTabs() {
+  const ids = await groupIds();
+  if (!ids.size) return [];
+  const tabs = await chrome.tabs.query({});
+  return tabs.filter((t) => ids.has(t.groupId));
+}
+
+function originOf(url) {
+  try {
+    return new URL(url).origin;
+  } catch (_) {
+    return '';
+  }
+}
+
+function summary(tab) {
+  return {
+    tab_id: tab.id,
+    title: tab.title || '',
+    url: tab.url || tab.pendingUrl || '',
+    active: !!tab.active,
+    window_id: tab.windowId,
+    status: tab.status || '',
+  };
+}
+
+async function ownTab(tabId) {
+  const id = Number(tabId);
+  if (!Number.isInteger(id)) throw new BridgeError('BAD_PARAMS', `"${tabId}" is not a tab id.`);
+  let tab;
+  try {
+    tab = await chrome.tabs.get(id);
+  } catch (_) {
+    throw new BridgeError('NO_TAB', `There is no tab ${id} (it may have been closed).`);
+  }
+  if (!(await groupIds()).has(tab.groupId)) {
+    throw new BridgeError(
+      'TAB_NOT_IN_GROUP',
+      `Tab ${id} is not in the "${GROUP_TITLE}" tab group. DeskUse only works in tabs it opened ` +
+        `with chrome_open, or that the person dragged into that group.`,
+    );
+  }
+  return tab;
+}
+
+// The Rust side checks a tab's site before it acts; this refuses to act if the tab has
+// moved to another site since: another origin for an http(s) page (expect_origin), any other
+// address for any other page (expect_url). A navigation still under way counts too: the page it
+// goes to must pass as well.
+function checkExpected(tab, params) {
+  // A tab on its first navigation has no committed address yet: only the one it goes to.
+  const urls = [tab.url || tab.pendingUrl || ''];
+  if (tab.url && tab.pendingUrl && tab.pendingUrl !== tab.url) urls.push(tab.pendingUrl);
+  const moved =
+    (params.expect_origin !== undefined && urls.some((u) => originOf(u) !== params.expect_origin)) ||
+    (params.expect_url !== undefined && urls.some((u) => u !== params.expect_url));
+  if (moved) {
+    throw new BridgeError('TAB_CHANGED', 'The tab now shows another site than when DeskUse checked it. Check the tab again.');
+  }
+}
+
+// checkExpected again, with the tab as it is now: right before input is sent.
+async function recheckTab(tabId, params) {
+  let tab;
+  try {
+    tab = await chrome.tabs.get(tabId);
+  } catch (_) {
+    throw new BridgeError('NO_TAB', 'The tab was closed.');
+  }
+  checkExpected(tab, params);
+}
+
+async function addToGroup(tab) {
+  const existing = (await chrome.tabGroups.query({ windowId: tab.windowId })).filter((g) => g.title === GROUP_TITLE);
+  if (existing.length) {
+    await chrome.tabs.group({ groupId: existing[0].id, tabIds: [tab.id] });
+  } else {
+    const groupId = await chrome.tabs.group({ createProperties: { windowId: tab.windowId }, tabIds: [tab.id] });
+    await chrome.tabGroups.update(groupId, { title: GROUP_TITLE, color: GROUP_COLOR });
+  }
+}
+
+async function waitForLoad(tabId, timeoutMs = LOAD_TIMEOUT_MS) {
+  const deadline = Date.now() + timeoutMs;
+  await sleep(150);
+  while (Date.now() < deadline) {
+    let tab;
+    try {
+      tab = await chrome.tabs.get(tabId);
+    } catch (_) {
+      throw new BridgeError('NO_TAB', 'The tab was closed.');
+    }
+    if (tab.status === 'complete') return true;
+    await sleep(150);
+  }
+  return false;
+}
+
+// Which tab is in front in each window, and which was before it, so that a tab that a DeskUse
+// tab opens in front of the person's tab can be sent back behind it.
+const frontTabs = new Map(); // windowId -> { current, previous }
+
+chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
+  const entry = frontTabs.get(windowId);
+  if (entry && entry.current === tabId) return;
+  frontTabs.set(windowId, { current: tabId, previous: entry ? entry.current : undefined });
+});
+
+chrome.tabs.query({ active: true }).then((tabs) => {
+  for (const t of tabs) if (!frontTabs.has(t.windowId)) frontTabs.set(t.windowId, { current: t.id, previous: undefined });
+});
+
+chrome.tabs.onCreated.addListener((tab) => {
+  noteOpenedIn(tab.windowId);
+  // The new tab's onActivated can arrive before or after this event: take the tab that was
+  // in front before the new one either way. Read it now, before any await.
+  const entry = frontTabs.get(tab.windowId);
+  const previous = entry ? (entry.current === tab.id ? entry.previous : entry.current) : undefined;
+  adoptOpenedTab(tab, previous);
+});
+
+const debugLog = [];
+function note(text) {
+  debugLog.push(`${new Date().toISOString().slice(11, 23)} ${text}`);
+  if (debugLog.length > 40) debugLog.shift();
+}
+
+async function retryTabEdit(fn) {
+  // Right after a tab is created Chrome refuses tab edits for a moment ("Tabs cannot be
+  // edited right now"): retry.
+  let last;
+  for (const wait of [0, 100, 200, 400, 800]) {
+    await sleep(wait);
+    try {
+      return await fn();
+    } catch (e) {
+      last = e;
+    }
+  }
+  throw last;
+}
+
+// A page in a DeskUse tab opened a tab (a link with target=_blank, window.open). Chrome puts
+// such a tab into the opener's tab group (the opener it reports is the tab that was in front,
+// so it is not used), and may put it in front of the person's tab: send it behind.
+async function adoptOpenedTab(tab, previous) {
+  try {
+    const ids = await groupIds();
+    if (!ids.size) return;
+    let fresh = await chrome.tabs.get(tab.id);
+    for (const wait of [50, 150, 300]) {
+      if (ids.has(fresh.groupId)) break;
+      await sleep(wait);
+      fresh = await chrome.tabs.get(tab.id);
+    }
+    if (!ids.has(fresh.groupId)) return;
+    note(`DeskUse tab opened ${tab.id}; previous front ${previous}`);
+    if (previous === undefined || previous === tab.id) return;
+    const before = await chrome.tabs.get(previous).catch(() => undefined);
+    // A DeskUse tab was in front (the person is watching it): leave the new one in front.
+    if (!before || ids.has(before.groupId)) return;
+    for (const wait of [0, 100, 300, 600]) {
+      await sleep(wait);
+      const now = await chrome.tabs.get(tab.id);
+      if (!now.active) continue;
+      await retryTabEdit(() => chrome.tabs.update(previous, { active: true }));
+      note(`put ${previous} back in front`);
+      return;
+    }
+  } catch (e) {
+    note(`adopt ${tab.id} failed: ${(e && e.message) || e}`);
+  }
+}
+
+// ---------------------------------------------------------------------------------------
+// Keyboard focus
+//
+// A click on a link that opens a new tab or window counts, for Chrome, as the person's own
+// click, and Chrome then brings its window to the front: away from the app the person is
+// using. If Chrome was not in front when DeskUse acted, and a DeskUse tab opened a tab or a
+// window just before Chrome came to the front, give the front back: windows.update with
+// focused false brings the next window in z-order (the person's) to the front.
+// ---------------------------------------------------------------------------------------
+
+let guardUntil = 0;
+// Windows in which a tab or a window was created while the guard was armed, with the time.
+const openedIn = new Map();
+// Each window is given back at most once per action: Chrome hands the front to the next
+// window in z-order, which can be another Chrome window.
+let givenBack = new Set();
+
+// Called before an input action. Chrome is asked at that moment whether one of its windows has
+// the focus. Only if not (the person is in another app) is the guard armed: a tab or window
+// that appears in the next moments then comes from the page, not from the person.
+async function armFocusGuard() {
+  let focused = false;
+  try {
+    const w = await chrome.windows.getLastFocused();
+    focused = !!(w && w.focused);
+  } catch (_) {
+    focused = false;
+  }
+  if (!focused) {
+    guardUntil = Date.now() + 2500;
+    givenBack = new Set();
+  }
+}
+
+function noteOpenedIn(windowId) {
+  if (Date.now() < guardUntil && windowId !== undefined) openedIn.set(windowId, Date.now());
+}
+
+chrome.windows.onCreated.addListener((win) => noteOpenedIn(win.id));
+
+chrome.windows.onFocusChanged.addListener(async (windowId) => {
+  if (windowId === chrome.windows.WINDOW_ID_NONE) return;
+  // The creation event may arrive just after the focus event.
+  await sleep(60);
+  const at = openedIn.get(windowId);
+  if (at === undefined || Date.now() - at > 1500 || givenBack.has(windowId)) return;
+  givenBack.add(windowId);
+  try {
+    await chrome.windows.update(windowId, { focused: false });
+    note(`gave the front back from window ${windowId}`);
+  } catch (e) {
+    note(`could not give the front back: ${(e && e.message) || e}`);
+  }
+});
+
+// ---------------------------------------------------------------------------------------
+// Debugger sessions
+// ---------------------------------------------------------------------------------------
+
+const sessions = new Map(); // tabId -> { idleTimer, console: [], network: [], netIndex, tracking, frameSessions, ... }
+
+// Frames of the tab that run in another process get a debugger session of their own (see
+// "Frames from other sites"); so do frames inside those.
+const AUTO_ATTACH = { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: 'iframe' }] };
+
+function cdp(tabId, method, params = {}) {
+  return chrome.debugger.sendCommand({ tabId }, method, params);
+}
+
+// Chrome lets no extension debug a tab while the page shows a frame of another extension (a
+// password manager's "save this login?" bar, for example): it detaches the debugger when such
+// a frame appears and refuses to attach until it is gone. Reloading does not help when that
+// extension shows its frame again on the next page.
+const OTHER_EXTENSION_FRAME = /chrome-extension:\/\/ URL of different extension/i;
+const OTHER_EXTENSION_FRAME_HELP =
+  'Chrome does not let DeskUse act in this tab right now: another extension is showing a frame of its own inside the ' +
+  'page (for example a password manager\'s "save this login?" bar or its autofill menu), and while that frame is there ' +
+  'Chrome refuses the debugger that screenshots, clicks, typing, keys, scrolling, the console and the network log need. ' +
+  'chrome_read_page, chrome_find, chrome_get_text and chrome_navigate still work. Ask the person to close that bar or ' +
+  'menu in the tab (reloading usually brings it back), or open the address in a new tab with chrome_open; then try again.';
+
+// The same cause while a call runs: Chrome takes the debugger away in the middle of it (the
+// call's CDP command fails, or the session is gone when the next one is sent).
+const LOST_DEBUGGER = /Detached while handling command|Debugger is not attached|The debugger is not attached to the tab/i;
+const LOST_DEBUGGER_HELP =
+  'Chrome detached DeskUse\'s debugger from this tab while the call was running, so the call did not finish and may ' +
+  'have been carried out only in part. This happens when another extension shows a frame of its own inside the page ' +
+  '(a password manager\'s autofill menu or "save this login?" bar, for example). Look at the page again ' +
+  '(chrome_screenshot or chrome_read_page) before you repeat the action.';
+// How often, and how long apart, a call waits for such a frame to go away again (an autofill
+// menu closes when the focus moves on).
+const OTHER_FRAME_TRIES = 4;
+const OTHER_FRAME_WAIT_MS = 300;
+
+function lostDebugger(e) {
+  return LOST_DEBUGGER.test(String((e && e.message) || e));
+}
+
+async function attachedByUs(tabId) {
+  const targets = await chrome.debugger.getTargets();
+  return targets.some((t) => t.tabId === tabId && t.attached && t.extensionId === chrome.runtime.id);
+}
+
+async function attach(tabId) {
+  await ensureNotPaused();
+  let session = sessions.get(tabId);
+  if (!session) {
+    let fromBefore = false;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await chrome.debugger.attach({ tabId }, CDP_VERSION);
+        break;
+      } catch (e) {
+        // After the worker restarts, a tab can still be attached from before.
+        if (await attachedByUs(tabId)) {
+          fromBefore = true;
+          break;
+        }
+        const why = String((e && e.message) || e);
+        if (!OTHER_EXTENSION_FRAME.test(why)) throw new BridgeError('ATTACH_FAILED', `Could not attach to the tab: ${why}`);
+        if (attempt >= OTHER_FRAME_TRIES) throw new BridgeError('PAGE_UNREACHABLE', OTHER_EXTENSION_FRAME_HELP);
+        await sleep(OTHER_FRAME_WAIT_MS);
+        await ensureNotPaused();
+        // Another call may have attached meanwhile.
+        if (sessions.get(tabId)) return attach(tabId);
+      }
+    }
+    session = {
+      idleTimer: null, console: [], network: [], netIndex: new Map(),
+      tracking: { console: false, network: false }, dialog: null, dialogWaiters: [],
+      // frame id (= target id) of a frame in another process -> its debugger session id
+      frameSessions: new Map(),
+      // frame id of a frame in another process -> the id of the frame it is in
+      frameParents: new Map(),
+    };
+    sessions.set(tabId, session);
+    // Chrome reports the frames that already run in other processes before it answers. Frame
+    // sessions from before a worker restart are not reported again: let them go first.
+    try {
+      if (fromBefore) await cdp(tabId, 'Target.setAutoAttach', { ...AUTO_ATTACH, autoAttach: false });
+      await cdp(tabId, 'Target.setAutoAttach', AUTO_ATTACH);
+    } catch (_) {
+      // Frames in other processes are then reported as not looked into.
+    }
+    // Page events tell when the page opens an alert, confirm, prompt or "leave page?" dialog,
+    // which blocks the page until it is answered.
+    try {
+      await cdp(tabId, 'Page.enable');
+    } catch (_) {
+      // Without it, dialogs are not seen; actions then time out instead.
+    }
+    // Let a tab that is not in front behave as if it had the focus (focus events,
+    // document.hasFocus(), caret).
+    try {
+      await cdp(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: true });
+    } catch (_) {
+      // Not essential.
+    }
+    updateBadge();
+  }
+  touch(tabId);
+  return session;
+}
+
+function touch(tabId) {
+  const session = sessions.get(tabId);
+  if (!session) return;
+  clearTimeout(session.idleTimer);
+  session.idleTimer = setTimeout(() => {
+    // A dialog that waits for an answer (maybe for the person's approval) needs the debugger
+    // to answer it: keep it attached until then.
+    if (session.dialog) touch(tabId);
+    else detach(tabId);
+  }, IDLE_DETACH_MS);
+}
+
+async function detach(tabId) {
+  const session = sessions.get(tabId);
+  if (!session) return;
+  clearTimeout(session.idleTimer);
+  sessions.delete(tabId);
+  try {
+    await cdp(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: false });
+  } catch (_) {
+    // The tab may be gone.
+  }
+  try {
+    await chrome.debugger.detach({ tabId });
+  } catch (_) {
+    // Already detached.
+  }
+  updateBadge();
+}
+
+async function detachAll() {
+  await Promise.all([...sessions.keys()].map((tabId) => detach(tabId)));
+}
+
+// Forget a tab's session that Chrome ended (onDetach does the same when it is told).
+async function forgetIfDetached(tabId, session) {
+  if (sessions.get(tabId) !== session) return;
+  if (await attachedByUs(tabId)) return;
+  clearTimeout(session.idleTimer);
+  sessions.delete(tabId);
+  updateBadge();
+}
+
+// Run `fn` with the debugger attached to the tab. `repeatable`: fn only looks (a screenshot,
+// the element at a point, the logs), so when Chrome takes the debugger away in the middle, it
+// is attached again and fn runs once more. An action is not repeated: part of it may have
+// reached the page already, and the caller is told so.
+async function withDebugger(tabId, fn, { repeatable = false } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    const session = await attach(tabId);
+    ensureNoDialog(session);
+    try {
+      return await fn();
+    } catch (e) {
+      if (!lostDebugger(e)) throw e;
+      await sleep(50);
+      await forgetIfDetached(tabId, session);
+      // Cancel on Chrome's debugging bar ends it the same way: say that instead.
+      await ensureNotPaused();
+      if (!repeatable || attempt >= 3) throw new BridgeError('DETACHED', LOST_DEBUGGER_HELP);
+      await sleep(OTHER_FRAME_WAIT_MS);
+    } finally {
+      touch(tabId);
+    }
+  }
+}
+
+function dialogError(dialog) {
+  return new BridgeError(
+    'DIALOG_OPEN',
+    `The page shows a ${dialog.type} dialog: "${dialog.message.slice(0, 300)}". The page is blocked until ` +
+      'it is answered: use chrome_dialog (accept true or false).',
+  );
+}
+
+function ensureNoDialog(session) {
+  if (session && session.dialog) throw dialogError(session.dialog);
+}
+
+// Run an action that may make the page open a dialog. Input and scripts wait while a dialog
+// is open, so the action's own answer would never come: return when the dialog opens.
+async function untilDialog(tabId, promise) {
+  const session = sessions.get(tabId);
+  if (!session) return { value: await promise };
+  let wake;
+  const opened = new Promise((resolve) => {
+    wake = resolve;
+    session.dialogWaiters.push(resolve);
+  });
+  try {
+    return await Promise.race([promise.then((value) => ({ value })), opened.then((dialog) => ({ dialog }))]);
+  } finally {
+    const i = session.dialogWaiters.indexOf(wake);
+    if (i >= 0) session.dialogWaiters.splice(i, 1);
+    promise.catch(() => {});
+  }
+}
+
+// Page reads through chrome.scripting also wait while a dialog is open.
+function checkNoDialogFor(tabId) {
+  ensureNoDialog(sessions.get(tabId));
+}
+
+chrome.debugger.onDetach.addListener((source, reason) => {
+  if (source.tabId === undefined) return;
+  // A frame's own session ended (not seen in Chromium 145, which reports it as an event): the
+  // tab's session goes on.
+  if (source.sessionId) {
+    const tabSession = sessions.get(source.tabId);
+    if (tabSession) {
+      for (const [frameId, sessionId] of tabSession.frameSessions) {
+        if (sessionId === source.sessionId) {
+          tabSession.frameSessions.delete(frameId);
+          tabSession.frameParents.delete(frameId);
+        }
+      }
+    }
+    return;
+  }
+  const session = sessions.get(source.tabId);
+  if (session) {
+    clearTimeout(session.idleTimer);
+    sessions.delete(source.tabId);
+  }
+  // The person pressed Cancel on Chrome's debugging bar: that means stop.
+  if (reason === 'canceled_by_user') setPaused(true);
+  updateBadge();
+});
+
+function remoteText(arg) {
+  if (!arg) return '';
+  if (arg.value !== undefined) return typeof arg.value === 'string' ? arg.value : JSON.stringify(arg.value);
+  return arg.description || arg.unserializableValue || arg.type || '';
+}
+
+function pushCapped(list, item, onDrop) {
+  list.push(item);
+  while (list.length > LOG_LIMIT) {
+    const dropped = list.shift();
+    if (onDrop) onDrop(dropped);
+  }
+}
+
+chrome.debugger.onEvent.addListener((source, method, params) => {
+  const session = sessions.get(source.tabId);
+  if (!session) return;
+  const now = Date.now();
+  if (method === 'Target.attachedToTarget') {
+    const info = params.targetInfo || {};
+    if (info.type === 'iframe' && params.sessionId) {
+      session.frameSessions.set(info.targetId, params.sessionId);
+      session.frameParents.set(info.targetId, info.parentFrameId || '');
+      chrome.debugger
+        .sendCommand({ tabId: source.tabId, sessionId: params.sessionId }, 'Target.setAutoAttach', AUTO_ATTACH)
+        .catch(() => {});
+    }
+    return;
+  }
+  if (method === 'Target.detachedFromTarget') {
+    for (const [frameId, sessionId] of session.frameSessions) {
+      if (sessionId === params.sessionId) {
+        session.frameSessions.delete(frameId);
+        session.frameParents.delete(frameId);
+      }
+    }
+    return;
+  }
+  // Everything below is about the tab's own page.
+  if (source.sessionId) return;
+  if (method === 'Page.javascriptDialogOpening') {
+    session.dialog = { type: params.type, message: params.message || '', default_prompt: params.defaultPrompt || '', url: params.url || '' };
+    for (const wake of session.dialogWaiters.splice(0)) wake(session.dialog);
+    return;
+  }
+  if (method === 'Page.javascriptDialogClosed') {
+    session.dialog = null;
+    return;
+  }
+  if (session.tracking.console) {
+    if (method === 'Runtime.consoleAPICalled') {
+      const frame = params.stackTrace && params.stackTrace.callFrames && params.stackTrace.callFrames[0];
+      pushCapped(session.console, {
+        time: now,
+        level: params.type,
+        text: (params.args || []).map(remoteText).join(' '),
+        source: frame ? `${frame.url}:${frame.lineNumber + 1}` : '',
+      });
+      return;
+    }
+    if (method === 'Runtime.exceptionThrown') {
+      const d = params.exceptionDetails || {};
+      pushCapped(session.console, {
+        time: now,
+        level: 'exception',
+        text: (d.exception && d.exception.description) || d.text || '',
+        source: d.url ? `${d.url}:${(d.lineNumber || 0) + 1}` : '',
+      });
+      return;
+    }
+    if (method === 'Log.entryAdded') {
+      const e = params.entry || {};
+      pushCapped(session.console, { time: now, level: e.level, text: e.text || '', source: e.url || e.source || '' });
+      return;
+    }
+  }
+  if (session.tracking.network) {
+    if (method === 'Network.requestWillBeSent') {
+      const record = {
+        time: now,
+        method: params.request.method,
+        url: params.request.url,
+        type: params.type || '',
+        status: null,
+      };
+      session.netIndex.set(params.requestId, record);
+      pushCapped(session.network, record, (dropped) => {
+        for (const [key, value] of session.netIndex) {
+          if (value === dropped) session.netIndex.delete(key);
+        }
+      });
+    } else if (method === 'Network.responseReceived') {
+      const record = session.netIndex.get(params.requestId);
+      if (record) {
+        record.status = params.response.status;
+        record.mime_type = params.response.mimeType;
+      }
+    } else if (method === 'Network.loadingFailed') {
+      const record = session.netIndex.get(params.requestId);
+      if (record) record.failed = params.errorText || 'failed';
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------------------
+// Page helpers (dom.js in the isolated world)
+// ---------------------------------------------------------------------------------------
+
+async function inPage(tabId, op, args = {}) {
+  checkNoDialogFor(tabId);
+  try {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['dom.js'] });
+    const [frame] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: (name, a) => globalThis.__deskuseDom[name](a),
+      args: [op, args],
+    });
+    const result = frame && frame.result;
+    if (result && result.error) throw new BridgeError(result.error, result.message || result.error);
+    return result;
+  } catch (e) {
+    if (e instanceof BridgeError) throw e;
+    throw new BridgeError('PAGE_UNREACHABLE', `Cannot read this page: ${(e && e.message) || e}`);
+  }
+}
+
+// ---------------------------------------------------------------------------------------
+// Frames from other sites
+//
+// dom.js in the extension's world of the main frame sees the page and its frames of the same
+// origin. A frame of another origin is closed to it, yet a click or a key can land in one (a
+// payment form, a sign-in box). For the element at a point, the focused element and the
+// password fields of a screenshot, DeskUse looks into such frames with the debugger:
+//
+// * Frames that run in another process get a debugger session of their own (AUTO_ATTACH);
+//   the others are reached through their parent's session.
+// * dom.js runs again in a private world that the debugger makes in each frame
+//   (Page.createIsolatedWorld): the page's scripts, in any frame, cannot reach into it or
+//   change what it reports. It hands the frame element it stopped at to the debugger as an
+//   object (DOM.describeNode gives the frame's id): the page cannot point DeskUse at another
+//   frame. No message passes between frames.
+// * A closed shadow root hides nothing: the extension's world opens such roots itself
+//   (chrome.dom), and the debugger's worlds are handed the ones they need (lookInWorld).
+// * Each frame's address is the one that frame's own document reports (not its src, which
+//   goes stale when the frame navigates), read in the same task as the element.
+// * Where the frame is drawn comes from Chrome's layout (DOM.getBoxModel). It must be an
+//   upright rectangle where dom.js put it and exactly the size of the frame's viewport, or the
+//   point cannot be mapped into the frame (rotated, scaled, zoomed).
+//
+// Anything else (the frame does not answer in time, refuses the world, is still loading or
+// is nested deeper than MAX_FRAME_DEPTH) makes the frame "unresolved": it is reported as the
+// frame element with frame_unresolved, never guessed. DeskUse then refuses to type there and
+// asks before a click; screenshots black such a frame out if it shows a web page.
+//
+// Description of an element inside such frames: dom.js's fields (without a ref, which would
+// mean nothing to the model) plus `frames`, the addresses of the frames of other origins
+// around it, outermost first. An unresolved frame: its element's description plus
+// frame_unresolved, frame_src (its src, absolute) and frame_url (its own address, when it could
+// be read).
+// ---------------------------------------------------------------------------------------
+
+const WORLD_NAME = 'deskuse';
+const MAX_FRAME_DEPTH = 4;
+// Longest wait for one debugger command while looking into frames, and for a whole lookup.
+const FRAME_STEP_MS = 1500;
+const FRAME_LOOKUP_MS = 4000;
+// A frame that has just moved to another process gets its session a moment later.
+const FRAME_ATTACH_WAIT_MS = 400;
+// Frames a screenshot looks into, and how long it may take; frames beyond are blacked out.
+const MAX_SCREEN_FRAMES = 32;
+const SCREEN_FRAMES_MS = 4000;
+// CSS pixels of difference between Chrome's layout and dom.js that count as the same place.
+const GEOMETRY_SLACK = 1.5;
+
+let domSource = null;
+
+async function domScript() {
+  if (domSource === null) domSource = await (await fetch(chrome.runtime.getURL('dom.js'))).text();
+  return domSource;
+}
+
+let slotCount = 0;
+const newSlot = () => `s${++slotCount}`;
+
+function frameCommand(target, method, params, deadline) {
+  const ms = Math.max(50, Math.min(FRAME_STEP_MS, deadline - Date.now()));
+  return withTimeout(
+    chrome.debugger.sendCommand(target, method, params || {}),
+    ms,
+    () => new BridgeError('FRAME_TIMEOUT', `${method} did not answer in time`),
+  );
+}
+
+async function worldIn(target, frameId, deadline) {
+  const world = await frameCommand(target, 'Page.createIsolatedWorld', { frameId, worldName: WORLD_NAME }, deadline);
+  return world.executionContextId;
+}
+
+// Run dom.js's `op` in a frame's private world (op null: nothing but the frame's address).
+async function runInWorld(target, contextId, op, args, deadline) {
+  const src = await domScript();
+  const call = op ? `api[${JSON.stringify(op)}](${JSON.stringify(args || {})})` : 'null';
+  const expression =
+    `${src}\n;(() => { const api = globalThis.__deskuseDom; ` +
+    `return { href: location.href, inner: [innerWidth, innerHeight], ` +
+    `pdf: document.contentType === 'application/pdf', result: ${call} }; })()`;
+  const res = await frameCommand(target, 'Runtime.evaluate', { expression, contextId, returnByValue: true, silent: true }, deadline);
+  const value = res && !res.exceptionDetails && res.result && res.result.value;
+  if (!value || typeof value !== 'object') throw new BridgeError('FRAME_SCRIPT', 'dom.js failed in a frame');
+  return value;
+}
+
+// The frame element that dom.js kept under `slot` (index: one of a list), as a debugger object.
+async function slotObject(target, contextId, slot, index, deadline) {
+  const expression = `globalThis.__deskuseDom.take(${JSON.stringify(slot)}, ${Number.isInteger(index) ? index : 'null'})`;
+  const res = await frameCommand(target, 'Runtime.evaluate', { expression, contextId, silent: true }, deadline);
+  const obj = res && res.result;
+  if (!obj || !obj.objectId || obj.subtype !== 'node') throw new BridgeError('FRAME_GONE', 'the frame element is gone');
+  return obj.objectId;
+}
+
+// dom.js in a debugger world cannot open a closed shadow root by itself (chrome.dom exists only
+// in the extension's own world), and a page could hide a frame or a field in one. So:
+// * hitTest and focused: the innermost element dom.js reached (kept under `<slot>i`) is asked
+//   about with the debugger; a closed shadow root there is handed to the world and dom.js runs
+//   again, up to MAX_CLOSED_ROOTS times.
+// * screenInfo in the main frame: first the elements of the frames Chrome knows below it are
+//   handed to the world, with the closed shadow roots around them, so that no frame is hidden
+//   from it (its password fields come from the extension's world, which sees them all).
+// * screenInfo in a frame of another origin: first every closed shadow root of its document is
+//   handed to the world (frames and password fields alike), up to MAX_DOCUMENT_ROOTS.
+// Over a limit, or out of time, the frame is not looked into.
+const MAX_CLOSED_ROOTS = 16;
+const MAX_FRAME_OWNERS = 200;
+const MAX_DOCUMENT_ROOTS = 64;
+
+// Hand the node `backendNodeId` to dom.js's `fn` in the world (dom.js must be loaded there);
+// true if fn answers true. A node the world cannot have (gone, or in a document of another
+// origin) is a plain debugger error; anything else is a BridgeError.
+async function handOver(target, contextId, backendNodeId, fn, deadline) {
+  const resolved = await frameCommand(target, 'DOM.resolveNode', { backendNodeId, executionContextId: contextId }, deadline);
+  const objectId = resolved && resolved.object && resolved.object.objectId;
+  if (!objectId) throw new Error('the node could not be resolved');
+  try {
+    const res = await frameCommand(target, 'Runtime.callFunctionOn', {
+      objectId,
+      functionDeclaration: `function () { return globalThis.__deskuseDom.${fn}(this); }`,
+      returnByValue: true,
+      silent: true,
+    }, deadline);
+    if (!res || res.exceptionDetails) throw new BridgeError('FRAME_SCRIPT', `dom.js ${fn} failed in a frame`);
+    return !!(res.result && res.result.value === true);
+  } finally {
+    chrome.debugger.sendCommand(target, 'Runtime.releaseObject', { objectId }).catch(() => {});
+  }
+}
+
+// The closed shadow root of the innermost element dom.js reached, handed to the world. True if
+// the world did not know it yet: dom.js must then run again.
+async function adoptRootAt(target, contextId, slot, deadline) {
+  const res = await frameCommand(target, 'Runtime.evaluate', {
+    expression: `globalThis.__deskuseDom.take(${JSON.stringify(slot)}, null)`, contextId, silent: true,
+  }, deadline);
+  const obj = res && res.result;
+  if (!obj || !obj.objectId) return false;
+  let node = null;
+  try {
+    if (obj.subtype !== 'node') return false;
+    node = (await frameCommand(target, 'DOM.describeNode', { objectId: obj.objectId, depth: 0, pierce: true }, deadline)).node;
+  } finally {
+    chrome.debugger.sendCommand(target, 'Runtime.releaseObject', { objectId: obj.objectId }).catch(() => {});
+  }
+  const root = ((node && node.shadowRoots) || []).find((r) => r.shadowRootType === 'closed');
+  return root ? handOver(target, contextId, root.backendNodeId, 'adoptRoot', deadline) : false;
+}
+
+// The elements of the frames Chrome knows below `frame` in its process, and of the frames in
+// other processes whose parent is one of those (or `frame`), handed to the frame's world.
+async function adoptFrameOwners(tabId, frame, contextId, deadline) {
+  const session = sessions.get(tabId);
+  const tree = await frameCommand(frame.target, 'Page.getFrameTree', {}, deadline);
+  const below = new Set();
+  const stack = [[tree.frameTree, false]];
+  while (stack.length) {
+    const [node, inside] = stack.pop();
+    const id = node.frame && node.frame.id;
+    if (inside) below.add(id);
+    for (const child of node.childFrames || []) stack.push([child, inside || id === frame.frameId]);
+  }
+  const ids = [...below];
+  for (const [id, parent] of session ? session.frameParents : []) {
+    if (parent === frame.frameId || below.has(parent)) ids.push(id);
+  }
+  if (ids.length > MAX_FRAME_OWNERS) throw new BridgeError('FRAME_SCRIPT', 'too many frames');
+  await Promise.all(ids.map(async (frameId) => {
+    try {
+      const owner = await frameCommand(frame.target, 'DOM.getFrameOwner', { frameId }, deadline);
+      if (owner && owner.backendNodeId) await handOver(frame.target, contextId, owner.backendNodeId, 'adoptOwner', deadline);
+    } catch (e) {
+      // A frame that has just gone, or whose element is in a document of another origin (it is
+      // handed over when that document is looked at): nothing to do. Running out of time or a
+      // failure of dom.js is another matter: the frame is then not looked into.
+      if (e instanceof BridgeError) throw e;
+    }
+  }));
+}
+
+// Every closed shadow root of a frame's document (and of the documents of its frames in the
+// same process), handed to the frame's world.
+async function adoptDocumentRoots(target, contextId, deadline) {
+  const doc = await frameCommand(target, 'Runtime.evaluate', { expression: 'document', contextId, silent: true }, deadline);
+  const objectId = doc && doc.result && doc.result.objectId;
+  if (!objectId) throw new BridgeError('FRAME_SCRIPT', 'the frame has no document');
+  let tree = null;
+  try {
+    tree = (await frameCommand(target, 'DOM.describeNode', { objectId, depth: -1, pierce: true }, deadline)).node;
+  } finally {
+    chrome.debugger.sendCommand(target, 'Runtime.releaseObject', { objectId }).catch(() => {});
+  }
+  const ids = [];
+  const stack = [tree];
+  while (stack.length) {
+    const node = stack.pop();
+    if (!node) continue;
+    for (const root of node.shadowRoots || []) {
+      if (root.shadowRootType === 'closed') ids.push(root.backendNodeId);
+      stack.push(root);
+    }
+    for (const child of node.children || []) stack.push(child);
+    if (node.contentDocument) stack.push(node.contentDocument);
+  }
+  if (ids.length > MAX_DOCUMENT_ROOTS) throw new BridgeError('FRAME_SCRIPT', 'too many closed shadow roots');
+  await Promise.all(ids.map(async (backendNodeId) => {
+    try {
+      await handOver(target, contextId, backendNodeId, 'adoptRoot', deadline);
+    } catch (e) {
+      // A root in a document of another origin in the same process: handed over when that
+      // document is looked at. Running out of time or a failure of dom.js: the frame is not
+      // looked into.
+      if (e instanceof BridgeError) throw e;
+    }
+  }));
+}
+
+// runInWorld for dom.js's `op` in a frame being looked at, with the closed shadow roots it needs.
+async function lookInWorld(tabId, frame, contextId, op, args, deadline) {
+  if (op === 'screenInfo') {
+    // dom.js must be in the world to be handed anything.
+    await runInWorld(frame.target, contextId, null, null, deadline);
+    if (frame.depth > 0) await adoptDocumentRoots(frame.target, contextId, deadline);
+    else await adoptFrameOwners(tabId, frame, contextId, deadline);
+  }
+  for (let pass = 1; ; pass++) {
+    const out = await runInWorld(frame.target, contextId, op, args, deadline);
+    if (op !== 'hitTest' && op !== 'focused') return out;
+    if (!(await adoptRootAt(frame.target, contextId, `${frame.slot}i`, deadline))) return out;
+    if (pass >= MAX_CLOSED_ROOTS) throw new BridgeError('FRAME_SCRIPT', 'too many closed shadow roots');
+  }
+}
+
+async function waitForFrameSession(session, frameId, ms) {
+  const until = Date.now() + ms;
+  for (;;) {
+    const id = session.frameSessions.get(frameId);
+    if (id || Date.now() >= until) return id || null;
+    await sleep(50);
+  }
+}
+
+// Is Chrome's content quad of a frame element an upright rectangle at `box` (dom.js's content
+// box, in the parent frame's viewport, which sits at rootOff in the session's coordinates)?
+function uprightAt(quad, rootOff, box) {
+  if (!Array.isArray(quad) || quad.length !== 8 || !Array.isArray(box)) return false;
+  const [x1, y1, x2, y2, x3, y3, x4, y4] = quad;
+  const near = (a, b, slack) => Math.abs(a - b) <= slack;
+  const upright = near(y1, y2, 0.5) && near(x2, x3, 0.5) && near(y3, y4, 0.5) && near(x4, x1, 0.5) && x2 > x1 && y3 > y2;
+  return upright &&
+    near(x1, rootOff[0] + box[0], GEOMETRY_SLACK) && near(y1, rootOff[1] + box[1], GEOMETRY_SLACK) &&
+    near(x2 - x1, box[2], GEOMETRY_SLACK) && near(y3 - y2, box[3], GEOMETRY_SLACK);
+}
+
+function stillLoading(href, src) {
+  return href === 'about:blank' && !!src && !/^(about|javascript):/i.test(src);
+}
+
+// A frame's address as Chrome itself knows it, for a frame whose document could not be asked:
+// from the frame's own session (the browser answers, however busy the page), else from the
+// parent's frame tree. '' if neither answers within ADDRESS_MS.
+const ADDRESS_MS = 500;
+
+async function browserFrameAddress(tabId, session, parentTarget, frameId) {
+  const until = Date.now() + ADDRESS_MS;
+  const own = session.frameSessions.get(frameId);
+  try {
+    if (own) {
+      const info = await frameCommand({ tabId, sessionId: own }, 'Target.getTargetInfo', {}, until);
+      return (info && info.targetInfo && info.targetInfo.url) || '';
+    }
+    const tree = await frameCommand(parentTarget, 'Page.getFrameTree', {}, until);
+    const find = (node) => {
+      if (!node) return '';
+      if (node.frame && node.frame.id === frameId) return node.frame.url || '';
+      for (const child of node.childFrames || []) {
+        const url = find(child);
+        if (url) return url;
+      }
+      return '';
+    };
+    return find(tree.frameTree);
+  } catch (_) {
+    return '';
+  }
+}
+
+// Step from `parent` (a frame being looked at: target, frameId, depth, topOff = its viewport's
+// place in the tab's viewport, rootOff = its place in its session's coordinates) into the frame
+// element dom.js kept there (pick). Runs `op` there with argsFor(child) (op null: only reads the
+// frame's address). With `mapPoints`, the frame must pass the geometry checks.
+// Returns { frame, contextId, out }, or { plain: true } for an object or embed that shows no
+// document, or { unresolved: true, href } (href: the frame's own address, '' if unknown).
+async function enterFrame(tabId, session, parent, parentContext, pick, hop, op, argsFor, mapPoints, deadline) {
+  const objectId = await slotObject(parent.target, parentContext, pick.slot, pick.index, deadline);
+  let node;
+  let model = null;
+  try {
+    node = (await frameCommand(parent.target, 'DOM.describeNode', { objectId }, deadline)).node;
+    if (mapPoints && node && node.frameId) {
+      model = (await frameCommand(parent.target, 'DOM.getBoxModel', { objectId }, deadline)).model;
+    }
+  } finally {
+    chrome.debugger.sendCommand(parent.target, 'Runtime.releaseObject', { objectId }).catch(() => {});
+  }
+  const frameId = node && node.frameId;
+  if (!frameId) return hop.tag === 'OBJECT' || hop.tag === 'EMBED' ? { plain: true } : { unresolved: true, href: '' };
+  try {
+    return await enterKnownFrame(tabId, session, parent, frameId, model, hop, op, argsFor, mapPoints, deadline);
+  } catch (_) {
+    return { unresolved: true, href: await browserFrameAddress(tabId, session, parent.target, frameId) };
+  }
+}
+
+async function enterKnownFrame(tabId, session, parent, frameId, model, hop, op, argsFor, mapPoints, deadline) {
+  const quad = model && model.content;
+  const placed = !mapPoints || uprightAt(quad, parent.rootOff, hop.box);
+  const offset = placed && mapPoints ? [quad[0] - parent.rootOff[0], quad[1] - parent.rootOff[1]] : [0, 0];
+  let target = parent.target;
+  let rootOff = placed && mapPoints ? [quad[0], quad[1]] : [0, 0];
+  let contextId;
+  const own = session.frameSessions.get(frameId);
+  if (own) {
+    target = { tabId, sessionId: own };
+    rootOff = [0, 0];
+    contextId = await worldIn(target, frameId, deadline);
+  } else {
+    try {
+      contextId = await worldIn(target, frameId, deadline);
+    } catch (e) {
+      const later = await waitForFrameSession(session, frameId, Math.min(FRAME_ATTACH_WAIT_MS, deadline - Date.now()));
+      if (!later) throw e;
+      target = { tabId, sessionId: later };
+      rootOff = [0, 0];
+      contextId = await worldIn(target, frameId, deadline);
+    }
+  }
+  const frame = {
+    target, frameId, rootOff, depth: parent.depth + 1, slot: newSlot(),
+    topOff: [parent.topOff[0] + offset[0], parent.topOff[1] + offset[1]],
+  };
+  const look = placed ? op : null;
+  const out = look
+    ? await lookInWorld(tabId, frame, contextId, look, argsFor(frame), deadline)
+    : await runInWorld(target, contextId, null, null, deadline);
+  if (!look) return { unresolved: true, href: out.href };
+  // The frame's viewport must be the size of its box in the parent: otherwise it is scaled.
+  if (mapPoints && (Math.abs(out.inner[0] - (quad[2] - quad[0])) > GEOMETRY_SLACK || Math.abs(out.inner[1] - (quad[5] - quad[3])) > GEOMETRY_SLACK)) {
+    return { unresolved: true, href: out.href };
+  }
+  if (stillLoading(out.href, hop.src)) return { unresolved: true, href: out.href };
+  return { frame, contextId, out };
+}
+
+function withoutRef(desc) {
+  if (!desc) return desc;
+  const { ref, ...rest } = desc;
+  return rest;
+}
+
+// The main frame, ready to be looked at, and `op` run in it.
+async function mainFrameRun(tabId, op, argsFor, deadline) {
+  try {
+    const tree = await frameCommand({ tabId }, 'Page.getFrameTree', {}, deadline);
+    const frame = { target: { tabId }, frameId: tree.frameTree.frame.id, rootOff: [0, 0], topOff: [0, 0], depth: 0, slot: newSlot() };
+    const contextId = await worldIn(frame.target, frame.frameId, deadline);
+    const out = await lookInWorld(tabId, frame, contextId, op, argsFor(frame), deadline);
+    return { frame, contextId, out };
+  } catch (e) {
+    throw new BridgeError('PAGE_UNREACHABLE', `Cannot read this page: ${(e && e.message) || e}`);
+  }
+}
+
+// dom.js's hitTest (point: {x, y} in the tab's viewport) or focused, followed into frames of
+// other origins. The debugger must be attached. Descriptions come without a ref, also for the
+// page itself: refs handed out in the debugger's worlds would name other elements in the
+// extension's world, where the model's refs live.
+async function lookThroughFrames(tabId, op, point) {
+  const session = sessions.get(tabId);
+  if (!session) throw new BridgeError('PAGE_UNREACHABLE', 'The debugger is not attached to the tab.');
+  const deadline = Date.now() + FRAME_LOOKUP_MS;
+  const mapPoints = op === 'hitTest';
+  const argsFor = (f) => (mapPoints
+    ? { x: point.x - f.topOff[0], y: point.y - f.topOff[1], slot: f.slot, inFrame: f.depth > 0 }
+    : { slot: f.slot, inFrame: f.depth > 0 });
+  let { frame, contextId, out } = await mainFrameRun(tabId, op, argsFor, deadline);
+  const urls = [];
+  for (;;) {
+    const res = out.result || {};
+    const element = res.element ? withoutRef(res.element) : null;
+    const around = urls.length ? { frames: [...urls] } : {};
+    if (!res.hop) return { element: element ? { ...element, ...around } : null };
+    const unresolved = (href) => ({
+      element: {
+        ...element, ...around, frame_unresolved: true, frame_src: res.hop.src || '',
+        ...(href ? { frame_url: href } : {}),
+      },
+    });
+    if (mapPoints && !res.hop.box) return unresolved();
+    let next;
+    try {
+      next = await enterFrame(
+        tabId, session, frame, contextId, { slot: frame.slot }, res.hop,
+        frame.depth + 1 > MAX_FRAME_DEPTH ? null : op, argsFor, mapPoints, deadline,
+      );
+    } catch (_) {
+      return unresolved();
+    }
+    if (next.plain) {
+      const { cross_origin_frame: _closed, ...plain } = element;
+      return { element: { ...plain, ...around } };
+    }
+    if (next.unresolved) return unresolved(next.href);
+    urls.push(next.out.href);
+    ({ frame, contextId, out } = next);
+  }
+}
+
+function shiftRect(rect, off) {
+  return [rect[0] + off[0], rect[1] + off[1], rect[2], rect[3]];
+}
+
+function clipRect(rect, clip) {
+  const x1 = Math.max(rect[0], clip[0]);
+  const y1 = Math.max(rect[1], clip[1]);
+  const x2 = Math.min(rect[0] + rect[2], clip[0] + clip[2]);
+  const y2 = Math.min(rect[1] + rect[3], clip[1] + clip[3]);
+  return x2 > x1 && y2 > y1 ? [x1, y1, x2 - x1, y2 - y1] : null;
+}
+
+// screenInfo with the password fields inside frames of other origins (in the tab's viewport,
+// cut to their frame) and `frames`: each such frame in view, as
+// { rect, url?, src?, pdf?, unresolved?, skipped? } (skipped: beyond MAX_SCREEN_FRAMES or
+// SCREEN_FRAMES_MS, not looked at). `quick`: screenInfo from the extension's world, whose
+// password fields are kept too (that world opens every closed shadow root of the page itself).
+// The debugger must be attached.
+async function screenThroughFrames(tabId, quick) {
+  const session = sessions.get(tabId);
+  if (!session) throw new BridgeError('PAGE_UNREACHABLE', 'The debugger is not attached to the tab.');
+  const deadline = Date.now() + SCREEN_FRAMES_MS;
+  const argsFor = (f) => ({ slot: f.slot });
+  const { frame, contextId, out } = await mainFrameRun(tabId, 'screenInfo', argsFor, deadline);
+  const info = out.result || {};
+  const rects = [...((quick && quick.password_rects) || []), ...(info.password_rects || [])];
+  const frames = [];
+  const budget = { left: MAX_SCREEN_FRAMES };
+  const visit = async (parent, parentContext, list) => {
+    for (let i = 0; i < list.length; i++) {
+      const f = list[i];
+      const entry = { rect: shiftRect(f.rect, parent.topOff) };
+      if (f.src) entry.src = f.src;
+      if (f.pdf) entry.pdf = true;
+      frames.push(entry);
+      if (budget.left <= 0 || Date.now() >= deadline) {
+        entry.unresolved = true;
+        entry.skipped = true;
+        continue;
+      }
+      budget.left--;
+      let next;
+      try {
+        next = await enterFrame(
+          tabId, session, parent, parentContext, { slot: parent.slot, index: i }, f,
+          parent.depth + 1 > MAX_FRAME_DEPTH ? null : 'screenInfo', argsFor, true, deadline,
+        );
+      } catch (_) {
+        entry.unresolved = true;
+        continue;
+      }
+      if (next.plain) {
+        frames.pop();
+        continue;
+      }
+      if (next.unresolved) {
+        entry.unresolved = true;
+        if (next.href) entry.url = next.href;
+        continue;
+      }
+      entry.url = next.out.href;
+      if (next.out.pdf) entry.pdf = true;
+      const inner = next.out.result || {};
+      const clip = shiftRect(f.box, parent.topOff);
+      for (const r of inner.password_rects || []) {
+        const cut = clipRect(shiftRect(r, next.frame.topOff), clip);
+        if (cut) rects.push(cut);
+      }
+      await visit(next.frame, next.contextId, inner.frames || []);
+    }
+  };
+  await visit(frame, contextId, info.frames || []);
+  // The page's own fields come from both worlds: count each once (DeskUse reports how many).
+  const seen = new Set();
+  const unique = rects.filter((r) => {
+    const key = JSON.stringify(r);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return { width: info.width, height: info.height, dpr: info.dpr, password_rects: unique, frames };
+}
+
+// The element at a point of the tab's viewport, looking into frames of other origins when
+// there is one at the point (the debugger is then attached).
+async function hitAt(tabId, x, y) {
+  const quick = await inPage(tabId, 'hitTest', { x, y });
+  if (!quick || !quick.hop) return { element: (quick && quick.element) || null };
+  return withDebugger(tabId, () => lookThroughFrames(tabId, 'hitTest', { x, y }), { repeatable: true });
+}
+
+// The element with the keyboard focus, likewise.
+async function focusNow(tabId) {
+  const quick = await inPage(tabId, 'focused');
+  if (!quick || !quick.hop) return { element: (quick && quick.element) || null };
+  return withDebugger(tabId, () => lookThroughFrames(tabId, 'focused', null), { repeatable: true });
+}
+
+// What DeskUse compares to tell "the same frames": the origin of an http(s) address (a frame
+// may move within its site, as a tab may), any other address as written.
+function siteKey(url) {
+  const text = String(url || '');
+  try {
+    const parsed = new URL(text);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.origin;
+  } catch (_) {
+    // Compared as written.
+  }
+  return text;
+}
+
+function frameKey(frames, unresolved, url, src) {
+  return JSON.stringify([
+    (Array.isArray(frames) ? frames : []).map(siteKey),
+    !!unresolved,
+    url ? siteKey(url) : '',
+    src ? siteKey(src) : '',
+  ]);
+}
+
+// Refuse if `desc` (an element now) is in other frames than DeskUse checked (`expect`, as
+// DeskUse sends expect_frames; none means the page itself).
+function checkFrames(desc, expect, what) {
+  const d = desc || {};
+  const e = expect || {};
+  if (frameKey(d.frames, d.frame_unresolved, d.frame_url, d.frame_src) !== frameKey(e.frames, e.unresolved, e.url, e.src)) {
+    throw new BridgeError(
+      'FRAME_CHANGED',
+      `${what} is now in other embedded frames than when DeskUse checked it (a frame moved, or ` +
+        'loaded another page). Look again (chrome_screenshot) and retry.',
+    );
+  }
+}
+
+// Keys that only move the focus away or close something: allowed where typing is not.
+function isMoveAwayKeys(keys) {
+  const k = keys.map((s) => String(s).trim().toLowerCase()).filter(Boolean);
+  if (k.length === 1) return k[0] === 'tab' || k[0] === 'escape' || k[0] === 'esc';
+  return k.length === 2 && k[0] === 'shift' && k[1] === 'tab';
+}
+
+// Right before text or a key goes to the focused element: refuse a password field and a frame
+// that cannot be looked into (unless the key only moves away), and focus that is now in other
+// frames than DeskUse checked. `done`: what was already done, for the message.
+async function checkFocus(tabId, expect, moveAway, done) {
+  const { element } = await focusNow(tabId);
+  const el = element || {};
+  const already = done ? ` (${done} already done)` : '';
+  if (!moveAway && el.is_password) {
+    throw new BridgeError(
+      'PASSWORD_FIELD',
+      `A password field has the keyboard focus${already}. DeskUse never types or presses keys in ` +
+        'password fields (only Tab, Shift+Tab and Escape, which move away). Ask the person to enter passwords themselves.',
+    );
+  }
+  if (!moveAway && el.frame_unresolved) {
+    throw new BridgeError(
+      'FRAME_UNRESOLVED',
+      `The keyboard focus is in an embedded frame DeskUse cannot look into${already}, so it cannot tell ` +
+        'whether a password field has it; only Tab, Shift+Tab and Escape are pressed there. Click the field ' +
+        'first (chrome_click), or ask the person.',
+    );
+  }
+  checkFrames(el, expect, `The keyboard focus${already}`);
+}
+
+// ---------------------------------------------------------------------------------------
+// Input
+// ---------------------------------------------------------------------------------------
+
+const MODIFIER_BITS = { alt: 1, ctrl: 2, control: 2, meta: 4, win: 4, cmd: 4, command: 4, shift: 8 };
+
+const NAMED_KEYS = {
+  enter: { key: 'Enter', code: 'Enter', vk: 13, text: '\r' },
+  return: { key: 'Enter', code: 'Enter', vk: 13, text: '\r' },
+  tab: { key: 'Tab', code: 'Tab', vk: 9 },
+  backspace: { key: 'Backspace', code: 'Backspace', vk: 8 },
+  delete: { key: 'Delete', code: 'Delete', vk: 46 },
+  del: { key: 'Delete', code: 'Delete', vk: 46 },
+  escape: { key: 'Escape', code: 'Escape', vk: 27 },
+  esc: { key: 'Escape', code: 'Escape', vk: 27 },
+  space: { key: ' ', code: 'Space', vk: 32, text: ' ' },
+  up: { key: 'ArrowUp', code: 'ArrowUp', vk: 38 },
+  arrowup: { key: 'ArrowUp', code: 'ArrowUp', vk: 38 },
+  down: { key: 'ArrowDown', code: 'ArrowDown', vk: 40 },
+  arrowdown: { key: 'ArrowDown', code: 'ArrowDown', vk: 40 },
+  left: { key: 'ArrowLeft', code: 'ArrowLeft', vk: 37 },
+  arrowleft: { key: 'ArrowLeft', code: 'ArrowLeft', vk: 37 },
+  right: { key: 'ArrowRight', code: 'ArrowRight', vk: 39 },
+  arrowright: { key: 'ArrowRight', code: 'ArrowRight', vk: 39 },
+  home: { key: 'Home', code: 'Home', vk: 36 },
+  end: { key: 'End', code: 'End', vk: 35 },
+  pageup: { key: 'PageUp', code: 'PageUp', vk: 33 },
+  pagedown: { key: 'PageDown', code: 'PageDown', vk: 34 },
+  insert: { key: 'Insert', code: 'Insert', vk: 45 },
+};
+for (let i = 1; i <= 12; i++) NAMED_KEYS['f' + i] = { key: 'F' + i, code: 'F' + i, vk: 111 + i };
+
+const PUNCTUATION = {
+  ';': ['Semicolon', 186], '=': ['Equal', 187], ',': ['Comma', 188], '-': ['Minus', 189],
+  '.': ['Period', 190], '/': ['Slash', 191], '`': ['Backquote', 192], '[': ['BracketLeft', 219],
+  '\\': ['Backslash', 220], ']': ['BracketRight', 221], "'": ['Quote', 222],
+};
+
+function keyInfo(name, modifiers) {
+  const lower = name.toLowerCase();
+  if (NAMED_KEYS[lower]) return { ...NAMED_KEYS[lower] };
+  if (name.length === 1) {
+    const ch = name;
+    if (/[a-z]/i.test(ch)) {
+      const upper = ch.toUpperCase();
+      const shifted = (modifiers & 8) !== 0;
+      const key = shifted ? upper : ch.toLowerCase();
+      return { key, code: 'Key' + upper, vk: upper.charCodeAt(0), text: key };
+    }
+    if (/[0-9]/.test(ch)) return { key: ch, code: 'Digit' + ch, vk: ch.charCodeAt(0), text: ch };
+    if (PUNCTUATION[ch]) return { key: ch, code: PUNCTUATION[ch][0], vk: PUNCTUATION[ch][1], text: ch };
+    return { key: ch, code: '', vk: 0, text: ch };
+  }
+  throw new BridgeError('BAD_PARAMS', `Unknown key "${name}".`);
+}
+
+// keys: ["ctrl", "a"] or ["Enter"]: modifiers first, then one key. beforeKey, if given, runs
+// after the modifiers are down and right before the key (pressing a modifier can already make
+// the page move the focus); if it throws, the modifiers are let go and nothing else is pressed.
+async function pressKeys(tabId, keys, beforeKey) {
+  const names = keys.map((k) => String(k).trim()).filter(Boolean);
+  if (!names.length) throw new BridgeError('BAD_PARAMS', 'keys is empty');
+  let modifiers = 0;
+  const mods = [];
+  let main = null;
+  for (const n of names) {
+    const bit = MODIFIER_BITS[n.toLowerCase()];
+    if (bit !== undefined && main === null) {
+      modifiers |= bit;
+      mods.push(n.toLowerCase());
+    } else if (main === null) {
+      main = n;
+    } else {
+      throw new BridgeError('BAD_PARAMS', 'Give modifiers and one key, e.g. ["ctrl", "a"].');
+    }
+  }
+  const modKeys = {
+    alt: { key: 'Alt', code: 'AltLeft', vk: 18 }, ctrl: { key: 'Control', code: 'ControlLeft', vk: 17 },
+    control: { key: 'Control', code: 'ControlLeft', vk: 17 }, shift: { key: 'Shift', code: 'ShiftLeft', vk: 16 },
+    meta: { key: 'Meta', code: 'MetaLeft', vk: 91 }, win: { key: 'Meta', code: 'MetaLeft', vk: 91 },
+    cmd: { key: 'Meta', code: 'MetaLeft', vk: 91 }, command: { key: 'Meta', code: 'MetaLeft', vk: 91 },
+  };
+  // Checked before anything is pressed: an unknown key must not leave modifiers down.
+  const info = main !== null ? keyInfo(main, modifiers) : null;
+  let held = 0;
+  const pressed = [];
+  try {
+    for (const m of mods) {
+      const k = modKeys[m];
+      held |= MODIFIER_BITS[m];
+      pressed.push(m);
+      await cdp(tabId, 'Input.dispatchKeyEvent', { type: 'rawKeyDown', key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, modifiers: held });
+    }
+    if (beforeKey) await beforeKey();
+    if (info) {
+      // Text is typed only without ctrl/alt/meta: ctrl+a selects, it does not type "a".
+      const typesText = info.text !== undefined && (modifiers & (1 | 2 | 4)) === 0;
+      const down = {
+        type: typesText ? 'keyDown' : 'rawKeyDown',
+        key: info.key,
+        code: info.code,
+        windowsVirtualKeyCode: info.vk,
+        nativeVirtualKeyCode: info.vk,
+        modifiers,
+      };
+      if (typesText) {
+        down.text = info.text;
+        down.unmodifiedText = info.text;
+      }
+      await cdp(tabId, 'Input.dispatchKeyEvent', down);
+      await cdp(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', key: info.key, code: info.code, windowsVirtualKeyCode: info.vk, nativeVirtualKeyCode: info.vk, modifiers });
+    }
+  } finally {
+    for (const m of pressed.reverse()) {
+      const k = modKeys[m];
+      held &= ~MODIFIER_BITS[m];
+      try {
+        await cdp(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, modifiers: held });
+      } catch (_) {
+        // The tab or the debugger is gone; nothing is held down any more then.
+      }
+    }
+  }
+}
+
+const BUTTON_MASK = { left: 1, right: 2, middle: 4 };
+
+// Chrome sends a click into a frame of another process by where it last drew that frame. In a
+// tab it does not draw (behind another tab), after a scroll or a screenshot, a press sent right
+// after the move went elsewhere (Chromium 145: lost in 4 of 8 tries after a scroll, 8 of 8 after
+// a screenshot); a pause after the move fixed it (8 of 8 in each case). Pages without frames
+// that the extension's world cannot read are not slowed down.
+const SETTLE_BEFORE_PRESS_MS = 150;
+
+// Move to (x, y), let Chrome settle if `settle`, then run beforePress (the last check; it
+// returns the modifiers to press with) and click.
+async function clickAt(tabId, x, y, button, clickCount, modifiers, settle, beforePress) {
+  const b = BUTTON_MASK[button] ? button : 'left';
+  const n = Math.max(1, Math.min(3, Number(clickCount) || 1));
+  await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers, button: 'none', buttons: 0 });
+  if (settle) await sleep(SETTLE_BEFORE_PRESS_MS);
+  const mods = beforePress ? await beforePress() : modifiers;
+  for (let i = 1; i <= n; i++) {
+    await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: b, buttons: BUTTON_MASK[b], clickCount: i, modifiers: mods });
+    await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: b, buttons: 0, clickCount: i, modifiers: mods });
+  }
+}
+
+// A tab that Chrome does not draw (behind the tab in front, or under another window) does not
+// produce a new frame on its own, and Page.captureScreenshot waits for one. Asking for
+// another, tiny capture makes Chrome draw.
+//
+// Measured on a hidden tab (Chromium 145): without nudging about half of the captures time out;
+// with another capture after 250 ms and every 150 ms they take about 0.3-1.3 s (a hidden tab
+// gets about one frame a second). A tab in front is captured at once.
+//
+// The nudge asks for the very same capture: Chrome can answer the waiting request with the
+// image of another one under way, and a 1x1 nudge then came back as the screenshot (Chromium
+// 145, with the debugger already attached).
+//
+// `alone`: answer only when no nudge is under way any more, so that the next capture cannot
+// be answered with the image of one of them.
+async function captureScreenshot(tabId, params, { alone = false } = {}) {
+  let done = false;
+  const main = cdp(tabId, 'Page.captureScreenshot', params).finally(() => {
+    done = true;
+  });
+  const nudge = params;
+  const nudging = (async () => {
+    await sleep(250);
+    while (!done) {
+      try {
+        await withTimeout(cdp(tabId, 'Page.captureScreenshot', nudge), 1500, () => new Error('nudge timeout'));
+      } catch (_) {
+        // Keep trying until the real capture answers or times out.
+      }
+      if (!done) await sleep(150);
+    }
+  })();
+  const shot = await withTimeout(main, SCREENSHOT_TIMEOUT_MS, () => new BridgeError('SCREENSHOT_TIMEOUT', 'Chrome did not draw the tab in time.'));
+  if (alone) await nudging;
+  return shot;
+}
+
+// A read's result with the tab's address and title as Chrome reports them now (url and title
+// stay those of the page that was read, if it reported them). DeskUse checks both: the tab
+// may have moved on while it was read.
+async function withTabNow(tabId, res) {
+  let tab;
+  try {
+    tab = await chrome.tabs.get(tabId);
+  } catch (_) {
+    throw new BridgeError('NO_TAB', 'The tab was closed.');
+  }
+  const url = tab.url || tab.pendingUrl || '';
+  const title = tab.title || '';
+  return { url, title, ...res, tab_url: url, tab_title: title };
+}
+
+// ---------------------------------------------------------------------------------------
+// Requests from DeskUse
+// ---------------------------------------------------------------------------------------
+
+const HANDLERS = {
+  async hello() {
+    return {
+      version: chrome.runtime.getManifest().version,
+      bridge_protocol: BRIDGE_PROTOCOL,
+      paused: await isPaused(),
+      user_agent: navigator.userAgent,
+      attached_tabs: [...sessions.keys()],
+      recent_events: debugLog.slice(-20),
+      group_tabs: (await groupTabs()).length,
+    };
+  },
+
+  async tabs_list() {
+    await ensureNotPaused();
+    return { group: GROUP_TITLE, bridge_protocol: BRIDGE_PROTOCOL, tabs: (await groupTabs()).map(summary) };
+  },
+
+  async tab_info(params) {
+    await ensureNotPaused();
+    const tab = await ownTab(params.tab_id);
+    const win = await chrome.windows.get(tab.windowId);
+    return { ...summary(tab), window_state: win.state, window_focused: win.focused, bridge_protocol: BRIDGE_PROTOCOL };
+  },
+
+  async tab_create(params) {
+    await ensureNotPaused();
+    const url = params.url || 'about:blank';
+    let tab;
+    let windowId;
+    if (!params.new_window) {
+      try {
+        windowId = (await chrome.windows.getLastFocused({ windowTypes: ['normal'] })).id;
+      } catch (_) {
+        windowId = undefined;
+      }
+    }
+    if (windowId === undefined) {
+      const win = await chrome.windows.create({ url, focused: false, type: 'normal' });
+      tab = win.tabs[0];
+    } else {
+      tab = await chrome.tabs.create({ windowId, url, active: false });
+    }
+    await addToGroup(tab);
+    const loaded = params.url ? await waitForLoad(tab.id) : true;
+    return { ...summary(await chrome.tabs.get(tab.id)), loaded, bridge_protocol: BRIDGE_PROTOCOL };
+  },
+
+  async tab_close(params) {
+    await ensureNotPaused();
+    const tab = await ownTab(params.tab_id);
+    await detach(tab.id);
+    await chrome.tabs.remove(tab.id);
+    return { closed: tab.id };
+  },
+
+  async navigate(params) {
+    await ensureNotPaused();
+    const tab = await ownTab(params.tab_id);
+    checkExpected(tab, params);
+    try {
+      if (params.url) await chrome.tabs.update(tab.id, { url: params.url });
+      else if (params.history === 'back') await chrome.tabs.goBack(tab.id);
+      else if (params.history === 'forward') await chrome.tabs.goForward(tab.id);
+      else if (params.history === 'reload') await chrome.tabs.reload(tab.id);
+      else throw new BridgeError('BAD_PARAMS', 'Give url, or history: back, forward or reload.');
+    } catch (e) {
+      if (e instanceof BridgeError) throw e;
+      throw new BridgeError('NAVIGATION_FAILED', String((e && e.message) || e));
+    }
+    const loaded = await waitForLoad(tab.id);
+    return { ...summary(await chrome.tabs.get(tab.id)), loaded };
+  },
+
+  async screenshot(params) {
+    await ensureNotPaused();
+    const tab = await ownTab(params.tab_id);
+    checkExpected(tab, params);
+    const win = await chrome.windows.get(tab.windowId);
+    if (win.state === 'minimized') {
+      throw new BridgeError(
+        'WINDOW_MINIMIZED',
+        'The Chrome window of this tab is minimized, and Chrome does not draw a minimized window, ' +
+          'so no screenshot can be taken. chrome_read_page and chrome_get_text still work. Ask the ' +
+          'person to restore the window if a screenshot is needed.',
+      );
+    }
+    const quality = Math.max(30, Math.min(95, Number(params.quality) || 80));
+    const capture = { format: 'jpeg', quality, fromSurface: true, captureBeyondViewport: false };
+    const inFront = !!(tab.active && win.focused);
+    let quick = await inPage(tab.id, 'screenInfo');
+    let again = false;
+    return withDebugger(tab.id, async () => {
+      // A second run, after Chrome took the debugger away in the first: look anew.
+      if (again) quick = await inPage(tab.id, 'screenInfo');
+      again = true;
+      // A tab that is not in front draws about once a second. For a capture Chrome draws the
+      // page itself again, but not the frames that run in other processes: their part of the
+      // picture then showed what they had drawn last, without the text typed since (Chrome
+      // 158). A capture makes them draw, so take one, throw it away, and only then look where
+      // the password fields are and take the picture that is returned.
+      if (!inFront && quick.frames && quick.frames.length) {
+        await captureScreenshot(tab.id, capture, { alone: true });
+        quick = await inPage(tab.id, 'screenInfo');
+      }
+      // Frames of other origins in view: look into them for password fields, and tell DeskUse
+      // where they are and what they show (it blacks out the ones it must not show).
+      const info = quick.frames && quick.frames.length ? await screenThroughFrames(tab.id, quick) : quick;
+      const t0 = Date.now();
+      const shot = await captureScreenshot(tab.id, capture);
+      const captureMs = Date.now() - t0;
+      const fresh = await chrome.tabs.get(tab.id);
+      return {
+        ...summary(fresh),
+        data: shot.data,
+        mime_type: 'image/jpeg',
+        css_width: info.width,
+        css_height: info.height,
+        device_pixel_ratio: info.dpr,
+        password_rects: info.password_rects,
+        frames: info.frames || [],
+        in_front: !!(fresh.active && win.focused),
+        capture_ms: captureMs,
+      };
+    }, { repeatable: true });
+  },
+
+  async screen_size(params) {
+    await ensureNotPaused();
+    const tab = await ownTab(params.tab_id);
+    checkExpected(tab, params);
+    const info = await inPage(tab.id, 'screenInfo');
+    return { width: info.width, height: info.height, dpr: info.dpr };
+  },
+
+  async hit_test(params) {
+    await ensureNotPaused();
+    const tab = await ownTab(params.tab_id);
+    checkExpected(tab, params);
+    return { ...(await hitAt(tab.id, Number(params.x), Number(params.y))), url: tab.url };
+  },
+
+  async ref_point(params) {
+    await ensureNotPaused();
+    const tab = await ownTab(params.tab_id);
+    checkExpected(tab, params);
+    return { ...(await inPage(tab.id, 'pointOf', { ref: params.ref })), url: tab.url };
+  },
+
+  async focused_info(params) {
+    await ensureNotPaused();
+    const tab = await ownTab(params.tab_id);
+    checkExpected(tab, params);
+    return { ...(await focusNow(tab.id)), url: tab.url };
+  },
+
+  async click(params) {
+    await ensureNotPaused();
+    await armFocusGuard();
+    const tab = await ownTab(params.tab_id);
+    checkExpected(tab, params);
+    const x = Number(params.x);
+    const y = Number(params.y);
+    const modifiers = Number(params.modifiers) || 0;
+    const before = new Set((await groupTabs()).map((t) => t.id));
+    return withDebugger(tab.id, async () => {
+      const session = sessions.get(tab.id);
+      const settle = (session && session.frameSessions.size > 0) || (await inPage(tab.id, 'closedFrameCount')) > 0;
+      // After the move (the page sees the pointer arrive and may react) and right before the
+      // press: is the point still in the frames DeskUse checked?
+      const lastCheck = async () => {
+        await recheckTab(tab.id, params);
+        const { element } = await hitAt(tab.id, x, y);
+        checkFrames(element, params.expect_frames, 'The point to click');
+        // A plain click on a link that opens a new tab makes Chrome bring its window to the
+        // front. Ctrl+click opens the same link in a tab behind, without touching the window.
+        if (!modifiers && (params.button || 'left') === 'left' && (Number(params.click_count) || 1) === 1 &&
+          element && element.tag === 'a' && element.target) {
+          return 2;
+        }
+        return modifiers;
+      };
+      const r = await untilDialog(
+        tab.id,
+        clickAt(tab.id, x, y, params.button, params.click_count, modifiers, settle, lastCheck).then(() => sleep(120)),
+      );
+      // Tabs the click opened (they join the group, behind): tell the caller.
+      let opened = [];
+      for (const wait of [0, 250]) {
+        await sleep(wait);
+        opened = (await groupTabs()).filter((t) => !before.has(t.id));
+        if (opened.length) break;
+      }
+      return { ...summary(await chrome.tabs.get(tab.id)), dialog: r.dialog || null, opened_tabs: opened.map(summary) };
+    });
+  },
+
+  async type(params) {
+    await ensureNotPaused();
+    await armFocusGuard();
+    const tab = await ownTab(params.tab_id);
+    checkExpected(tab, params);
+    return withDebugger(tab.id, async () => {
+      // Every step checks, right before it, where the focus is now (see checkFocus). Once a
+      // dialog has interrupted the typing, the steps left are dropped.
+      const state = { stopped: false };
+      const guard = async () => {
+        if (state.stopped) throw new BridgeError('DIALOG_OPEN', 'A dialog interrupted the typing.');
+        await recheckTab(tab.id, params);
+        await checkFocus(tab.id, params.expect_frames, false, '');
+      };
+      // Focus after attaching: focus emulation makes a tab that is not in front take it.
+      if (params.ref) await inPage(tab.id, 'focusRef', { ref: params.ref });
+      if (params.clear_first) {
+        await guard();
+        const selected = await inPage(tab.id, 'selectAllIn', { ref: params.ref || '' });
+        if (!selected || !selected.ok) {
+          // A field in a frame of another origin: select its text with the keyboard instead.
+          const { element } = await focusNow(tab.id);
+          if (element && element.editable && element.frames && element.frames.length) {
+            await pressKeys(tab.id, ['ctrl', 'a'], guard);
+          }
+        }
+        await pressKeys(tab.id, ['Delete'], guard);
+      }
+      const text = String(params.text || '');
+      const r = await untilDialog(tab.id, (async () => {
+        if (text) {
+          await guard();
+          await cdp(tab.id, 'Input.insertText', { text });
+        }
+        if (params.press_enter) await pressKeys(tab.id, ['Enter'], guard);
+        await sleep(80);
+      })());
+      if (r.dialog) state.stopped = true;
+      return { ...summary(await chrome.tabs.get(tab.id)), dialog: r.dialog || null };
+    });
+  },
+
+  async key(params) {
+    await ensureNotPaused();
+    await armFocusGuard();
+    const tab = await ownTab(params.tab_id);
+    checkExpected(tab, params);
+    const keys = Array.isArray(params.keys) ? params.keys : String(params.keys || '').split('+');
+    const repeat = Math.max(1, Math.min(50, Number(params.repeat) || 1));
+    // Tab, Shift+Tab and Escape are pressed anywhere; when repeated, the focus they move is
+    // checked only before the first press.
+    const moveAway = isMoveAwayKeys(keys);
+    return withDebugger(tab.id, async () => {
+      const state = { stopped: false, done: 0 };
+      const r = await untilDialog(tab.id, (async () => {
+        for (let i = 0; i < repeat; i++) {
+          await pressKeys(tab.id, keys, async () => {
+            if (state.stopped) throw new BridgeError('DIALOG_OPEN', 'A dialog interrupted the key presses.');
+            if (moveAway && i > 0) return;
+            await recheckTab(tab.id, params);
+            await checkFocus(tab.id, params.expect_frames, moveAway, state.done ? `${state.done} of ${repeat} presses` : '');
+          });
+          state.done++;
+        }
+        await sleep(80);
+      })());
+      if (r.dialog) state.stopped = true;
+      return { ...summary(await chrome.tabs.get(tab.id)), dialog: r.dialog || null, pressed: state.done };
+    });
+  },
+
+  async scroll(params) {
+    await ensureNotPaused();
+    const tab = await ownTab(params.tab_id);
+    checkExpected(tab, params);
+    const x = Number(params.x);
+    const y = Number(params.y);
+    const dx = Number(params.delta_x) || 0;
+    const dy = Number(params.delta_y) || 0;
+    const before = await inPage(tab.id, 'scrollState', { x, y, vertical: dy !== 0 });
+    // Chrome does not draw a hidden tab, and a wheel scroll waits for frames: scroll it by
+    // script. A visible tab gets a real wheel event (pages may react to the wheel itself).
+    if (before.visibility !== 'visible') {
+      await inPage(tab.id, 'scrollByScript', { x, y, dx, dy });
+      return { ...summary(await chrome.tabs.get(tab.id)), method: 'script' };
+    }
+    return withDebugger(tab.id, async () => {
+      await cdp(tab.id, 'Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: dx, deltaY: dy, modifiers: 0 });
+      await sleep(300);
+      const after = await inPage(tab.id, 'scrollState', { x, y, vertical: dy !== 0 });
+      let method = 'wheel';
+      if (after.left === before.left && after.top === before.top) {
+        await inPage(tab.id, 'scrollByScript', { x, y, dx, dy });
+        method = 'script';
+      }
+      return { ...summary(await chrome.tabs.get(tab.id)), method };
+    });
+  },
+
+  async read_page(params) {
+    await ensureNotPaused();
+    const tab = await ownTab(params.tab_id);
+    checkExpected(tab, params);
+    const res = await inPage(tab.id, 'readPage', { scope: params.scope, root_ref: params.ref || '', max_chars: Number(params.max_chars) || 20000 });
+    return withTabNow(tab.id, res);
+  },
+
+  async find(params) {
+    await ensureNotPaused();
+    const tab = await ownTab(params.tab_id);
+    checkExpected(tab, params);
+    const res = await inPage(tab.id, 'find', { query: params.query, limit: Number(params.limit) || 20 });
+    return withTabNow(tab.id, res);
+  },
+
+  async form_input(params) {
+    await ensureNotPaused();
+    await armFocusGuard();
+    const tab = await ownTab(params.tab_id);
+    checkExpected(tab, params);
+    return withDebugger(tab.id, async () => {
+      const r = await untilDialog(tab.id, inPage(tab.id, 'formInput', { ref: params.ref, value: params.value }));
+      return r.dialog ? { element: null, dialog: r.dialog } : { ...r.value, dialog: null };
+    });
+  },
+
+  async get_text(params) {
+    await ensureNotPaused();
+    const tab = await ownTab(params.tab_id);
+    checkExpected(tab, params);
+    const res = await inPage(tab.id, 'pageText', { max_chars: Number(params.max_chars) || 20000 });
+    return withTabNow(tab.id, res);
+  },
+
+  async evaluate(params) {
+    await ensureNotPaused();
+    await armFocusGuard();
+    const tab = await ownTab(params.tab_id);
+    checkExpected(tab, params);
+    return withDebugger(tab.id, async () => {
+      const run = await untilDialog(tab.id, cdp(tab.id, 'Runtime.evaluate', {
+        expression: String(params.code || ''),
+        awaitPromise: true,
+        returnByValue: true,
+        userGesture: true,
+        replMode: true,
+      }));
+      if (run.dialog) return { url: (await chrome.tabs.get(tab.id)).url, type: 'dialog', value: null, dialog: run.dialog };
+      const res = run.value;
+      if (res.exceptionDetails) {
+        const d = res.exceptionDetails;
+        throw new BridgeError('JS_EXCEPTION', (d.exception && d.exception.description) || d.text || 'exception');
+      }
+      const r = res.result || {};
+      let value;
+      if (r.value !== undefined) value = r.value;
+      else if (r.unserializableValue !== undefined) value = r.unserializableValue;
+      else value = r.description || r.type;
+      return { url: (await chrome.tabs.get(tab.id)).url, type: r.type, value };
+    });
+  },
+
+  async console_log(params) {
+    await ensureNotPaused();
+    const tab = await ownTab(params.tab_id);
+    checkExpected(tab, params);
+    return withDebugger(tab.id, async () => {
+      const session = sessions.get(tab.id);
+      let startedNow = false;
+      if (!session.tracking.console) {
+        session.tracking.console = true;
+        startedNow = true;
+        await cdp(tab.id, 'Runtime.enable');
+        await cdp(tab.id, 'Log.enable');
+      }
+      // DeskUse filters by pattern itself (a regular expression from the AI is never run here,
+      // where a slow one would hang this worker and with it the person's Stop).
+      let list = session.console;
+      if (params.only_errors) list = list.filter((m) => m.level === 'error' || m.level === 'exception' || m.level === 'assert');
+      const limit = Math.max(1, Math.min(LOG_LIMIT, Number(params.limit) || 100));
+      const result = await withTabNow(tab.id, { started_now: startedNow, total: list.length, messages: list.slice(-limit) });
+      if (params.clear) session.console = [];
+      return result;
+    }, { repeatable: true });
+  },
+
+  async network_log(params) {
+    await ensureNotPaused();
+    const tab = await ownTab(params.tab_id);
+    checkExpected(tab, params);
+    return withDebugger(tab.id, async () => {
+      const session = sessions.get(tab.id);
+      let startedNow = false;
+      if (!session.tracking.network) {
+        session.tracking.network = true;
+        startedNow = true;
+        await cdp(tab.id, 'Network.enable', { maxPostDataSize: 0 });
+      }
+      let list = session.network;
+      if (params.pattern) {
+        const needle = String(params.pattern).toLowerCase();
+        list = list.filter((r) => r.url.toLowerCase().includes(needle));
+      }
+      const limit = Math.max(1, Math.min(LOG_LIMIT, Number(params.limit) || 100));
+      const result = await withTabNow(tab.id, { started_now: startedNow, total: list.length, requests: list.slice(-limit) });
+      if (params.clear) {
+        session.network = [];
+        session.netIndex = new Map();
+      }
+      return result;
+    }, { repeatable: true });
+  },
+
+  async upload(params) {
+    await ensureNotPaused();
+    const tab = await ownTab(params.tab_id);
+    checkExpected(tab, params);
+    const files = Array.isArray(params.paths) ? params.paths.map(String) : [];
+    if (!files.length) throw new BridgeError('BAD_PARAMS', 'paths is empty');
+    const mark = 'u' + Math.random().toString(36).slice(2);
+    const marked = await inPage(tab.id, 'markFileInput', { ref: params.ref, mark });
+    if (files.length > 1 && !marked.multiple) {
+      await inPage(tab.id, 'unmarkFileInput', { mark });
+      throw new BridgeError('BAD_PARAMS', 'This file input takes one file.');
+    }
+    try {
+      return await withDebugger(tab.id, async () => {
+        const doc = await cdp(tab.id, 'DOM.getDocument', { depth: 0 });
+        const found = await cdp(tab.id, 'DOM.querySelector', { nodeId: doc.root.nodeId, selector: `[data-deskuse-upload="${mark}"]` });
+        if (!found || !found.nodeId) throw new BridgeError('STALE_REF', 'The file input is gone from the page.');
+        try {
+          await cdp(tab.id, 'DOM.setFileInputFiles', { files, nodeId: found.nodeId });
+        } catch (e) {
+          throw new BridgeError(
+            'UPLOAD_FAILED',
+            `Chrome refused to set the files: ${(e && e.message) || e}. If the message is about ` +
+              'file access, the person needs to turn on "Allow access to file URLs" for the DeskUse ' +
+              'extension in chrome://extensions.',
+          );
+        }
+        return { element: marked.element, files: files.length };
+      });
+    } finally {
+      try {
+        await inPage(tab.id, 'unmarkFileInput', { mark });
+      } catch (_) {
+        // The page may have navigated.
+      }
+    }
+  },
+
+  // `deskuse chrome-install` wrote new files: load them (an unpacked extension reloads from disk).
+  async reload_extension() {
+    await detachAll();
+    setTimeout(() => chrome.runtime.reload(), 200);
+    return { reloading: true, version: chrome.runtime.getManifest().version };
+  },
+
+  async dialog_info(params) {
+    await ensureNotPaused();
+    const tab = await ownTab(params.tab_id);
+    const session = sessions.get(tab.id);
+    return { url: tab.url, title: tab.title, dialog: (session && session.dialog) || null };
+  },
+
+  async dialog(params) {
+    await ensureNotPaused();
+    await armFocusGuard();
+    const tab = await ownTab(params.tab_id);
+    checkExpected(tab, params);
+    const session = await attach(tab.id);
+    if (!session.dialog) throw new BridgeError('NO_DIALOG', 'The page shows no dialog.');
+    const answered = session.dialog;
+    const args = { accept: !!params.accept };
+    if (params.prompt_text !== undefined && params.prompt_text !== null) args.promptText = String(params.prompt_text);
+    await cdp(tab.id, 'Page.handleJavaScriptDialog', args);
+    session.dialog = null;
+    touch(tab.id);
+    await sleep(150);
+    return { ...summary(await chrome.tabs.get(tab.id)), answered, accepted: args.accept };
+  },
+
+  async stop_all() {
+    const count = sessions.size;
+    await detachAll();
+    return { detached: count };
+  },
+};
+
+// ---------------------------------------------------------------------------------------
+// Badge, popup, start-up
+// ---------------------------------------------------------------------------------------
+
+function updateBadge() {
+  const paused = pausedCache === true;
+  let text = '';
+  let color = '#5f6368';
+  if (paused) {
+    text = '■';
+    color = '#9aa0a6';
+  } else if (sessions.size) {
+    text = 'AI';
+    color = '#d93025';
+  } else if (!port) {
+    text = '!';
+    color = '#9aa0a6';
+  }
+  chrome.action.setBadgeText({ text }).catch(() => {});
+  chrome.action.setBadgeBackgroundColor({ color }).catch(() => {});
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (sender.id !== chrome.runtime.id || !msg || typeof msg !== 'object') return false;
+  (async () => {
+    if (msg.type === 'stop') await setPaused(true);
+    else if (msg.type === 'resume') await setPaused(false);
+    else if (msg.type === 'reconnect') {
+      reconnectDelay = 1000;
+      connect();
+    }
+    return {
+      connected: !!port,
+      last_error: lastPortError,
+      paused: await isPaused(),
+      working_tabs: sessions.size,
+      group_tabs: (await groupTabs()).length,
+    };
+  })().then(sendResponse, (e) => sendResponse({ error: String(e) }));
+  return true;
+});
+
+chrome.alarms.create('deskuse-keepalive', { periodInMinutes: 1 });
+chrome.alarms.onAlarm.addListener(() => connect());
+chrome.runtime.onStartup.addListener(() => connect());
+chrome.runtime.onInstalled.addListener(() => connect());
+
+isPaused().then(() => {
+  updateBadge();
+  connect();
+});

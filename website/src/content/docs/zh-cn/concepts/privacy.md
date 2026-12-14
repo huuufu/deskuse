@@ -20,7 +20,7 @@ your screen, files, shell ──► DeskUse (on your PC) ──► your AI clien
 
 服务器自己的代码不发送使用数据和崩溃报告，也不检查更新：2026-12-03 的一次源码审计发现，只有在 AI 客户端调用浏览器工具、你运行 `doctor`，以及使用隧道时，才会产生对外连接。使用内置隧道时，随附的辅助程序 `deskuse-tsfunnel.exe` 会运行一个 Tailscale 节点：它连接 Tailscale 的协调服务器和中继服务器，向 Let's Encrypt 申请 HTTPS 证书，并把 Tailscale 自己的客户端日志上传到 `log.tailscale.com`。Tailscale 的库会读取一个用于选择退出的变量 `TS_NO_LOGS_NO_SUPPORT=true`，辅助程序会从服务器的环境中继承它（这是从库的代码中读出来的，未测试）。AI 观测到的截图和文本会发给你的 AI 客户端及其模型提供商；经过隧道时，它们还会经过 Tailscale 或 Cloudflare。
 
-服务器自身只在内存中保存最近 24 次观测和最近 300 条操作日志；服务器退出后它们就没有了。它不写日志文件。它的日志输出到标准错误流；在 stdio 模式下，你的 AI 客户端会收到这个流，并可能把它保存在自己的日志中。
+服务器自身只在内存中保存最近 24 次观测和最近 300 条操作日志；服务器退出后它们就没有了。它的日志输出到标准错误流，不写入文件。HTTP 模式下，它还会把发往 MCP 和 OAuth 端点的每个请求在数据目录的 `logs\mcp-http.log` 中记一行：时间、方法、路径、JSON-RPC 方法和工具动作、会话 ID 的前 8 个字符、状态码、大小、耗时和 User-Agent，不含参数、结果和令牌。至于服务器自身的日志：在 stdio 模式下，你的 AI 客户端会收到这个流，并可能把它保存在自己的日志中。
 
 ## 截图
 
@@ -83,7 +83,7 @@ your screen, files, shell ──► DeskUse (on your PC) ──► your AI clien
 | `oauth\store.json` | 已授权的 OAuth 客户端、访问令牌和刷新令牌 | 明文 |
 | `policy.yaml` | 你的策略 | 明文 |
 | `tsnet_state\` | 随附边车程序的 Tailscale 节点身份 | Tailscale 自己的文件 |
-| `logs\` | 会被创建，但是空的 | |
+| `logs\mcp-http.log` | HTTP 模式下，发往 MCP 和 OAuth 端点的每个请求一行：方法、路径、JSON-RPC 方法和工具动作、状态码、User-Agent。不含参数、结果和令牌 | 明文；AI 可以用文件工具读取 |
 
 AI 无法通过它的文件工具读取 `config.json`（以及保存它时写入的副本 `config.json.tmp`）、OAuth 存储或 Tailscale 状态，`fs_search` 会不打开它们就直接跳过；`fs_list` 仍会显示它们的名称和大小。这些文件按路径识别，所以通过硬链接或自定义网络共享以另一个路径暴露出来时，它们不会被拒绝。以你的 Windows 用户身份运行的其他任何程序都可以读取它们。这样的程序还可以用 `config.json` 中的 Bearer 令牌，从本地控制台 API 获取最新的截图。服务器从不把截图本身写入磁盘。
 

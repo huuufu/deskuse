@@ -35,3 +35,7 @@ winuse-mcp = { path = "../winuse-mcp" }
 winuse-security = { path = "../winuse-security" }
 winuse-sys = { path = "../winuse-sys" }
 winuse-win32 = { path = "../winuse-win32" }
+
+[dev-dependencies]
+base64.workspace = true
+sha2.workspace = true

@@ -45,9 +45,19 @@ Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' 
 
 There is one such entry per Windows user, shared by every copy of the program.
 
+**If you set up the Chrome extension,** run this too, before you delete the program:
+
+```powershell
+C:\Tools\deskuse\deskuse.exe chrome-uninstall
+```
+
+It removes the native messaging host registration and the extension folder, and turns the Chrome tools off in `config.json`. Then remove "DeskUse Browser Bridge" in `chrome://extensions`, and in `edge://extensions` if you loaded it in Edge.
+
+If you already deleted the program, remove the leftovers by hand: the folders `chrome-extension`, `chrome-host` and `chrome-bridge` in `%LOCALAPPDATA%\DeskUse` (they are there even when your data folder is somewhere else), and the key `com.deskuse.chrome_bridge` under `HKCU\Software\Google\Chrome\NativeMessagingHosts`, `HKCU\Software\Microsoft\Edge\NativeMessagingHosts` and `HKCU\Software\Chromium\NativeMessagingHosts`. See the [Chrome extension guide](../guides/chrome-extension.md#uninstall).
+
 ## 4. Delete the program folder
 
-Delete the folder you unzipped, for example `C:\Tools\deskuse`. Apart from the data folder and the startup entry, the server keeps no files of its own. Files that were created at the AI client's request stay where they were saved.
+Delete the folder you unzipped, for example `C:\Tools\deskuse`. Apart from the data folder, the startup entry and, if you set it up, the Chrome extension's folders and registration (step 3), the server keeps no files of its own. Files that were created at the AI client's request stay where they were saved.
 
 ## 5. Delete the data folder
 
@@ -73,7 +83,7 @@ What you are deleting:
 | `oauth\store.json` | Paired remote clients and their access and refresh tokens, in plain text |
 | `tsnet_state\` | The login of the bundled Tailscale node |
 | `cf_quick_home\` | Only if you used a Cloudflare quick tunnel |
-| `exports\`, `logs\`, `sandbox_share\` | The skill ZIP if you built it there; the other two are empty |
+| `exports\`, `logs\`, `sandbox_share\` | The skill ZIP if you built it there; the HTTP request log `mcp-http.log`; an empty folder |
 
 Back up `policy.yaml` first if you want to keep your changes.
 
@@ -94,6 +104,7 @@ What to do depends on which tunnel the server used. With the default tunnel mode
 - [ ] No `deskuse.exe` or `deskuse-tsfunnel.exe` process in Task Manager.
 - [ ] `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` has no `DeskUseRS` value.
 - [ ] The program folder and the data folder are gone.
+- [ ] If you used the Chrome extension: "DeskUse Browser Bridge" is gone from `chrome://extensions`, and `%LOCALAPPDATA%\DeskUse` has no `chrome-extension`, `chrome-host` or `chrome-bridge` folder.
 - [ ] No `deskuse` machine in your Tailscale admin console (sidecar users).
 
 ## Related

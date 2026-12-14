@@ -45,9 +45,19 @@ Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' 
 
 每个 Windows 用户只有一个这样的启动项，该用户下的所有程序副本共用它。
 
+**如果你安装过 Chrome 扩展，** 在删除程序之前还要运行：
+
+```powershell
+C:\Tools\deskuse\deskuse.exe chrome-uninstall
+```
+
+它会删除原生消息主机的注册项和扩展文件夹，并在 `config.json` 中关闭 Chrome 工具。然后在 `chrome://extensions` 中移除“DeskUse Browser Bridge”（如果在 Edge 中加载过，也在 `edge://extensions` 中移除）。
+
+如果你已经删掉了程序，就手动清理：`%LOCALAPPDATA%\DeskUse` 下的 `chrome-extension`、`chrome-host`、`chrome-bridge` 文件夹（即使数据目录在别处，它们也在这里），以及 `HKCU\Software\Google\Chrome\NativeMessagingHosts`、`HKCU\Software\Microsoft\Edge\NativeMessagingHosts`、`HKCU\Software\Chromium\NativeMessagingHosts` 下的 `com.deskuse.chrome_bridge` 项。参见 [Chrome 扩展指南](../guides/chrome-extension.md#uninstall)（英文）。
+
 ## 4. 删除程序目录
 
-删除你解压出来的文件夹，例如 `C:\Tools\deskuse`。除了数据目录和启动项之外，服务器不保留任何自己的文件。应 AI 客户端请求创建的文件会留在原来保存的位置。
+删除你解压出来的文件夹，例如 `C:\Tools\deskuse`。除了数据目录、启动项，以及 Chrome 扩展的文件夹和注册项（如果你安装过扩展，见第 3 步）之外，服务器不保留任何自己的文件。应 AI 客户端请求创建的文件会留在原来保存的位置。
 
 ## 5. 删除数据目录
 
@@ -73,7 +83,7 @@ Remove-Item -Recurse -Force "$env:LOCALAPPDATA\DeskUse"
 | `oauth\store.json` | 已配对的远程客户端及其访问令牌和刷新令牌，明文保存 |
 | `tsnet_state\` | 随包附带的 Tailscale 节点的登录状态 |
 | `cf_quick_home\` | 仅在你用过 Cloudflare 快速隧道时存在 |
-| `exports\`、`logs\`、`sandbox_share\` | 技能 ZIP（如果你在那里构建过）；另外两个是空的 |
+| `exports\`、`logs\`、`sandbox_share\` | 技能 ZIP（如果你在那里构建过）；HTTP 请求日志 `mcp-http.log`；一个空文件夹 |
 
 如果想保留你对 `policy.yaml` 的修改，请先备份它。
 
@@ -94,6 +104,7 @@ Remove-Item -Recurse -Force "$env:LOCALAPPDATA\DeskUse"
 - [ ] 任务管理器中没有 `deskuse.exe` 或 `deskuse-tsfunnel.exe` 进程。
 - [ ] `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下没有 `DeskUseRS` 值。
 - [ ] 程序目录和数据目录都已删除。
+- [ ] 如果用过 Chrome 扩展：`chrome://extensions` 中已没有“DeskUse Browser Bridge”，`%LOCALAPPDATA%\DeskUse` 下没有 `chrome-extension`、`chrome-host`、`chrome-bridge` 文件夹。
 - [ ] Tailscale 管理控制台中没有名为 `deskuse` 的机器（使用边车程序的用户）。
 
 ## 相关页面

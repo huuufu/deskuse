@@ -107,7 +107,7 @@ Shell 会话（PowerShell、`pwsh` 或 `cmd`）、文件工具以及文档读写
 - 6 位配对码和控制台密钥；
 - 隧道状态。
 
-这些都不会写入磁盘，服务器停止后即丢失。服务器不写日志文件；日志输出到 stderr。磁盘上只有数据目录中的 `config.json`、`policy.yaml`、OAuth 存储和隧道状态（[配置参考](../reference/config.md)）。
+这些都不会写入磁盘，服务器停止后即丢失。服务器的日志输出到 stderr。磁盘上只有数据目录中的 `config.json`、`policy.yaml`、OAuth 存储、隧道状态，以及 HTTP 模式下的 `logs\mcp-http.log`：发往 MCP 和 OAuth 端点的每个请求记一行，不含参数和结果（[配置参考](../reference/config.md)）。
 
 ## 各个 crate
 

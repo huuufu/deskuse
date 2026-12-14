@@ -34,6 +34,8 @@ use winuse_win32::{
     uia_element_at_point_checked, uia_focused_element_checked, window_from_point, ChordActivation,
 };
 
+mod chrome_ext;
+
 struct DispatchOutput {
     content: Vec<Value>,
     summary: String,
@@ -78,6 +80,12 @@ pub struct ToolRegistry {
     isolation: Arc<IsolationManager>,
     shell: Arc<ShellManager>,
     browser: ChromeCdpClient,
+    /// The DeskUse Chrome extension (chrome_* tools), through its native messaging host. Set
+    /// once by [`ToolRegistry::new`] (see `chrome_ext_client_for`) and never replaced.
+    chrome: winuse_browser::ext_bridge::ChromeExtClient,
+    /// The empty bridge folder of a registry built from a configuration made in code.
+    #[cfg(test)]
+    chrome_bridge_dir: Option<std::path::PathBuf>,
     gui_lock: tokio::sync::Mutex<()>,
     definitions: Vec<Value>,
 }
@@ -111,14 +119,57 @@ impl ToolRegistry {
             cfg.server.port,
         );
         let definitions = build_tool_definitions(&cfg);
+        let (chrome, own_bridge_dir) = chrome_ext::chrome_ext_client_for(&cfg);
+        #[cfg(not(test))]
+        let _ = own_bridge_dir;
 
-        // Both EmergencyStopped and HumanTakeover immediately terminate EVERY tracked Job Object
-        // tree (`sh_*` shells + `app_*` scripts / non-whitelisted / risky-arg launches). Benign
-        // whitelisted GUI apps are never bound into tracked Jobs so user apps stay untouched.
+        // The stop listener reaches the registry through a weak reference, so that it stops
+        // the very extension client the registry uses (there is no second copy that could point
+        // elsewhere), and does not keep the registry alive.
+        Arc::new_cyclic(|registry: &std::sync::Weak<Self>| {
+            Self::spawn_stop_listener(&runtime, &shell, registry.clone());
+            Self {
+                cfg,
+                runtime,
+                policy,
+                approvals,
+                isolation,
+                shell,
+                browser,
+                chrome,
+                #[cfg(test)]
+                chrome_bridge_dir: own_bridge_dir,
+                gui_lock: tokio::sync::Mutex::new(()),
+                definitions,
+            }
+        })
+    }
+
+    /// Both EmergencyStopped and HumanTakeover immediately terminate EVERY tracked Job Object
+    /// tree (`sh_*` shells + `app_*` scripts / non-whitelisted / risky-arg launches). Benign
+    /// whitelisted GUI apps are never bound into tracked Jobs so user apps stay untouched.
+    fn spawn_stop_listener(
+        runtime: &Arc<RuntimeState>,
+        shell: &Arc<ShellManager>,
+        registry: std::sync::Weak<Self>,
+    ) {
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             let mut rx = runtime.subscribe();
-            let rt_ref = Arc::clone(&runtime);
-            let shell_ref = Arc::clone(&shell);
+            let rt_ref = Arc::clone(runtime);
+            let shell_ref = Arc::clone(shell);
+            // Stop and takeover also end the extension's debugging of Chrome tabs at once,
+            // through the registry's own client.
+            let stop_chrome = move || {
+                let Some(reg) = registry.upgrade() else {
+                    return;
+                };
+                if reg.cfg.system_tools.enable_chrome_extension {
+                    let c = reg.chrome.clone();
+                    tokio::spawn(async move {
+                        let _ = c.call("stop_all", json!({}), Duration::from_secs(5)).await;
+                    });
+                }
+            };
             handle.spawn(async move {
                 loop {
                     match rx.recv().await {
@@ -126,6 +177,7 @@ impl ToolRegistry {
                             state: EngineState::EmergencyStopped,
                             ..
                         }) => {
+                            stop_chrome();
                             let killed = shell_ref.kill_all_sessions().await;
                             if killed > 0 {
                                 tracing::warn!(
@@ -137,6 +189,7 @@ impl ToolRegistry {
                             state: EngineState::HumanTakeover,
                             ..
                         }) => {
+                            stop_chrome();
                             let killed = shell_ref.kill_all_sessions().await;
                             if killed > 0 {
                                 tracing::warn!(
@@ -149,6 +202,7 @@ impl ToolRegistry {
                             // Never drop a missed EmergencyStopped/HumanTakeover transition on lag.
                             match rt_ref.state() {
                                 EngineState::EmergencyStopped | EngineState::HumanTakeover => {
+                                    stop_chrome();
                                     let killed = shell_ref.kill_all_sessions().await;
                                     if killed > 0 {
                                         tracing::warn!(
@@ -164,18 +218,6 @@ impl ToolRegistry {
                 }
             });
         }
-
-        Arc::new(Self {
-            cfg,
-            runtime,
-            policy,
-            approvals,
-            isolation,
-            shell,
-            browser,
-            gui_lock: tokio::sync::Mutex::new(()),
-            definitions,
-        })
     }
 
     pub fn definitions(&self) -> &[Value] {
@@ -1004,6 +1046,22 @@ impl ToolRegistry {
         Ok((refocused.clone(), refocused))
     }
 
+    /// The debugging-port tools fail when no Chrome was started with a debugging port. With the
+    /// DeskUse extension turned on, the person's own Chrome is reached through chrome_* instead:
+    /// say so, rather than leaving the model to ask the person to start such a Chrome.
+    fn cdp_hint(&self, err: WinUseError) -> WinUseError {
+        if !self.cfg.system_tools.enable_chrome_extension {
+            return err;
+        }
+        let msg = err.to_string();
+        if !msg.contains("CDP") {
+            return err;
+        }
+        WinUseError::NotSupported(format!(
+            "{msg} The person's own Chrome is reached with the chrome_* actions (chrome_tabs, chrome_open, ...) through the DeskUse extension: use those instead, and do not ask the person to start Chrome with a debugging port."
+        ))
+    }
+
     fn refresh_last_target_from_foreground(&self) {
         if !self.is_host_desktop() {
             return;
@@ -1559,6 +1617,12 @@ impl ToolRegistry {
         name: &str,
         args: &Value,
     ) -> WinUseResult<(Vec<Value>, String, RiskLevel)> {
+        // The Chrome extension tools check the engine state themselves: they stop on emergency
+        // stop and human takeover, but not on a yield to the person's mouse and keyboard,
+        // which they do not use.
+        if name.starts_with("chrome_") {
+            return self.dispatch_chrome(name, args).await;
+        }
         // Default-deny allowlist for read-only introspection tools during emergency stop / human takeover / user yield.
         if !is_readonly_tool_call(name, args) {
             self.runtime.ensure_can_act()?;
@@ -3276,7 +3340,7 @@ impl ToolRegistry {
             "browser_list_tabs" => {
                 ensure_enabled(self.cfg.system_tools.enable_browser, "browser")?;
                 let filter = SubstringFilter::from_args(args)?;
-                let tabs = self.browser.list_tabs().await?;
+                let tabs = self.browser.list_tabs().await.map_err(|e| self.cdp_hint(e))?;
                 let (payload, count) = self.tab_list_payload(&tabs, filter.as_ref());
                 // Tab titles and URLs are chosen by web pages: scrubbed, and marked as
                 // untrusted content like every other text that comes from the screen.
@@ -3329,13 +3393,17 @@ impl ToolRegistry {
                 let tab_id = args.get("tab_id").and_then(|v| v.as_str());
                 let content = if new_tab {
                     // The new tab's title and URL come from the page that was opened.
-                    let tab = self.browser.open_tab(url).await?;
+                    let tab = self.browser.open_tab(url).await.map_err(|e| self.cdp_hint(e))?;
                     let payload = json!({ "ok": true, "result": self.tab_for_model(&tab) });
                     raw_text_content(wrap_untrusted_screen_text(
                         &serde_json::to_string_pretty(&payload).unwrap_or_default(),
                     ))
                 } else {
-                    let val = self.browser.navigate(tab_id, url).await?;
+                    let val = self
+                        .browser
+                        .navigate(tab_id, url)
+                        .await
+                        .map_err(|e| self.cdp_hint(e))?;
                     text_content(json!({ "ok": true, "result": val }))
                 };
                 Ok((
@@ -3352,7 +3420,7 @@ impl ToolRegistry {
                 // front; its text must not be readable through the DOM instead. The tab is
                 // chosen here (the named one, else the first that is not the server's own)
                 // so that its title can be judged before anything is read...
-                let tabs = self.browser.list_tabs().await?;
+                let tabs = self.browser.list_tabs().await.map_err(|e| self.cdp_hint(e))?;
                 let chosen = match tab_id {
                     Some(id) => tabs.iter().find(|t| t.id == id),
                     None => tabs.first(),
@@ -3365,7 +3433,8 @@ impl ToolRegistry {
                 let mut snap = self
                     .browser
                     .read_dom_snapshot(chosen_id.as_deref().or(tab_id), max_chars)
-                    .await?;
+                    .await
+                    .map_err(|e| self.cdp_hint(e))?;
                 // ...and judged again by the title that came back with the content, which is
                 // the one the content belongs to (the tab may have navigated in between).
                 if snap
@@ -3412,7 +3481,7 @@ impl ToolRegistry {
             }
 
             other => Err(WinUseError::InvalidParams(format!(
-                "unknown tool or action '{other}'. Valid GUI actions: observe, list_windows, focus_window, click, type, hotkey, scroll, drag, window_control, launch_app, clipboard, wait, batch, status, switch_mode, request_human (plus shell_*, fs_*, doc_*, browser_*)."
+                "unknown tool or action '{other}'. Valid GUI actions: observe, list_windows, focus_window, click, type, hotkey, scroll, drag, window_control, launch_app, clipboard, wait, batch, status, switch_mode, request_human (plus shell_*, fs_*, doc_*, browser_*, chrome_*)."
             ))),
         }
     }
@@ -3934,7 +4003,11 @@ fn winuse_super_tool_def(cfg: &AppConfig) -> Value {
         ]);
     }
     if cfg.system_tools.enable_browser {
-        groups.push("Chrome CDP & Web Scrape (browser_list_tabs/browser_navigate/browser_dom_snapshot/browser_scrape)");
+        groups.push(if cfg.system_tools.enable_chrome_extension {
+            "Chrome CDP & Web Scrape (browser_list_tabs/browser_navigate/browser_dom_snapshot/browser_scrape; the first three only reach a separate Chrome started with --remote-debugging-port: for the person's own Chrome use the chrome_* actions)"
+        } else {
+            "Chrome CDP & Web Scrape (browser_list_tabs/browser_navigate/browser_dom_snapshot/browser_scrape)"
+        });
         allowed_actions.extend([
             "browser_list_tabs",
             "browser_navigate",
@@ -3942,11 +4015,23 @@ fn winuse_super_tool_def(cfg: &AppConfig) -> Value {
             "browser_scrape",
         ]);
     }
+    // Built from the actions this configuration offers: an action that is turned off is
+    // neither listed nor named.
+    let chrome_actions = chrome_ext::chrome_actions(cfg);
+    let chrome_group = format!(
+        "Person's own Chrome via the DeskUse extension, in the background without touching mouse or keyboard, only in tabs of the \"DeskUse\" tab group ({}; refs like e12 come from chrome_read_page/chrome_find, x/y from chrome_screenshot)",
+        chrome_actions.join("/")
+    );
+    if cfg.system_tools.enable_chrome_extension {
+        groups.push(&chrome_group);
+        allowed_actions.extend(chrome_actions.iter().copied());
+    }
 
+    // Batch steps are desktop actions; the chrome_* tools are called one by one.
     let step_actions: Vec<&'static str> = allowed_actions
         .iter()
         .copied()
-        .filter(|a| *a != "batch")
+        .filter(|a| *a != "batch" && !a.starts_with("chrome_"))
         .collect();
 
     let description = format!(
@@ -4130,6 +4215,36 @@ Key rules for reliable GUI control: \
             props.extend(map);
         }
     }
+    if cfg.system_tools.enable_chrome_extension {
+        let chrome_props = json!({
+            "new_window": { "type": "boolean", "description": "For chrome_open: open the tab in a new (unfocused) Chrome window." },
+            "history": { "type": "string", "enum": ["back", "forward", "reload"], "description": "For chrome_navigate instead of url." },
+            "ref": { "type": "string", "description": "Element ref (e.g. e12) from chrome_read_page or chrome_find." },
+            "modifiers": { "type": "array", "items": { "type": "string" }, "description": "For chrome_click: ctrl, shift, alt, meta." },
+            "scope": { "type": "string", "enum": ["interactive", "all"], "description": "For chrome_read_page." },
+            "query": { "type": "string", "description": "For chrome_find: words to look for." },
+            "value": { "type": "string", "description": "For chrome_form_input: text, option, or true/false." },
+            "only_errors": { "type": "boolean", "description": "For chrome_console." },
+            "clear": { "type": "boolean", "description": "For chrome_console / chrome_network: empty the record after reading." },
+            "accept": { "type": "boolean", "description": "For chrome_dialog: true = OK, false = Cancel (text = the answer of a prompt)." }
+        });
+        if let Value::Object(map) = chrome_props {
+            props.extend(map);
+        }
+        // Parameters of actions that may be turned off come with their action only.
+        if chrome_actions.contains(&"chrome_javascript") {
+            props.insert(
+                "code".into(),
+                json!({ "type": "string", "description": "For chrome_javascript." }),
+            );
+        }
+        if chrome_actions.contains(&"chrome_upload") {
+            props.insert(
+                "paths".into(),
+                json!({ "type": "array", "items": { "type": "string" }, "description": "For chrome_upload: absolute paths of local files." }),
+            );
+        }
+    }
 
     let schema = json!({
         "type": "object",
@@ -4216,6 +4331,24 @@ fn build_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
             tool_def("browser_dom_snapshot", "Read structured DOM text and interactive elements directly from a signed-in Chrome tab without pixels.", json!({"type":"object","properties":{"tab_id":{"type":"string"},"max_chars":{"type":"integer","default":12000}},"additionalProperties":false}), true, false),
             tool_def("browser_scrape", "Browserless HTTP webpage scraper extracting clean title, readable text, and links.", json!({"type":"object","properties":{"url":{"type":"string"},"max_chars":{"type":"integer","default":16000}},"required":["url"],"additionalProperties":false}), true, false),
         ]);
+    }
+
+    if cfg.system_tools.enable_chrome_extension {
+        // The debugging-port tools stay, but the model should not pick them for the person's
+        // own Chrome.
+        for d in defs.iter_mut() {
+            if matches!(
+                d["name"].as_str(),
+                Some("browser_list_tabs" | "browser_navigate" | "browser_dom_snapshot")
+            ) {
+                let text = format!(
+                    "{} Only for a separate Chrome started with --remote-debugging-port; for the person's own Chrome use the chrome_* tools.",
+                    d["description"].as_str().unwrap_or("")
+                );
+                d["description"] = json!(text);
+            }
+        }
+        defs.extend(chrome_ext::chrome_tool_definitions(cfg));
     }
 
     defs
@@ -4523,6 +4656,358 @@ mod tests {
             let name = d["name"].as_str().unwrap_or("unknown");
             assert_no_empty_object_schema(&d["inputSchema"], &format!("{name}.inputSchema"));
         }
+    }
+
+    #[test]
+    fn chrome_tools_appear_only_when_enabled_and_keep_schemas_gemini_compatible() {
+        let off = AppConfig::default();
+        assert!(
+            !off.system_tools.enable_chrome_extension,
+            "the chrome_* tools must be off by default"
+        );
+        let compact_off = winuse_super_tool_def(&off);
+        assert!(!compact_off.to_string().contains("chrome_click"));
+
+        let mut on = AppConfig::default();
+        on.system_tools.enable_chrome_extension = true;
+        on.system_tools.chrome_allow_javascript = true;
+        let def = winuse_super_tool_def(&on);
+        let schema = &def["inputSchema"];
+        assert_no_empty_object_schema(schema, "deskuse.inputSchema");
+        let actions = schema["properties"]["action"]["enum"].as_array().unwrap();
+        for a in chrome_ext::CHROME_ACTIONS {
+            assert!(actions.iter().any(|v| v == a), "compact tool lacks {a}");
+        }
+        // Batch steps are desktop actions only.
+        let steps = schema["properties"]["steps"]["items"]["properties"]["action"]["enum"]
+            .as_array()
+            .unwrap();
+        assert!(!steps
+            .iter()
+            .any(|v| v.as_str().unwrap_or("").starts_with("chrome_")));
+        for p in [
+            "ref",
+            "history",
+            "scope",
+            "query",
+            "value",
+            "code",
+            "paths",
+            "new_window",
+        ] {
+            assert!(
+                schema["properties"].get(p).is_some(),
+                "compact schema lacks '{p}'"
+            );
+        }
+
+        let full = build_tool_definitions(&AppConfig {
+            compact_tool_mode: false,
+            ..on.clone()
+        });
+        assert_eq!(full.len(), 35 + chrome_ext::CHROME_ACTIONS.len());
+        for d in full
+            .iter()
+            .filter(|d| d["name"].as_str().unwrap_or("").starts_with("chrome_"))
+        {
+            let name = d["name"].as_str().unwrap();
+            assert_no_empty_object_schema(&d["inputSchema"], &format!("{name}.inputSchema"));
+            let text = d.to_string().to_lowercase();
+            for word in ["fast ", "instantly", "real-time", "millisecond", "blazing"] {
+                assert!(!text.contains(word), "{name} says '{word}'");
+            }
+        }
+    }
+
+    /// Script in a signed-in page can read password fields and tokens: chrome_javascript
+    /// exists for the model only when the person turned it on, in every list it could find it
+    /// in. chrome_upload goes with the file tools.
+    #[test]
+    fn chrome_javascript_is_listed_only_when_the_person_allows_it() {
+        let mut on = AppConfig::default();
+        on.system_tools.enable_chrome_extension = true;
+        assert!(!on.system_tools.chrome_allow_javascript, "off by default");
+        for compact in [true, false] {
+            let defs = build_tool_definitions(&AppConfig {
+                compact_tool_mode: compact,
+                ..on.clone()
+            });
+            let text = serde_json::to_string(&defs).unwrap();
+            assert!(!text.contains("chrome_javascript"), "compact={compact}");
+            let deskuse = defs.iter().find(|d| d["name"] == "deskuse").unwrap();
+            let props = &deskuse["inputSchema"]["properties"];
+            assert!(props.get("code").is_none(), "compact={compact}");
+            assert!(props.get("paths").is_some(), "compact={compact}");
+            assert!(props["action"]["enum"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| a == "chrome_click"));
+        }
+        let full = build_tool_definitions(&AppConfig {
+            compact_tool_mode: false,
+            ..on.clone()
+        });
+        assert_eq!(full.len(), 35 + chrome_ext::CHROME_ACTIONS.len() - 1);
+
+        let mut no_files = on.clone();
+        no_files.system_tools.chrome_allow_javascript = true;
+        no_files.system_tools.enable_filesystem = false;
+        let deskuse = winuse_super_tool_def(&no_files);
+        let text = deskuse.to_string();
+        assert!(text.contains("chrome_javascript"));
+        assert!(!text.contains("chrome_upload"));
+        assert!(deskuse["inputSchema"]["properties"].get("paths").is_none());
+        assert!(deskuse["inputSchema"]["properties"].get("code").is_some());
+    }
+
+    /// A registry with the Chrome tools on, built from a configuration made in code.
+    fn chrome_registry(
+        adjust: impl FnOnce(&mut AppConfig),
+    ) -> (Arc<ToolRegistry>, Arc<RuntimeState>) {
+        let mut cfg = AppConfig::default();
+        cfg.system_tools.enable_chrome_extension = true;
+        adjust(&mut cfg);
+        let runtime = RuntimeState::new(IsolationMode::Host);
+        let policy = Arc::new(PolicyEngine::from_default());
+        let approvals = ApprovalBroker::new(Arc::clone(&runtime));
+        let isolation =
+            IsolationManager::new(cfg.clone(), Arc::clone(&runtime), Arc::clone(&policy));
+        let reg = ToolRegistry::new(
+            cfg,
+            Arc::clone(&runtime),
+            policy,
+            approvals,
+            isolation,
+            ShellManager::new(),
+        );
+        (reg, runtime)
+    }
+
+    #[tokio::test]
+    async fn chrome_javascript_and_uploads_are_refused_when_their_settings_are_off() {
+        let code = |res: &Value| result_json(res)["error"].as_str().unwrap_or("").to_string();
+        let message = |res: &Value| {
+            result_json(res)["message"]
+                .as_str()
+                .unwrap_or("")
+                .to_string()
+        };
+        let (reg, _) = chrome_registry(|_| {});
+        let res = reg
+            .call(
+                "chrome_javascript",
+                json!({"tab_id": 1, "code": "document.cookie"}),
+            )
+            .await;
+        assert_eq!(code(&res), "POLICY_DENIED");
+        assert!(message(&res).contains("system_tools.chrome_allow_javascript"));
+        assert!(message(&res).contains("ask the person"));
+        // The same through the compact tool, with the code under another name.
+        let res = reg
+            .call(
+                "deskuse",
+                json!({"action": "chrome_javascript", "tab_id": 1, "command": "1"}),
+            )
+            .await;
+        assert_eq!(code(&res), "POLICY_DENIED");
+
+        let (reg, _) = chrome_registry(|c| c.system_tools.enable_filesystem = false);
+        let res = reg
+            .call(
+                "chrome_upload",
+                json!({"tab_id": 1, "ref": "e1", "paths": ["C:\\x.txt"]}),
+            )
+            .await;
+        assert_eq!(code(&res), "POLICY_DENIED");
+        assert!(message(&res).contains("system_tools.enable_filesystem"));
+
+        // With the settings on, the calls get as far as the (absent) extension.
+        let (reg, _) = chrome_registry(|c| c.system_tools.chrome_allow_javascript = true);
+        let res = reg
+            .call("chrome_javascript", json!({"tab_id": 1, "code": "1"}))
+            .await;
+        assert_eq!(code(&res), "NOT_SUPPORTED");
+    }
+
+    #[tokio::test]
+    async fn chrome_tools_are_refused_in_a_guest_mode() {
+        let (reg, runtime) = chrome_registry(|_| {});
+        for mode in [IsolationMode::Sandbox, IsolationMode::HyperV] {
+            runtime.set_isolation_mode(mode);
+            let res = reg.call("chrome_tabs", json!({})).await;
+            assert_eq!(result_json(&res)["error"], "POLICY_DENIED", "{mode:?}");
+            let message = result_json(&res)["message"].as_str().unwrap().to_string();
+            assert!(message.contains(mode.as_str()), "{message}");
+            assert!(message.contains("own Chrome on this PC"), "{message}");
+        }
+        // On the host (and on a virtual desktop of the host) they reach the extension.
+        for mode in [IsolationMode::Host, IsolationMode::VDesktop] {
+            runtime.set_isolation_mode(mode);
+            let res = reg.call("chrome_tabs", json!({})).await;
+            assert_eq!(result_json(&res)["error"], "NOT_SUPPORTED", "{mode:?}");
+        }
+    }
+
+    /// A stand-in for the extension's native messaging host: one discovery record in `dir`
+    /// and a pipe that answers every request with an empty result. Returns the methods it was
+    /// asked for, as they arrive.
+    #[cfg(windows)]
+    async fn fake_extension_host(
+        dir: &std::path::Path,
+    ) -> tokio::sync::mpsc::UnboundedReceiver<String> {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        use tokio::net::windows::named_pipe::ServerOptions;
+        std::fs::create_dir_all(dir).unwrap();
+        let pipe = format!(
+            r"\\.\pipe\deskuse-test-host-{}",
+            uuid::Uuid::new_v4().simple()
+        );
+        let mut server = ServerOptions::new()
+            .first_pipe_instance(true)
+            .create(&pipe)
+            .unwrap();
+        let record = json!({
+            "pipe": pipe,
+            "pid": std::process::id(),
+            "token": "t",
+            "started_unix_ms": 1,
+            "protocol": winuse_browser::ext_bridge::PIPE_PROTOCOL,
+        });
+        std::fs::write(dir.join("1.json"), record.to_string()).unwrap();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            loop {
+                if server.connect().await.is_err() {
+                    return;
+                }
+                let client = server;
+                server = ServerOptions::new().create(&pipe).unwrap();
+                let (read, mut write) = tokio::io::split(client);
+                let mut line = String::new();
+                let _ = BufReader::new(read).read_line(&mut line).await;
+                let method = serde_json::from_str::<Value>(&line).unwrap_or_default()["method"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string();
+                let _ = tx.send(method);
+                let _ = write.write_all(b"{\"ok\":true,\"result\":{}}\n").await;
+                let _ = write.shutdown().await;
+            }
+        });
+        rx
+    }
+
+    /// The emergency stop and a takeover tell the extension that the registry itself talks
+    /// to: there is no second client that could point elsewhere.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_stop_reaches_the_extension_the_registry_uses() {
+        let (reg, runtime) = chrome_registry(|_| {});
+        let dir = reg.chrome_bridge_dir.clone().expect("a folder of its own");
+        let mut asked = fake_extension_host(&dir).await;
+        // The registry's own calls go to it ...
+        let res = reg.call("chrome_tabs", json!({})).await;
+        assert_eq!(
+            result_json(&res)["error"],
+            "NOT_SUPPORTED",
+            "the fake host speaks no protocol version"
+        );
+        assert_eq!(asked.recv().await.unwrap(), "tabs_list");
+        // ... and so does the stop.
+        runtime.trigger_emergency_stop("test");
+        let got = tokio::time::timeout(Duration::from_secs(10), asked.recv())
+            .await
+            .expect("stop_all within 10 s");
+        assert_eq!(got.unwrap(), "stop_all");
+        runtime.reset_emergency_stop();
+        runtime.set_human_takeover(true);
+        let got = tokio::time::timeout(Duration::from_secs(10), asked.recv())
+            .await
+            .expect("stop_all within 10 s");
+        assert_eq!(got.unwrap(), "stop_all");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn with_the_extension_on_a_missing_debugging_port_points_to_the_chrome_tools() {
+        let mut cfg = AppConfig::default();
+        cfg.system_tools.enable_chrome_extension = true;
+        // Nothing listens on port 9 of the loopback address.
+        cfg.system_tools.chrome_cdp_url = "http://127.0.0.1:9".into();
+        let runtime = RuntimeState::new(IsolationMode::Host);
+        let policy = Arc::new(PolicyEngine::from_default());
+        let approvals = ApprovalBroker::new(Arc::clone(&runtime));
+        let isolation =
+            IsolationManager::new(cfg.clone(), Arc::clone(&runtime), Arc::clone(&policy));
+        let reg = ToolRegistry::new(
+            cfg,
+            runtime,
+            policy,
+            approvals,
+            isolation,
+            ShellManager::new(),
+        );
+        let res = reg
+            .call("deskuse", json!({ "action": "browser_list_tabs" }))
+            .await;
+        let msg = result_json(&res)["message"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        assert!(msg.contains("chrome_tabs"), "{msg}");
+        assert!(msg.contains("do not ask the person"), "{msg}");
+    }
+
+    #[tokio::test]
+    async fn chrome_tools_obey_the_switch_and_stop_and_takeover_but_not_a_yield() {
+        // A registry built from a configuration made in code has an empty discovery folder of
+        // its own: no running extension host.
+        let make =
+            |enabled: bool| chrome_registry(|c| c.system_tools.enable_chrome_extension = enabled);
+        let code = |res: &Value| result_json(res)["error"].as_str().unwrap_or("").to_string();
+        let call = json!({ "action": "chrome_tabs" });
+
+        let (reg, _) = make(false);
+        assert_eq!(
+            code(&reg.call("deskuse", call.clone()).await),
+            "POLICY_DENIED"
+        );
+
+        let (reg, runtime) = make(true);
+        let res = reg.call("deskuse", call.clone()).await;
+        assert_eq!(code(&res), "NOT_SUPPORTED");
+        assert!(result_json(&res)["message"]
+            .as_str()
+            .unwrap()
+            .contains("chrome-install"));
+
+        // A yield to the person's mouse and keyboard does not stop tools that do not use them.
+        let guard = runtime.enter_control_session().unwrap();
+        runtime.notify_physical_human_input("test");
+        assert_eq!(runtime.state(), EngineState::UserYielded);
+        assert_eq!(
+            code(&reg.call("deskuse", call.clone()).await),
+            "NOT_SUPPORTED"
+        );
+        drop(guard);
+        runtime.clear_user_yield();
+
+        runtime.set_human_takeover(true);
+        assert_eq!(
+            code(&reg.call("deskuse", call.clone()).await),
+            "HUMAN_TAKEOVER"
+        );
+        runtime.set_human_takeover(false);
+
+        runtime.trigger_emergency_stop("test");
+        assert_eq!(
+            code(
+                &reg.call("chrome_click", json!({"tab_id": 1, "x": 1, "y": 1}))
+                    .await
+            ),
+            "EMERGENCY_STOPPED"
+        );
     }
 
     /// Every tool definition that has `name` as a top-level property, with that property's schema.

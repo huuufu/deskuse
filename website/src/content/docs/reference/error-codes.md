@@ -51,7 +51,7 @@ A failed [`batch`](./tools.md#batch) uses a different shape; see [Batch failures
 | [`AMBIGUOUS`](#ambiguous) | Several windows match `target_window` | model |
 | [`INVALID_PARAMS`](#invalid_params) | Missing or wrong arguments | model |
 | [`TIMEOUT`](#timeout) | An operation did not finish in time | model |
-| [`NOT_SUPPORTED`](#not_supported) | Not returned in this version | n/a |
+| [`NOT_SUPPORTED`](#not_supported) | The Chrome extension is not connected, or cannot be used as it is | you |
 | [`IO_ERROR`](#io_error) | A file operation failed in Windows | model |
 | [`INTERNAL`](#internal) | Anything else, for example the screen could not be captured | depends |
 
@@ -152,9 +152,10 @@ In stdio mode there is no dialog and no console, so with strict approvals every 
 - the element's name changed (`SoM element #<n> no longer matches the control at its position; call observe again.`; the message quotes neither name), or it became a password field (`SoM element #<n> is now a password input; refusing stale action.`);
 - the live UI Automation check at that point failed or timed out (the server does not act blind);
 - a `type` call without `element_id` or `x`, `y` could not find out which control has the keyboard focus: no answer in time, no UI Automation, an error for the focused control, or a password flag that cannot be read (`Could not check which control has the keyboard focus before typing (…); refusing to type into an unverified control.`), so the password-field check could not run;
-- a UI Automation action reported that the element is gone, or that it no longer has the name it was observed with (`UIA element no longer has the name it was observed with; refusing stale invoke`).
+- a UI Automation action reported that the element is gone, or that it no longer has the name it was observed with (`UIA element no longer has the name it was observed with; refusing stale invoke`);
+- for the `chrome_*` tools: the tab moved to another site since it was checked, the element reference is from an earlier `chrome_read_page`, or Chrome ended DeskUse's debugger session in the middle of the call (`Chrome detached DeskUse's debugger from this tab while the call was running`). The last one happens when another extension shows a frame of its own in the page, such as a password manager's autofill menu; the action may have been carried out only in part.
 
-**Model:** call `observe` again and retry with the new numbers. If a window covers the target, move or close it first, or ask the person.
+**Model:** call `observe` again and retry with the new numbers. If a window covers the target, move or close it first, or ask the person. For a `chrome_*` tool, look at the page again with `chrome_screenshot` or `chrome_read_page` before repeating the action.
 
 ### `STALE_OBSERVATION_ID`
 
@@ -231,7 +232,19 @@ In stdio mode there is no dialog and no console, so with strict approvals every 
 
 **Message:** `NOT_SUPPORTED: <reason>`
 
-**Meaning:** defined in the code, but no code path returns it in this version.
+**Meaning:** returned by the `chrome_*` tools of the [Chrome extension](../guides/chrome-extension.md) when the extension cannot be used as it is. The message says which case applies:
+
+| Message begins | Cause | What to do |
+| --- | --- | --- |
+| `The DeskUse Chrome extension is not connected.` | No running host: Chrome is closed, the extension is not loaded, or `chrome-install` was never run. | Follow the setup steps in the message. |
+| `The Chrome extension bridge was set up from another copy of DeskUse` | The host that Chrome started is another `deskuse.exe` file than the server. Only the same file may use the bridge. | Run `chrome-install` from the copy that serves, then reload the extension. |
+| `The DeskUse extension in Chrome is older than this deskuse.exe` | The loaded extension lacks checks this server relies on. | Run `chrome-install` again; it updates the extension and reloads it. |
+| `Only DeskUse itself may use the Chrome extension bridge` | The host refused the process on the other end of its pipe. | Use the bridge through a DeskUse server started from the installed `deskuse.exe`. |
+| `Chrome does not let DeskUse act in this tab right now` | Another extension shows a frame of its own inside the page, for example a password manager's "save this login?" bar or autofill menu. While it is there, Chrome refuses the debugger that screenshots, clicks and typing need. DeskUse waits about a second for it to go away before it answers with this error. | Close that bar or menu in the tab, or let the AI open the address in a new tab. Reloading usually brings the bar back. |
+
+A minimized Chrome window (for screenshots) and a page the extension cannot reach, such as a `chrome://` page, are reported with this code too.
+
+**Model:** do not retry; tell the person what the message asks for.
 
 ### `IO_ERROR`
 
@@ -296,7 +309,7 @@ Status codes of the HTTP endpoints. Full route list: [HTTP reference](./http-api
 | --- | --- | --- |
 | `401` | `{"error": "unauthorized", …}` and `WWW-Authenticate: Bearer resource_metadata="…"` | `/mcp` without an accepted Bearer token. Start the client's OAuth sign-in. |
 | `401` | `{"error": "invalid_token", …}` and `error="invalid_token"` in `WWW-Authenticate` | `/mcp` with an expired, revoked or unknown token. Refresh the token or sign in again. |
-| `404` | `{"error": "session_not_found", …}` | `POST /mcp` with an unknown or expired `Mcp-Session-Id`. Send `initialize` again. `DELETE /mcp` with an unknown ID returns `404` with no body. |
+| `404` | `{"error": "session_not_found", …}` | `POST /mcp` with the `Mcp-Session-Id` of a session the client ended with `DELETE /mcp`. Send `initialize` again. An ID the server does not know (for example after DeskUse restarted) is not refused: it carries on as a session. `DELETE /mcp` with an unknown or already ended ID returns `404` with no body. |
 | `405` | `Allow: POST, HEAD, DELETE` | `GET /mcp`. The server offers no event stream; use `POST`. |
 | `400` | JSON-RPC error | See [JSON-RPC errors](#json-rpc-errors). |
 | `403` | none | A console route (`/ui`, `/api/local/*`) reached through a tunnel or proxy, from another host, with a wrong `Host`, `Origin` or console key, or with a used `/ui/auth` ticket. Open the console from the tray on the PC itself. |

@@ -1,0 +1,48 @@
+{
+  "extName": {
+    "message": "DeskUse ブラウザー ブリッジ"
+  },
+  "extDescription": {
+    "message": "このパソコンの DeskUse が「DeskUse」タブグループのタブをバックグラウンドで操作できるようにします。マウスは動きません。"
+  },
+  "popupTitle": {
+    "message": "DeskUse ブラウザー ブリッジ"
+  },
+  "statusConnected": {
+    "message": "このパソコンの DeskUse に接続しています。"
+  },
+  "statusDisconnected": {
+    "message": "DeskUse に接続していません。「deskuse.exe chrome-install」を一度実行してから、この拡張機能を再読み込みしてください。"
+  },
+  "statusPaused": {
+    "message": "停止中です。「再開」を押すまで、DeskUse は Chrome で何もできません。"
+  },
+  "statusWorking": {
+    "message": "DeskUse が $COUNT$ 個のタブで操作しています。",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusIdle": {
+    "message": "待機中です。"
+  },
+  "groupTabs": {
+    "message": "DeskUse グループのタブ：$COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "btnStop": {
+    "message": "停止"
+  },
+  "btnResume": {
+    "message": "再開"
+  },
+  "hint": {
+    "message": "DeskUse は「DeskUse」タブグループのタブだけを操作します。タブをこのグループに入れると DeskUse に任せ、外に出すと取り戻せます。"
+  }
+}

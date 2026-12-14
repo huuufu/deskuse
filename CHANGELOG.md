@@ -7,7 +7,74 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Nothing yet. Changes merged after the `v2.0.0` tag are recorded here.
+### Added
+
+- DeskUse browser extension (`browser-extension/`, for Chrome 125 or later) and
+  18 `chrome_*` actions that work in the person's own signed-in Chrome, in the
+  background, in tabs of a "DeskUse" tab group: open, navigate, close,
+  screenshot, read the page with element references, find, read text, click,
+  type, keys, scroll, fill in form fields, upload files, run JavaScript,
+  console and network records, answer page dialogs. Input reaches the page
+  through Chrome's debugger, so the mouse pointer and keyboard focus stay with
+  the person; the debugger detaches 20 seconds after the last action. Off by
+  default (`system_tools.enable_chrome_extension`). `chrome_javascript` needs a
+  second switch, `system_tools.chrome_allow_javascript` (off by default), and
+  `chrome_upload` goes with the file tools (`enable_filesystem`).
+- `deskuse chrome-install`, `chrome-uninstall` and `chrome-status`. Chrome starts
+  `deskuse.exe` as the extension's native messaging host, which serves DeskUse
+  server processes over a named pipe that only the current user can open. The
+  host answers only processes that run the same `deskuse.exe` file, and a
+  server sends its token only to the host its discovery file names; a server
+  refuses an extension older than itself. `chrome-uninstall` also turns
+  `enable_chrome_extension` off. The shell and launch tools cannot run these
+  commands or start the host (rule `own_chrome_bridge_command_blocked`).
+- Safeguards for the Chrome actions: DeskUse's console and sign-in pages,
+  banking, payment and crypto-exchange sites (`system_tools.chrome_blocked_sites`)
+  and tabs with sensitive titles are refused, AI chat pages are read-only, and
+  actions are rated by the policy engine like desktop actions. The same rules
+  apply to embedded frames from other sites at the point of a click and at the
+  keyboard focus; the extension checks the tab and those frames again right
+  before it acts. Password fields get no text and no keys (only Tab, Shift+Tab
+  and Escape) and are blacked out in screenshots, also inside such frames;
+  frames that show a refused page, or that could not be looked into, are
+  blacked out whole. With strict approvals, JavaScript and uploads are asked
+  every time, with the script or the file list in the prompt. Page text is
+  scrubbed and marked untrusted. Cancel on Chrome's debugging bar or Stop in
+  the extension stops everything until the person resumes. Emergency stop and
+  Pause AI also stop the Chrome actions; a yield to physical input does not,
+  as they do not use the mouse or keyboard. In `sandbox` and `hyperv` mode the
+  Chrome actions are refused.
+- The Chrome bridge's folders in `%LOCALAPPDATA%\DeskUse` are protected like
+  the server's other files: the file and document tools cannot write
+  `chrome-bridge`, `chrome-extension` or `chrome-host` or read `chrome-bridge`
+  (the pipe tokens), and shell commands and launches that name them or the
+  native messaging host `com.deskuse.chrome_bridge` are denied.
+- `logs\mcp-http.log` in the data folder: one line for every request to the
+  MCP, OAuth and discovery endpoints (method, path, JSON-RPC method and tool
+  action, start of the session ID, status, size, duration, user agent; no
+  arguments, results or tokens), so that a client's report of a lost connection
+  can be checked. Rotated at 5 MiB.
+- The chrome-only parameters can also be given under names every version of
+  the `deskuse` tool's parameter list has (`target` for `ref`, `text` for
+  `query`, `command` for `code`, and so on), for clients that keep the list they
+  fetched before the extension was switched on. Errors name the alternative and
+  list the arguments received.
+
+### Changed
+
+- An `Mcp-Session-Id` the server does not know, as every ID is after DeskUse
+  restarts, now carries on as a session instead of getting `404`, so a client
+  conversation survives an update or restart of DeskUse (Gemini reported the
+  connection as terminated instead of initializing again). Only the ID of a
+  session the client ended with `DELETE /mcp` still gets `404`.
+
+### Fixed
+
+- A shell command or launch that names the data folder as
+  `%LOCALAPPDATA%\DeskUse` or `$env:LOCALAPPDATA\DeskUse` and a protected file
+  relative to it (`cd $env:LOCALAPPDATA\DeskUse; type config.json`) is now
+  denied. Before, only the folder name of copies from before the rename to
+  DeskUse was recognized in this form.
 
 ## [2.0.0] - 2026-12-07
 

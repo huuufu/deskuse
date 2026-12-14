@@ -53,7 +53,7 @@ The [bug report form](https://github.com/huuufu/deskuse/issues/new?template=bug_
 | `doctor` output | The JSON from the step above, cleaned (see the next section) |
 | Console output or logs | See below |
 
-**Where the logs are.** The server writes no log files. In HTTP mode, start it with `start-deskuse.bat` or from a terminal to see the startup banner and log lines. In stdio mode the log goes to standard error, which your AI client collects; each [client page](../clients/index.md) says where to read it.
+**Where the logs are.** The server's own log is not written to a file. In HTTP mode, `logs\mcp-http.log` in the data folder has one line for each request a client sent to the MCP and OAuth endpoints and the status it got (no arguments, results or tokens), which helps when a client reports a lost connection. To see the server's log lines, start it with `start-deskuse.bat` or from a terminal to see the startup banner and log lines. In stdio mode the log goes to standard error, which your AI client collects; each [client page](../clients/index.md) says where to read it.
 
 ## Remove private data first
 

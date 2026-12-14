@@ -1,0 +1,48 @@
+{
+  "extName": {
+    "message": "DeskUse 浏览器桥接"
+  },
+  "extDescription": {
+    "message": "让本机的 DeskUse 在“DeskUse”标签组里的标签页中后台操作，不动你的鼠标。"
+  },
+  "popupTitle": {
+    "message": "DeskUse 浏览器桥接"
+  },
+  "statusConnected": {
+    "message": "已连接本机的 DeskUse。"
+  },
+  "statusDisconnected": {
+    "message": "未连接 DeskUse。请先运行一次“deskuse.exe chrome-install”，再重新加载本扩展。"
+  },
+  "statusPaused": {
+    "message": "已停止。按“恢复”之前，DeskUse 在 Chrome 里什么都不能做。"
+  },
+  "statusWorking": {
+    "message": "DeskUse 正在 $COUNT$ 个标签页中操作。",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusIdle": {
+    "message": "空闲。"
+  },
+  "groupTabs": {
+    "message": "DeskUse 标签组中的标签页：$COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "btnStop": {
+    "message": "停止"
+  },
+  "btnResume": {
+    "message": "恢复"
+  },
+  "hint": {
+    "message": "DeskUse 只操作“DeskUse”标签组里的标签页。把标签页拖进这个组就交给 DeskUse，拖出来就收回。"
+  }
+}

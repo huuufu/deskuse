@@ -23,6 +23,7 @@ How-to guides are task-focused: each one starts from a working installation and 
 ## Work with apps and files
 
 - [Office documents](./office-documents.md): read Excel, Word, PDF and CSV files, and create new `.xlsx` and `.docx` files.
+- [Chrome extension](./chrome-extension.md): let the AI work in tabs of your own signed-in Chrome, in the background, without moving your mouse.
 - [Chrome](./chrome-cdp.md): use the tabs of a Chrome that you started with a remote-debugging port.
 
 ## Run and build it

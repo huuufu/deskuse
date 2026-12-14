@@ -39,6 +39,8 @@ const MCP_SESSION_TTL: Duration = Duration::from_secs(24 * 3600);
 pub struct McpSession {
     pub last_seen: Instant,
     pub protocol_version: &'static str,
+    /// The client ended the session (DELETE): its id is refused from then on.
+    pub ended: bool,
 }
 
 struct OptionalPeer(Option<SocketAddr>);
@@ -93,6 +95,222 @@ async fn add_console_security_headers(mut resp: Response) -> Response {
             "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'",
         ),
     );
+    resp
+}
+
+/// Rotate the traffic log when it grows past this size (one older file is kept).
+const TRAFFIC_LOG_MAX_BYTES: u64 = 5 * 1024 * 1024;
+static TRAFFIC_LOG_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+/// A value for a traffic log line, cut to at most `max_chars` characters.
+///
+/// The text can come from a client (a JSON-RPC method name, a user agent, an error message
+/// that quotes the request), so it is cut by characters, never in the middle of one
+/// (`String::truncate` panics there, and a release build aborts on a panic), and control
+/// characters, line breaks above all, become spaces so that it cannot start a line of its own.
+fn log_text(text: &str, max_chars: usize) -> String {
+    text.chars()
+        .take(max_chars)
+        .map(|c| {
+            if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+/// Like [`log_text`] for a value that is one word of the line (a method, a tool, an action):
+/// white space becomes `_`, so that the value cannot pass for further fields of the line.
+fn log_word(text: &str, max_chars: usize) -> String {
+    text.chars()
+        .take(max_chars)
+        .map(|c| {
+            if c.is_control() || c.is_whitespace() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+/// `rpc=` part of a traffic log line: the JSON-RPC methods of a POST body, with the tool and
+/// its action for `tools/call`. Never arguments.
+fn describe_rpc(body: &[u8]) -> String {
+    let Ok(payload) = serde_json::from_slice::<Value>(body) else {
+        return format!("rpc=<not json, {} bytes>", body.len());
+    };
+    let one = |v: &Value| -> String {
+        let method = v
+            .get("method")
+            .and_then(|m| m.as_str())
+            .unwrap_or("<response>");
+        if method != "tools/call" {
+            return method.to_string();
+        }
+        let params = v.get("params");
+        let name = params
+            .and_then(|p| p.get("name"))
+            .and_then(|n| n.as_str())
+            .unwrap_or("?");
+        match params
+            .and_then(|p| p.get("arguments"))
+            .and_then(|a| a.get("action"))
+            .and_then(|a| a.as_str())
+        {
+            Some(action) => format!("tools/call:{name}/{action}"),
+            None => format!("tools/call:{name}"),
+        }
+    };
+    let methods: Vec<String> = match &payload {
+        Value::Array(items) => items.iter().map(one).collect(),
+        other => vec![one(other)],
+    };
+    log_word(&format!("rpc={}", methods.join(",")), 160)
+}
+
+/// The JSON-RPC error of a small response body, or a tool error flag.
+fn describe_reply(body: &[u8]) -> String {
+    if body.len() > 16 * 1024 {
+        return String::new();
+    }
+    let Ok(v) = serde_json::from_slice::<Value>(body) else {
+        return String::new();
+    };
+    if let Some(err) = v.get("error") {
+        let msg = log_text(
+            err.get("message")
+                .and_then(|m| m.as_str())
+                .or_else(|| err.as_str())
+                .unwrap_or(""),
+            160,
+        );
+        return format!(
+            " error={} {msg}",
+            err.get("code").cloned().unwrap_or(Value::Null)
+        );
+    }
+    if v.pointer("/result/isError") == Some(&Value::Bool(true)) {
+        return " tool_error".into();
+    }
+    String::new()
+}
+
+fn append_traffic_log(data_dir: &str, line: &str) {
+    use std::io::Write;
+    let dir = std::path::Path::new(data_dir).join("logs");
+    let path = dir.join("mcp-http.log");
+    let _guard = TRAFFIC_LOG_LOCK.lock();
+    let _ = std::fs::create_dir_all(&dir);
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > TRAFFIC_LOG_MAX_BYTES) {
+        let _ = std::fs::rename(&path, dir.join("mcp-http.log.1"));
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
+/// One line per request to the public endpoints (MCP, OAuth, discovery) in
+/// `<data_dir>/logs/mcp-http.log`: what a client asked and what it got back, so that a client
+/// reporting a lost connection can be checked against what really happened. It holds no
+/// arguments, tokens or page content: methods, the tool action, the first characters of the
+/// session id, the status and the client's user agent.
+async fn log_public_traffic(
+    State(st): State<Arc<HttpAppState>>,
+    req: axum::extract::Request,
+    next: middleware::Next,
+) -> Response {
+    let t0 = Instant::now();
+    let method = req.method().clone();
+    let path = req.uri().path().to_string();
+    // Health probes come every few seconds and tell nothing about a client.
+    if path == "/health" {
+        return next.run(req).await;
+    }
+    let header_text = |headers: &HeaderMap, name: &str, max: usize| -> String {
+        log_text(
+            headers
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .trim(),
+            max,
+        )
+    };
+    let user_agent = header_text(req.headers(), "user-agent", 60);
+    let sid = header_text(req.headers(), "mcp-session-id", 128);
+    let session = if sid.is_empty() {
+        "-".to_string()
+    } else {
+        let state = match st.sessions.get(&sid) {
+            Some(s) if s.ended => "ended",
+            Some(_) => "known",
+            None => "unknown",
+        };
+        format!("{}({state})", sid.chars().take(8).collect::<String>())
+    };
+    let auth = if req.headers().contains_key(header::AUTHORIZATION) {
+        "bearer"
+    } else {
+        "none"
+    };
+    let (req, rpc_body) = if method == Method::POST && path.starts_with("/mcp") {
+        let (parts, body) = req.into_parts();
+        let Ok(bytes) = axum::body::to_bytes(body, MAX_HTTP_BODY_BYTES).await else {
+            return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+        };
+        (
+            axum::extract::Request::from_parts(parts, Body::from(bytes.clone())),
+            Some(bytes),
+        )
+    } else {
+        (req, None)
+    };
+
+    let resp = next.run(req).await;
+
+    let status = resp.status();
+    // The body of a request that was turned away for its token is counted, not parsed: this
+    // server reads JSON only from clients it has let in (see `h_mcp_post`).
+    let rpc = match &rpc_body {
+        Some(bytes) if status == StatusCode::UNAUTHORIZED => {
+            format!("rpc=<not read, {} bytes>", bytes.len())
+        }
+        Some(bytes) => describe_rpc(bytes),
+        None => String::new(),
+    };
+    let new_sid = resp
+        .headers()
+        .get("mcp-session-id")
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| *s != sid)
+        .map(|s| format!(" new_sid={}", s.chars().take(8).collect::<String>()))
+        .unwrap_or_default();
+    let (parts, body) = resp.into_parts();
+    let (resp, reply) = match axum::body::to_bytes(body, 64 * 1024 * 1024).await {
+        Ok(bytes) => {
+            let reply = format!(" {}B{}", bytes.len(), describe_reply(&bytes));
+            (Response::from_parts(parts, Body::from(bytes)), reply)
+        }
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+            " <reply body failed>".into(),
+        ),
+    };
+    let line = format!(
+        "{} {method} {path} {rpc} sid={session} auth={auth} -> {}{reply}{new_sid} {}ms ua={user_agent}\n",
+        winuse_common::UtcTimestamp::now(),
+        status.as_u16(),
+        t0.elapsed().as_millis(),
+    );
+    let data_dir = st.cfg.data_dir.clone();
+    tokio::task::spawn_blocking(move || append_traffic_log(&data_dir, &line));
     resp
 }
 
@@ -168,6 +386,10 @@ pub fn build_http_router(state: Arc<HttpAppState>) -> Router {
         .route("/oauth/register", post(h_oauth_register))
         .route("/oauth/token", post(h_oauth_token))
         .route("/oauth/revoke", post(h_oauth_revoke))
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
+            log_public_traffic,
+        ))
         .layer(cors);
 
     let protected_ui_router = Router::new()
@@ -433,9 +655,44 @@ fn create_mcp_session(
         McpSession {
             last_seen: now,
             protocol_version,
+            ended: false,
         },
     );
     fresh
+}
+
+/// Take on a session id this server does not know, unless the client ended it itself.
+///
+/// A client keeps its session id when this server restarts (an update, a restart from the
+/// tray), but the restarted server has forgotten every session. The protocol has the client
+/// initialize again after the 404, yet some clients (Gemini among them) instead report the
+/// conversation's connection as terminated for good. So an unknown id becomes a session of its
+/// own. The id is no credential: every request is authenticated by its bearer token first, and
+/// a session holds nothing but the protocol version.
+fn adopt_unknown_session(
+    sessions: &DashMap<String, McpSession>,
+    sid: &str,
+    requested_version: Option<&str>,
+) -> Option<&'static str> {
+    // Session ids are visible ASCII; ours are UUIDs.
+    if sid.is_empty() || sid.len() > 128 || !sid.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
+        return None;
+    }
+    if sessions.get(sid).is_some_and(|s| s.ended) {
+        return None;
+    }
+    let now = Instant::now();
+    evict_stale_sessions(sessions, now);
+    let protocol_version = negotiate_protocol_version(requested_version);
+    sessions.insert(
+        sid.to_string(),
+        McpSession {
+            last_seen: now,
+            protocol_version,
+            ended: false,
+        },
+    );
+    Some(protocol_version)
 }
 
 fn validate_existing_session(
@@ -444,6 +701,9 @@ fn validate_existing_session(
 ) -> Option<&'static str> {
     let now = Instant::now();
     if let Some(mut entry) = sessions.get_mut(sid) {
+        if entry.ended {
+            return None;
+        }
         if now.saturating_duration_since(entry.last_seen) >= MCP_SESSION_TTL {
             drop(entry);
             sessions.remove(sid);
@@ -777,8 +1037,14 @@ async fn h_mcp_delete(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        if st.sessions.remove(sid).is_none() {
-            return StatusCode::NOT_FOUND.into_response();
+        // The ended session stays known, so that its id is not taken on again
+        // (see adopt_unknown_session); it is evicted like any other session.
+        match st.sessions.get_mut(sid) {
+            Some(mut s) if !s.ended => {
+                s.ended = true;
+                s.last_seen = Instant::now();
+            }
+            _ => return StatusCode::NOT_FOUND.into_response(),
         }
     }
     StatusCode::NO_CONTENT.into_response()
@@ -884,11 +1150,18 @@ async fn h_mcp_post(
         let sid = create_mcp_session(&st.sessions, ver);
         (sid, ver)
     } else if let Some(sid) = incoming_sid {
-        // Streamable HTTP MCP 2025-03-26: unknown or terminated session ID MUST return 404 Not Found.
-        let Some(ver) = validate_existing_session(&st.sessions, &sid) else {
+        // A session the client ended returns 404 Not Found (Streamable HTTP MCP). An unknown
+        // one, which after a restart of this server is every session, is taken on instead.
+        let requested_version = headers
+            .get("mcp-protocol-version")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim);
+        let Some(ver) = validate_existing_session(&st.sessions, &sid)
+            .or_else(|| adopt_unknown_session(&st.sessions, &sid, requested_version))
+        else {
             return (
                 StatusCode::NOT_FOUND,
-                Json(json!({ "error": "session_not_found", "message": "Unknown or expired MCP session; call initialize again." })),
+                Json(json!({ "error": "session_not_found", "message": "This MCP session was ended by the client; call initialize again." })),
             )
                 .into_response();
         };
@@ -1503,6 +1776,80 @@ mod tests {
     use winuse_common::IsolationMode;
     use winuse_isolation::IsolationManager;
     use winuse_sys::ShellManager;
+
+    /// A client chooses the method name of a request, and an error message can quote it. A
+    /// log line once cut such text by bytes: with a multi-byte character across the cut that
+    /// panicked, and a release build (`panic = "abort"`) exited on one request.
+    #[test]
+    fn traffic_log_values_are_cut_by_characters_and_cannot_break_the_line() {
+        // "rpc=" + "a" puts every "é" (two bytes) across an even byte offset, 160 included.
+        let method = format!("a{}", "é".repeat(200));
+        let body =
+            serde_json::to_vec(&json!({ "jsonrpc": "2.0", "id": 1, "method": method })).unwrap();
+        let rpc = describe_rpc(&body);
+        assert_eq!(rpc.chars().count(), 160);
+        assert!(rpc.starts_with("rpc=aé"));
+
+        // Three-byte and four-byte characters, at every offset around the cut.
+        for pad in 0..8 {
+            for ch in ["日", "😀"] {
+                let method = format!("{}{}", "x".repeat(pad), ch.repeat(200));
+                let body = serde_json::to_vec(&json!({ "method": method })).unwrap();
+                assert_eq!(describe_rpc(&body).chars().count(), 160);
+                let reply = serde_json::to_vec(&json!({
+                    "jsonrpc": "2.0", "id": 1,
+                    "error": { "code": -32601, "message": format!("Method not found: {method}") }
+                }))
+                .unwrap();
+                assert!(describe_reply(&reply).starts_with(" error=-32601 Method not found: "));
+            }
+        }
+
+        // Neither a line break nor a blank in a name can start a line or add a field.
+        let body = serde_json::to_vec(&json!({
+            "method": "tools/call",
+            "params": { "name": "x\n2026-01-01T00:00:00Z POST /mcp", "arguments": { "action": "a b\r\nc\u{2028}d" } }
+        }))
+        .unwrap();
+        let rpc = describe_rpc(&body);
+        assert!(!rpc.contains(['\n', '\r', ' ', '\u{2028}']), "{rpc:?}");
+        assert!(rpc.starts_with("rpc=tools/call:x_2026-01-01T00:00:00Z_POST_/mcp/a_b"));
+        let reply =
+            serde_json::to_vec(&json!({ "error": { "code": 1, "message": "a\r\nb\u{0}c" } }))
+                .unwrap();
+        assert_eq!(describe_reply(&reply), " error=1 a  b c");
+
+        assert_eq!(log_text("héllo", 2), "hé");
+        assert_eq!(log_word("a\tb c", 10), "a_b_c");
+        assert_eq!(describe_rpc(b"not json"), "rpc=<not json, 8 bytes>");
+    }
+
+    #[test]
+    fn unknown_session_ids_are_taken_on_but_ended_ones_stay_refused() {
+        let sessions = DashMap::new();
+        assert_eq!(
+            adopt_unknown_session(&sessions, "abc-123", Some("2025-06-18")),
+            Some("2025-06-18")
+        );
+        assert_eq!(
+            validate_existing_session(&sessions, "abc-123"),
+            Some("2025-06-18")
+        );
+        assert_eq!(
+            adopt_unknown_session(&sessions, "other", None),
+            Some(MCP_PROTOCOL_VERSION)
+        );
+        assert_eq!(adopt_unknown_session(&sessions, "", None), None);
+        assert_eq!(adopt_unknown_session(&sessions, "has space", None), None);
+        assert_eq!(adopt_unknown_session(&sessions, "ü", None), None);
+        assert_eq!(
+            adopt_unknown_session(&sessions, &"a".repeat(129), None),
+            None
+        );
+        sessions.get_mut("abc-123").unwrap().ended = true;
+        assert_eq!(validate_existing_session(&sessions, "abc-123"), None);
+        assert_eq!(adopt_unknown_session(&sessions, "abc-123", None), None);
+    }
 
     #[tokio::test]
     async fn full_oauth_and_streamable_http_mcp_e2e() {
@@ -2229,7 +2576,8 @@ mod tests {
             .unwrap();
         assert_eq!(ok_resume.status(), StatusCode::OK);
 
-        // 5d-2. Streamable HTTP MCP session lifecycle: unknown/deleted mcp-session-id -> 404;
+        // 5d-2. Streamable HTTP MCP session lifecycle: deleted mcp-session-id -> 404, an
+        //       unknown one (as after a restart of the server) is taken on;
         //       negotiated protocol version echoed; invalid JSON-RPC payload -> 400/-32600.
         let init_2025_06 = app
             .clone()
@@ -2317,6 +2665,84 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(after_del.status(), StatusCode::NOT_FOUND);
+
+        // A session id from before a restart of the server goes on working.
+        let from_before_restart = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/mcp")
+                    .header("authorization", &bearer)
+                    .header("mcp-session-id", "3f0c-from-before-a-restart")
+                    .header("mcp-protocol-version", "2025-06-18")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"jsonrpc":"2.0","id":104,"method":"tools/list"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(from_before_restart.status(), StatusCode::OK);
+        assert_eq!(
+            from_before_restart
+                .headers()
+                .get("mcp-session-id")
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "3f0c-from-before-a-restart"
+        );
+        assert_eq!(
+            from_before_restart
+                .headers()
+                .get("mcp-protocol-version")
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "2025-06-18"
+        );
+        // Without a bearer token an unknown session id gets no further than any other request.
+        let unauthenticated = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/mcp")
+                    .header("host", "desktop-test.tail123.ts.net")
+                    .header("mcp-session-id", "3f0c-from-before-a-restart")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"jsonrpc":"2.0","id":105,"method":"tools/list"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
+
+        // The traffic log tells what each client asked and got, without arguments or tokens.
+        let log_path = tmp.join("logs").join("mcp-http.log");
+        let mut log = String::new();
+        for _ in 0..50 {
+            log = std::fs::read_to_string(&log_path).unwrap_or_default();
+            if log.contains("sid=3f0c-fro(known) auth=none -> 401") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+        assert!(
+            log.contains("POST /mcp rpc=tools/list sid=3f0c-fro(unknown) auth=bearer -> 200"),
+            "{log}"
+        );
+        // The body of the request without a token was not parsed, only counted.
+        assert!(
+            log.contains("POST /mcp rpc=<not read, 48 bytes> sid=3f0c-fro(known) auth=none -> 401"),
+            "{log}"
+        );
+        assert!(log.contains("DELETE /mcp  sid="));
+        assert!(!log.contains(&bearer["Bearer ".len()..]));
 
         // Non-object JSON-RPC body returns 400 + -32600 Invalid Request
         let bad_rpc = app
