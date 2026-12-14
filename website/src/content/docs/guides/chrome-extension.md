@@ -10,6 +10,8 @@ With the DeskUse extension, the AI works in your everyday Chrome profile, signed
 
 This is different from [Chrome through the debugging port](./chrome-cdp.md), which needs a separate Chrome profile and cannot click or type.
 
+The extension and the `chrome-install` command need DeskUse 2.1.0 or later.
+
 :::caution[Your signed-in sites]
 Every AI client connected to DeskUse can act on the sites your Chrome profile is signed in to, in the DeskUse tabs. That includes clients that connect from outside the PC through a tunnel. The tools are off until you install the extension, and the safeguards below apply, but read them before you turn this on.
 :::

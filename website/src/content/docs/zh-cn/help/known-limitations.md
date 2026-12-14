@@ -5,9 +5,9 @@ sidebar:
   order: 40
 ---
 
-DeskUse 2.0.0 确实存在不足：审批提示默认关闭，隔离模式能力有限，程序没有做代码签名，也没有任何 AI 客户端做过端到端测试。本页列出尚未实现的功能、有条件才能用的功能、实际行为与描述不符之处、安全方面的限制，以及尚未测试的部分。
+DeskUse 2.1.0 确实存在不足：审批提示默认关闭，隔离模式能力有限，程序没有做代码签名，也没有任何 AI 客户端做过端到端测试。本页列出尚未实现的功能、有条件才能用的功能、实际行为与描述不符之处、安全方面的限制，以及尚未测试的部分。
 
-本列表描述的是首个发布版本 2.0.0（2026-12-07 发布）。每一项都链接到有详细说明的页面。如果你遇到了这里没有列出的不足，请[报告给我们](./support.md)。
+本列表描述的是 2.1.0 版（2026-12-14 发布）。每一项都链接到有详细说明的页面。如果你遇到了这里没有列出的不足，请[报告给我们](./support.md)。
 
 ## 尚未实现
 
@@ -37,7 +37,7 @@ DeskUse 2.0.0 确实存在不足：审批提示默认关闭，隔离模式能力
 
 **OCR 语言。** Windows OCR 只能识别你的 Windows 用户已安装的语言。扫描版 PDF 无法读取：PDF 只做文本提取。见[离线 OCR](../concepts/observation.md#4-offline-ocr)。
 
-**你已登录的 Chrome。** Chrome 相关操作需要你自己带远程调试端口启动的 Chrome，而从 Chrome 136 起，这个端口只对单独的 `--user-data-dir` 配置文件有效，不能用你日常使用的那个。所以“使用我已登录的 Chrome”实际上指的是你为 AI 另外登录的第二个配置文件。点击和填写表单走的是普通的屏幕操作，不经过调试端口。见[通过调试端口使用 Chrome](../guides/chrome-cdp.md)。
+**你已登录的 Chrome。** 通过调试端口的 Chrome 相关操作（`browser_*`）需要你自己带远程调试端口启动的 Chrome，而从 Chrome 136 起，这个端口只对单独的 `--user-data-dir` 配置文件有效，不能用你日常使用的那个。所以用这种方式时，“使用我已登录的 Chrome”实际上指的是你为 AI 另外登录的第二个配置文件。点击和填写表单走的是普通的屏幕操作，不经过调试端口。见[通过调试端口使用 Chrome](../guides/chrome-cdp.md)。Chrome 扩展（`chrome_*`，2.1.0 新增，默认关闭）则在你日常使用的 Chrome 里、“DeskUse”标签页组中的标签页上工作，但有它自己的限制，见 [Chrome 扩展](../guides/chrome-extension.md#limits)（英文）。
 
 **紧急停止快捷键。** 只有在 Windows 允许服务器注册时，<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 才有效。如果它已被其他程序或另一个 DeskUse 副本占用，注册会失败。在 HTTP 模式下，控制台会提示这一点，这时控制台和托盘里的按钮就是唯一的停止手段；stdio 副本只会记一条日志。使用 `--no-guards` 时没有任何快捷键。见[紧急停止](../concepts/human-control.md#emergency-stop)。
 
@@ -125,6 +125,6 @@ DeskUse 2.0.0 确实存在不足：审批提示默认关闭，隔离模式能力
 
 **未签名的程序。** `deskuse.exe` 和 `deskuse-tsfunnel.exe` 没有做代码签名，所以 SmartScreen 会发出警告，智能应用控制可能会阻止它们运行。请用 `SHA256SUMS` 和构建证明（build attestation）校验下载的文件。见[“Windows 已保护你的电脑”](./smartscreen.md)。
 
-**首个发布版本。** 2026-12-07 发布的 2.0.0 是第一个发布版本，还没有任何更新记录。所有界面语言共用一个发布 zip，即 `DeskUse-v<version>-win64-universal.zip`；请从最新发布页下载，并用 `SHA256SUMS` 校验。见[校验下载的文件](../start/install.md#verify-the-download)。
+**目前只发布过两个版本。** 2.0.0 发布于 2026-12-07，2.1.0 发布于 2026-12-14，更新记录还很少。所有界面语言共用一个发布 zip，即 `DeskUse-v<version>-win64-universal.zip`；请从最新发布页下载，并用 `SHA256SUMS` 校验。见[校验下载的文件](../start/install.md#verify-the-download)。
 
 相关页面：[故障排查](./troubleshooting.md) · [常见问题](./faq.md) · [安全模型](../concepts/security-model.md) · [帮助概览](./index.md)

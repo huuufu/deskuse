@@ -8,7 +8,7 @@ sidebar:
 
 DeskUse reads its settings once at start from `config.json` in the data folder (`%LOCALAPPDATA%\DeskUse` by default); `serve` flags override some keys for one run.
 
-This page documents version 2.0.0 and was checked against its source code, `crates/winuse-common/src/config.rs`. The policy file `policy.yaml` has its own page: [policy reference](./policy.md).
+This page documents version 2.1.0 and was checked against its source code, `crates/winuse-common/src/config.rs`. The policy file `policy.yaml` has its own page: [policy reference](./policy.md).
 
 ## Where configuration comes from
 

@@ -8,7 +8,7 @@ sidebar:
 
 DeskUse 是一款 MCP 服务器，它把一台真实 Windows 电脑的鼠标、键盘、Shell 和文件交给 AI 模型，所以主要威胁有三类：会犯错或听从提示注入的模型、能访问到受 OAuth 保护的端点的远程方，以及同一台电脑上的其他软件。本页逐一列出每种威胁在默认配置下会怎样、有哪些缓解措施，以及还剩下哪些风险。
 
-本页描述的是 2.0.0 版的默认配置：审批提示关闭（`autonomous_mode: true`）、随附的 `policy.yaml`、HTTP 模式下隧道模式为 `auto`。[默认行为表](./security-model.md#what-runs-without-asking)列出了哪些操作无需确认直接执行。
+本页描述的是 2.1.0 版的默认配置：审批提示关闭（`autonomous_mode: true`）、随附的 `policy.yaml`、HTTP 模式下隧道模式为 `auto`。[默认行为表](./security-model.md#what-runs-without-asking)列出了哪些操作无需确认直接执行。
 
 ## 保护的对象
 

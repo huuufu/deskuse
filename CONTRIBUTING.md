@@ -285,8 +285,7 @@ We use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/):
 3. Add or update tests. Security-relevant changes need tests that show the
    unsafe case is refused.
 4. Update documentation and add an entry to [CHANGELOG.md](CHANGELOG.md) for
-   user-visible changes: in the `2.0.0` entry until the `v2.0.0` tag exists,
-   under `Unreleased` after that.
+   user-visible changes, under `Unreleased`.
 5. Run the checks in [Formatting and lints](#formatting-and-lints).
 6. Fill in the pull request template, including the security impact section.
 

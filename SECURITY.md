@@ -18,13 +18,13 @@ on a computer that matters to you.
 
 | Version | Supported |
 | ------- | --------- |
-| 2.0.x   | Yes       |
-| < 2.0   | No        |
+| 2.1.x   | Yes       |
+| < 2.1   | No        |
 
-2.0.0, released on 2026-12-07, is the first release. Fixes are made on the
-latest release line only, so please reproduce the problem on the latest release
-before reporting, and name the version you tested (or the commit, if you built
-from `main`).
+2.1.0, released on 2026-12-14, is the latest release; 2.0.0, released on
+2026-12-07, was the first. Fixes are made on the latest release line only, so
+please reproduce the problem on the latest release before reporting, and name
+the version you tested (or the commit, if you built from `main`).
 
 ## Reporting a vulnerability
 
@@ -473,7 +473,7 @@ processes have the same rights and access as the server.
 
 ## Known limitations
 
-This list describes the code on the `main` branch that will become 2.0.0. An
+This list describes version 2.1.0 and the code on the `main` branch. An
 item is removed when its fix is merged, and the fix is recorded in
 [CHANGELOG.md](CHANGELOG.md).
 

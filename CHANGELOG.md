@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-14
+
 ### Added
 
 - DeskUse browser extension (`browser-extension/`, for Chrome 125 or later) and
@@ -75,6 +77,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   relative to it (`cd $env:LOCALAPPDATA\DeskUse; type config.json`) is now
   denied. Before, only the folder name of copies from before the rename to
   DeskUse was recognized in this form.
+
+### Security
+
+- Updated `serde_json` from 1.0.154 to 1.0.157 (RUSTSEC-2026-0649,
+  RUSTSEC-2026-0650, RUSTSEC-2026-0659) and `serde` from 1.0.229, which was
+  yanked, to 1.0.230.
 
 ## [2.0.0] - 2026-12-07
 
@@ -416,5 +424,6 @@ Hardening before the first release:
   copies it and never displays it), when password fields are masked, and what
   start at sign-in registers.
 
-[Unreleased]: https://github.com/huuufu/deskuse/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/huuufu/deskuse/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/huuufu/deskuse/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/huuufu/deskuse/releases/tag/v2.0.0

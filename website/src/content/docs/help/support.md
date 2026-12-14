@@ -92,6 +92,6 @@ This form is the only channel for security reports; the project does not take th
 
 **What counts.** Getting a token without the pairing code, reaching the local console through a tunnel, the AI changing the server's own policy or secrets, or a stop that does not stop are in scope. Actions the software takes by design, such as running a high-risk action without asking while approvals are off, are not. The full scope is in [SECURITY.md](https://github.com/huuufu/deskuse/blob/main/SECURITY.md#scope); the [threat model](../concepts/threat-model.md) explains the same boundaries.
 
-**What to expect.** The project aims to acknowledge a report within 7 days and to say within 30 days whether it is treated as a vulnerability. It asks for 90 days from the report, or until a fix is released if that is sooner, before public disclosure. Fixes are made for the latest release line only (2.0.x).
+**What to expect.** The project aims to acknowledge a report within 7 days and to say within 30 days whether it is treated as a vulnerability. It asks for 90 days from the report, or until a fix is released if that is sooner, before public disclosure. Fixes are made for the latest release line only (2.1.x).
 
 Related: [Troubleshooting](./troubleshooting.md) · [FAQ](./faq.md) · [Known limitations](./known-limitations.md) · [Help overview](./index.md)

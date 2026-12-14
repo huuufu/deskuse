@@ -5,9 +5,9 @@ sidebar:
   order: 40
 ---
 
-DeskUse 2.0.0 has real gaps: approval prompts are off by default, the isolation modes are limited, the binaries are not code-signed, and no AI client has been tested end to end; this page lists what is not implemented, what works only under conditions, what behaves differently from its description, the security limits, and what is untested.
+DeskUse 2.1.0 has real gaps: approval prompts are off by default, the isolation modes are limited, the binaries are not code-signed, and no AI client has been tested end to end; this page lists what is not implemented, what works only under conditions, what behaves differently from its description, the security limits, and what is untested.
 
-This list describes version 2.0.0, the first release (published on 2026-12-07). Each item links to the page with the details. If you hit a gap that is not listed here, please [report it](./support.md).
+This list describes version 2.1.0 (published on 2026-12-14). Each item links to the page with the details. If you hit a gap that is not listed here, please [report it](./support.md).
 
 ## Not implemented
 
@@ -37,7 +37,7 @@ This list describes version 2.0.0, the first release (published on 2026-12-07). 
 
 **OCR languages.** Windows OCR recognizes only the languages installed for your Windows user. Scanned PDFs are not read: PDF reading is text extraction only. See [offline OCR](../concepts/observation.md#4-offline-ocr).
 
-**Your signed-in Chrome.** The Chrome actions need a Chrome you start yourself with a remote-debugging port, and since Chrome 136 the port works only with a separate `--user-data-dir` profile, not your everyday one. So "use my logged-in Chrome" means a second profile that you sign in to for the AI. Clicking and form filling go through the normal screen actions, not the debugging port. See [Chrome through the debugging port](../guides/chrome-cdp.md).
+**Your signed-in Chrome.** The Chrome actions through the debugging port (`browser_*`) need a Chrome you start yourself with a remote-debugging port, and since Chrome 136 the port works only with a separate `--user-data-dir` profile, not your everyday one. So with them "use my logged-in Chrome" means a second profile that you sign in to for the AI. Clicking and form filling go through the normal screen actions, not the debugging port. See [Chrome through the debugging port](../guides/chrome-cdp.md). The Chrome extension (`chrome_*`, new in 2.1.0, off by default) works in your everyday Chrome instead, in tabs of a "DeskUse" tab group, and has limits of its own: see [Chrome extension](../guides/chrome-extension.md#limits).
 
 **The emergency-stop hotkey.** <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> works only if Windows lets the server register it. If another program or another copy of DeskUse owns it, registration fails. In HTTP mode the console says so and the console and tray buttons are the only stop; a stdio copy only logs it. There are no hotkeys with `--no-guards`. See [emergency stop](../concepts/human-control.md#emergency-stop).
 
@@ -125,6 +125,6 @@ The full defaults are in the [security model](../concepts/security-model.md). Th
 
 **Unsigned binaries.** `deskuse.exe` and `deskuse-tsfunnel.exe` are not code-signed, so SmartScreen warns and Smart App Control may block them. Verify downloads with `SHA256SUMS` and the build attestation. See ["Windows protected your PC"](./smartscreen.md).
 
-**First release.** 2.0.0, published on 2026-12-07, is the first release, so there is no update history yet. There is one release zip for every interface language, `DeskUse-v<version>-win64-universal.zip`; download it from the latest release and check it against `SHA256SUMS`. See [verify the download](../start/install.md#verify-the-download).
+**Two releases so far.** 2.0.0 was published on 2026-12-07 and 2.1.0 on 2026-12-14, so there is hardly any update history yet. There is one release zip for every interface language, `DeskUse-v<version>-win64-universal.zip`; download it from the latest release and check it against `SHA256SUMS`. See [verify the download](../start/install.md#verify-the-download).
 
 Related: [Troubleshooting](./troubleshooting.md) · [FAQ](./faq.md) · [Security model](../concepts/security-model.md) · [Help overview](./index.md)

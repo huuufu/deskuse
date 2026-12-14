@@ -8,7 +8,7 @@ sidebar:
 
 By default DeskUse offers your AI client one MCP tool, `deskuse`, whose `action` parameter selects one of 36 operations; started with `--full-tools`, it lists 35 tools: `deskuse` plus 34 fine-grained tools.
 
-This page documents version 2.0.0 and was checked against its source code. It describes each tool in its own words; the exact descriptions the server sends to the model are printed by [`deskuse tools`](./cli.md#tools). What each policy level means, and when a level asks for approval, is on the [policy reference](./policy.md). Error codes are explained on [Error codes](./error-codes.md).
+This page documents version 2.1.0 and was checked against its source code. It describes each tool in its own words; the exact descriptions the server sends to the model are printed by [`deskuse tools`](./cli.md#tools). What each policy level means, and when a level asks for approval, is on the [policy reference](./policy.md). Error codes are explained on [Error codes](./error-codes.md).
 
 ## One tool or 35
 

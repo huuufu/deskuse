@@ -20,7 +20,7 @@ sidebar:
 
 ## 確認なしで実行されること
 
-この表は、バージョン 2.0.0 の既定の構成（新規の `config.json` と、同梱の `policy.yaml`）です。各行に、既定での動作と `--strict-approvals` を付けた場合の動作を示します。
+この表は、バージョン 2.1.0 の既定の構成（新規の `config.json` と、同梱の `policy.yaml`）です。各行に、既定での動作と `--strict-approvals` を付けた場合の動作を示します。
 
 | AI が行うこと | 既定 | `--strict-approvals` を付けた場合 |
 | --- | --- | --- |

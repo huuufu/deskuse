@@ -8,7 +8,7 @@ sidebar:
 
 `deskuse.exe` takes two optional global options, `--config <path>` and `--lang <tag>`, and one command; with no command it runs `serve --open-ui`.
 
-This page documents version 2.0.0. The flags were checked against the clap definitions in `crates/winuse-cli/src/main.rs` and against the `--help` output of a 2.0.0 release build.
+This page documents version 2.1.0. The flags were checked against the clap definitions in `crates/winuse-cli/src/main.rs` and against the `--help` output of a release build.
 
 ## Synopsis
 
@@ -44,7 +44,7 @@ C:\Tools\deskuse\deskuse.exe serve --stdio
 | `--config` | path to a `config.json` | `%LOCALAPPDATA%\DeskUse\config.json`, or `%DESKUSE_DATA_DIR%\config.json` when that variable is set | Use this configuration file. Accepted before or after the command. |
 | `--lang` | a language tag such as `en`, `ja`, `zh-CN`, or `auto` | `auto` (see [UI language](#ui-language)) | UI language for this run only; not saved. Accepted before or after the command. To save a language, use [`config --language`](#config). |
 | `-h`, `--help` | | | Print help. |
-| `-V`, `--version` | | | Print the version (`deskuse 2.0.0` at this commit). |
+| `-V`, `--version` | | | Print the version (`deskuse 2.1.0` at this commit). |
 
 What `--config` changes besides the file location:
 

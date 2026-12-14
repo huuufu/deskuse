@@ -20,7 +20,7 @@ sidebar:
 
 ## 哪些操作无需确认直接执行
 
-这张表对应 2.0.0 版的默认配置：全新的 `config.json` 和随附的 `policy.yaml`。每一行分别说明默认情况下和加上 `--strict-approvals` 时会发生什么。
+这张表对应 2.1.0 版的默认配置：全新的 `config.json` 和随附的 `policy.yaml`。每一行分别说明默认情况下和加上 `--strict-approvals` 时会发生什么。
 
 | AI 做什么 | 默认 | 加上 `--strict-approvals` |
 | --- | --- | --- |
