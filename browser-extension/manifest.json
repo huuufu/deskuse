@@ -3,7 +3,7 @@
   "name": "__MSG_extName__",
   "short_name": "DeskUse",
   "description": "__MSG_extDescription__",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "default_locale": "en",
   "minimum_chrome_version": "125",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3zAkB5ta/J1ptN9IreWtns/i+idBzXjV7XrDoOxCozjte1G9ILaXAfagBN5s0HxrjpzgiuHT4eqh089dtz8waC+aw6bTLA+9tYkFu2DqKQzmDbMQvSLMJGdtw/yZLdSMJWTfB8IqvH9yNI9NZzaaKoR2+aIe6GEVxKhxls1G+oLS0fqTYb1C7fSAum1N2hyuK2HzGzsviDkbBURSzrC+khuH7PBDu4jkakXQbRORdvbb9F1yaXO4wxd5Y4rW8QsUqwmqy+oKfxmm3hOetETHUkC7OEhv8qzM8huwEHwghM3QoJNNIXwJ9PFnoSsnsBqXPWFGN31APBylbVVd9fQL/wIDAQAB",

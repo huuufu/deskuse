@@ -49,7 +49,7 @@
 
 O DeskUse é um **servidor MCP de código aberto para Windows, feito para computer use** (deixar uma IA operar o computador). Por meio do MCP, o protocolo que os apps de IA usam para chamar ferramentas, um cliente de IA vê a sua tela como uma captura com um número em cada botão e campo, clica e digita, executa comandos de shell, trabalha com arquivos e lê documentos Excel, Word e PDF. É um programa nativo, sem Python nem Node.js para instalar.
 
-Agentes de programação no mesmo PC, como Claude Code, Cursor e Codex, o iniciam via stdio: sem conta, sem túnel, sem porta aberta. Apps hospedados, como o app Gemini e o claude.ai, acessam o servidor via HTTPS com OAuth 2.1. O Console, a bandeja, as caixas de diálogo e a [documentação][docs] estão disponíveis em inglês, chinês simplificado e japonês; o que o modelo lê é apenas em inglês.
+Agentes de programação no mesmo PC, como Claude Code, Cursor e Codex, o iniciam via stdio: sem conta, sem túnel, sem porta aberta. Apps hospedados, como o app Gemini e o claude.ai, acessam o servidor via HTTPS com OAuth 2.1. O Console, a bandeja, as caixas de diálogo e a [documentação][docs] estão disponíveis em inglês, chinês simplificado e japonês, e a extensão do Chrome nos oito idiomas deste README; o que o modelo lê é apenas em inglês.
 
 ## Início rápido
 
@@ -136,7 +136,8 @@ A maioria dos clientes locais aceita este bloco no arquivo de configuração MCP
 | **Shell** | Sessões de PowerShell, `pwsh` e `cmd` | Com as permissões da sua conta do Windows. |
 | **Arquivos** | Listar, ler, gravar, editar, pesquisar | As ferramentas de arquivo recusam gravações em `C:\Windows`, `C:\Program Files` e outras quatro pastas do sistema; essa regra não vale para comandos de shell. |
 | **Documentos** | Ler Excel, Word, texto de PDF e CSV; gravar `.xlsx` e `.docx` | Não precisa do Office. A gravação substitui sem perguntar um arquivo existente com o mesmo nome; não edita arquivos existentes nem lê PDFs digitalizados. |
-| **Navegador** | Listar abas, abrir um endereço, ler o texto de páginas no Chrome | Só em um Chrome que você inicia com uma porta de depuração, que o Chrome 136 e posteriores só abrem para um perfil separado: não é o seu Chrome do dia a dia. Não testado. [Guia][docs-chrome]. |
+| **Navegador** | Listar abas, abrir um endereço, ler o texto de páginas no Chrome | Só em um Chrome que você inicia com uma porta de depuração, que o Chrome 136 e posteriores só abrem para um perfil separado: não é o seu Chrome do dia a dia (para isso, veja a próxima linha). Não testado. [Guia][docs-chrome]. |
+| **Seu Chrome** | Abrir, ler, clicar, digitar, preencher formulários e fazer capturas de tela no seu Chrome do dia a dia, já com login feito, em segundo plano | Exige a extensão do DeskUse (2.1.0 ou posterior): fica desativada até você executar `deskuse.exe chrome-install` e carregar a extensão no Chrome (Modo do desenvolvedor, "Carregar sem compactação"). Só funciona em abas do grupo de abas "DeskUse"; sites de bancos, pagamentos e corretoras de criptomoedas e campos de senha são recusados; a execução de JavaScript fica desativada, a menos que você a ative. Testado em um PC com o Chrome 158. [Guia][docs-chrome-ext]. |
 
 Por padrão, o cliente vê uma única ferramenta, `deskuse`, então permiti-la uma vez permite todas as ações, inclusive comandos de shell. Com `--full-tools`, o servidor lista 35 ferramentas: `deskuse` mais 34 ferramentas específicas ([referência][docs-tools]). Um `batch` de passos termina, por padrão, com uma captura de tela e o título da janela em primeiro plano, mesmo quando nenhum passo mexe na tela.
 
@@ -168,6 +169,7 @@ Uma ferramenta que move o seu mouse precisa dizer com exatidão o que vai fazer 
 - **O modo de túnel padrão é `auto`.** Quando é iniciado de forma independente, e não via stdio, mesmo com um clique duplo, o programa pode colocar na internet um endpoint do seu PC protegido por OAuth; `--tunnel none` o mantém local.
 - **Só três idiomas.** As palavras-chave de risco e os títulos de janelas sensíveis existem em inglês, japonês e chinês simplificado, e o mascaramento de documentos de identidade nacionais cobre dois formatos (o My Number japonês e o documento de identidade de residente da China continental). Em um Windows em outro idioma, a maioria dos botões com rótulo nesse idioma não corresponde a nenhuma palavra-chave de risco, então as aprovações estritas não perguntam antes de eles serem clicados.
 - **Tudo o que está visível na sua tela é enviado ao cliente de IA como imagem.** As janelas de gerenciadores de senhas são cobertas de preto; nada analisa a imagem em busca de dados pessoais.
+- **A extensão do Chrome age como você.** Depois de instalada, todo cliente de IA conectado, inclusive os remotos, pode usar os sites em que o seu perfil do Chrome está logado, nas abas do DeskUse. Por padrão, um clique em "Pagar" ou "Enviar" ali é executado sem perguntar, como na área de trabalho. [O que ela recusa][docs-chrome-ext].
 - **Injeção de prompt.** Textos na tela, em páginas web e em arquivos podem tentar dar instruções ao modelo. O servidor marca o texto da tela e da web, mas não o conteúdo de arquivos nem a saída do shell, como conteúdo não confiável para o cliente: é uma mitigação, não uma garantia.
 
 **Para parar:** pressione **Ctrl+Alt+F12** ou use Emergency stop (parada de emergência) no Console ou na bandeja. Tudo fica parado até você retomar por lá (via stdio, reinicie o servidor pelo seu cliente). Se outro programa já estiver usando o atalho, só os botões funcionam. **Para assumir o controle:** use o mouse ou o teclado enquanto a IA envia entradas, e ela pausa até você retomar.
@@ -240,7 +242,7 @@ O resultado é `target\release\deskuse.exe`; no [início rápido](#início-rápi
 
 A lista completa está em [limitações conhecidas][docs-limits] e no [SECURITY.md](SECURITY.md#known-limitations). As lacunas que mais importam:
 
-- **O que ainda falta:** um instalador, presença no winget, no Scoop ou no MCP Registry ([arquivos preparados](packaging/README.md), nada enviado), uma versão mínima conhecida do Windows e qualquer medição de desempenho.
+- **O que ainda falta:** um instalador, presença no winget, no Scoop ou no MCP Registry ([arquivos preparados](packaging/README.md), nada enviado), uma listagem da extensão na Chrome Web Store, uma versão mínima conhecida do Windows e qualquer medição de desempenho.
 - **Acesso remoto:** os escopos do OAuth não são aplicados, então um cliente pareado pode usar todas as ações; os tokens ficam gravados sem criptografia; não existe uma tela para listar ou revogar clientes pareados.
 - **Isolamento:** só o modo `host` está completo, e as ações de shell e de arquivo sempre rodam no host. Para ter um isolamento de verdade, [rode-o em uma VM][docs-vm] ou em uma conta separada do Windows.
 
@@ -267,6 +269,7 @@ Distribuído sob a [Licença MIT](LICENSE). Os componentes de terceiros estão l
 [docs-remote]: https://huuufu.github.io/deskuse/guides/remote-access/
 [docs-strict]: https://huuufu.github.io/deskuse/guides/strict-approvals/
 [docs-chrome]: https://huuufu.github.io/deskuse/guides/chrome-cdp/
+[docs-chrome-ext]: https://huuufu.github.io/deskuse/guides/chrome-extension/
 [docs-vm]: https://huuufu.github.io/deskuse/guides/run-in-a-vm/
 [docs-build]: https://huuufu.github.io/deskuse/guides/build-from-source/
 [docs-clients]: https://huuufu.github.io/deskuse/clients/

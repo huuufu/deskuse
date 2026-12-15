@@ -48,7 +48,7 @@ DeskUse is an open-source **Windows Computer Use MCP server** built first to let
 - **Fills the Windows gap (Dec 2026):** Google's official Gemini Computer Use is Mac-only; built-in Claude/ChatGPT desktop computer use takes over the foreground cursor; Claude Code CLI has no built-in GUI computer use; Windows-MCP requires Python 3.14+ and `uv`.
 - **Single native Rust `.exe`:** no Python or Node.js runtime to install; includes `deskuse-tsfunnel.exe` for one-step `*.ts.net` HTTPS remote access with OAuth 2.1 (including a 60s refresh-token replay grace window) and a 6-digit pairing code.
 - **UIA-first & text-fallback resilient:** tries Windows UI Automation (`ValuePattern` / `InvokePattern`) before moving your mouse, draws Set-of-Mark element numbers, and adds offline Windows OCR — so even remote clients that strip image blocks can still work from structured UI text.
-- **Multilingual UI:** Console, tray, native dialogs and [docs][docs] ship in English, Simplified Chinese and Japanese; what the model reads is English only.
+- **Multilingual UI:** Console, tray, native dialogs and [docs][docs] ship in English, Simplified Chinese and Japanese, the Chrome extension in the eight languages of this README; what the model reads is English only.
 
 ## Quick start
 
@@ -135,7 +135,8 @@ Most local clients take this block in their MCP configuration file; [exceptions 
 | **Shell** | PowerShell, `pwsh` and `cmd` sessions | With the rights of your Windows account. |
 | **Files** | List, read, write, edit, search | The file tools refuse writes under `C:\Windows`, `C:\Program Files` and four other system folders; shell commands are not covered by that rule. |
 | **Documents** | Read Excel, Word, PDF text and CSV; write `.xlsx` and `.docx` | No Office needed. Writing replaces an existing file of the same name without asking; no editing in place, no scanned PDFs. |
-| **Browser** | List tabs, open an address, read page text in Chrome | Only a Chrome you start with a debugging port, which Chrome 136 and later open only for a separate profile: not your everyday Chrome. Untested. [Guide][docs-chrome]. |
+| **Browser** | List tabs, open an address, read page text in Chrome | Only a Chrome you start with a debugging port, which Chrome 136 and later open only for a separate profile: not your everyday Chrome (for that, see the next row). Untested. [Guide][docs-chrome]. |
+| **Your Chrome** | Open, read, click, type, fill in forms and take screenshots in your everyday, signed-in Chrome, in the background | Needs the DeskUse extension (2.1.0 or later): off until you run `deskuse.exe chrome-install` and load the extension in Chrome (Developer mode, Load unpacked). Works only in tabs of the "DeskUse" tab group; banking, payment and crypto-exchange sites and password fields are refused; running JavaScript stays off unless you turn it on. Tested on one PC with Chrome 158. [Guide][docs-chrome-ext]. |
 
 By default the client sees one tool, `deskuse`, so allowing it once allows every action, shell commands included. With `--full-tools` the server lists 35 tools: `deskuse` plus 34 fine-grained ones ([reference][docs-tools]). A `batch` of steps ends, by default, with a screenshot and the title of the window in front, even when no step touches the screen.
 
@@ -167,6 +168,7 @@ A tool that moves your mouse should say exactly what it will do on its own. Thes
 - **The tunnel default is `auto`.** Started on its own instead of over stdio, even by a double-click, the program can put an OAuth-protected endpoint for your PC on the internet; `--tunnel none` keeps it local.
 - **Three languages only.** Risk keywords and sensitive window titles exist in English, Japanese and Simplified Chinese, and the national-ID redaction covers two formats (Japanese My Number, mainland Chinese resident ID). On a Windows in another language, most buttons labeled in that language match no risk keyword, so strict approvals do not ask before they are clicked.
 - **Anything visible on your screen is sent to the AI client as an image.** Password-manager windows are blacked out; nothing scans the image for personal data.
+- **The Chrome extension acts as you.** Once you install it, every connected AI client, remote ones included, can use the sites your Chrome profile is signed in to, in the DeskUse tabs. By default a click on "Pay" or "Send" there runs without asking, as on the desktop. [What it refuses][docs-chrome-ext].
 - **Prompt injection.** Text on screen, on web pages and in files can try to instruct the model. The server marks screen and web text, but not file contents or shell output, as untrusted content for the client: a mitigation, not a guarantee.
 
 **Stop it:** press **Ctrl+Alt+F12**, or use Emergency stop in the Console or the tray. Everything halts until you resume there (over stdio, restart the server from your client). If another program owns the hotkey, only the buttons work. **Take over:** use your mouse or keyboard while the AI is sending input and it pauses until you resume.
@@ -239,7 +241,7 @@ The result is `target\release\deskuse.exe`; in the [quick start](#quick-start), 
 
 The full list is in [known limitations][docs-limits] and [SECURITY.md](SECURITY.md#known-limitations). The gaps that matter most:
 
-- **Not there yet:** an installer, a listing in winget, Scoop or the MCP Registry ([files prepared](packaging/README.md), nothing submitted), a known minimum Windows version, and any performance measurement.
+- **Not there yet:** an installer, a listing in winget, Scoop or the MCP Registry ([files prepared](packaging/README.md), nothing submitted), a listing of the extension in the Chrome Web Store, a known minimum Windows version, and any performance measurement.
 - **Remote access:** OAuth scopes are not enforced, so a paired client can use every action; tokens are stored unencrypted; no screen lists or revokes paired clients.
 - **Isolation:** only the `host` mode is complete, and shell and file actions always run on the host. For a real boundary, [run it in a VM][docs-vm] or a separate Windows account.
 
@@ -270,6 +272,7 @@ Released under the [MIT License](LICENSE). Third-party components are listed in 
 [docs-remote]: https://huuufu.github.io/deskuse/guides/remote-access/
 [docs-strict]: https://huuufu.github.io/deskuse/guides/strict-approvals/
 [docs-chrome]: https://huuufu.github.io/deskuse/guides/chrome-cdp/
+[docs-chrome-ext]: https://huuufu.github.io/deskuse/guides/chrome-extension/
 [docs-vm]: https://huuufu.github.io/deskuse/guides/run-in-a-vm/
 [docs-build]: https://huuufu.github.io/deskuse/guides/build-from-source/
 [docs-clients]: https://huuufu.github.io/deskuse/clients/

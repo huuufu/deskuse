@@ -39,8 +39,23 @@ use winuse_common::{WinUseError, WinUseResult};
 
 /// Name of the native messaging host, as registered for Chrome.
 pub const NATIVE_HOST_NAME: &str = "com.deskuse.chrome_bridge";
-/// ID of the DeskUse extension, fixed by the public key in `browser-extension/manifest.json`.
+/// ID of the DeskUse extension loaded unpacked from the folder `chrome-install` writes, fixed by
+/// the public key in `browser-extension/manifest.json`.
 pub const EXTENSION_ID: &str = "pdjokdgbgnffblhilfnendldimkccgck";
+/// ID the Chrome Web Store gave the DeskUse extension. The store copy is built from the same
+/// files without the manifest's `key`, so it has an ID of its own.
+pub const STORE_EXTENSION_ID: &str = "hdkfnkgnognedhpofckdaohhoibondph";
+/// The extension IDs whose native messaging connections this host serves.
+pub const EXTENSION_IDS: [&str; 2] = [EXTENSION_ID, STORE_EXTENSION_ID];
+
+/// Whether `origin` (`chrome-extension://<id>/`, as Chrome passes it) is one of
+/// [`EXTENSION_IDS`].
+pub fn is_deskuse_extension_origin(origin: &str) -> bool {
+    origin
+        .trim_end_matches('/')
+        .strip_prefix("chrome-extension://")
+        .is_some_and(|id| EXTENSION_IDS.contains(&id))
+}
 /// Version of the host <-> client pipe protocol, written into the discovery file.
 pub const PIPE_PROTOCOL: u32 = 1;
 
@@ -559,11 +574,14 @@ fn prune_stale_files(_dir: &Path) -> usize {
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<BridgeReply>>>>;
 
 /// Run as the extension's native messaging host until Chrome closes the port.
-/// `origin` is the first argument Chrome passed; only the DeskUse extension is served.
+/// `origin` is the first argument Chrome passed; only the DeskUse extension (unpacked or from the
+/// Chrome Web Store) is served.
 pub async fn run_native_host(origin: &str) -> anyhow::Result<()> {
-    let expected = format!("chrome-extension://{EXTENSION_ID}/");
-    if origin.trim_end_matches('/') != expected.trim_end_matches('/') {
-        anyhow::bail!("refusing to serve native messaging for {origin}: only the DeskUse extension ({expected}) may use this host");
+    if !is_deskuse_extension_origin(origin) {
+        anyhow::bail!(
+            "refusing to serve native messaging for {origin}: only the DeskUse extension ({}) may use this host",
+            EXTENSION_IDS.join(", ")
+        );
     }
     host_main().await
 }
@@ -1108,6 +1126,31 @@ mod tests {
         );
         assert_eq!(native_host_origin(&args(&["deskuse.exe", "serve"])), None);
         assert_eq!(native_host_origin(&args(&["deskuse.exe"])), None);
+    }
+
+    #[test]
+    fn only_the_unpacked_and_the_store_extension_ids_are_deskuse() {
+        for id in EXTENSION_IDS {
+            assert_eq!(id.len(), 32);
+            assert!(id.bytes().all(|b| (b'a'..=b'p').contains(&b)), "{id}");
+            assert!(is_deskuse_extension_origin(&format!(
+                "chrome-extension://{id}/"
+            )));
+            assert!(is_deskuse_extension_origin(&format!(
+                "chrome-extension://{id}"
+            )));
+        }
+        assert_ne!(EXTENSION_ID, STORE_EXTENSION_ID);
+        assert!(!is_deskuse_extension_origin(
+            "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"
+        ));
+        assert!(!is_deskuse_extension_origin(&format!(
+            "chrome-extension://{EXTENSION_ID}x/"
+        )));
+        assert!(!is_deskuse_extension_origin(&format!(
+            "https://{EXTENSION_ID}/"
+        )));
+        assert!(!is_deskuse_extension_origin(EXTENSION_ID));
     }
 
     #[tokio::test]

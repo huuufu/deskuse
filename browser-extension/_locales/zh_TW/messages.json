@@ -1,0 +1,48 @@
+{
+  "extName": {
+    "message": "DeskUse 瀏覽器橋接"
+  },
+  "extDescription": {
+    "message": "讓本機的 DeskUse 在「DeskUse」分頁群組的分頁中於背景操作，不會動到你的滑鼠。"
+  },
+  "popupTitle": {
+    "message": "DeskUse 瀏覽器橋接"
+  },
+  "statusConnected": {
+    "message": "已連線至本機的 DeskUse。"
+  },
+  "statusDisconnected": {
+    "message": "未連線至 DeskUse。請先執行一次「deskuse.exe chrome-install」，再重新載入這個擴充功能。"
+  },
+  "statusPaused": {
+    "message": "已停止。在你按下「繼續」之前，DeskUse 在 Chrome 中什麼都不能做。"
+  },
+  "statusWorking": {
+    "message": "DeskUse 正在 $COUNT$ 個分頁中操作。",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusIdle": {
+    "message": "閒置中。"
+  },
+  "groupTabs": {
+    "message": "DeskUse 群組中的分頁：$COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "btnStop": {
+    "message": "停止"
+  },
+  "btnResume": {
+    "message": "繼續"
+  },
+  "hint": {
+    "message": "DeskUse 只會在「DeskUse」分頁群組的分頁中操作。把分頁拖進該群組，就交給 DeskUse 使用；拖出來，就收回。"
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "extName": {
+    "message": "DeskUse Browser Bridge"
+  },
+  "extDescription": {
+    "message": "Permite que o servidor DeskUse deste PC trabalhe nas guias do grupo DeskUse, em segundo plano, sem mexer no mouse."
+  },
+  "popupTitle": {
+    "message": "DeskUse Browser Bridge"
+  },
+  "statusConnected": {
+    "message": "Conectado ao DeskUse neste PC."
+  },
+  "statusDisconnected": {
+    "message": "Não conectado ao DeskUse. Execute \"deskuse.exe chrome-install\" uma vez e depois recarregue esta extensão."
+  },
+  "statusPaused": {
+    "message": "Parado. O DeskUse não pode fazer nada no Chrome até você pressionar Retomar."
+  },
+  "statusWorking": {
+    "message": "O DeskUse está trabalhando em $COUNT$ guia(s).",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusIdle": {
+    "message": "Inativo."
+  },
+  "groupTabs": {
+    "message": "Guias no grupo DeskUse: $COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "btnStop": {
+    "message": "Parar"
+  },
+  "btnResume": {
+    "message": "Retomar"
+  },
+  "hint": {
+    "message": "O DeskUse só trabalha em guias do grupo de guias \"DeskUse\". Arraste uma guia para esse grupo para o DeskUse poder usá-la; arraste-a para fora para tirá-la dele."
+  }
+}

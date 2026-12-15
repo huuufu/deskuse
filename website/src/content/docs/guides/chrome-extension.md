@@ -10,7 +10,7 @@ With the DeskUse extension, the AI works in your everyday Chrome profile, signed
 
 This is different from [Chrome through the debugging port](./chrome-cdp.md), which needs a separate Chrome profile and cannot click or type.
 
-The extension and the `chrome-install` command need DeskUse 2.1.0 or later.
+The extension and the `chrome-install` command need DeskUse 2.1.0 or later. From 2.1.1 on, the extension shows its name and popup in the language of Chrome's interface when that is English, Simplified or Traditional Chinese, Japanese, Korean, Spanish, Brazilian Portuguese or German, and in English otherwise.
 
 :::caution[Your signed-in sites]
 Every AI client connected to DeskUse can act on the sites your Chrome profile is signed in to, in the DeskUse tabs. That includes clients that connect from outside the PC through a tunnel. The tools are off until you install the extension, and the safeguards below apply, but read them before you turn this on.
@@ -29,6 +29,8 @@ Every AI client connected to DeskUse can act on the sites your Chrome profile is
 3. Restart DeskUse and the AI clients that start it, so that they list the new tools.
 
 Check the connection with `.\deskuse.exe chrome-status`.
+
+The extension is not in the Chrome Web Store yet. From 2.1.1 on, `chrome-install` also lets the store copy connect (its ID is `hdkfnkgnognedhpofckdaohhoibondph`), so once it is listed, installing it from the store should replace step 2; that is not tested yet, as no store copy is installed anywhere. Use only one of the two copies: both at once were not tested either.
 
 If you move `deskuse.exe` or install a new version, run `chrome-install` again from the new place. When the extension is running, it reloads itself with the new files; otherwise click its reload button in `chrome://extensions`. Two checks make this step necessary:
 
@@ -94,6 +96,10 @@ Physical input does not pause these actions: they do not use your mouse or keybo
 ```
 
 A script in a signed-in page can read password fields (also what Chrome filled in), tokens in the page's storage and the cookies scripts may read, and do whatever you can do on that site. The rules about password fields, button names and embedded frames mean nothing for it. Turn it on only for a model and a client you trust with that, and consider [strict approvals](./strict-approvals.md): by default the script runs without asking. Restart DeskUse after changing the setting.
+
+## Privacy
+
+The extension sends nothing to the DeskUse project or to any other server: it has no analytics and makes no network requests of its own. It talks only to `deskuse.exe` on the same PC, through Chrome's native messaging. What it reads from a page (text, element lists, screenshots, console and network records) goes to the DeskUse server on this PC when an AI client asks for it, and from there to that client, which may send it on to its provider. The only thing the extension stores is whether you pressed **Stop**. See also [what leaves your PC](../concepts/privacy.md).
 
 ## Limits
 

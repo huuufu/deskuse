@@ -49,7 +49,7 @@
 
 DeskUse ist ein Open-Source-**MCP-Server für Computer Use unter Windows**. Über MCP – das Protokoll, mit dem KI-Apps Tools aufrufen – sieht ein KI-Client deinen Bildschirm als Screenshot mit einer Nummer auf jeder Schaltfläche und jedem Feld, klickt und tippt, führt Shell-Befehle aus, arbeitet mit Dateien und liest Excel-, Word- und PDF-Dokumente. Der Server ist ein natives Programm; Python oder Node.js musst du nicht installieren.
 
-Coding-Agenten auf demselben PC, etwa Claude Code, Cursor und Codex, starten ihn über stdio: kein Konto, kein Tunnel, kein offener Port. Gehostete Apps wie die Gemini-App und claude.ai erreichen ihn über HTTPS mit OAuth 2.1. Die Konsole (in der Oberfläche „Console“), das Tray-Symbol, die Dialoge und die [Dokumentation][docs] gibt es auf Englisch, vereinfachtem Chinesisch und Japanisch; was das Modell liest, ist nur Englisch.
+Coding-Agenten auf demselben PC, etwa Claude Code, Cursor und Codex, starten ihn über stdio: kein Konto, kein Tunnel, kein offener Port. Gehostete Apps wie die Gemini-App und claude.ai erreichen ihn über HTTPS mit OAuth 2.1. Die Konsole (in der Oberfläche „Console“), das Tray-Symbol, die Dialoge und die [Dokumentation][docs] gibt es auf Englisch, vereinfachtem Chinesisch und Japanisch, die Chrome-Erweiterung in den acht Sprachen dieses READMEs; was das Modell liest, ist nur Englisch.
 
 ## Schnellstart
 
@@ -136,7 +136,8 @@ Bei den meisten lokalen Clients gehört dieser Block in die MCP-Konfigurationsda
 | **Shell** | Sitzungen in PowerShell, `pwsh` und `cmd` | Mit den Rechten deines Windows-Kontos. |
 | **Dateien** | Auflisten, Lesen, Schreiben, Bearbeiten, Suchen | Die Datei-Tools verweigern Schreibzugriffe unter `C:\Windows`, `C:\Program Files` und vier weiteren Systemordnern; Shell-Befehle fallen nicht unter diese Regel. |
 | **Dokumente** | Excel, Word, PDF-Text und CSV lesen; `.xlsx` und `.docx` schreiben | Kein Office nötig. Beim Schreiben wird eine vorhandene Datei gleichen Namens ohne Rückfrage ersetzt; keine Bearbeitung vorhandener Dateien, keine gescannten PDFs. |
-| **Browser** | In Chrome Tabs auflisten, eine Adresse öffnen, Seitentext lesen | Nur ein Chrome, das du mit einem Debugging-Port startest; Chrome 136 und neuer öffnen diesen Port nur für ein separates Profil – also nicht dein alltägliches Chrome. Ungetestet. [Anleitung][docs-chrome]. |
+| **Browser** | In Chrome Tabs auflisten, eine Adresse öffnen, Seitentext lesen | Nur ein Chrome, das du mit einem Debugging-Port startest; Chrome 136 und neuer öffnen diesen Port nur für ein separates Profil – also nicht dein alltägliches Chrome (dafür siehe die nächste Zeile). Ungetestet. [Anleitung][docs-chrome]. |
+| **Dein Chrome** | In deinem alltäglichen, angemeldeten Chrome im Hintergrund öffnen, lesen, klicken, tippen, Formulare ausfüllen und Screenshots machen | Braucht die DeskUse-Erweiterung (ab 2.1.0): aus, bis du `deskuse.exe chrome-install` ausführst und die Erweiterung in Chrome lädst (Entwicklermodus, „Entpackte Erweiterung laden“). Funktioniert nur in Tabs der Tabgruppe „DeskUse“; Banking-, Zahlungs- und Krypto-Börsen-Seiten sowie Passwortfelder werden abgelehnt; JavaScript ausführen bleibt aus, bis du es einschaltest. Auf einem PC mit Chrome 158 getestet. [Anleitung][docs-chrome-ext]. |
 
 Standardmäßig sieht der Client ein einziges Tool, `deskuse`; es einmal zuzulassen heißt also, jede Aktion zuzulassen, Shell-Befehle eingeschlossen. Mit `--full-tools` listet der Server 35 Tools auf: `deskuse` plus 34 feingranulare ([Referenz][docs-tools]). Ein `batch` aus mehreren Schritten endet standardmäßig mit einem Screenshot und dem Titel des Fensters im Vordergrund, auch wenn kein Schritt den Bildschirm betrifft.
 
@@ -168,6 +169,7 @@ Ein Tool, das deine Maus bewegt, sollte genau sagen, was es selbstständig tut. 
 - **Der Standard-Tunnelmodus ist `auto`.** Wird das Programm eigenständig statt über stdio gestartet, auch per Doppelklick, kann es einen OAuth-geschützten Endpunkt für deinen PC ins Internet stellen; mit `--tunnel none` bleibt es lokal.
 - **Nur drei Sprachen.** Risiko-Schlüsselwörter und Titel sensibler Fenster gibt es auf Englisch, Japanisch und vereinfachtem Chinesisch, und die Ersetzung nationaler ID-Nummern deckt zwei Formate ab (japanische My Number, festlandchinesische Personalausweisnummer). Unter einem Windows in einer anderen Sprache passen die meisten Schaltflächen, die in dieser Sprache beschriftet sind, auf kein Risiko-Schlüsselwort; strikte Freigaben fragen also nicht nach, bevor sie angeklickt werden.
 - **Alles, was auf deinem Bildschirm sichtbar ist, geht als Bild an den KI-Client.** Fenster von Passwortmanagern werden geschwärzt; nichts durchsucht das Bild nach personenbezogenen Daten.
+- **Die Chrome-Erweiterung handelt als du.** Nach der Installation kann jeder verbundene KI-Client, auch Remote-Clients, in den DeskUse-Tabs die Websites nutzen, bei denen dein Chrome-Profil angemeldet ist. Standardmäßig läuft dort ein Klick auf „Pay“ oder „Send“ ohne Rückfrage, wie auf dem Desktop. [Was abgelehnt wird][docs-chrome-ext].
 - **Prompt Injection.** Text auf dem Bildschirm, auf Webseiten und in Dateien kann versuchen, dem Modell Anweisungen zu geben. Der Server kennzeichnet Bildschirm- und Webtext für den Client als nicht vertrauenswürdigen Inhalt, Dateiinhalte und Shell-Ausgaben dagegen nicht: eine Risikominderung, keine Garantie.
 
 **Stoppen:** Drücke **Strg+Alt+F12** oder nutze „Emergency stop“ (Not-Stopp) in der Konsole oder im Tray-Menü. Alles hält an, bis du dort fortsetzt (über stdio startest du den Server aus deinem Client neu). Belegt ein anderes Programm die Tastenkombination, funktionieren nur die Schaltflächen. **Übernehmen:** Benutzt du Maus oder Tastatur, während die KI Eingaben sendet, pausiert sie, bis du fortsetzt.
@@ -240,7 +242,7 @@ Das Ergebnis ist `target\release\deskuse.exe`; verwende im [Schnellstart](#schne
 
 Die vollständige Liste steht unter [Bekannte Einschränkungen][docs-limits] und in [SECURITY.md](SECURITY.md#known-limitations). Die wichtigsten Lücken:
 
-- **Noch nicht vorhanden:** ein Installer, ein Eintrag in winget, Scoop oder der MCP Registry ([Dateien vorbereitet](packaging/README.md), nichts eingereicht), eine bekannte Mindestversion von Windows und jegliche Performance-Messung.
+- **Noch nicht vorhanden:** ein Installer, ein Eintrag in winget, Scoop oder der MCP Registry ([Dateien vorbereitet](packaging/README.md), nichts eingereicht), ein Eintrag der Erweiterung im Chrome Web Store, eine bekannte Mindestversion von Windows und jegliche Performance-Messung.
 - **Fernzugriff:** OAuth-Scopes werden nicht durchgesetzt, ein gekoppelter Client kann also jede Aktion nutzen; Tokens werden unverschlüsselt gespeichert; keine Ansicht listet gekoppelte Clients auf oder widerruft sie.
 - **Isolation:** Nur der Modus `host` ist vollständig, und Shell- und Dateiaktionen laufen immer auf dem Host. Für eine echte Grenze [betreibe es in einer VM][docs-vm] oder unter einem separaten Windows-Konto.
 
@@ -267,6 +269,7 @@ Veröffentlicht unter der [MIT-Lizenz](LICENSE). Komponenten von Drittanbietern 
 [docs-remote]: https://huuufu.github.io/deskuse/guides/remote-access/
 [docs-strict]: https://huuufu.github.io/deskuse/guides/strict-approvals/
 [docs-chrome]: https://huuufu.github.io/deskuse/guides/chrome-cdp/
+[docs-chrome-ext]: https://huuufu.github.io/deskuse/guides/chrome-extension/
 [docs-vm]: https://huuufu.github.io/deskuse/guides/run-in-a-vm/
 [docs-build]: https://huuufu.github.io/deskuse/guides/build-from-source/
 [docs-clients]: https://huuufu.github.io/deskuse/clients/

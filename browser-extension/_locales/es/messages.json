@@ -1,0 +1,48 @@
+{
+  "extName": {
+    "message": "DeskUse Browser Bridge"
+  },
+  "extDescription": {
+    "message": "Permite al servidor DeskUse de este PC trabajar en segundo plano en las pestañas del grupo DeskUse, sin mover tu mouse."
+  },
+  "popupTitle": {
+    "message": "DeskUse Browser Bridge"
+  },
+  "statusConnected": {
+    "message": "Conectado a DeskUse en este PC."
+  },
+  "statusDisconnected": {
+    "message": "Sin conexión con DeskUse. Ejecuta \"deskuse.exe chrome-install\" una vez y luego vuelve a cargar esta extensión."
+  },
+  "statusPaused": {
+    "message": "Detenido. DeskUse no puede hacer nada en Chrome hasta que pulses Reanudar."
+  },
+  "statusWorking": {
+    "message": "DeskUse está trabajando en $COUNT$ pestaña(s).",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusIdle": {
+    "message": "Inactivo."
+  },
+  "groupTabs": {
+    "message": "Pestañas en el grupo DeskUse: $COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "btnStop": {
+    "message": "Detener"
+  },
+  "btnResume": {
+    "message": "Reanudar"
+  },
+  "hint": {
+    "message": "DeskUse solo funciona en las pestañas del grupo de pestañas \"DeskUse\". Arrastra una pestaña a ese grupo para que DeskUse la use; sácala del grupo para recuperarla."
+  }
+}

@@ -49,7 +49,7 @@
 
 DeskUse 是開源的**用於 Computer Use（讓 AI 操作電腦）的 Windows MCP 伺服器**。透過 MCP（AI 應用程式呼叫工具所用的協定），AI 用戶端可以看見你的螢幕（一張每個按鈕和欄位都標上編號的螢幕截圖）、點選和輸入、執行 shell 指令、處理檔案，以及讀取 Excel、Word 和 PDF 文件。它是原生程式，不必安裝 Python 或 Node.js。
 
-同一台電腦上的程式設計代理（例如 Claude Code、Cursor 和 Codex）會透過 stdio 啟動它：不需要帳戶、不需要通道，也不開放連接埠。雲端應用程式（例如 Gemini 應用程式和 claude.ai）則透過 HTTPS 搭配 OAuth 2.1 連線到它。主控台（Console）、系統匣、對話方塊和[說明文件][docs]提供英文、簡體中文和日文；模型讀取的內容只有英文。
+同一台電腦上的程式設計代理（例如 Claude Code、Cursor 和 Codex）會透過 stdio 啟動它：不需要帳戶、不需要通道，也不開放連接埠。雲端應用程式（例如 Gemini 應用程式和 claude.ai）則透過 HTTPS 搭配 OAuth 2.1 連線到它。主控台（Console）、系統匣、對話方塊和[說明文件][docs]提供英文、簡體中文和日文，Chrome 擴充功能則提供本 README 所列的八種語言；模型讀取的內容只有英文。
 
 ## 快速開始
 
@@ -136,7 +136,8 @@ claude mcp add --transport stdio ^
 | **Shell** | PowerShell、`pwsh` 和 `cmd` 工作階段 | 以你的 Windows 帳戶權限執行。 |
 | **檔案** | 列出、讀取、寫入、編輯、搜尋 | 檔案工具會拒絕寫入 `C:\Windows`、`C:\Program Files` 和另外四個系統資料夾底下的位置；這條規則不涵蓋 shell 指令。 |
 | **文件** | 讀取 Excel、Word、PDF 文字和 CSV；寫入 `.xlsx` 和 `.docx` | 不需要 Office。寫入時若已有同名檔案，會直接取代，不會詢問；不能就地編輯，也不能讀取掃描的 PDF。 |
-| **瀏覽器** | 在 Chrome 中列出分頁、開啟網址、讀取頁面文字 | 只適用於你以偵錯連接埠啟動的 Chrome，而 Chrome 136 以後的版本只會為獨立的設定檔開啟該連接埠：不是你平常使用的 Chrome。未經測試。[指南][docs-chrome]。 |
+| **瀏覽器** | 在 Chrome 中列出分頁、開啟網址、讀取頁面文字 | 只適用於你以偵錯連接埠啟動的 Chrome，而 Chrome 136 以後的版本只會為獨立的設定檔開啟該連接埠：不是你平常使用的 Chrome（要用平常的 Chrome，請看下一列）。未經測試。[指南][docs-chrome]。 |
+| **你的 Chrome** | 在你平常使用、已登入的 Chrome 中，於背景開啟、讀取、點選、輸入、填寫表單並擷取螢幕截圖 | 需要 DeskUse 擴充功能（2.1.0 或更新版本）：在你執行 `deskuse.exe chrome-install` 並在 Chrome 中載入擴充功能（「開發人員模式」、「載入未封裝項目」）之前，預設為關閉。只在「DeskUse」分頁群組的分頁中運作；網路銀行、支付和加密貨幣交易所網站以及密碼欄位一律拒絕；執行 JavaScript 預設關閉，需自行開啟。已在一台電腦上以 Chrome 158 測試。[指南][docs-chrome-ext]。 |
 
 預設情況下，用戶端只會看到一個工具 `deskuse`，所以只要允許一次，就等於允許所有操作，包括 shell 指令。加上 `--full-tools` 時，伺服器會列出 35 個工具：`deskuse` 加上 34 個細分的工具（[參考][docs-tools]）。一個 `batch`（批次步驟）預設會以一張螢幕截圖和前景視窗的標題作結，即使其中沒有任何步驟動到螢幕也一樣。
 
@@ -168,6 +169,7 @@ claude mcp add --transport stdio ^
 - **通道預設為 `auto`**。如果不是透過 stdio，而是單獨啟動（即使只是按兩下執行），程式可能把你電腦上一個受 OAuth 保護的端點公開到網際網路上；`--tunnel none` 會讓它只在本機使用。
 - **只支援三種語言**。風險關鍵字和敏感視窗標題只有英文、日文和簡體中文，身分證號碼的遮蔽也只涵蓋兩種格式（日本的個人編號 My Number、中國大陸的居民身分證號碼）。在其他語言的 Windows 上，大多數以該語言標示的按鈕都不符合任何風險關鍵字，所以嚴格核准模式在點選這些按鈕之前不會詢問。
 - **螢幕上看得到的任何內容，都會以圖片形式傳送給 AI 用戶端**。密碼管理工具的視窗會被塗黑；沒有任何機制會掃描圖片中的個人資料。
+- **Chrome 擴充功能會以你的身分行事**。安裝之後，每一個已連線的 AI 用戶端（包括遠端的）都能在 DeskUse 分頁中，使用你的 Chrome 設定檔已登入的網站。預設情況下，在那裡點選「Pay」或「Send」會和在桌面上一樣，不經詢問直接執行。[它會拒絕什麼][docs-chrome-ext]。
 - **提示注入（prompt injection）**。螢幕上、網頁上和檔案中的文字，都可能試圖對模型下指令。伺服器會把螢幕和網頁文字標示為不可信內容提供給用戶端，但檔案內容和 shell 輸出不會標示：這是一種緩解措施，不是保證。
 
 **停止它**：按 **Ctrl+Alt+F12**，或使用主控台或系統匣中的 Emergency stop（緊急停止）。所有動作都會停止，直到你在那裡恢復為止（透過 stdio 時，請從用戶端重新啟動伺服器）。如果快速鍵已被其他程式占用，只有按鈕有效。**接手操作**：在 AI 傳送輸入時使用你的滑鼠或鍵盤，它就會暫停，直到你恢復為止。
@@ -240,7 +242,7 @@ cargo build --release --locked -p winuse-cli
 
 完整清單請見[已知限制][docs-limits]和 [SECURITY.md](SECURITY.md#known-limitations)。最重要的幾項：
 
-- **尚未具備**：安裝程式、在 winget、Scoop 或 MCP Registry 上架（[檔案已準備好](packaging/README.md)，尚未提交）、已知的最低 Windows 版本，以及任何效能測量。
+- **尚未具備**：安裝程式、在 winget、Scoop 或 MCP Registry 上架（[檔案已準備好](packaging/README.md)，尚未提交）、擴充功能在 Chrome 線上應用程式商店上架、已知的最低 Windows 版本，以及任何效能測量。
 - **遠端存取**：不強制執行 OAuth 範圍（scope），所以已配對的用戶端可以使用所有操作；權杖以未加密方式儲存；沒有可列出或撤銷已配對用戶端的畫面。
 - **隔離**：只有 `host` 模式是完整的，而且 shell 和檔案操作一律在主機上執行。若需要真正的隔離邊界，請[在虛擬機器中執行][docs-vm]，或使用另一個 Windows 帳戶。
 
@@ -267,6 +269,7 @@ cargo build --release --locked -p winuse-cli
 [docs-remote]: https://huuufu.github.io/deskuse/guides/remote-access/
 [docs-strict]: https://huuufu.github.io/deskuse/guides/strict-approvals/
 [docs-chrome]: https://huuufu.github.io/deskuse/guides/chrome-cdp/
+[docs-chrome-ext]: https://huuufu.github.io/deskuse/guides/chrome-extension/
 [docs-vm]: https://huuufu.github.io/deskuse/guides/run-in-a-vm/
 [docs-build]: https://huuufu.github.io/deskuse/guides/build-from-source/
 [docs-clients]: https://huuufu.github.io/deskuse/clients/

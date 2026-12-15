@@ -50,7 +50,7 @@
 
 DeskUse는 **Computer Use(AI가 PC를 직접 조작하는 것)를 위한 오픈 소스 Windows MCP 서버**입니다. AI 클라이언트는 MCP(AI 앱이 도구를 호출할 때 쓰는 프로토콜)를 통해 모든 버튼과 입력란에 번호가 표시된 스크린샷으로 화면을 보고, 클릭하고 텍스트를 입력하고, 셸 명령을 실행하고, 파일을 다루고, Excel, Word, PDF 문서를 읽습니다. Python이나 Node.js를 설치할 필요가 없는 네이티브 프로그램입니다.
 
-같은 PC에서 실행되는 코딩 에이전트(Claude Code, Cursor, Codex 등)는 stdio로 서버를 시작합니다. 계정도, 터널도, 열린 포트도 필요 없습니다. 호스팅형 앱(Gemini 앱, claude.ai 등)은 OAuth 2.1을 사용하는 HTTPS로 서버에 접속합니다. 콘솔(Console), 트레이, 대화 상자와 [문서][docs]는 영어, 중국어 간체, 일본어로 제공되며, 모델이 읽는 내용은 영어로만 제공됩니다.
+같은 PC에서 실행되는 코딩 에이전트(Claude Code, Cursor, Codex 등)는 stdio로 서버를 시작합니다. 계정도, 터널도, 열린 포트도 필요 없습니다. 호스팅형 앱(Gemini 앱, claude.ai 등)은 OAuth 2.1을 사용하는 HTTPS로 서버에 접속합니다. 콘솔(Console), 트레이, 대화 상자와 [문서][docs]는 영어, 중국어 간체, 일본어로, Chrome 확장 프로그램은 이 README의 여덟 개 언어로 제공되며, 모델이 읽는 내용은 영어로만 제공됩니다.
 
 ## 빠른 시작
 
@@ -137,7 +137,8 @@ claude mcp add --transport stdio ^
 | **셸** | PowerShell, `pwsh`, `cmd` 세션 | 사용자의 Windows 계정 권한으로 실행됩니다. |
 | **파일** | 목록 보기, 읽기, 쓰기, 편집, 검색 | 파일 도구는 `C:\Windows`, `C:\Program Files`와 그 밖의 시스템 폴더 네 곳 아래에 쓰는 것을 거부합니다. 셸 명령에는 이 규칙이 적용되지 않습니다. |
 | **문서** | Excel, Word, PDF 텍스트, CSV 읽기, `.xlsx`, `.docx` 쓰기 | Office가 없어도 됩니다. 쓰기는 같은 이름의 기존 파일을 묻지 않고 덮어씁니다. 기존 파일을 열어 고치는 편집은 하지 않으며, 스캔한 PDF도 읽지 않습니다. |
-| **브라우저** | Chrome에서 탭 목록 보기, 주소 열기, 페이지 텍스트 읽기 | 디버깅 포트를 지정해 직접 시작한 Chrome에서만 동작합니다. Chrome 136 이상은 별도 프로필에서만 이 포트를 열므로, 평소 쓰는 Chrome에서는 쓸 수 없습니다. 테스트하지 않았습니다. [안내][docs-chrome]. |
+| **브라우저** | Chrome에서 탭 목록 보기, 주소 열기, 페이지 텍스트 읽기 | 디버깅 포트를 지정해 직접 시작한 Chrome에서만 동작합니다. Chrome 136 이상은 별도 프로필에서만 이 포트를 열므로, 평소 쓰는 Chrome에서는 쓸 수 없습니다(그 용도는 다음 행 참고). 테스트하지 않았습니다. [안내][docs-chrome]. |
+| **내 Chrome** | 평소 쓰는, 로그인된 Chrome에서 백그라운드로 열기, 읽기, 클릭, 입력, 양식 작성, 스크린샷 | DeskUse 확장 프로그램(2.1.0 이상)이 필요합니다. 기본적으로 꺼져 있으며, `deskuse.exe chrome-install`을 실행한 뒤 Chrome에서 확장 프로그램을 로드해야 켜집니다(개발자 모드 → "압축해제된 확장 프로그램을 로드합니다"). "DeskUse" 탭 그룹의 탭에서만 동작하며, 은행·결제·암호화폐 거래소 사이트와 비밀번호 입력란은 거부하고, JavaScript 실행은 직접 켜기 전까지 꺼져 있습니다. Chrome 158이 설치된 PC 한 대에서 테스트했습니다. [안내][docs-chrome-ext]. |
 
 기본적으로 클라이언트에는 도구 하나, `deskuse`만 보이므로, 한 번 허용하면 셸 명령을 포함한 모든 작업이 허용됩니다. `--full-tools`를 지정하면 서버는 도구 35개, 즉 `deskuse`와 세분화된 도구 34개를 노출합니다([레퍼런스][docs-tools]). 여러 단계를 묶은 `batch`는 기본적으로 마지막에 스크린샷과 맨 앞 창의 제목을 돌려줍니다. 화면을 건드리는 단계가 하나도 없어도 마찬가지입니다.
 
@@ -169,6 +170,7 @@ claude mcp add --transport stdio ^
 - **터널 기본값은 `auto`입니다.** stdio가 아니라 단독으로 실행하면(더블클릭으로 실행해도 마찬가지입니다) 프로그램이 OAuth로 보호되는 이 PC의 엔드포인트를 인터넷에 공개할 수 있습니다. `--tunnel none`을 지정하면 로컬에만 머뭅니다.
 - **세 가지 언어만 지원합니다.** 위험 키워드와 민감한 창 제목은 영어, 일본어, 중국어 간체로만 들어 있고, 국가 신분증 번호 치환은 두 가지 형식(일본 마이넘버, 중국 본토 주민 신분증 번호)만 다룹니다. 다른 언어의 Windows에서는 그 언어로 된 버튼 레이블 대부분이 어떤 위험 키워드에도 해당하지 않으므로, 엄격 승인 모드에서도 그런 버튼을 클릭하기 전에 묻지 않습니다.
 - **화면에 보이는 모든 것은 이미지로 AI 클라이언트에 전송됩니다.** 비밀번호 관리자 창은 검게 가려지지만, 이미지에서 개인 정보를 찾아내는 기능은 없습니다.
+- **Chrome 확장 프로그램은 사용자의 권한으로 동작합니다.** 설치하면 원격 클라이언트를 포함해 연결된 모든 AI 클라이언트가 DeskUse 탭에서 Chrome 프로필이 로그인된 사이트를 사용할 수 있습니다. 기본적으로 그곳에서 "Pay"나 "Send"를 클릭해도 데스크톱과 마찬가지로 묻지 않고 실행됩니다. [거부하는 항목][docs-chrome-ext].
 - **프롬프트 인젝션.** 화면, 웹 페이지, 파일에 있는 텍스트가 모델에 지시를 내리려 할 수 있습니다. 서버는 화면과 웹의 텍스트를 클라이언트에 신뢰할 수 없는 콘텐츠로 표시하지만, 파일 내용과 셸 출력은 표시하지 않습니다. 이는 완화책일 뿐 보장이 아닙니다.
 
 **정지:** **Ctrl+Alt+F12**를 누르거나 콘솔 또는 트레이에서 Emergency stop을 사용하세요. 그곳에서 재개할 때까지 모든 동작이 멈춥니다(stdio에서는 클라이언트에서 서버를 다시 시작합니다). 다른 프로그램이 이 단축키를 차지하고 있으면 버튼만 동작합니다. **직접 제어:** AI가 입력을 보내는 동안 마우스나 키보드를 사용하면 재개할 때까지 AI가 일시 중지됩니다.
@@ -241,7 +243,7 @@ cargo build --release --locked -p winuse-cli
 
 전체 목록은 [알려진 제한 사항][docs-limits]과 [SECURITY.md](SECURITY.md#known-limitations)에 있습니다. 가장 중요한 한계는 다음과 같습니다.
 
-- **아직 없는 것:** 설치 프로그램, winget·Scoop·MCP Registry 등록([파일은 준비됨](packaging/README.md), 제출한 것은 없음), 확인된 최소 지원 Windows 버전, 성능 측정 결과.
+- **아직 없는 것:** 설치 프로그램, winget·Scoop·MCP Registry 등록([파일은 준비됨](packaging/README.md), 제출한 것은 없음), Chrome 웹 스토어의 확장 프로그램 등록, 확인된 최소 지원 Windows 버전, 성능 측정 결과.
 - **원격 접속:** OAuth 스코프를 적용하지 않으므로 페어링된 클라이언트는 모든 작업을 사용할 수 있습니다. 토큰은 암호화되지 않은 채 저장되며, 페어링된 클라이언트를 나열하거나 해제하는 화면이 없습니다.
 - **격리:** 완성된 모드는 `host`뿐이며, 셸과 파일 작업은 항상 호스트에서 실행됩니다. 실제 경계가 필요하다면 [VM에서 실행하거나][docs-vm] 별도의 Windows 계정을 사용하세요.
 
@@ -268,6 +270,7 @@ cargo build --release --locked -p winuse-cli
 [docs-remote]: https://huuufu.github.io/deskuse/guides/remote-access/
 [docs-strict]: https://huuufu.github.io/deskuse/guides/strict-approvals/
 [docs-chrome]: https://huuufu.github.io/deskuse/guides/chrome-cdp/
+[docs-chrome-ext]: https://huuufu.github.io/deskuse/guides/chrome-extension/
 [docs-vm]: https://huuufu.github.io/deskuse/guides/run-in-a-vm/
 [docs-build]: https://huuufu.github.io/deskuse/guides/build-from-source/
 [docs-clients]: https://huuufu.github.io/deskuse/clients/

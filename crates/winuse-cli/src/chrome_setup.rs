@@ -13,7 +13,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use serde_json::json;
-use winuse_browser::ext_bridge::{bridge_dir, ChromeExtClient, EXTENSION_ID, NATIVE_HOST_NAME};
+use winuse_browser::ext_bridge::{
+    bridge_dir, ChromeExtClient, EXTENSION_ID, EXTENSION_IDS, NATIVE_HOST_NAME, STORE_EXTENSION_ID,
+};
 
 macro_rules! ext_file {
     ($rel:literal) => {
@@ -32,7 +34,12 @@ const EXTENSION_FILES: &[(&str, &[u8])] = &[
     ext_file!("popup.js"),
     ext_file!("_locales/en/messages.json"),
     ext_file!("_locales/zh_CN/messages.json"),
+    ext_file!("_locales/zh_TW/messages.json"),
     ext_file!("_locales/ja/messages.json"),
+    ext_file!("_locales/ko/messages.json"),
+    ext_file!("_locales/es/messages.json"),
+    ext_file!("_locales/pt_BR/messages.json"),
+    ext_file!("_locales/de/messages.json"),
     ext_file!("icons/icon16.png"),
     ext_file!("icons/icon32.png"),
     ext_file!("icons/icon48.png"),
@@ -98,7 +105,10 @@ pub async fn install() -> Result<()> {
         "description": "DeskUse browser bridge",
         "path": exe.to_string_lossy(),
         "type": "stdio",
-        "allowed_origins": [format!("chrome-extension://{EXTENSION_ID}/")],
+        "allowed_origins": EXTENSION_IDS
+            .iter()
+            .map(|id| format!("chrome-extension://{id}/"))
+            .collect::<Vec<_>>(),
     });
     let manifest_path = host_manifest_path();
     if let Some(parent) = manifest_path.parent() {
@@ -127,7 +137,8 @@ pub async fn install() -> Result<()> {
     println!("DeskUse browser bridge installed for this Windows user.");
     println!();
     println!("  Extension folder : {}", ext_dir.display());
-    println!("  Extension ID     : {EXTENSION_ID}");
+    println!("  Extension ID     : {EXTENSION_ID} (loaded unpacked from the folder above)");
+    println!("                     {STORE_EXTENSION_ID} (Chrome Web Store)");
     println!("  Native host      : {}", exe.display());
     println!("  Registered for   : {}", registered.join(", "));
     println!();
@@ -275,5 +286,34 @@ mod tests {
         ] {
             assert!(names.contains(&needed), "{needed} is not embedded");
         }
+    }
+
+    #[test]
+    fn every_locale_of_the_extension_is_embedded_and_has_the_english_keys() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../browser-extension/_locales");
+        let keys = |bytes: &[u8]| -> Vec<String> {
+            let v: serde_json::Value = serde_json::from_slice(bytes).expect("messages.json parses");
+            let mut k: Vec<String> = v.as_object().expect("an object").keys().cloned().collect();
+            k.sort();
+            k
+        };
+        let english = keys(&std::fs::read(dir.join("en/messages.json")).expect("en exists"));
+        let mut seen = 0;
+        for entry in std::fs::read_dir(&dir).expect("_locales exists") {
+            let locale = entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .to_string();
+            let rel = format!("_locales/{locale}/messages.json");
+            let embedded = EXTENSION_FILES
+                .iter()
+                .find(|(n, _)| *n == rel)
+                .unwrap_or_else(|| panic!("{rel} is not embedded"));
+            assert_eq!(keys(embedded.1), english, "{rel} has other keys than en");
+            seen += 1;
+        }
+        assert_eq!(seen, 8, "the README's eight languages");
     }
 }
