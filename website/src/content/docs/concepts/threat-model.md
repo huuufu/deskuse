@@ -7,7 +7,7 @@ sidebar:
 
 DeskUse is an MCP server that gives an AI model the mouse, keyboard, shell and files of a real Windows PC, so the main threats are a model that makes mistakes or follows a prompt injection, a remote party that reaches the OAuth-protected endpoint, and other software on the same PC; this page lists each threat, what happens in the default configuration, what mitigates it and what risk remains.
 
-It describes version 2.1.0 in its default configuration: approval prompts off (`autonomous_mode: true`), the shipped `policy.yaml`, tunnel mode `auto` in HTTP mode. The [defaults table](./security-model.md#what-runs-without-asking) lists what runs without asking.
+It describes version 2.1.1 in its default configuration: approval prompts off (`autonomous_mode: true`), the shipped `policy.yaml`, tunnel mode `auto` in HTTP mode. The [defaults table](./security-model.md#what-runs-without-asking) lists what runs without asking.
 
 ## What is being protected
 

@@ -8,7 +8,7 @@ sidebar:
 
 In HTTP mode the server listens on `127.0.0.1:18765` by default and serves the MCP endpoint `/mcp`, OAuth 2.1 endpoints, `/health`, and a console API that answers only direct loopback requests.
 
-This page documents version 2.1.0 and was checked against its source code (`crates/winuse-mcp/src/http_server.rs`, `guest_server.rs`, `crates/winuse-security/src/oauth.rs`). In stdio mode (`serve --stdio`) none of these routes exist. How a remote client signs in, step by step: [remote authentication](../concepts/remote-auth.md).
+This page documents version 2.1.1 and was checked against its source code (`crates/winuse-mcp/src/http_server.rs`, `guest_server.rs`, `crates/winuse-security/src/oauth.rs`). In stdio mode (`serve --stdio`) none of these routes exist. How a remote client signs in, step by step: [remote authentication](../concepts/remote-auth.md).
 
 ## All routes
 

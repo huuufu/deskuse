@@ -6,9 +6,9 @@ sidebar:
   order: 40
 ---
 
-`policy.yaml` is the rule file that the server's policy engine reads to rate every action from L0 (read-only) to L4 (always denied); this page lists its keys, the values shipped with version 2.1.0, the deny lists and the decision rules in the code.
+`policy.yaml` is the rule file that the server's policy engine reads to rate every action from L0 (read-only) to L4 (always denied); this page lists its keys, the values shipped with version 2.1.1, the deny lists and the decision rules in the code.
 
-Approval prompts for L3 actions are off by default (`autonomous_mode: true` in `config.json`). L3 actions then run without asking; only `--strict-approvals` makes them wait for a person. What this means in practice is summarized in the [defaults table](../concepts/security-model.md#what-runs-without-asking). The engine is `crates/winuse-security/src/policy.rs`; this page documents it as of version 2.1.0 and was checked against that code.
+Approval prompts for L3 actions are off by default (`autonomous_mode: true` in `config.json`). L3 actions then run without asking; only `--strict-approvals` makes them wait for a person. What this means in practice is summarized in the [defaults table](../concepts/security-model.md#what-runs-without-asking). The engine is `crates/winuse-security/src/policy.rs`; this page documents it as of version 2.1.1 and was checked against that code.
 
 Tool names on this page (`desktop_click`, `fs_write`, `shell_start` …) are the actions of the single `deskuse` tool that clients see by default, and separate tools with `--full-tools` (35 in total). The policy is the same in both modes.
 

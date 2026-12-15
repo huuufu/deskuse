@@ -3153,7 +3153,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "winuse-browser"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -3172,7 +3172,7 @@ dependencies = [
 
 [[package]]
 name = "winuse-cli"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -3195,7 +3195,7 @@ dependencies = [
 
 [[package]]
 name = "winuse-common"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "dirs",
@@ -3212,7 +3212,7 @@ dependencies = [
 
 [[package]]
 name = "winuse-isolation"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3229,7 +3229,7 @@ dependencies = [
 
 [[package]]
 name = "winuse-mcp"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -3259,7 +3259,7 @@ dependencies = [
 
 [[package]]
 name = "winuse-security"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3281,7 +3281,7 @@ dependencies = [
 
 [[package]]
 name = "winuse-sys"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "calamine",
@@ -3308,7 +3308,7 @@ dependencies = [
 
 [[package]]
 name = "winuse-win32"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "fast_image_resize",

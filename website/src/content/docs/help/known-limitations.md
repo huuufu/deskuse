@@ -5,9 +5,9 @@ sidebar:
   order: 40
 ---
 
-DeskUse 2.1.0 has real gaps: approval prompts are off by default, the isolation modes are limited, the binaries are not code-signed, and no AI client has been tested end to end; this page lists what is not implemented, what works only under conditions, what behaves differently from its description, the security limits, and what is untested.
+DeskUse 2.1.1 has real gaps: approval prompts are off by default, the isolation modes are limited, the binaries are not code-signed, and no AI client has been tested end to end; this page lists what is not implemented, what works only under conditions, what behaves differently from its description, the security limits, and what is untested.
 
-This list describes version 2.1.0 (published on 2026-12-14). Each item links to the page with the details. If you hit a gap that is not listed here, please [report it](./support.md).
+This list describes version 2.1.1 (published on 2026-12-15). Each item links to the page with the details. If you hit a gap that is not listed here, please [report it](./support.md).
 
 ## Not implemented
 
@@ -125,6 +125,6 @@ The full defaults are in the [security model](../concepts/security-model.md). Th
 
 **Unsigned binaries.** `deskuse.exe` and `deskuse-tsfunnel.exe` are not code-signed, so SmartScreen warns and Smart App Control may block them. Verify downloads with `SHA256SUMS` and the build attestation. See ["Windows protected your PC"](./smartscreen.md).
 
-**Two releases so far.** 2.0.0 was published on 2026-12-07 and 2.1.0 on 2026-12-14, so there is hardly any update history yet. There is one release zip for every interface language, `DeskUse-v<version>-win64-universal.zip`; download it from the latest release and check it against `SHA256SUMS`. See [verify the download](../start/install.md#verify-the-download).
+**Three releases so far.** 2.0.0 was published on 2026-12-07, 2.1.0 on 2026-12-14 and 2.1.1 on 2026-12-15, so there is hardly any update history yet. There is one release zip for every interface language, `DeskUse-v<version>-win64-universal.zip`; download it from the latest release and check it against `SHA256SUMS`. See [verify the download](../start/install.md#verify-the-download).
 
 Related: [Troubleshooting](./troubleshooting.md) · [FAQ](./faq.md) · [Security model](../concepts/security-model.md) · [Help overview](./index.md)

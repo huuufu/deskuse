@@ -7,7 +7,7 @@ sidebar:
 
 When a tool call fails, the result has `isError: true` and a JSON text with an `error` code such as `USER_CONTROL` or `STALE_ELEMENT`; this page lists all 17 codes, what causes each one and what the model or you should do next.
 
-This page documents version 2.1.0 and was checked against its source code (`crates/winuse-common/src/error.rs` and the places that return each code). Protocol, HTTP and OAuth errors are listed at the end.
+This page documents version 2.1.1 and was checked against its source code (`crates/winuse-common/src/error.rs` and the places that return each code). Protocol, HTTP and OAuth errors are listed at the end.
 
 ## Result shape
 

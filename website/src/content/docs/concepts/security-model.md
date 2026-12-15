@@ -20,7 +20,7 @@ It depends on what is on the PC and what you allow. In short:
 
 ## What runs without asking
 
-This table is the default configuration of version 2.1.0: a new `config.json` and the shipped `policy.yaml`. Each row says what happens by default and with `--strict-approvals`.
+This table is the default configuration of version 2.1.1: a new `config.json` and the shipped `policy.yaml`. Each row says what happens by default and with `--strict-approvals`.
 
 | What the AI does | Default | With `--strict-approvals` |
 | --- | --- | --- |

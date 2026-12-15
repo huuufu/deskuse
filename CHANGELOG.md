@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-15
+
+### Added
+
+- The extension's name, description and popup in Traditional Chinese, Korean,
+  Spanish, Brazilian Portuguese and German, next to English, Simplified Chinese
+  and Japanese: the eight languages of the README. Chrome picks the language of
+  its own interface and falls back to English. `chrome-install` writes all eight.
+- The native messaging host also serves the ID that the Chrome Web Store gave
+  the extension (`hdkfnkgnognedhpofckdaohhoibondph`), next to the ID of the
+  copy loaded unpacked (`pdjokdgbgnffblhilfnendldimkccgck`), and
+  `chrome-install` registers both. The store listing is not published yet.
+- The READMEs describe the extension: a row in "What it can do", a safety item
+  and the missing Chrome Web Store listing among the known gaps.
+- A "Privacy" section in the extension guide: what the extension reads, where
+  it goes, and that it sends nothing anywhere else.
+
+### Changed
+
+- Extension version 0.3.0.
+
 ## [2.1.0] - 2026-12-14
 
 ### Added
@@ -424,6 +445,7 @@ Hardening before the first release:
   copies it and never displays it), when password fields are masked, and what
   start at sign-in registers.
 
-[Unreleased]: https://github.com/huuufu/deskuse/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/huuufu/deskuse/compare/v2.1.1...HEAD
+[2.1.1]: https://github.com/huuufu/deskuse/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/huuufu/deskuse/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/huuufu/deskuse/releases/tag/v2.0.0

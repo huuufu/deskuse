@@ -21,7 +21,7 @@ on a computer that matters to you.
 | 2.1.x   | Yes       |
 | < 2.1   | No        |
 
-2.1.0, released on 2026-12-14, is the latest release; 2.0.0, released on
+2.1.1, released on 2026-12-15, is the latest release; 2.0.0, released on
 2026-12-07, was the first. Fixes are made on the latest release line only, so
 please reproduce the problem on the latest release before reporting, and name
 the version you tested (or the commit, if you built from `main`).
@@ -430,9 +430,11 @@ the extension; that command sets `system_tools.enable_chrome_extension`, and
   resolved path it checked. With strict approvals it is asked every time, with
   the files listed and no "allow similar".
 - **The bridge.** Chrome starts `deskuse.exe` as the extension's native
-  messaging host, and the host serves only the extension with DeskUse's fixed
-  ID. DeskUse servers reach the host through a named pipe that only your
-  Windows account can open, with a token from a discovery file in
+  messaging host, and the host serves only DeskUse's extension, by its two
+  fixed IDs: the one of the copy loaded unpacked and, from 2.1.1 on, the one
+  the Chrome Web Store gave it. DeskUse servers reach the host through a
+  named pipe that only your Windows account can open, with a token from a
+  discovery file in
   `%LOCALAPPDATA%\DeskUse\chrome-bridge`. The host answers only a process that
   runs the same `deskuse.exe` file as itself, and a server sends its token only
   to the process the discovery file names, and only if that process runs the
@@ -473,7 +475,7 @@ processes have the same rights and access as the server.
 
 ## Known limitations
 
-This list describes version 2.1.0 and the code on the `main` branch. An
+This list describes version 2.1.1 and the code on the `main` branch. An
 item is removed when its fix is merged, and the fix is recorded in
 [CHANGELOG.md](CHANGELOG.md).
 

@@ -46,7 +46,7 @@ C:\Tools\deskuse\deskuse.exe doctor
     { "index": 0, "is_primary": true, "rect": { "bottom": 1080, "left": 0, "right": 1920, "top": 0 }, "scale_factor": 1.0 }
   ],
   "monitors_count": 1,
-  "version": "2.1.0",
+  "version": "2.1.1",
   "visible_windows_count": 12,
   "winrt_ocr_available": true
 }
