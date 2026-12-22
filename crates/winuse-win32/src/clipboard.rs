@@ -11,8 +11,8 @@ use windows::Win32::Graphics::Gdi::{
     DIB_RGB_COLORS, HBITMAP,
 };
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
-    RegisterClipboardFormatW, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
+    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::UI::Shell::{DragQueryFileW, DROPFILES, HDROP};
@@ -67,6 +67,12 @@ impl Drop for Open {
             let _ = CloseClipboard();
         }
     }
+}
+
+/// A number that is another one as soon as something else is on the clipboard.
+pub fn clipboard_number() -> u32 {
+    // SAFETY: a plain call.
+    unsafe { GetClipboardSequenceNumber() }
 }
 
 /// Read the clipboard: text if there is any, else files, else a picture.

@@ -35,6 +35,16 @@ fn needs_the_screen(action: &str) -> bool {
     looks || acts_on_the_screen(action)
 }
 
+/// How long the effect of an action is waited for before `next`; `None`: not at all.
+fn patience_before(next: &Value) -> Option<Patience> {
+    let action = action_name("deskuse", next);
+    if action == "clipboard" && !step_only_reads(next) {
+        // The program may not have fetched yet what it was told to paste.
+        return Some(Patience::AfterClick);
+    }
+    needs_the_screen(&action).then_some(Patience::BetweenSteps)
+}
+
 /// What to do when a step fails.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OnFail {
@@ -71,13 +81,15 @@ impl ToolRegistry {
         self.runtime.ensure_can_act()?;
         // Stopping and resuming between two steps voids the rest: the person did not stop
         // the AI to have it go on where it was.
-        let generation = self.runtime.stop_generation();
+        let mut generation = self.runtime.stop_generation();
 
         let mut report: Vec<Value> = Vec::with_capacity(steps.len());
         let mut last_hwnd = arg_hwnd(args);
         let mut failures = 0usize;
         // Whether something was done that the screen may still react to.
         let mut acted = false;
+        // What was on the clipboard before the first step that may put something there.
+        let mut clipboard = None;
 
         for (index, step) in steps.iter().enumerate() {
             let number = index + 1;
@@ -86,6 +98,15 @@ impl ToolRegistry {
             last_hwnd = arg_hwnd(step).or(last_hwnd);
 
             let trace = Trace::begin(&self.runtime, "deskuse", step);
+            let mut old_clipboard = false;
+            if action == "clipboard" {
+                let before = clipboard.take().filter(|_| step_only_reads(step));
+                if let Some(before) = before {
+                    old_clipboard = !self.wait_for_the_clipboard(before).await;
+                }
+            } else if clipboard.is_none() && acts_on_the_screen(&action) && self.is_host_desktop() {
+                clipboard = Some(clipboard_number());
+            }
             if action == "request_human" {
                 // It may take the person ten minutes. The other servers go on meanwhile.
                 desktop.turn = None;
@@ -107,11 +128,19 @@ impl ToolRegistry {
             let mut entry = json!({ "step": number, "action": asked });
             let failure = match outcome {
                 Ok(out) if !out.is_error => {
+                    if action == "request_human" && self.runtime.ensure_can_act().is_ok() {
+                        // The person was in control because the AI had asked for it, and they
+                        // have given control back.
+                        generation = self.runtime.stop_generation();
+                    }
                     acted |= !step_only_reads(step);
                     entry["ok"] = json!(true);
                     entry["summary"] = json!(out.summary);
                     if let Some(text) = extract_text_preview(&out.content, PREVIEW_CHARS) {
                         entry["output"] = json!(text);
+                    }
+                    if old_clipboard {
+                        entry["note"] = json!("Nothing new came on the clipboard, so this was on it before the steps above.");
                     }
                     let done = trace.entry(tool, out.summary, true, Some(out.risk), None);
                     self.runtime.log_action(done);
@@ -157,16 +186,17 @@ impl ToolRegistry {
             }
             report.push(entry);
 
-            let next = steps
-                .get(index + 1)
-                .map(|next| action_name("deskuse", next))
-                .unwrap_or_default();
+            let Some(next) = steps.get(index + 1) else {
+                continue;
+            };
             let waits_itself = step.get("wait_after_ms").is_some();
-            if acts_on_the_screen(&action) && needs_the_screen(&next) && !waits_itself {
-                if self.worked_behind() {
-                    self.settle_behind(Patience::BetweenSteps).await;
+            if let Some(patience) = patience_before(next).filter(|_| !waits_itself) {
+                if !acts_on_the_screen(&action) {
+                    // Nothing to wait for.
+                } else if self.worked_behind() {
+                    self.settle_behind(patience).await;
                 } else {
-                    self.settle(last_hwnd, Patience::BetweenSteps).await;
+                    self.settle(last_hwnd, patience).await;
                 }
             }
         }
@@ -209,6 +239,20 @@ impl ToolRegistry {
             },
             RiskLevel::L2Medium,
         ))
+    }
+
+    /// Wait for what the last steps have copied. Programs take their time for it, and until
+    /// then the clipboard has what was on it `before`. False when nothing new comes.
+    async fn wait_for_the_clipboard(&self, before: u32) -> bool {
+        const LONGEST: Duration = Duration::from_secs(1);
+        let until = Instant::now() + LONGEST;
+        while clipboard_number() == before {
+            if Instant::now() >= until || self.runtime.ensure_may_go_on().is_err() {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        true
     }
 
     /// The answer when a batch ends before its last step.
@@ -264,7 +308,9 @@ fn step_needs_turn(step: &Value) -> bool {
 }
 
 fn step_only_reads(step: &Value) -> bool {
-    only_reads(&tool_of(step), step)
+    let tool = tool_of(step);
+    let args = as_the_tool_takes_them(&tool, merge_unified_args(step));
+    args.is_ok_and(|args| only_reads(&tool, &args))
 }
 
 /// How long the screen is waited for at the end. After steps that only read, nothing is still
@@ -396,9 +442,25 @@ mod tests {
         }
         assert!(step_only_reads(&json!({"action": "Status"})));
         assert!(!step_only_reads(&json!({"action": "shell_start"})));
+        assert!(step_only_reads(&json!({"action": "clipboard"})));
+        assert!(!step_only_reads(
+            &json!({"action": "clipboard", "text": "x"})
+        ));
         // A wait or a file action after a click needs no extra moment, and nothing on the
         // screen moves because of a file action.
         assert!(!needs_the_screen("wait") && !needs_the_screen("fs_read"));
         assert!(!acts_on_the_screen("fs_write") && !acts_on_the_screen("wait"));
+        let before = |step: Value| patience_before(&step);
+        assert_eq!(
+            before(json!({"action": "click"})),
+            Some(Patience::BetweenSteps)
+        );
+        assert_eq!(before(json!({"action": "fs_read", "path": "C:\\a"})), None);
+        // What was to be pasted was replaced before the program had fetched it.
+        let write = json!({"action": "clipboard", "clipboard_action": "write", "text": "B"});
+        assert_eq!(before(write), Some(Patience::AfterClick));
+        // What is copied is waited for in another way: nothing on the screen changes.
+        let read = json!({"action": "clipboard", "clipboard_action": "read"});
+        assert_eq!(before(read), None);
     }
 }

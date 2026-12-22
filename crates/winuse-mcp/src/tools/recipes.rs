@@ -226,6 +226,8 @@ fn ensure_repeatable(steps: &[Value]) -> WinUseResult<()> {
         "tab_id",
     ];
     for (index, step) in steps.iter().enumerate() {
+        // As it is carried out: the arguments may be inside of `params`.
+        let step = &merge_unified_args(step);
         // A window is moved to a place on the screen, which is the same tomorrow.
         let moves_window = action_name("deskuse", step) == "window_control";
         let key = ONLY_NOW.iter().find(|key| {
@@ -396,6 +398,10 @@ mod tests {
             (json!({"action": "click", "element_id": 4}), "'element_id'"),
             (json!({"action": "click", "x": 4, "y": 5}), "'x'"),
             (json!({"action": "observe", "hwnd": 77}), "'hwnd'"),
+            (
+                json!({"action": "click", "params": {"element_id": 4}}),
+                "'element_id'",
+            ),
         ] {
             let why = ensure_repeatable(&[json!({"action": "wait"}), step]).unwrap_err();
             let why = why.to_string();

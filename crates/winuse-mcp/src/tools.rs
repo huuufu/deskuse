@@ -31,8 +31,8 @@ use winuse_sys::{
     fs_edit, fs_list, fs_read, fs_search_filtered, fs_write, list_system_processes, ShellManager,
 };
 use winuse_win32::{
-    bring_to_front, changes_can_be_watched, child_at, chord_activation, clipboard_read,
-    clipboard_write_files, collect_uia_elements, desktop_out_of_use, encode_image,
+    bring_to_front, changes_can_be_watched, child_at, chord_activation, clipboard_number,
+    clipboard_read, clipboard_write_files, collect_uia_elements, desktop_out_of_use, encode_image,
     ensure_input_arrives, field_kind, find_window_candidates_hiding_titles,
     find_window_candidates_in_list, fit, floating_popups, get_foreground_window_info,
     get_root_owner_window_hwnd, get_root_window_hwnd, get_window_info, has_classic_menu,
@@ -336,6 +336,8 @@ impl ToolRegistry {
     /// touches something also waits for the other servers on this desktop: every app that uses
     /// DeskUse over stdio has one of its own.
     async fn desktop(&self, touches: bool) -> WinUseResult<Desktop<'_>> {
+        // The one that has it may be waiting for the person, and that can take minutes.
+        self.runtime.ensure_can_act()?;
         // The other servers first: as long as they keep this call waiting, one that only looks
         // can go on.
         let (in_line, turn) = match touches {
@@ -719,21 +721,7 @@ impl ToolRegistry {
             return Ok(DispatchOutput::ok(content, summary, risk));
         }
 
-        let mut routed = merged;
-        if let Some(obj) = routed.as_object_mut() {
-            if mapped == "desktop_window_control" {
-                if let Some(wa) = obj.remove("window_action") {
-                    obj.insert("action".into(), wa);
-                } else {
-                    return Err(WinUseError::InvalidParams(format!(
-                        "window_control requires 'window_action' (one of: {})",
-                        window_actions().join(", ")
-                    )));
-                }
-            } else if mapped == "desktop_clipboard" {
-                route_unified_clipboard_action(obj);
-            }
-        }
+        let routed = as_the_tool_takes_them(mapped, merged)?;
         let _desktop = if !holding_gui_lock && needs_gui_lock(mapped) {
             Some(self.desktop(needs_turn(mapped, &routed)).await?)
         } else {
@@ -1175,6 +1163,13 @@ impl ToolRegistry {
                     )
                     .await?;
                 self.runtime.ensure_can_act()?;
+                if self.shell.preview_stdin_with(sid, input)? != combined_line {
+                    // Another call has written to the same line while the person was asked.
+                    return Err(WinUseError::InvalidParams(
+                        "Something else was written to this command while the person was asked, so nothing was sent. Call it again."
+                            .into(),
+                    ));
+                }
                 self.shell.send_input(sid, input).await?;
                 Ok((
                     vec![text_content(json!({ "ok": true, "session_id": sid }))],
@@ -1909,6 +1904,25 @@ impl SubstringFilter {
             .iter()
             .any(|field| field.to_lowercase().contains(&self.needle))
     }
+}
+
+/// The merged arguments of a unified call as `tool` takes them: `window_action` and
+/// `clipboard_action` are the `action` of their tools.
+fn as_the_tool_takes_them(tool: &str, mut args: Value) -> WinUseResult<Value> {
+    if let Some(obj) = args.as_object_mut() {
+        if tool == "desktop_window_control" {
+            let action = obj.remove("window_action").ok_or_else(|| {
+                WinUseError::InvalidParams(format!(
+                    "window_control requires 'window_action' (one of: {})",
+                    window_actions().join(", ")
+                ))
+            })?;
+            obj.insert("action".into(), action);
+        } else if tool == "desktop_clipboard" {
+            route_unified_clipboard_action(obj);
+        }
+    }
+    Ok(args)
 }
 
 /// `winuse` with `action: "clipboard"`: decide the clipboard operation. An explicit
@@ -4704,6 +4718,48 @@ mod tests {
         rt.trigger_emergency_stop("test");
         let err = reg.wait_for_the_person().await.unwrap_err();
         assert_eq!(err.code(), "EMERGENCY_STOPPED");
+    }
+
+    /// The person signed in and pressed Resume, and every step after that was refused: control had
+    /// changed hands in the middle of the batch. A call that came meanwhile hung until then.
+    #[tokio::test]
+    async fn a_batch_goes_on_after_the_person_has_helped() {
+        let (reg, rt) = make_registry();
+        let batch = json!({"action": "batch", "return_screenshot": false, "steps": [
+            {"action": "request_human", "prompt": "Please sign in", "timeout_ms": 20_000},
+            {"action": "wait", "ms": 50},
+        ]});
+        let running = {
+            let reg = Arc::clone(&reg);
+            tokio::spawn(async move { reg.call("deskuse", batch).await })
+        };
+        while rt.state() != EngineState::HumanTakeover {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        let other = reg.call("deskuse", json!({"action": "list_windows"}));
+        let refused = tokio::time::timeout(Duration::from_secs(5), other);
+        let refused = refused.await.expect("the answer comes at once").to_string();
+        assert!(refused.contains("HUMAN_TAKEOVER"), "{refused}");
+        rt.set_human_takeover(false);
+        let done = result_json(&running.await.unwrap());
+        assert_eq!(
+            (&done["ok"], &done["completed_steps"]),
+            (&json!(true), &json!(2))
+        );
+
+        // A stop in the middle still voids the rest, also when it was lifted by then.
+        let stopped = json!({"action": "batch", "return_screenshot": false, "steps": [
+            {"action": "wait", "ms": 200},
+            {"action": "wait", "ms": 50},
+        ]});
+        let stop = async {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            rt.set_human_takeover(true);
+            rt.set_human_takeover(false);
+        };
+        let (answer, ()) = tokio::join!(reg.call("deskuse", stopped), stop);
+        let answer = result_json(&answer);
+        assert_eq!(answer["ok"], false, "{answer}");
     }
 
     /// The AI of one app has asked the person to sign in somewhere. Between two keys the AI of

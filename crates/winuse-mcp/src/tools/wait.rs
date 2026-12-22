@@ -85,6 +85,16 @@ impl Goal {
         }
     }
 
+    /// Whether it is about something that goes away.
+    fn is_an_end(&self) -> bool {
+        matches!(
+            self,
+            Self::Window { gone: true, .. }
+                | Self::Control { gone: true, .. }
+                | Self::File { gone: true, .. }
+        )
+    }
+
     /// For messages: what did not happen in time.
     fn missed(&self) -> String {
         match self {
@@ -298,10 +308,13 @@ impl ToolRegistry {
         until: Instant,
     ) -> WinUseResult<(Check, Option<WindowInfo>)> {
         self.before_action().await;
+        // What is to go away may not have come yet: the click before this has only started it.
+        let may_still_come = self.last_effects_until().min(until);
+        let mut was_there = false;
         let mut window = None;
         loop {
             let looked = Instant::now();
-            let check = match goal {
+            let mut check = match goal {
                 Goal::Window { title, gone } => self.window_is_there(title, *gone).await?,
                 Goal::Control { wanted, gone } => {
                     self.control_is_there(args, &mut window, wanted, *gone)
@@ -309,8 +322,18 @@ impl ToolRegistry {
                 }
                 _ => Check::No,
             };
-            if matches!(check, Check::Yes(_)) || Instant::now() >= until {
-                return Ok((check, window));
+            let never_there = goal.is_an_end() && !was_there;
+            match &mut check {
+                Check::Yes(_) if never_there && Instant::now() < may_still_come => {}
+                Check::Yes(about) => {
+                    if never_there {
+                        about["seen"] = json!(false);
+                    }
+                    return Ok((check, window));
+                }
+                _ if Instant::now() >= until => return Ok((check, window)),
+                Check::No => was_there = true,
+                _ => {}
             }
             self.next_look_at(window.as_ref(), looked, until).await?;
         }
@@ -427,6 +450,8 @@ impl ToolRegistry {
             self.enforce_policy(decision, "desktop_wait", &what, "wait for a file", None)
                 .await?;
         }
+        let may_still_come = self.last_effects_until().min(until);
+        let mut was_there = false;
         // A download may have ended just before the call that waits for it.
         let since = SystemTime::now() - Duration::from_secs(60);
         let mut last: Option<(PathBuf, u64, u32)> = None;
@@ -437,7 +462,13 @@ impl ToolRegistry {
                 .await
                 .unwrap_or_default();
             match found {
-                None if gone => return Ok((true, json!({}))),
+                None if gone && was_there => return Ok((true, json!({}))),
+                None if gone => {
+                    if Instant::now() >= may_still_come {
+                        return Ok((true, json!({ "seen": false })));
+                    }
+                }
+                Some(_) if gone => was_there = true,
                 Some((file, size, free)) if !gone => {
                     let same = |(f, s, _): &(PathBuf, u64, u32)| *f == file && *s == size;
                     let checks = last.take().filter(same).map_or(1, |(_, _, n)| n + 1);
@@ -567,6 +598,41 @@ fn fits(pattern: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// In a batch, the wait for the end of an export came a few milliseconds after the click that
+    /// starts it, when nothing had begun yet, and said that it was over.
+    #[tokio::test]
+    async fn what_is_to_go_away_may_only_be_about_to_come() {
+        let (tools, _) = crate::tools::tests::make_registry();
+        let file = std::env::temp_dir().join(format!("deskuse-gone-{}", std::process::id()));
+        let wait = json!({
+            "path": file.display().to_string(), "gone": true, "timeout_ms": 8_000,
+            "return_screenshot": false
+        });
+        let text = |answer: Value| answer["content"][0]["text"].as_str().unwrap().to_string();
+        *tools.acted.lock() = Some(Instant::now());
+        let export = async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            std::fs::write(&file, "half").unwrap();
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            std::fs::remove_file(&file).unwrap();
+        };
+        let began = Instant::now();
+        let (answer, ()) = tokio::join!(tools.call("desktop_wait", wait.clone()), export);
+        assert!(began.elapsed() >= Duration::from_millis(900));
+        let answer = text(answer);
+        assert!(
+            answer.contains("\"matched\":true") && !answer.contains("seen"),
+            "{answer}"
+        );
+        // Long after the last action nothing is still to come, and the answer says that it was
+        // never there.
+        *tools.acted.lock() = Some(Instant::now() - Duration::from_secs(5));
+        let began = Instant::now();
+        let answer = text(tools.call("desktop_wait", wait).await);
+        assert!(began.elapsed() < Duration::from_millis(900));
+        assert!(answer.contains("\"seen\":false"), "{answer}");
+    }
 
     /// A window that had closed before the wait began, or that opened after a while, ended the
     /// call with FOCUS_FAILED, whatever its time limit was.

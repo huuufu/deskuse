@@ -270,6 +270,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `shift+del`, `super+r` and "Return" in a chat went through without a question,
   because the rules say `shift+delete`, `win+r` and `enter`. In Chrome, Enter
   with Shift on a button is asked about like Enter alone.
+- In a batch, reading the clipboard after Ctrl+C waits until the program has
+  copied something. It came too early and returned what was on the clipboard
+  before. What is written to the clipboard after Ctrl+V no longer replaces what
+  was to be pasted.
 - No window is brought to the front while the person types or uses the mouse.
   Only clicks and keys waited for a pause before; opening a program,
   `focus_window`, `window_control` and `observe` with `target_window` did not,
