@@ -755,11 +755,12 @@ impl ToolRegistry {
     }
 
     /// Remember what the screen looks like now, so that only the effect of the action that
-    /// follows counts as a change.
-    pub(super) async fn before_action(&self) {
-        if self.is_host_desktop() {
-            let _ = tokio::task::spawn_blocking(watch_from_now).await;
-        }
+    /// follows counts as a change. False when changes cannot be watched, at least not yet.
+    pub(super) async fn before_action(&self) -> bool {
+        self.is_host_desktop()
+            && tokio::task::spawn_blocking(watch_from_now)
+                .await
+                .unwrap_or(false)
     }
 
     /// The part of the screen in which the effect of an action on window `hwnd` shows.
@@ -1429,15 +1430,17 @@ impl ToolRegistry {
             fits = self.look_for(&window, wanted, true).await?;
             how = "scrolled right to it".into();
         }
+        let middle = window.rect.is_valid().then(|| window.rect.center());
         let input = ScrollInput {
             element: None,
-            screen_xy: Some(aimed.point.unwrap_or_else(|| window.rect.center())),
+            screen_xy: aimed.point.or(middle),
             direction: arg_str(args, "direction").unwrap_or("down").to_string(),
             amount: args.get("amount").and_then(Value::as_i64).unwrap_or(5) as i32,
             modifiers: Vec::new(),
         };
         let until = Instant::now() + LONGEST;
         let mut turns = 0;
+        let mut at_the_end = false;
         while fits.none() && Instant::now() < until {
             self.runtime.ensure_can_act()?;
             self.before_action().await;
@@ -1445,6 +1448,7 @@ impl ToolRegistry {
             let settled = self.settle(Some(window.hwnd), Patience::AfterInput).await;
             turns += 1;
             if settled.is_some_and(|s| s.changed.is_none()) {
+                at_the_end = true;
                 break;
             }
             fits = self.look_for(&window, wanted, true).await?;
@@ -1453,13 +1457,13 @@ impl ToolRegistry {
         let el = match fits.all.into_iter().next() {
             Some(el) => el,
             None => {
-                return Err(WinUseError::ElementNotFound(format!(
-                    "Nothing in window '{}' ({}) says {}. The view was scrolled {} as far as it goes. Call observe to see what is there.",
-                    self.safe_window_title(&window),
-                    window.process_name,
-                    wanted.describe(),
-                    input.direction
-                )))
+                let (title, program) = (self.safe_window_title(&window), &window.process_name);
+                let (what, way) = (wanted.describe(), &input.direction);
+                return Err(WinUseError::ElementNotFound(if at_the_end {
+                    format!("Nothing in window '{title}' ({program}) says {what}. The view was scrolled {way} as far as it goes. Call observe to see what is there.")
+                } else {
+                    format!("{what} has not come up in window '{title}' ({program}) after {turns} turns of the wheel ({way}), and there is more to come. The same call goes on from here; a larger 'amount' goes faster.")
+                }));
             }
         };
         shown.aim(Some(el.rect.center()), Some(&el));

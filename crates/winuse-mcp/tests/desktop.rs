@@ -40,6 +40,8 @@ mod form {
     const RESULT: usize = 111;
     const FILE_MENU_FIRST: usize = 200;
     const DELAY: usize = 1;
+    /// Do not answer for so many milliseconds.
+    pub const HANG: u32 = WM_APP + 2;
     /// Where the words are that no control knows about, inside of the window.
     pub const PAINTED: RECT = RECT {
         left: 20,
@@ -71,6 +73,11 @@ mod form {
                 let result = GetDlgItem(hwnd, RESULT as i32).unwrap();
                 let _ = SetWindowTextW(result, w!("Finished at last"));
                 println!("finished");
+                LRESULT(0)
+            }
+            HANG => {
+                println!("hangs");
+                std::thread::sleep(std::time::Duration::from_millis(wparam.0 as u64));
                 LRESULT(0)
             }
             WM_LBUTTONDOWN => {
@@ -255,6 +262,21 @@ impl Form {
         }
     }
 
+    /// Ask it to do something, see the messages in [`form`].
+    fn ask(&self, what: u32, how: usize) {
+        use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+        let hwnd = HWND(self.hwnd as _);
+        unsafe {
+            windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                hwnd,
+                what,
+                WPARAM(how),
+                LPARAM(0),
+            )
+            .unwrap();
+        }
+    }
+
     /// Forget what it has said so far.
     fn hush(&self) {
         while self.said.try_recv().is_ok() {}
@@ -387,8 +409,10 @@ async fn quietly_controls_are_found_by_name_kind_and_neighbour() {
     let field = find(json!({"find": "your name", "role": "field"})).await;
     assert_eq!(field["elements"][0]["type"], "Edit", "{field}");
     assert_eq!(field["elements"][0]["value"], "nobody");
+    // The password field is there, but not what is in it.
     let secret = find(json!({"find": "password", "role": "field"})).await;
-    assert_eq!(secret["found"], 0, "{secret}");
+    assert_eq!(names(&secret), ["Password"], "{secret}");
+    assert_eq!(secret["elements"][0].get("value"), None, "{secret}");
     let nothing = find(json!({"find": "no such thing"})).await;
     assert_eq!(nothing["found"], 0);
 }
@@ -431,6 +455,53 @@ async fn quietly_waiting_ends_with_what_was_waited_for() {
         "action": "wait", "wait_for_window_title": "test form for", "return_screenshot": false
     });
     assert_eq!(tools.ok(title).await["hwnd"], tools.form.hwnd);
+}
+
+/// The program is busy and does not answer. That a button cannot be found then does not mean
+/// that it is gone.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "shows a window on the real desktop"]
+async fn quietly_a_program_that_hangs_has_not_finished() {
+    let tools = tools(false);
+    let gone = |ms: u64| {
+        json!({
+            "action": "wait", "find": "Start", "role": "button", "gone": true,
+            "timeout_ms": ms, "return_screenshot": false
+        })
+    };
+    tools.form.ask(form::HANG, 6_000);
+    tools.form.says("hangs");
+    let why = tools.fails(gone(2_000)).await;
+    assert!(
+        why.contains("TIMEOUT") && why.contains("did not answer"),
+        "{why}"
+    );
+    // It answers again, and the button is there.
+    let found =
+        json!({"action": "wait", "find": "Start", "timeout_ms": 9_000, "return_screenshot": false});
+    assert_eq!(tools.ok(found).await["matched"], true);
+    let why = tools.fails(gone(600)).await;
+    assert!(
+        why.contains("'Start' (Button/SplitButton) is still there"),
+        "{why}"
+    );
+}
+
+/// Nothing had looked at the screen for a while, so the connection to it had to be opened
+/// first. Waiting for a change gave up at once then.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "shows a window on the real desktop"]
+async fn quietly_waiting_for_a_change_does_not_give_up_early() {
+    let tools = tools(false);
+    let still = json!({
+        "action": "wait", "until": "change", "timeout_ms": 1_500, "return_screenshot": false
+    });
+    let (answer, text, took) = tools.call(still).await;
+    // The window lies behind others. Either something in its place changed, or the time is up.
+    if answer["isError"] == true {
+        assert!(text.contains("TIMEOUT"), "{text}");
+        assert!(took >= 1_400.0, "gave up after {took:.0} ms");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

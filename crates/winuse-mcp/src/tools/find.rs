@@ -157,6 +157,7 @@ impl Wanted {
         Fits {
             equals: fits.iter().take_while(|(r, _)| *r == fits[0].0).count(),
             all: fits.into_iter().map(|(_, el)| el.clone()).collect(),
+            sure: false,
         }
     }
 
@@ -181,7 +182,10 @@ impl Wanted {
 pub(super) struct Fits {
     pub all: Vec<ElementNode>,
     /// So many of them fit equally well as the first.
-    equals: usize,
+    pub equals: usize,
+    /// Everything was looked at: what is not in the list is not there. Otherwise the program
+    /// did not answer, or its text could not be seen.
+    pub sure: bool,
 }
 
 impl Fits {
@@ -381,6 +385,12 @@ fn with_popups(window: &WindowInfo, popups: &[(isize, Rect)]) -> Rect {
     all.fold(window.rect, |all, rect| all.union(rect))
 }
 
+/// Controls that were found, and whether these are all there are.
+pub(super) struct Controls {
+    pub all: Vec<ElementNode>,
+    pub complete: bool,
+}
+
 impl ToolRegistry {
     /// Look for a control in a window: among those with such a name, then among all of them
     /// (names that are written in an unusual way, and what fields contain), and then in the
@@ -398,35 +408,46 @@ impl ToolRegistry {
                 .active()
                 .observe(None, 0, true, None, false)
                 .await?;
-            return Ok(wanted.fits(&self.shown_names(seen.elements)));
+            let mut fits = wanted.fits(&self.shown_names(seen.elements));
+            fits.sure = true;
+            return Ok(fits);
         }
         // What is asked for by its neighbour needs all of them.
         if wanted.near.is_none() {
             let some = self.controls_of(window, Some(&wanted.text)).await;
-            let fits = wanted.fits(&self.shown_names(some));
+            let fits = wanted.fits(&self.shown_names(some.all));
             if !fits.none() {
                 return Ok(fits);
             }
         }
-        let all = self.shown_names(self.controls_of(window, None).await);
-        let fits = wanted.fits(&all);
-        if !fits.none() || !read_pixels || !wanted.may_be_text() {
+        let found = self.controls_of(window, None).await;
+        let all = self.shown_names(found.all);
+        let mut fits = wanted.fits(&all);
+        fits.sure = found.complete;
+        if !fits.none() || !wanted.may_be_text() {
             return Ok(fits);
         }
-        let mut read = self.shown_names(self.text_in_pixels(window, wanted).await);
+        // A program that tells its controls tells its text, too. Where it tells next to
+        // nothing, only the pixels can say what is there.
+        let tells = all.len() >= self.cfg.capture.ocr_min_uia_elements;
+        if !read_pixels {
+            fits.sure &= tells;
+            return Ok(fits);
+        }
+        let read = self.text_in_pixels(window, wanted).await;
+        let sure = found.complete && (tells || read.is_some());
+        let mut read = self.shown_names(read.unwrap_or_default());
         if wanted.near.is_some() {
             read.extend(all);
         }
-        Ok(wanted.fits(&read))
+        let mut fits = wanted.fits(&read);
+        fits.sure = sure;
+        Ok(fits)
     }
 
     /// The controls of a window and of what floats above it. With `only`: those with this in
     /// their name.
-    pub(super) async fn controls_of(
-        &self,
-        window: &WindowInfo,
-        only: Option<&str>,
-    ) -> Vec<ElementNode> {
+    pub(super) async fn controls_of(&self, window: &WindowInfo, only: Option<&str>) -> Controls {
         let popups = floating_popups(window.hwnd);
         let request = UiaCollectRequest {
             hwnd: Some(window.hwnd),
@@ -437,18 +458,30 @@ impl ToolRegistry {
             timeout_ms: 1_500,
             only: only.map(str::to_string),
         };
-        tokio::task::spawn_blocking(move || collect_uia_elements(request))
-            .await
-            .map(|found| found.elements)
-            .unwrap_or_default()
+        let found = tokio::task::spawn_blocking(move || collect_uia_elements(request)).await;
+        let Ok(found) = found else {
+            return Controls {
+                all: Vec::new(),
+                complete: false,
+            };
+        };
+        Controls {
+            all: found.elements,
+            complete: found.complete,
+        }
     }
 
-    /// The places in a window where `wanted` is written, read from the pixels.
-    async fn text_in_pixels(&self, window: &WindowInfo, wanted: &Wanted) -> Vec<ElementNode> {
+    /// The places in a window where `wanted` is written, read from the pixels. `None` when they
+    /// cannot be read.
+    async fn text_in_pixels(
+        &self,
+        window: &WindowInfo,
+        wanted: &Wanted,
+    ) -> Option<Vec<ElementNode>> {
         let (text, near) = (wanted.text.clone(), wanted.near.clone());
         let hwnd = window.hwnd;
-        let lines = self.read_window(window).await;
-        lines
+        let lines = self.read_window(window).await?;
+        let places = lines
             .into_iter()
             .filter_map(|line| {
                 // Whatever says more than the text is shown whole, so that "Save" and "Save
@@ -467,21 +500,19 @@ impl ToolRegistry {
                     ..ElementNode::default()
                 })
             })
-            .collect()
+            .collect();
+        Some(places)
     }
 
     /// The text in the visible part of a window and what floats above it, from its pixels.
-    pub(super) async fn read_window(&self, window: &WindowInfo) -> Vec<TextLine> {
+    pub(super) async fn read_window(&self, window: &WindowInfo) -> Option<Vec<TextLine>> {
         let place = with_popups(window, &floating_popups(window.hwnd));
-        let Some(place) = place.intersection(virtual_screen_rect()) else {
-            return Vec::new();
-        };
+        let place = place.intersection(virtual_screen_rect())?;
         let (policy, hwnd) = (Arc::clone(&self.policy), window.hwnd);
         tokio::task::spawn_blocking(move || read_place(place, hwnd, &policy))
             .await
+            .ok()?
             .ok()
-            .and_then(Result::ok)
-            .unwrap_or_default()
     }
 
     /// Controls with the names an observation would show, secrets removed: what is hidden
@@ -799,6 +830,43 @@ mod tests {
         assert_eq!(found(json!({"find": "save", "nth": 3}), &all), [0]);
     }
 
+    /// After `zoom` the last picture is a small part of the screen. The numbers of a control
+    /// outside of it were given in screen pixels, and a click with them hit something else.
+    #[tokio::test]
+    async fn a_place_that_the_last_picture_does_not_show_has_no_coordinates() {
+        let (reg, runtime) = crate::tools::tests::make_registry();
+        let button = Rect::new(1460, 880, 1540, 920);
+        assert_eq!(reg.in_picture(button), Some([1460, 880, 1540, 920]));
+        let picture = |capture_rect: Rect, scale: f64| {
+            Arc::new(ObservationResult {
+                observation_id: "picture".into(),
+                timestamp: winuse_common::UtcTimestamp::now(),
+                mode: IsolationMode::Host,
+                target_hwnd: None,
+                active_window: None,
+                capture_rect,
+                image_width: 1_000,
+                image_height: 1_000,
+                scale_x: scale,
+                scale_y: scale,
+                mime_type: "image/jpeg".into(),
+                image_bytes: Vec::new(),
+                elements: Vec::new(),
+                redacted_regions: 0,
+                ocr_used: false,
+                timing_ms: Default::default(),
+            })
+        };
+        runtime.record_visual_observation(picture(Rect::new(0, 0, 1920, 1080), 1.5));
+        assert_eq!(reg.in_picture(button), Some([973, 587, 1027, 613]));
+        runtime.record_visual_observation(picture(Rect::new(1400, 800, 1600, 1000), 0.25));
+        assert_eq!(reg.in_picture(button), Some([240, 320, 560, 480]));
+        runtime.record_visual_observation(picture(Rect::new(0, 0, 300, 200), 0.25));
+        assert_eq!(reg.in_picture(button), None);
+        let listed = reg.listed(&[placed("Submit", "Button", button)]);
+        assert_eq!(listed, "nth=1: Button 'Submit'");
+    }
+
     #[test]
     fn several_are_counted_in_reading_order() {
         // Two rows whose cells do not begin at exactly the same height.
@@ -896,43 +964,6 @@ mod tests {
         assert_eq!(first(&all), 100);
         // A program that does not say what its fields are is still typed into.
         assert_eq!(first(&all[..1]), 0);
-    }
-
-    /// After `zoom` the last picture is a small part of the screen. The numbers of a control
-    /// outside of it were given in screen pixels, and a click with them hit something else.
-    #[tokio::test]
-    async fn a_place_that_the_last_picture_does_not_show_has_no_coordinates() {
-        let (reg, runtime) = crate::tools::tests::make_registry();
-        let button = Rect::new(1460, 880, 1540, 920);
-        assert_eq!(reg.in_picture(button), Some([1460, 880, 1540, 920]));
-        let picture = |capture_rect: Rect, scale: f64| {
-            Arc::new(ObservationResult {
-                observation_id: "picture".into(),
-                timestamp: winuse_common::UtcTimestamp::now(),
-                mode: IsolationMode::Host,
-                target_hwnd: None,
-                active_window: None,
-                capture_rect,
-                image_width: 1_000,
-                image_height: 1_000,
-                scale_x: scale,
-                scale_y: scale,
-                mime_type: "image/jpeg".into(),
-                image_bytes: Vec::new(),
-                elements: Vec::new(),
-                redacted_regions: 0,
-                ocr_used: false,
-                timing_ms: Default::default(),
-            })
-        };
-        runtime.record_visual_observation(picture(Rect::new(0, 0, 1920, 1080), 1.5));
-        assert_eq!(reg.in_picture(button), Some([973, 587, 1027, 613]));
-        runtime.record_visual_observation(picture(Rect::new(1400, 800, 1600, 1000), 0.25));
-        assert_eq!(reg.in_picture(button), Some([240, 320, 560, 480]));
-        runtime.record_visual_observation(picture(Rect::new(0, 0, 300, 200), 0.25));
-        assert_eq!(reg.in_picture(button), None);
-        let listed = reg.listed(&[placed("Submit", "Button", button)]);
-        assert_eq!(listed, "nth=1: Button 'Submit'");
     }
 
     #[test]

@@ -31,11 +31,12 @@ use winuse_sys::{
     fs_edit, fs_list, fs_read, fs_search_filtered, fs_write, list_system_processes, ShellManager,
 };
 use winuse_win32::{
-    bring_to_front, chord_activation, clipboard_read, clipboard_write_files, collect_uia_elements,
-    desktop_out_of_use, encode_image, ensure_input_arrives, find_window_candidates_hiding_titles,
-    find_window_candidates_in_list, fit, floating_popups, get_foreground_window_info,
-    get_root_owner_window_hwnd, get_root_window_hwnd, get_window_info, is_ai_host_browser_window,
-    is_browser_window, is_hwnd_owned_by_or_same, is_point_on_any_monitor, is_window_busy,
+    bring_to_front, changes_can_be_watched, chord_activation, clipboard_read,
+    clipboard_write_files, collect_uia_elements, desktop_out_of_use, encode_image,
+    ensure_input_arrives, find_window_candidates_hiding_titles, find_window_candidates_in_list,
+    fit, floating_popups, get_foreground_window_info, get_root_owner_window_hwnd,
+    get_root_window_hwnd, get_window_info, is_ai_host_browser_window, is_browser_window,
+    is_hwnd_owned_by_or_same, is_point_on_any_monitor, is_window_busy,
     is_window_same_app_foreground, list_monitors, list_windows, monitor_index_for_hwnd,
     observe_place, read_place, text_of_main_control, uia_element_at_point_checked,
     uia_focused_element_checked, uia_read_text, uia_scroll_into_view, virtual_screen_rect,

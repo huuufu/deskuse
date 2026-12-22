@@ -19,6 +19,8 @@ const REST_MS: u64 = 600;
 /// A check comes at least this often, also when no change was seen: a window behind others
 /// changes unseen.
 const LOOK_AGAIN: Duration = Duration::from_millis(400);
+/// Longest wait for the connection to the screen, which is opened when it is needed.
+const CONNECTING: Duration = Duration::from_secs(2);
 
 /// What a call waits for.
 #[derive(Debug, Clone, PartialEq)]
@@ -125,20 +127,27 @@ impl ToolRegistry {
         let hwnd = window.as_ref().map(|w| w.hwnd);
 
         // Whether it happened, and what the answer says about it.
+        let mut hint = "";
         let (reached, about) = match &goal {
             Goal::Time(ms) => {
                 self.sleep(*ms).await?;
                 (true, json!({}))
             }
             Goal::Window { .. } | Goal::Control { .. } => {
-                let found = self.check_until(&goal, window.as_ref(), until).await?;
-                (found.is_some(), found.unwrap_or(Value::Null))
+                let check = self.check_until(&goal, window.as_ref(), until).await?;
+                if check == Check::CannotTell {
+                    hint = " The program did not answer, or its window is behind others and shows its text only in the picture: bring it to the front with focus_window.";
+                }
+                match check {
+                    Check::Yes(about) => (true, about),
+                    _ => (false, Value::Null),
+                }
             }
             Goal::File { path, gone } => self.wait_for_file(path, *gone, until).await?,
-            Goal::Change => {
-                self.before_action().await;
-                (self.next_look(window.as_ref(), until).await?, json!({}))
-            }
+            Goal::Change => (
+                self.wait_for_any_change(window.as_ref(), until).await?,
+                json!({}),
+            ),
             Goal::Rest(ms) => (
                 self.wait_for_rest(window.as_ref(), *ms, until).await?,
                 json!({}),
@@ -148,7 +157,7 @@ impl ToolRegistry {
         let waited_ms = started.elapsed().as_millis() as u64;
         if !reached {
             return Err(WinUseError::Timeout(format!(
-                "Waited {:.1} s: {}. Call observe to see what is there instead.",
+                "Waited {:.1} s: {}.{hint} Call observe to see what is there instead.",
                 waited_ms as f64 / 1_000.0,
                 goal.missed()
             )));
@@ -194,11 +203,29 @@ impl ToolRegistry {
         }
     }
 
-    /// Wait for the next change on the screen, but not beyond `until`. False when none came.
-    async fn next_look(&self, window: Option<&WindowInfo>, until: Instant) -> WinUseResult<bool> {
-        let left = until.saturating_duration_since(Instant::now());
+    /// Watch the screen from now on. False when changes cannot be seen here: in a guest, or
+    /// where the screen cannot be duplicated.
+    async fn begin_to_watch(&self) -> bool {
+        let until = Instant::now() + CONNECTING;
+        while !self.before_action().await {
+            if !self.is_host_desktop() || !changes_can_be_watched() || Instant::now() >= until {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        true
+    }
+
+    /// Wait for the next change on the screen, but not beyond `until`. False when none came,
+    /// `None` when changes cannot be seen, or no longer.
+    async fn next_look(
+        &self,
+        window: Option<&WindowInfo>,
+        until: Instant,
+    ) -> WinUseResult<Option<bool>> {
         let mut seen = None;
         if self.is_host_desktop() {
+            let left = until.saturating_duration_since(Instant::now());
             let region = match window {
                 Some(window) => get_window_info(window.hwnd).map_or(window.rect, |w| w.rect),
                 None => self.region_of(None),
@@ -213,12 +240,39 @@ impl ToolRegistry {
             .flatten();
         }
         self.runtime.ensure_can_act()?;
-        match seen {
-            Some(changed) => Ok(changed),
-            // Changes cannot be watched here.
-            None => {
-                tokio::time::sleep(left.min(Duration::from_millis(150))).await;
-                Ok(false)
+        Ok(seen)
+    }
+
+    /// Wait until something looks different. Where nobody tells what has changed, pictures are
+    /// compared.
+    async fn wait_for_any_change(
+        &self,
+        window: Option<&WindowInfo>,
+        until: Instant,
+    ) -> WinUseResult<bool> {
+        while self.begin_to_watch().await {
+            if let Some(changed) = self.next_look(window, until).await? {
+                return Ok(changed);
+            }
+            // The connection broke, by a change of the resolution for example.
+            if Instant::now() >= until {
+                return Ok(false);
+            }
+        }
+        let hwnd = window.map(|w| w.hwnd);
+        let monitor = hwnd.map_or(0, monitor_index_for_hwnd);
+        let driver = self.isolation.active();
+        let first = driver.observe_fast_visual(hwnd, monitor, false).await?;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(false);
+            }
+            tokio::time::sleep(left.min(LOOK_AGAIN)).await;
+            self.runtime.ensure_can_act()?;
+            let now = driver.observe_fast_visual(hwnd, monitor, false).await?;
+            if now.image_bytes != first.image_bytes {
+                return Ok(true);
             }
         }
     }
@@ -230,30 +284,34 @@ impl ToolRegistry {
         goal: &Goal,
         window: Option<&WindowInfo>,
         until: Instant,
-    ) -> WinUseResult<Option<Value>> {
+    ) -> WinUseResult<Check> {
         self.before_action().await;
         loop {
             let asked = Instant::now();
-            let found = match goal {
+            let check = match goal {
                 Goal::Window { title, gone } => self.window_is_there(title, *gone).await?,
                 Goal::Control { wanted, gone } => {
                     self.control_is_there(window, wanted, *gone).await?
                 }
-                _ => None,
+                _ => Check::No,
             };
-            if found.is_some() || Instant::now() >= until {
-                return Ok(found);
+            if matches!(check, Check::Yes(_)) || Instant::now() >= until {
+                return Ok(check);
             }
             let pause = asked.elapsed().clamp(Duration::from_millis(30), LOOK_AGAIN);
             tokio::time::sleep(pause).await;
             let next = (Instant::now() + LOOK_AGAIN).min(until);
-            self.next_look(window, next).await?;
+            if self.next_look(window, next).await?.is_none() {
+                let left = next.saturating_duration_since(Instant::now());
+                tokio::time::sleep(left.min(Duration::from_millis(150))).await;
+                self.before_action().await;
+            }
         }
     }
 
     /// Whether a window with this title is there (or, for `gone`, is not). With it, what the
     /// answer says about the window.
-    async fn window_is_there(&self, title: &str, gone: bool) -> WinUseResult<Option<Value>> {
+    async fn window_is_there(&self, title: &str, gone: bool) -> WinUseResult<Check> {
         let needle = title.to_ascii_lowercase();
         let windows = self.isolation.active().list_windows().await?;
         // Matched against what the result shows: a sensitive window has no title for this
@@ -263,14 +321,14 @@ impl ToolRegistry {
             .into_iter()
             .find(|w| self.wait_title_matches(w, &needle));
         Ok(match (window, gone) {
-            (Some(w), false) => Some(json!({
+            (Some(w), false) => Check::Yes(json!({
                 "hwnd": w.hwnd,
                 "title": self.safe_window_title(&w),
                 "process_name": w.process_name,
                 "is_responding": w.is_responding
             })),
-            (None, true) => Some(json!({})),
-            _ => None,
+            (None, true) => Check::Yes(json!({})),
+            _ => Check::No,
         })
     }
 
@@ -280,19 +338,17 @@ impl ToolRegistry {
         asked: Option<&WindowInfo>,
         wanted: &Wanted,
         gone: bool,
-    ) -> WinUseResult<Option<Value>> {
+    ) -> WinUseResult<Check> {
+        if gone && asked.is_some_and(|w| get_window_info(w.hwnd).is_none()) {
+            // Its window is closed, and everything in it with it.
+            return Ok(Check::Yes(json!({ "window": "closed" })));
+        }
         // Without a window in the call it is the one in front, which may be another one by
         // now: a dialog has opened.
         let window = self.window_to_search(asked)?;
-        let in_front = get_foreground_window_info().is_some_and(|w| w.hwnd == window.hwnd);
+        let in_front = self.is_in_front(&window);
         let fits = self.look_for(&window, wanted, in_front).await?;
-        Ok(match (fits.all.into_iter().next(), gone) {
-            (Some(el), false) => Some(json!({
-                "hit": { "type": el.control_type, "name": truncate(&el.name, 80) }
-            })),
-            (None, true) => Some(json!({})),
-            _ => None,
-        })
+        Ok(Check::of(fits, gone))
     }
 
     /// Wait for a file, for example the end of a download or an export. It counts once nobody
@@ -350,19 +406,48 @@ impl ToolRegistry {
         ms: u64,
         until: Instant,
     ) -> WinUseResult<bool> {
-        self.before_action().await;
-        loop {
-            let still = Instant::now() + Duration::from_millis(ms);
-            if still > until {
-                return Ok(false);
+        let time = Duration::from_millis(ms);
+        while self.begin_to_watch().await {
+            loop {
+                let still = Instant::now() + time;
+                if still > until {
+                    return Ok(false);
+                }
+                match self.next_look(window, still).await? {
+                    Some(true) => {}
+                    Some(false) => return Ok(true),
+                    // The connection broke; the time begins again with the next one.
+                    None => break,
+                }
             }
-            let started = Instant::now();
-            if !self.next_look(window, still).await? {
-                // Where changes cannot be watched, the time has to do.
-                let left = Duration::from_millis(ms).saturating_sub(started.elapsed());
-                tokio::time::sleep(left).await;
-                return Ok(true);
-            }
+        }
+        // Where changes cannot be watched, the time has to do.
+        self.sleep(ms).await?;
+        Ok(true)
+    }
+}
+
+/// What one look has shown.
+#[derive(Debug, Clone, PartialEq)]
+enum Check {
+    /// It is so. With what the answer says about it.
+    Yes(Value),
+    No,
+    /// The program did not answer, or its text could not be seen.
+    CannotTell,
+}
+
+impl Check {
+    /// Whether a control is there (or, for `gone`, is not). "Not found" means that it is gone
+    /// only when everything was looked at.
+    fn of(fits: find::Fits, gone: bool) -> Self {
+        match (fits.all.into_iter().next(), gone) {
+            (Some(el), false) => Self::Yes(json!({
+                "hit": { "type": el.control_type, "name": truncate(&el.name, 80) }
+            })),
+            (None, true) if fits.sure => Self::Yes(json!({})),
+            (None, _) if !fits.sure => Self::CannotTell,
+            _ => Self::No,
         }
     }
 }
@@ -420,6 +505,29 @@ fn fits(pattern: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A program that is busy does not answer. Waiting for its "Cancel" button to go away
+    /// ended at once then, and the batch went on while the work was still being done.
+    #[test]
+    fn not_seen_is_not_gone() {
+        let fits = |names: &[&str], sure: bool| find::Fits {
+            all: names
+                .iter()
+                .map(|name| ElementNode {
+                    name: (*name).into(),
+                    ..Default::default()
+                })
+                .collect(),
+            sure,
+            ..Default::default()
+        };
+        assert_eq!(Check::of(fits(&[], true), true), Check::Yes(json!({})));
+        assert_eq!(Check::of(fits(&[], false), true), Check::CannotTell);
+        assert_eq!(Check::of(fits(&["Cancel"], false), true), Check::No);
+        assert_eq!(Check::of(fits(&[], true), false), Check::No);
+        let there = Check::of(fits(&["Done"], false), false);
+        assert!(matches!(there, Check::Yes(about) if about["hit"]["name"] == "Done"));
+    }
 
     #[test]
     fn a_star_stands_for_anything() {

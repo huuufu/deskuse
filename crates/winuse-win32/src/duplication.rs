@@ -112,6 +112,11 @@ pub(crate) fn warm_up() {
     }
 }
 
+/// Whether this PC does not hand out the picture of its screen.
+pub(crate) fn was_refused() -> bool {
+    matches!(&*STATE.lock(), State::Unavailable(since) if since.elapsed() < RETRY_AFTER)
+}
+
 fn close_when_idle(id: u64) {
     loop {
         std::thread::sleep(IDLE / 6);

@@ -207,6 +207,12 @@ pub fn watch_from_now() -> bool {
     watched
 }
 
+/// Whether changes can be watched on this PC: the connection to the screen is open, or can be
+/// opened. False for a while after that was refused.
+pub fn changes_can_be_watched() -> bool {
+    !crate::duplication::was_refused()
+}
+
 /// Whether the screen was seen to be at rest less than `time` ago.
 pub(crate) fn came_to_rest_within(time: Duration) -> bool {
     AT_REST.lock().is_some_and(|at| at.elapsed() < time)

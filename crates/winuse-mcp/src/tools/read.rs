@@ -172,7 +172,7 @@ impl ToolRegistry {
         let answer = tokio::task::spawn_blocking(move || uia_read_text(source, CHARS_ASKED))
             .await
             .unwrap_or_else(|e| Err(e.to_string()));
-        let in_front = get_foreground_window_info().is_some_and(|w| w.hwnd == window.hwnd);
+        let in_front = self.is_in_front(&window);
         let (text, method) = match answer {
             Ok(Some(text)) => (text, "ui_automation"),
             // A password field, or a program that does not answer: pixels are not a way
@@ -258,7 +258,7 @@ impl ToolRegistry {
             if let Some(text) = told.filter(|text| text.chars().count() >= ENOUGH) {
                 return Some((text, "window_text"));
             }
-            let controls = self.shown_names(self.controls_of(window, None).await);
+            let controls = self.shown_names(self.controls_of(window, None).await.all);
             let said = what_controls_say(&controls);
             if said.chars().count() >= ENOUGH {
                 return Some((said, "controls"));
@@ -273,7 +273,7 @@ impl ToolRegistry {
 
     /// The text in the pixels of a window, or of a part of it, line by line.
     async fn pixels_as_text(&self, window: &WindowInfo, place: Option<Rect>) -> String {
-        let lines = self.read_window(window).await;
+        let lines = self.read_window(window).await.unwrap_or_default();
         let wanted = lines
             .iter()
             .filter(|line| place.is_none_or(|place| place.intersects(&line.rect)));

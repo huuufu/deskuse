@@ -183,7 +183,7 @@ impl ToolRegistry {
         if let At::Named(wanted) = &spot.at {
             let window = self.window_to_search(asked.as_ref())?;
             known = Some(self.find_one(&window, wanted).await?);
-            expected = expected.or(Some(window.hwnd));
+            expected = expected.or(Some(window.hwnd).filter(|&h| h != 0));
             observed = None;
         }
         let point = match (&known, &spot.at) {
@@ -399,7 +399,7 @@ impl ToolRegistry {
         if self.policy.is_sensitive_window(&window) {
             return None;
         }
-        let controls = self.controls_of(&window, None).await;
+        let controls = self.controls_of(&window, None).await.all;
         self.only_match(el, controls)
     }
 
