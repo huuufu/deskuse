@@ -111,7 +111,8 @@ impl Goal {
 impl ToolRegistry {
     /// Wait for a time, a window, a control, a text, a change, or for the screen to be still.
     pub(super) async fn wait(&self, args: &Value) -> WinUseResult<Done> {
-        let shown = Shown::start(&self.runtime, LiveAction::Wait);
+        let behind = self.stays_behind(args);
+        let shown = Shown::start_where(&self.runtime, LiveAction::Wait, behind);
         let goal = Goal::of(args)?;
         let started = Instant::now();
         let timeout = args
@@ -136,7 +137,7 @@ impl ToolRegistry {
             Goal::Window { .. } | Goal::Control { .. } => {
                 let (check, last) = self.check_until(&goal, args, until).await?;
                 match &check {
-                    Check::CannotTell => hint = " The program did not answer, or its window is behind others and shows its text only in the picture: bring it to the front with focus_window.",
+                    Check::CannotTell => hint = " The program did not answer, or its text could not be read.",
                     Check::NoWindow => hint = " There was no window of the name in 'target_window'; list_windows shows which ones there are.",
                     _ => {}
                 }
@@ -405,8 +406,7 @@ impl ToolRegistry {
             }
             Err(e) => return Err(e),
         };
-        let in_front = self.is_in_front(&window);
-        let fits = self.look_for(&window, wanted, in_front).await?;
+        let fits = self.look_for(&window, wanted).await?;
         *last = Some(window);
         Ok(Check::of(fits, gone))
     }

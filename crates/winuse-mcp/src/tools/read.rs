@@ -155,13 +155,20 @@ impl ToolRegistry {
     /// The text of a window, of a control in it, or of what is selected.
     pub(super) async fn read(&self, args: &Value) -> WinUseResult<Done> {
         self.only_on_this_desktop("read")?;
-        let shown = Shown::start(&self.runtime, LiveAction::Look);
+        let behind = self.stays_behind(args);
+        let shown = Shown::start_where(&self.runtime, LiveAction::Look, behind);
         let asked = self.window_of_call(args).await?;
         let window = self.window_to_search(asked.as_ref())?;
         let selection = args.get("selection").and_then(Value::as_bool) == Some(true);
+        let spot = Spot::of(args)?;
+        let mut control = None;
         let place = match selection {
             true => None,
-            false => self.place_of(&Spot::of(args)?, asked.as_ref()).await?,
+            false if behind && spot.at != At::Nothing => {
+                control = self.target_behind(&spot, false).await?.control_behind();
+                control.as_ref().map(|el| el.rect)
+            }
+            false => self.place_of(&spot, asked.as_ref()).await?,
         };
         if let Some(place) = place {
             shown.aim(Some(place.center()), None);
@@ -179,7 +186,10 @@ impl ToolRegistry {
                 }
                 TextOf::Selection(front.hwnd)
             }
-            Some((x, y)) => TextOf::Point(x, y),
+            Some((x, y)) => match &control {
+                Some(el) => TextOf::Control(ControlAt::behind(el)),
+                None => TextOf::Point(x, y),
+            },
             None => {
                 self.ensure_nothing_hidden_above(&window)?;
                 TextOf::Window(window.hwnd)
@@ -189,7 +199,6 @@ impl ToolRegistry {
         let answer = tokio::task::spawn_blocking(move || uia_read_text(source, CHARS_ASKED))
             .await
             .unwrap_or_else(|e| Err(e.to_string()));
-        let in_front = self.is_in_front(&window);
         let (text, method) = match answer {
             Ok(Some(text)) => (text, "ui_automation"),
             // A password field, or a program that does not answer: pixels are not a way
@@ -201,16 +210,13 @@ impl ToolRegistry {
             }
             _ if selection => (String::new(), "ui_automation"),
             _ => self
-                .text_some_other_way(&window, place, in_front)
+                .text_some_other_way(&window, place)
                 .await
                 .ok_or_else(|| {
-                    WinUseError::NotSupported(if in_front {
+                    WinUseError::NotSupported(
                         "No text was found in this window, neither by asking the program nor in its pixels."
-                            .into()
-                    } else {
-                        "This program does not tell its text, and it is behind other windows. Bring it to the front with focus_window, then read again."
-                            .to_string()
-                    })
+                            .into(),
+                    )
                 })?,
         };
         drop(reading);
@@ -261,7 +267,6 @@ impl ToolRegistry {
         &self,
         window: &WindowInfo,
         place: Option<Rect>,
-        in_front: bool,
     ) -> Option<(String, &'static str)> {
         /// Fewer characters are a few buttons and no text.
         const ENOUGH: usize = 40;
@@ -288,9 +293,6 @@ impl ToolRegistry {
         // A label is one word, and small letters are hard to read from pixels.
         if said.chars().count() >= if place.is_some() { 1 } else { ENOUGH } {
             return Some((said, "controls"));
-        }
-        if !in_front {
-            return None;
         }
         let read = self.pixels_as_text(window, place).await;
         (!read.trim().is_empty()).then_some((read, "ocr"))
@@ -319,8 +321,10 @@ impl ToolRegistry {
     /// A part of the screen, enlarged.
     pub(super) async fn zoom(&self, args: &Value) -> WinUseResult<Done> {
         self.only_on_this_desktop("zoom")?;
-        let shown = Shown::start(&self.runtime, LiveAction::Look);
+        let behind = self.stays_behind(args);
+        let shown = Shown::start_where(&self.runtime, LiveAction::Look, behind);
         let spot = Spot::of(args)?;
+        let mut window = None;
         let place = if let Some([left, top, right, bottom]) = region_arg(args)? {
             let picture = self.resolve_observation_for_coords(spot.observation)?;
             let point = |x: f64, y: f64| match &picture {
@@ -330,14 +334,21 @@ impl ToolRegistry {
             let ((l, t), (r, b)) = (point(left, top), point(right, bottom));
             Rect::new(l, t, r.max(l + ZOOM_MIN), b.max(t + ZOOM_MIN))
         } else {
-            let asked = self.window_of_call(args).await?;
-            let place = self.place_of(&spot, asked.as_ref()).await?.ok_or_else(|| {
+            let place = if behind {
+                let aimed = self.target_behind(&spot, false).await?;
+                window = aimed.window.clone();
+                let point = aimed.point.map(|(x, y)| Rect::new(x, y, x + 1, y + 1));
+                aimed.known.map(|el| el.rect).or(point)
+            } else {
+                let asked = self.window_of_call(args).await?;
+                self.place_of(&spot, asked.as_ref()).await?
+            };
+            place.ok_or_else(|| {
                 WinUseError::InvalidParams(
                     "zoom needs 'region' [left, top, right, bottom], 'find', 'element_id' or (x, y)"
                         .into(),
                 )
-            })?;
-            place
+            })?
         };
         let monitors = list_monitors();
         let (x, y) = place.center();
@@ -357,13 +368,26 @@ impl ToolRegistry {
         }
         .ok_or_else(|| WinUseError::InvalidParams("this part is not on the screen".into()))?;
 
-        let (cfg, policy) = (self.cfg.capture.clone(), Arc::clone(&self.policy));
-        let mode = self.runtime.isolation_mode();
         let looking = phase("screenshot");
-        let obs = tokio::task::spawn_blocking(move || observe_place(place, &cfg, &policy, mode))
-            .await
-            .map_err(|e| WinUseError::Internal(e.to_string()))??;
+        let obs = if behind {
+            let window = match window {
+                Some(window) => window,
+                None => self
+                    .target_behind(&spot, false)
+                    .await?
+                    .window
+                    .unwrap_or_default(),
+            };
+            self.picture_behind(window, Some(place)).await?
+        } else {
+            let (cfg, policy) = (self.cfg.capture.clone(), Arc::clone(&self.policy));
+            let mode = self.runtime.isolation_mode();
+            tokio::task::spawn_blocking(move || observe_place(place, &cfg, &policy, mode))
+                .await
+                .map_err(|e| WinUseError::Internal(e.to_string()))??
+        };
         drop(looking);
+        let place = obs.capture_rect;
         let obs = Arc::new(obs);
         self.runtime.record_visual_observation(Arc::clone(&obs));
         trace::picture(&obs.observation_id);

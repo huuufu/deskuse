@@ -40,6 +40,7 @@ mod form {
     const START: usize = 110;
     const RESULT: usize = 111;
     const CONTINUE: usize = 112;
+    const LIST: usize = 108;
     const FILE_MENU_FIRST: usize = 200;
     const DELAY: usize = 1;
     /// Open a dialog with a secret in it.
@@ -66,6 +67,11 @@ mod form {
                 // A click on a button, or a choice in the menu.
                 if what == 0 {
                     println!("command {id}");
+                }
+                if id == LIST && what == LBN_SELCHANGE {
+                    let list = GetDlgItem(hwnd, LIST as i32).unwrap();
+                    let chosen = SendMessageW(list, LB_GETCURSEL, WPARAM(0), LPARAM(0));
+                    println!("chosen {}", chosen.0);
                 }
                 if id == START && what == 0 {
                     SetTimer(hwnd, DELAY, 700, None);
@@ -225,8 +231,9 @@ mod form {
             add("STATIC", "Nothing yet", 0, RESULT, [140, 196, 200, 20]);
             let gray = tab | WS_DISABLED.0;
             add("BUTTON", "Continue", gray, CONTINUE, [360, 190, 110, 28]);
-            let list = tab | border | WS_VSCROLL.0 | LBS_NOINTEGRALHEIGHT as u32;
-            let list = add("LISTBOX", "", list, 108, [20, 232, 300, 150]);
+            let tells = (LBS_NOINTEGRALHEIGHT | LBS_NOTIFY) as u32;
+            let list = tab | border | WS_VSCROLL.0 | tells;
+            let list = add("LISTBOX", "", list, LIST, [20, 232, 300, 150]);
             for n in 1..=100 {
                 let entry = HSTRING::from(format!("Entry {n}"));
                 SendMessageW(
@@ -584,6 +591,178 @@ async fn quietly_waiting_for_a_change_does_not_give_up_early() {
         assert!(text.contains("TIMEOUT"), "{text}");
         assert!(took >= 1_400.0, "gave up after {took:.0} ms");
     }
+}
+
+/// What belongs to the person while the AI works behind their window: which one is in front, and
+/// where the pointer is.
+fn theirs() -> (isize, (i32, i32)) {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow};
+    let mut at = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut at);
+        (GetForegroundWindow().0 as isize, (at.x, at.y))
+    }
+}
+
+/// The window lies under all others. Everything in it is used, and nothing of the person's
+/// moves.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "shows a window on the real desktop"]
+async fn quietly_the_ai_works_behind_the_persons_window() {
+    let tools = tools(true);
+    let before = theirs();
+    let behind = |action: &str, more: Value| {
+        let mut args = json!({ "action": action, "background": true });
+        args.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        args
+    };
+    let field = async || {
+        let found = tools
+            .ok(json!({"action": "find", "find": "your name", "role": "field"}))
+            .await;
+        found["elements"][0]["value"]
+            .as_str()
+            .unwrap_or("")
+            .to_string()
+    };
+
+    let seen = tools.ok(behind("observe", json!({}))).await;
+    assert_eq!(
+        seen["active_window"]["title"], "Test form for tools",
+        "{seen}"
+    );
+    let numbers = seen["elements"].as_array().unwrap();
+    let number = |name: &str| {
+        let el = numbers.iter().find(|el| el["name"] == name);
+        el.unwrap_or_else(|| panic!("no {name} in {seen}"))["id"].clone()
+    };
+
+    // A button: by its name, by its number, and by a point of the picture.
+    let done = tools
+        .ok(behind("click", json!({"find": "Save", "exact": true})))
+        .await;
+    println!("{done}");
+    assert_eq!(tools.form.says("command"), "106");
+    assert_eq!(done["window"]["title"], "Test form for tools", "{done}");
+    assert_eq!(
+        done.get("foreground_window"),
+        None,
+        "that is the person's: {done}"
+    );
+    tools
+        .ok(behind("click", json!({"element_id": number("Save as...")})))
+        .await;
+    assert_eq!(tools.form.says("command"), "105");
+    let place = &numbers.iter().find(|el| el["name"] == "Start").unwrap()["bbox"];
+    let middle =
+        |a: usize, b: usize| (place[a].as_f64().unwrap() + place[b].as_f64().unwrap()) / 2.0;
+    let point = json!({
+        "x": middle(0, 2), "y": middle(1, 3), "observation_id": seen["observation_id"]
+    });
+    tools.ok(behind("click", point)).await;
+    assert_eq!(tools.form.says("command"), "110");
+    // What it brings is waited for, as in front.
+    tools
+        .ok(json!({"action": "wait", "find": "Finished at last", "background": true}))
+        .await;
+
+    // Text is added at the end, or takes the place of what is there.
+    let name = json!({"find": "your name", "role": "field"});
+    let with = |more: Value| {
+        let mut args = name.clone();
+        args.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        behind("type", args)
+    };
+    tools
+        .ok(with(json!({"text": "Ada", "clear_first": true})))
+        .await;
+    assert_eq!(field().await, "Ada");
+    let typed = tools.ok(with(json!({"text": " Lovelace \u{65e5}"}))).await;
+    println!("{typed}");
+    assert_eq!(field().await, "Ada Lovelace \u{65e5}");
+    assert_eq!(typed["screen"]["changed"], true, "{typed}");
+    let secret = json!({"find": "password", "role": "field", "text": "x"});
+    let refused = tools.fails(behind("type", secret)).await;
+    assert!(refused.contains("POLICY_DENIED"), "{refused}");
+
+    // A check box, and an entry of a list that is told about it.
+    tools
+        .ok(behind("click", json!({"find": "Remember me"})))
+        .await;
+    assert_eq!(tools.form.says("command"), "107");
+    let done = tools
+        .ok(behind("click", json!({"find": "Entry 3", "exact": true})))
+        .await;
+    println!("{done}");
+    assert_eq!(tools.form.says("chosen"), "2");
+    let entry = |n: usize| json!({"action": "find", "find": format!("Entry {n}"), "exact": true});
+    let visible = async |n: usize| tools.ok(entry(n)).await["found"] == 1;
+    assert!(visible(1).await && !visible(40).await);
+    let list = json!({"find": "Entry 3", "exact": true, "direction": "down"});
+    let list = list.as_object().unwrap().clone();
+    // The wheel goes to what is under the point, so the entry is only a place here.
+    let place = tools.ok(entry(3)).await["elements"][0]["bbox"].clone();
+    drop(list);
+    let at = |a: usize, b: usize| (place[a].as_f64().unwrap() + place[b].as_f64().unwrap()) / 2.0;
+    let turn = json!({"x": at(0, 2), "y": at(1, 3), "amount": 5});
+    let turned = tools.ok(behind("scroll", turn)).await;
+    println!("{turned}");
+    assert!(!visible(1).await, "{turned}");
+    // Until something is in view.
+    tools
+        .ok(behind("scroll", json!({"find": "Entry 80"})))
+        .await;
+    assert!(visible(80).await);
+
+    // The words that no control knows about are read from the window itself.
+    let read = tools
+        .ok(json!({"action": "find", "find": "painted settings", "background": true}))
+        .await;
+    assert_eq!(read["found"], 1, "{read}");
+    tools.form.hush();
+    tools
+        .ok(behind("click", json!({"find": "painted settings"})))
+        .await;
+    tools.form.says("down");
+
+    // Several steps with one picture at the end.
+    tools.form.hush();
+    let steps = json!({"steps": [
+        {"action": "type", "find": "your name", "role": "field", "text": "Grace", "clear_first": true},
+        {"action": "click", "find": "Save", "exact": true},
+        {"action": "hotkey", "keys": ["ctrl", "a"]}
+    ]});
+    let all = tools.ok(behind("batch", steps)).await;
+    assert_eq!(all["completed_steps"], 3, "{all}");
+    assert_eq!(tools.form.says("command"), "106");
+    assert_eq!(field().await, "Grace");
+
+    // What only the real mouse can do is refused before anything happens.
+    for (action, more) in [
+        ("click", json!({"find": "Save", "button": "right"})),
+        ("click", json!({"find": "File", "role": "menuitem"})),
+        ("move", json!({"find": "Save"})),
+        (
+            "drag",
+            json!({"start_find": "Entry 80", "end_find": "Save"}),
+        ),
+    ] {
+        let why = tools.fails(behind(action, more)).await;
+        assert!(
+            why.contains("NOT_SUPPORTED") && why.contains("background=false"),
+            "{why}"
+        );
+    }
+    assert_eq!(
+        theirs(),
+        before,
+        "the front window and the pointer are the person's"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

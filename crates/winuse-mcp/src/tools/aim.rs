@@ -28,6 +28,8 @@ pub(super) struct Spot<'a> {
     pub hwnd: Option<isize>,
     pub observation: Option<&'a str>,
     pub at: At,
+    /// The window stays where it is (`background`).
+    pub behind: bool,
 }
 
 impl<'a> Spot<'a> {
@@ -54,6 +56,7 @@ impl<'a> Spot<'a> {
             hwnd: arg_hwnd(args),
             observation: args.get("observation_id").and_then(Value::as_str),
             at,
+            behind: args.get("background").and_then(Value::as_bool) == Some(true),
         })
     }
 
@@ -102,6 +105,8 @@ pub(super) struct Aimed {
     pub refocused: Option<WindowInfo>,
     /// The control had moved since it was observed.
     pub moved: bool,
+    /// The window stays where it is: others may lie over the point.
+    pub behind: bool,
 }
 
 impl Aimed {
@@ -116,9 +121,24 @@ impl Aimed {
         self.known.clone()
     }
 
+    /// Where an action in the background goes.
+    pub fn window_and_point(&self) -> WinUseResult<(isize, (i32, i32))> {
+        let whole = self.hwnd().zip(self.point);
+        whole.ok_or_else(|| WinUseError::InvalidParams("this action needs a point".into()))
+    }
+
+    /// The control that such an action can ask by itself. Words that were read from the pixels
+    /// are only a place.
+    pub fn control_behind(&self) -> Option<ElementNode> {
+        let control = self.known.as_ref().or(self.live.as_ref());
+        control.filter(|el| el.source != "ocr").cloned()
+    }
+
     fn ensure_same_target(&self, now: &Self, label: &str) -> WinUseResult<()> {
         let window = |a: &Self| a.window.as_ref().map(|w| (w.hwnd, w.pid));
-        let same_control = is_same_control(self.live.as_ref(), now.live.as_ref());
+        let same_control = is_same_control(self.live.as_ref(), now.live.as_ref())
+            // In the background the control itself is looked up again, not what is at its place.
+            && (!self.behind || is_same_control(self.known.as_ref(), now.known.as_ref()));
         if window(self) != window(now) || !same_control {
             return Err(changed_meanwhile(label));
         }
@@ -159,6 +179,9 @@ impl ToolRegistry {
         label: &str,
         shown: &Shown<'_>,
     ) -> WinUseResult<Aimed> {
+        if spot.behind && self.is_host_desktop() {
+            return self.aim_behind(spot, care, shown).await;
+        }
         // What the call refers to is looked up first: a wrong number fails before any window
         // is touched.
         let elements = self.resolve_observation_for_element(spot.observation)?;

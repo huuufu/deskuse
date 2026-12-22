@@ -79,6 +79,13 @@ fn window_args() -> Value {
     })
 }
 
+/// For what can be done in a window without bringing it to the front.
+fn background_arg() -> Value {
+    json!({
+        "background": { "type": "boolean", "default": false, "description": "Leave the window where it is, behind the person's own; they keep mouse, keyboard and focus. Needs target_window or hwnd. NOT_SUPPORTED: only real input does it, call again with background=false." }
+    })
+}
+
 /// How a call says which control it means.
 fn target_args() -> Value {
     json!({
@@ -264,7 +271,8 @@ Key rules for reliable GUI control: \
 (3) Use action='batch' with steps:[...] to execute multi-step sequences (focus -> hotkey -> type -> wait) in a single call and receive the updated screenshot at the end. Between steps the screen is waited for. Steps that will be needed again: save_as keeps them once all have worked, recipe runs them later ('status' lists the recipes). \
 (4) observe captures the whole monitor selected by monitor_index; target_window only brings that window to the foreground first. To capture a single window, pass hwnd or pin it with window_control lock_target. \
 (5) If you know what a control says, name it instead of observing first: click with find='Save'. role, near ('Delete' near 'Invoice 42') and nth tell twins apart; AMBIGUOUS lists them. scroll with find scrolls until it is in view. \
-(6) Wait for what you expect, not for a time: wait with find, with wait_for_window_title, or until='rest' (gone=true: until it is gone). read returns the text of a window or control, also what is scrolled out of sight; zoom enlarges a small part of the screen.",
+(6) Wait for what you expect, not for a time: wait with find, with wait_for_window_title, or until='rest' (gone=true: until it is gone). read returns the text of a window or control, also what is scrolled out of sight; zoom enlarges a small part of the screen. \
+(7) background=true does it in target_window where that is, behind the person's own window: use it when they go on working at this PC. The picture then shows only that window.",
         groups.join(" | "),
         approval_mode_description(cfg)
     );
@@ -282,6 +290,7 @@ Key rules for reliable GUI control: \
             "near": { "type": "string" },
             "nth": { "type": "integer", "minimum": 1 },
             "exact": { "type": "boolean" },
+            "background": { "type": "boolean", "description": "Like background of the batch, for this step only." },
             "on_fail": { "type": "string", "enum": ["stop", "continue"], "description": "What the batch does when this step fails; stop by default." },
             "x": { "type": "number", "description": "Screenshot X coordinate." },
             "y": { "type": "number", "description": "Screenshot Y coordinate." },
@@ -360,6 +369,7 @@ Key rules for reliable GUI control: \
                 "description": "Window title or process name substring (e.g. 'LINE', 'WeChat', 'Notepad') to bring to foreground and verify before acting. For observe it only brings the window to the foreground: the screenshot still covers the whole monitor (monitor_index), not just that window."
             },
             "hwnd": { "type": "integer", "description": "Optional Win32 window handle. For observe: capture only this window." },
+            "background": { "type": "boolean", "default": false, "description": "Leave the window where it is, behind the person's own: they keep the mouse, the keyboard and the focus. For observe, click, type, hotkey, scroll, read, zoom, launch_app and batch (all steps). Needs target_window or hwnd. NOT_SUPPORTED means that only real input does it: call again with background=false." },
             "observation_id": { "type": "string", "description": "Optional observation_id from an earlier observe or post-action screenshot to anchor coordinates and element_id." },
             "steps": {
                 "type": "array",
@@ -542,38 +552,38 @@ pub(super) fn build_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
         // 20 GUI Computer Use tools
         tool_def("desktop_status", "Inspect DeskUse engine state, isolation backends, monitor topology, capture timings, and recent actions.", json!({"type":"object","properties":{"recent_limit":{"type":"integer","minimum":1,"maximum":STATUS_RECENT_ACTIONS_MAX,"default":STATUS_RECENT_ACTIONS_DEFAULT,"description":"How many of the most recent actions to return."}}}), true, false),
         tool_def("desktop_list_windows", "List visible top-level windows with hwnd, title, process name, bounding rect, and responsiveness.", json!({"type":"object","properties":{"filter":{"type":"string","description":"Optional case-insensitive substring: only windows whose title or process name contains it are listed."}}}), true, false),
-        tool_def("desktop_observe", "Screen/window capture (including popup/dropdown overlays) + UIA controls + optional offline WinRT OCR + PII redaction + Set-of-Mark numbered screenshot. Captures the whole monitor selected by monitor_index unless hwnd is given or a window is pinned with lock_target; target_window only brings that window to the foreground before the capture.", json!({"type":"object","properties":{"hwnd":{"type":"integer","description":"Capture only this window."},"target_window":{"type":"string","description":"Window title or process name substring to bring to the foreground before capturing. The screenshot still covers the whole monitor (monitor_index), not just that window."},"monitor_index":{"type":"integer","default":0,"description":"Monitor to capture when no hwnd is given (see desktop_status for the monitor list)."},"include_som":{"type":"boolean","default":true},"include_ocr":{"type":"boolean","description":include_ocr_description(cfg)},"draw_grid":{"type":"boolean","default":false}},"additionalProperties":false}), true, false),
+        tool_def("desktop_observe", "Screen/window capture (including popup/dropdown overlays) + UIA controls + optional offline WinRT OCR + PII redaction + Set-of-Mark numbered screenshot. Captures the whole monitor selected by monitor_index unless hwnd is given or a window is pinned with lock_target; target_window only brings that window to the foreground before the capture.", json!({"type":"object","properties":{"hwnd":{"type":"integer","description":"Capture only this window."},"target_window":{"type":"string","description":"Window title or process name substring to bring to the foreground before capturing. The screenshot still covers the whole monitor (monitor_index), not just that window."},"monitor_index":{"type":"integer","default":0,"description":"Monitor to capture when no hwnd is given (see desktop_status for the monitor list)."},"include_som":{"type":"boolean","default":true},"include_ocr":{"type":"boolean","description":include_ocr_description(cfg)},"draw_grid":{"type":"boolean","default":false},"background":{"type":"boolean","default":false,"description":"With hwnd or target_window: a picture of that window where it is, without bringing it to the front, also when others lie over it."}},"additionalProperties":false}), true, false),
         tool_def("desktop_find", "List the controls of a window that say something, the best fit first, without touching anything: type, name, value, place. Also finds text that is only in the pixels.", takes(&[target_args(), window_args()], &["find"]), true, false),
         tool_def("desktop_read", "Read the text of a window (a page, a document, the output of a terminal), of one control, or of what is selected, also what is scrolled out of sight. PII-redacted.", takes(&[target_args(), window_args(), json!({
             "selection": { "type": "boolean", "default": false, "description": "Only what is selected in the control with the keyboard focus." },
             "offset": { "type": "integer", "description": "Where to begin; a negative number counts from the end. A terminal is read from its end by default." },
             "max_chars": { "type": "integer", "default": 8000, "maximum": 40000 }
-        })], &[]), true, false),
+        }), background_arg()], &[]), true, false),
         tool_def("desktop_zoom", "A small part of the screen, enlarged, for what is too small to read in a screenshot. x and y of the next call can be given in the pixels of this picture.", takes(&[json!({
             "region": { "type": "array", "items": { "type": "number" }, "description": "[left, top, right, bottom] in the pixels of the last picture." }
-        }), target_args(), window_args()], &[]), true, false),
+        }), target_args(), window_args(), background_arg()], &[]), true, false),
         tool_def("desktop_click", "Click a control by what it says (find), by its SoM element_id, or at screenshot coordinates (x, y). Verifies target_window foreground focus and returns a fresh post-action screenshot by default.", takes(&[target_args(), window_args(), json!({
             "button": { "type": "string", "enum": ["left", "right", "middle"], "default": "left" },
             "clicks": { "type": "integer", "minimum": 1, "maximum": 3, "default": 1 },
             "hold_ms": hold_arg(),
             "prefer_cursorless": { "type": "boolean", "default": true }
-        }), modifier_args(), answer_args()], &[]), false, false),
+        }), modifier_args(), background_arg(), answer_args()], &[]), false, false),
         tool_def("desktop_move", "Rest the mouse pointer on something without clicking, for menus and hints that open by themselves. Returns a fresh post-action screenshot by default.", takes(&[target_args(), window_args(), answer_args()], &[]), false, false),
         tool_def("desktop_type", "Type Unicode text (CJK/English/Emoji) into a field named with find, an element_id, an optional (x, y) point, or the focused input. Verifies target_window focus and returns a fresh post-action screenshot by default.", takes(&[json!({
             "text": { "type": "string" },
             "clear_first": { "type": "boolean", "default": false, "description": "Replace what is in the field. Otherwise the text is added at the end." },
             "press_enter": { "type": "boolean", "default": false },
             "prefer_cursorless": { "type": "boolean", "default": true }
-        }), target_args(), window_args(), answer_args()], &["text"]), false, false),
+        }), target_args(), window_args(), background_arg(), answer_args()], &["text"]), false, false),
         tool_def("desktop_hotkey", "Send a keyboard shortcut chord (e.g. ['ctrl','f'], ['ctrl','c'], ['enter']), once, several times or held. Verifies target_window focus and returns a fresh post-action screenshot by default.", takes(&[json!({
             "keys": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
             "repeat": { "type": "integer", "minimum": 1, "maximum": REPEAT_MAX, "default": 1 },
             "hold_ms": hold_arg()
-        }), window_args(), answer_args()], &["keys"]), false, false),
+        }), window_args(), background_arg(), answer_args()], &["keys"]), false, false),
         tool_def("desktop_scroll", "Scroll an element via UIA ScrollPattern or mouse wheel at (x, y), or with find until something is in view. Returns a fresh post-action screenshot by default.", takes(&[json!({
             "direction": { "type": "string", "enum": ["up", "down", "left", "right"], "default": "down" },
             "amount": { "type": "integer", "minimum": 1, "maximum": 20, "default": 4 }
-        }), target_args(), window_args(), modifier_args(), answer_args(), json!({
+        }), target_args(), window_args(), modifier_args(), background_arg(), answer_args(), json!({
             "find": { "type": "string", "description": "Scroll until this is in view, instead of by an amount." }
         })], &[]), false, false),
         tool_def("desktop_drag", "Drag smoothly from one place to another: screenshot coordinates (start_x, start_y) and (end_x, end_y), or controls named with start_find and end_find. Yields on physical user input and returns a fresh post-action screenshot.", takes(&[json!({
@@ -586,7 +596,8 @@ pub(super) fn build_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
         tool_def("desktop_launch_app", "Launch a Windows app (MSIX-safe de-elevated launch via explorer.exe when needed) or open an https:// URL. Waits for its window and returns it with a screenshot.", takes(&[json!({
             "target": { "type": "string" },
             "args": { "type": "array", "items": { "type": "string" } },
-            "timeout_ms": { "type": "integer", "default": 5000, "maximum": 30000, "description": "How long to wait for the window; 0 returns at once." }
+            "timeout_ms": { "type": "integer", "default": 5000, "maximum": 30000, "description": "How long to wait for the window; 0 returns at once." },
+            "background": { "type": "boolean", "default": false, "description": "Its window opens behind the person's own, and they keep the focus." }
         }), answer_args()], &["target"]), false, false),
         tool_def("desktop_clipboard", "Read the Windows clipboard (text PII-redacted, the names of copied files, or a copied picture), or put text or files there. Files that are pasted into a chat or a mail become attachments.", json!({"type":"object","properties":{"action":{"type":"string","enum":["read","write"]},"text":{"type":"string"},"paths":{"type":"array","items":{"type":"string"},"description":"Absolute paths of files, instead of text."},"reason":{"type":"string"}},"required":["action"],"additionalProperties":false}), false, false),
         tool_def("desktop_wait", "Wait until something is there (find), until a window is open (wait_for_window_title), until a file is complete (path), until the screen changes or is at rest (until), or for a fixed time (ms). With gone, until it is no longer there. Ends with TIMEOUT when it does not happen.", takes(&[target_args(), window_args(), json!({

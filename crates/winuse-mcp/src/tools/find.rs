@@ -419,7 +419,6 @@ impl ToolRegistry {
         &self,
         window: &WindowInfo,
         wanted: &Wanted,
-        read_pixels: bool,
     ) -> WinUseResult<Fits> {
         let _looking = phase("find");
         if !self.is_host_desktop() {
@@ -450,10 +449,6 @@ impl ToolRegistry {
         // A program that tells its controls tells its text, too. Where it tells next to
         // nothing, only the pixels can say what is there.
         let tells = all.len() >= self.cfg.capture.ocr_min_uia_elements;
-        if !read_pixels {
-            fits.sure &= tells;
-            return Ok(fits);
-        }
         let read = self.text_in_pixels(window, wanted).await;
         let sure = found.complete && (tells || read.is_some());
         let mut read = self.shown_names(read.unwrap_or_default());
@@ -561,8 +556,16 @@ impl ToolRegistry {
         Some(places)
     }
 
-    /// The text in the visible part of a window and what floats above it, from its pixels.
+    /// The text in the visible part of a window and what floats above it, from its pixels: those
+    /// on the screen, or those of the window itself when it is not in front.
     pub(super) async fn read_window(&self, window: &WindowInfo) -> Option<Vec<TextLine>> {
+        if !self.is_in_front(window) {
+            let (policy, window) = (Arc::clone(&self.policy), window.clone());
+            return tokio::task::spawn_blocking(move || read_behind(&window, &policy))
+                .await
+                .ok()?
+                .ok();
+        }
         let place = with_popups(window, &self.floating_above(window).open);
         let place = place.intersection(virtual_screen_rect())?;
         let (policy, hwnd) = (Arc::clone(&self.policy), window.hwnd);
@@ -649,9 +652,9 @@ impl ToolRegistry {
             let found = match self.window_to_search(asked) {
                 Ok(there) => {
                     let there = window.insert(there);
-                    let mut fits = self.look_for(there, wanted, true).await?;
+                    let mut fits = self.look_for(there, wanted).await?;
                     if to_use && fits.none() && self.bring_into_view(there, wanted).await? {
-                        fits = self.look_for(there, wanted, true).await?;
+                        fits = self.look_for(there, wanted).await?;
                     }
                     self.the_one(there, wanted, fits)
                 }
@@ -778,7 +781,8 @@ impl ToolRegistry {
 
     /// The action `find`: what fits, without touching anything.
     pub(super) async fn find(&self, args: &Value) -> WinUseResult<desktop::Done> {
-        let shown = Shown::start(&self.runtime, LiveAction::Look);
+        let behind = self.stays_behind(args);
+        let shown = Shown::start_where(&self.runtime, LiveAction::Look, behind);
         let wanted = Wanted::of(args, "")?.ok_or_else(|| {
             WinUseError::InvalidParams("find needs 'find': what the control says".into())
         })?;
@@ -787,9 +791,7 @@ impl ToolRegistry {
         let (window, all) = loop {
             let looked = Instant::now();
             let window = self.window_to_search(asked.as_ref())?;
-            // The pixels of a window behind others are not its own.
-            let in_front = self.is_in_front(&window);
-            let all = self.look_for(&window, &wanted, in_front).await?.all;
+            let all = self.look_for(&window, &wanted).await?.all;
             // What the last action opens may still come.
             if !all.is_empty() || !self.is_host_desktop() || Instant::now() >= until {
                 break (window, all);

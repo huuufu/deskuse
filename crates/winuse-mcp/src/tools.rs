@@ -10,11 +10,11 @@ use winuse_browser::{
     ChromeTab,
 };
 use winuse_common::{
-    clamp_drag_duration_ms, is_protected_control_window_title, AppConfig, CallSwitch, ElementNode,
-    EngineState, IsolationMode, LiveAction, ObservationResult, PointerButton, PolicyAction,
-    PolicyDecision, Rect, RiskLevel, RuntimeEvent, RuntimeState, UtcTimestamp, WinUseError,
-    WinUseResult, WindowInfo, DRAG_DURATION_MS_DEFAULT, DRAG_DURATION_MS_MAX, DRAG_DURATION_MS_MIN,
-    SOM_OBSERVATION_TTL_SEC,
+    clamp_drag_duration_ms, display_chord, is_protected_control_window_title, AppConfig,
+    CallSwitch, ElementNode, EngineState, IsolationMode, LiveAction, LiveCue, ObservationResult,
+    PointerButton, PolicyAction, PolicyDecision, Rect, RiskLevel, RuntimeEvent, RuntimeState,
+    UtcTimestamp, WinUseError, WinUseResult, WindowInfo, DRAG_DURATION_MS_DEFAULT,
+    DRAG_DURATION_MS_MAX, DRAG_DURATION_MS_MIN, SOM_OBSERVATION_TTL_SEC,
 };
 use winuse_isolation::{
     ActionOutcome, ClickInput, DragInput, IsolationManager, KeysInput, ScrollInput, TypeInput,
@@ -31,22 +31,28 @@ use winuse_sys::{
     fs_edit, fs_list, fs_read, fs_search_filtered, fs_write, list_system_processes, ShellManager,
 };
 use winuse_win32::{
-    bring_to_front, changes_can_be_watched, chord_activation, clipboard_read,
+    bring_to_front, changes_can_be_watched, child_at, chord_activation, clipboard_read,
     clipboard_write_files, collect_uia_elements, desktop_out_of_use, encode_image,
-    ensure_input_arrives, find_window_candidates_hiding_titles, find_window_candidates_in_list,
-    fit, floating_popups, get_foreground_window_info, get_root_owner_window_hwnd,
-    get_root_window_hwnd, get_window_info, is_ai_host_browser_window, is_browser_window,
-    is_hwnd_owned_by_or_same, is_point_on_any_monitor, is_window_busy,
-    is_window_same_app_foreground, list_monitors, list_windows, monitor_index_for_hwnd,
-    monitor_of_window, observe_place, read_place, take_turn, text_of_main_control,
-    uia_element_at_point_checked, uia_focused_element_checked, uia_read_text, uia_scroll_into_view,
-    virtual_screen_rect, wait_for_change, wait_until_settled, watch_from_now, window_from_point,
-    ChordActivation, Clipboard, Patience, PointProbe, ProbeError, Settled, TextLine, TextOf, Turn,
-    UiaCollectRequest, WINDOW_PLACES,
+    ensure_input_arrives, field_kind, find_window_candidates_hiding_titles,
+    find_window_candidates_in_list, fit, floating_popups, get_foreground_window_info,
+    get_root_owner_window_hwnd, get_root_window_hwnd, get_window_info, has_classic_menu,
+    has_more_rights, has_stopped_drawing, is_ai_host_browser_window, is_browser_window,
+    is_classic_control, is_held_by_a_dialog, is_hwnd_owned_by_or_same, is_page,
+    is_point_on_any_monitor, is_window_busy, is_window_same_app_foreground, keyboard_focus_in,
+    list_monitors, list_windows, monitor_index_for_hwnd, monitor_of_window, observe_desktop,
+    observe_place, observe_place_behind, post_click, post_keys, post_text, post_wheel, put_behind,
+    put_text, read_behind, read_place, show_behind, surface_at, take_turn, text_of_main_control,
+    uia_element_at_point_checked, uia_focused_element_checked, uia_invoke_element,
+    uia_open_element, uia_read_text, uia_scroll_element, uia_scroll_into_view, uia_set_value,
+    virtual_screen_rect, wait_for_change, wait_until_at_rest, wait_until_settled, watch_from_now,
+    window_from_point, ChordActivation, Clipboard, ControlAt, FieldKind, Fill, Into, KeepsFront,
+    Look, ObserveParams, Patience, PointProbe, ProbeError, Settled, TextLine, TextOf, Turn,
+    UiaActionError, UiaCollectRequest, WINDOW_PLACES,
 };
 
 mod aim;
 mod batch;
+mod behind;
 mod chrome_ext;
 mod desktop;
 mod find;
@@ -155,6 +161,8 @@ pub struct ToolRegistry {
     turn_lock: tokio::sync::Mutex<()>,
     /// When the last action that changes the screen was carried out.
     acted: parking_lot::Mutex<Option<Instant>>,
+    /// What a window in the background looked like before the last action on it.
+    before: parking_lot::Mutex<Option<behind::Before>>,
     definitions: Vec<Value>,
 }
 
@@ -210,6 +218,7 @@ impl ToolRegistry {
                 gui_lock: tokio::sync::Mutex::new(()),
                 turn_lock: tokio::sync::Mutex::new(()),
                 acted: parking_lot::Mutex::new(None),
+                before: parking_lot::Mutex::new(None),
                 definitions,
             }
         })
@@ -1896,7 +1905,15 @@ const FOCUS_WINDOW: &str = "focus_window";
 /// Whether this call uses the mouse, the keyboard, windows or the clipboard. Two servers must
 /// not do that at the same time. `args` are the merged ones.
 fn needs_turn(tool: &str, args: &Value) -> bool {
+    let behind = args.get("background").and_then(Value::as_bool) == Some(true);
     match tool {
+        // Neither the mouse nor the keyboard nor the window in front.
+        "desktop_click" | "desktop_type" | "desktop_hotkey" | "desktop_scroll"
+        | "desktop_observe"
+            if behind =>
+        {
+            false
+        }
         "desktop_click"
         | "desktop_move"
         | "desktop_type"

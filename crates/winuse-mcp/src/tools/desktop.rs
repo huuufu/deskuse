@@ -144,7 +144,7 @@ fn via_arg(args: &Value) -> WinUseResult<Vec<(f64, f64)>> {
 
 /// How the screen reacted, for the model: whether anything changed, where (in pixels of the
 /// picture), and whether it was still changing when the picture was taken.
-fn screen_report(settled: &Settled, obs: &ObservationResult) -> Value {
+pub(super) fn screen_report(settled: &Settled, obs: &ObservationResult) -> Value {
     let mut report = json!({
         "changed": settled.changed.is_some(),
         "waited_ms": settled.waited.as_millis() as u64
@@ -207,6 +207,18 @@ impl ToolRegistry {
             tokio::time::sleep(Duration::from_millis((cooldown - since).min(60))).await;
             self.runtime.ensure_can_act()?;
         }
+    }
+
+    /// Every action begins with this: it shows what comes, after the person has taken their
+    /// hands off. They can go on when it happens in the background.
+    async fn begin(&self, args: &Value, action: LiveAction) -> WinUseResult<Shown<'_>> {
+        let behind = self.stays_behind(args);
+        *self.before.lock() = None;
+        match behind {
+            true => self.runtime.ensure_can_act()?,
+            false => self.wait_for_the_person().await?,
+        }
+        Ok(Shown::start_where(&self.runtime, action, behind))
     }
 
     /// Reject out-of-bounds physical coordinates (including dead gaps between heterogeneous
@@ -917,6 +929,11 @@ impl ToolRegistry {
             .get("return_screenshot")
             .and_then(Value::as_bool)
             .unwrap_or(default_return_screenshot);
+        if self.stays_behind(args) {
+            return self
+                .answer_from_behind(args, payload, target_hwnd_hint, patience, wants_picture)
+                .await;
+        }
         let asked_wait = args
             .get("wait_after_ms")
             .and_then(Value::as_u64)
@@ -1043,9 +1060,10 @@ impl ToolRegistry {
 
     /// The picture of the screen or of a window, with its controls.
     pub(super) async fn observe(&self, args: &Value) -> WinUseResult<Done> {
-        let shown = Shown::start(&self.runtime, LiveAction::Look);
+        let behind = self.stays_behind(args);
+        let shown = Shown::start_where(&self.runtime, LiveAction::Look, behind);
         if let Some(tw) = args.get("target_window").and_then(|v| v.as_str()) {
-            if !tw.trim().is_empty() {
+            if !tw.trim().is_empty() && !behind {
                 let _ = self
                     .ensure_target_window_foreground(Some(tw), None, false, true)
                     .await?;
@@ -1104,10 +1122,18 @@ impl ToolRegistry {
             .unwrap_or(false);
 
         let driver = self.isolation.active();
-        let obs_raw = match driver
-            .observe(hwnd, monitor_index, include_som, include_ocr, draw_grid)
-            .await
-        {
+        let seen = match behind {
+            true => {
+                self.observe_behind(args, include_som, include_ocr, draw_grid)
+                    .await
+            }
+            false => {
+                driver
+                    .observe(hwnd, monitor_index, include_som, include_ocr, draw_grid)
+                    .await
+            }
+        };
+        let obs_raw = match seen {
             Ok(o) => o,
             Err(WinUseError::WindowNotFound(h)) => {
                 if self.runtime.locked_hwnd() == Some(h) {
@@ -1121,13 +1147,13 @@ impl ToolRegistry {
         self.runtime.record_som_observation(Arc::clone(&obs));
         trace::picture(&obs.observation_id);
         if let Some(ref aw) = obs.active_window {
-            if !is_ai_host_browser_window(aw) {
+            if !behind && !is_ai_host_browser_window(aw) {
                 self.runtime.set_last_target_window(Some(aw.clone()));
             }
         }
 
         let elements_json: Vec<Value> = obs.elements.iter().map(|e| e.to_compact_json()).collect();
-        let meta = json!({
+        let mut meta = json!({
             "observation_id": obs.observation_id,
             "mode": obs.mode.as_str(),
             "image_size": [obs.image_width, obs.image_height],
@@ -1145,6 +1171,12 @@ impl ToolRegistry {
             "elements_count": elements_json.len(),
             "elements": elements_json
         });
+        if behind {
+            meta["background"] = json!(true);
+            if let Some(note) = self.note_on(&obs).await {
+                meta["note"] = json!(note);
+            }
+        }
         let wrapped = wrap_untrusted_screen_text(&serde_json::to_string(&meta).unwrap_or_default());
         let b64 = B64.encode(&obs.image_bytes);
         let summary = format!(
@@ -1208,8 +1240,7 @@ impl ToolRegistry {
     /// Click a control or a point.
     pub(super) async fn click(&self, args: &Value) -> WinUseResult<Done> {
         const LABEL: &str = "desktop_click";
-        self.wait_for_the_person().await?;
-        let shown = Shown::start(&self.runtime, LiveAction::Click);
+        let shown = self.begin(args, LiveAction::Click).await?;
         let spot = Spot::of(args)?;
         if spot.at == At::Nothing {
             return Err(WinUseError::InvalidParams(
@@ -1248,8 +1279,12 @@ impl ToolRegistry {
 
         input.element = aimed.element();
         input.screen_xy = aimed.point;
-        self.before_action().await;
-        let out = self.isolation.active().click(&input).await?;
+        let out = if aimed.behind {
+            self.click_behind(&input, &aimed).await?
+        } else {
+            self.before_action().await;
+            self.isolation.active().click(&input).await?
+        };
         let content = self
             .finalize_gui_result(
                 args,
@@ -1267,8 +1302,8 @@ impl ToolRegistry {
     /// Move the mouse pointer onto something and leave it there.
     pub(super) async fn move_pointer(&self, args: &Value) -> WinUseResult<Done> {
         const LABEL: &str = "desktop_move";
-        self.wait_for_the_person().await?;
-        let shown = Shown::start(&self.runtime, LiveAction::Hover);
+        self.ensure_not_behind(args, "Moving the pointer")?;
+        let shown = self.begin(args, LiveAction::Hover).await?;
         let spot = Spot::of(args)?;
         if spot.at == At::Nothing {
             return Err(WinUseError::InvalidParams(
@@ -1299,8 +1334,7 @@ impl ToolRegistry {
     /// Type text into a control, at a point, or where the keyboard focus is.
     pub(super) async fn type_text(&self, args: &Value) -> WinUseResult<Done> {
         const LABEL: &str = "desktop_type";
-        self.wait_for_the_person().await?;
-        let shown = Shown::start(&self.runtime, LiveAction::Type);
+        let shown = self.begin(args, LiveAction::Type).await?;
         let text = args
             .get("text")
             .and_then(Value::as_str)
@@ -1362,8 +1396,12 @@ impl ToolRegistry {
             press_enter,
             prefer_cursorless: arg_bool(args, "prefer_cursorless").unwrap_or(true),
         };
-        self.before_action().await;
-        let out = self.isolation.active().type_text(&input).await?;
+        let out = if aimed.behind {
+            self.type_behind(&input, &aimed).await?
+        } else {
+            self.before_action().await;
+            self.isolation.active().type_text(&input).await?
+        };
         // Enter starts something, text alone only shows itself.
         let patience = if text_presses_enter(text, press_enter) {
             Patience::AfterClick
@@ -1387,8 +1425,7 @@ impl ToolRegistry {
     /// Press keys at the same time, several times in a row, or for a while.
     pub(super) async fn hotkey(&self, args: &Value) -> WinUseResult<Done> {
         const LABEL: &str = "desktop_hotkey";
-        self.wait_for_the_person().await?;
-        let shown = Shown::start(&self.runtime, LiveAction::Keys);
+        let shown = self.begin(args, LiveAction::Keys).await?;
         let input = KeysInput {
             keys: parse_keys_arg(args.get("keys"))?,
             repeat: arg_u64(args, "repeat")
@@ -1420,7 +1457,12 @@ impl ToolRegistry {
         let mut activates = None;
         if !self.cfg.autonomous_mode && self.is_host_desktop() {
             if let Some(key) = chord_activation(&input.keys) {
-                let probe = focused_control().await;
+                // Which control has the focus in a window behind others nobody can tell for
+                // certain, so the person is asked.
+                let probe = match aimed.behind {
+                    true => Err("the window is behind others".into()),
+                    false => focused_control().await,
+                };
                 // Unknown is what the person is asked about then.
                 activates = probe.clone().ok();
                 decision = decision.stricter(activation_key_decision(&self.policy, key, probe));
@@ -1454,8 +1496,12 @@ impl ToolRegistry {
                 }
             }
         }
-        self.before_action().await;
-        let out = self.isolation.active().hotkey(&input).await?;
+        let out = if aimed.behind {
+            self.keys_behind(&input, &aimed).await?
+        } else {
+            self.before_action().await;
+            self.isolation.active().hotkey(&input).await?
+        };
         let content = self
             .finalize_gui_result(
                 args,
@@ -1473,8 +1519,7 @@ impl ToolRegistry {
     /// Turn the mouse wheel.
     pub(super) async fn scroll(&self, args: &Value) -> WinUseResult<Done> {
         const LABEL: &str = "desktop_scroll";
-        self.wait_for_the_person().await?;
-        let shown = Shown::start(&self.runtime, LiveAction::Scroll);
+        let shown = self.begin(args, LiveAction::Scroll).await?;
         let spot = Spot::of(args)?;
         if let At::Named(wanted) = &spot.at {
             return self.scroll_to(args, wanted, shown).await;
@@ -1488,8 +1533,12 @@ impl ToolRegistry {
             amount: notches_arg(args),
             modifiers: modifiers_arg(args)?,
         };
-        self.before_action().await;
-        let out = self.isolation.active().scroll(&input).await?;
+        let out = if aimed.behind {
+            self.scroll_behind(&input, &aimed).await?
+        } else {
+            self.before_action().await;
+            self.isolation.active().scroll(&input).await?
+        };
         let content = self
             .finalize_gui_result(
                 args,
@@ -1525,10 +1574,10 @@ impl ToolRegistry {
             .await?;
         self.refuse_sensitive(aimed.window.as_ref(), "Scrolling")?;
         let window = self.window_to_search(aimed.asked.as_ref().or(aimed.window.as_ref()))?;
-        let mut fits = self.look_for(&window, wanted, true).await?;
+        let mut fits = self.look_for(&window, wanted).await?;
         let mut how = "it was in view already".to_string();
         if fits.none() && self.bring_into_view(&window, wanted).await? {
-            fits = self.look_for(&window, wanted, true).await?;
+            fits = self.look_for(&window, wanted).await?;
             how = "scrolled right to it".into();
         }
         let middle = window.rect.is_valid().then(|| window.rect.center());
@@ -1545,9 +1594,14 @@ impl ToolRegistry {
         let mut at_the_end = false;
         while fits.none() && Instant::now() < until {
             self.runtime.ensure_can_act()?;
-            self.before_action().await;
-            self.isolation.active().scroll(&input).await?;
-            let settled = self.settle(Some(window.hwnd), Patience::AfterInput).await;
+            let settled = if aimed.behind {
+                self.scroll_behind(&input, &aimed).await?;
+                self.settle_behind(Patience::AfterInput).await
+            } else {
+                self.before_action().await;
+                self.isolation.active().scroll(&input).await?;
+                self.settle(Some(window.hwnd), Patience::AfterInput).await
+            };
             turns += 1;
             let still = settled.is_some_and(|s| s.changed.is_none());
             if still && Instant::now() >= effects {
@@ -1559,7 +1613,7 @@ impl ToolRegistry {
                 self.next_look_at(Some(&window), Instant::now(), effects)
                     .await?;
             }
-            fits = self.look_for(&window, wanted, true).await?;
+            fits = self.look_for(&window, wanted).await?;
             how = format!("turned the wheel {turns} times ({})", input.direction);
         }
         let el = match fits.all.into_iter().next() {
@@ -1601,8 +1655,8 @@ impl ToolRegistry {
     /// Drag from one point to another, straight or along a path.
     pub(super) async fn drag(&self, args: &Value) -> WinUseResult<Done> {
         const LABEL: &str = "desktop_drag";
-        self.wait_for_the_person().await?;
-        let shown = Shown::start(&self.runtime, LiveAction::Drag);
+        self.ensure_not_behind(args, "Dragging")?;
+        let shown = self.begin(args, LiveAction::Drag).await?;
         let start = Spot::with_prefix(args, "start_")?;
         let end = Spot {
             // The window is in front once the start was looked at.

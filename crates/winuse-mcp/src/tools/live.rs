@@ -7,6 +7,8 @@ use winuse_common::{live_name, ElementNode, LiveAction, LiveCue, RuntimeState};
 pub(super) struct Shown<'a> {
     runtime: &'a RuntimeState,
     action: LiveAction,
+    /// In a window that stays where it is.
+    behind: bool,
     ok: bool,
 }
 
@@ -15,11 +17,24 @@ impl<'a> Shown<'a> {
         Self::start_named(runtime, action, None)
     }
 
+    /// With `behind`, the person keeps the screen, and only the pill says what happens.
+    pub fn start_where(runtime: &'a RuntimeState, action: LiveAction, behind: bool) -> Self {
+        let shown = Self {
+            runtime,
+            action,
+            behind,
+            ok: false,
+        };
+        shown.send(None, None, None);
+        shown
+    }
+
     /// `name` is what the action works on: a program, a window.
     pub fn start_named(runtime: &'a RuntimeState, action: LiveAction, name: Option<&str>) -> Self {
         let shown = Self {
             runtime,
             action,
+            behind: false,
             ok: false,
         };
         shown.send(None, None, name);
@@ -48,7 +63,7 @@ impl<'a> Shown<'a> {
             point,
             target,
             name: name.and_then(live_name),
-            behind: false,
+            behind: self.behind,
         });
     }
 }

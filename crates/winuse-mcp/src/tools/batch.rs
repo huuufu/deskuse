@@ -160,7 +160,11 @@ impl ToolRegistry {
                 .unwrap_or_default();
             let waits_itself = step.get("wait_after_ms").is_some();
             if acts_on_the_screen(&action) && needs_the_screen(&next) && !waits_itself {
-                self.settle(last_hwnd, Patience::BetweenSteps).await;
+                if self.worked_behind() {
+                    self.settle_behind(Patience::BetweenSteps).await;
+                } else {
+                    self.settle(last_hwnd, Patience::BetweenSteps).await;
+                }
             }
         }
 
@@ -275,6 +279,7 @@ fn steps_to_run(args: &Value) -> WinUseResult<Vec<Value>> {
     let hwnd = arg_hwnd(args);
     let window = text_arg(args, "target_window");
     let reason = text_arg(args, "reason");
+    let background = args.get("background").filter(|v| v.is_boolean());
     let with_the_rest = |step: &Value| {
         let mut step = merge_unified_args(step);
         let own_window = arg_hwnd(&step).is_some() || text_arg(&step, "target_window").is_some();
@@ -282,6 +287,9 @@ fn steps_to_run(args: &Value) -> WinUseResult<Vec<Value>> {
         if let Some(map) = step.as_object_mut() {
             // One picture at the end is enough.
             map.entry("return_screenshot").or_insert(json!(false));
+            if let Some(background) = background {
+                map.entry("background").or_insert(background.clone());
+            }
             match (hwnd, window) {
                 _ if own_window => {}
                 (Some(hwnd), _) => {

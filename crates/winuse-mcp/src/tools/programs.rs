@@ -52,10 +52,21 @@ impl Before {
             w.rect.width() >= WINDOW_MIN.0 && w.rect.height() >= WINDOW_MIN.1 && !w.is_minimized
         };
         let new = |w: &&WindowInfo| large(w) && !self.windows.contains(&w.hwnd);
+        // The windows of apps from the Store all belong to one program of Windows.
+        let of_an_app = |w: &&WindowInfo| w.class_name == "ApplicationFrameWindow";
+        // It may have opened behind the one the person uses. Something else can open at the same
+        // time, so the program itself gets some time first.
+        let only_new = || {
+            let mut all = now.iter().filter(new);
+            all.next()
+                .filter(|_| all.next().is_none() && after >= MAY_BE_ANOTHER)
+        };
         now.iter()
             .filter(new)
             .find(|w| of_program(w))
             .or_else(|| now.iter().filter(new).find(|w| in_front(w)))
+            .or_else(|| now.iter().filter(new).find(of_an_app))
+            .or_else(only_new)
             .or_else(|| {
                 let w = now.iter().find(|w| large(w) && in_front(w))?;
                 let (was_in_front, same_title) = match &self.front {
@@ -101,6 +112,7 @@ impl ToolRegistry {
                     .collect()
             })
             .unwrap_or_default();
+        let behind = self.stays_behind(args);
         let shown =
             Shown::start_named(&self.runtime, LiveAction::Launch, Some(launch_name(target)));
         let reason = args
@@ -132,6 +144,7 @@ impl ToolRegistry {
         // URLs stay outside Job tracking so user apps are never unexpectedly closed.
         let should_track_job = should_track_launch_in_job(&self.policy, target, &cli_args);
         let before = Before::now(self.is_host_desktop()).await;
+        let front = KeepsFront::now();
         let out = self
             .isolation
             .active()
@@ -164,6 +177,9 @@ impl ToolRegistry {
         } else {
             None
         };
+        if let Some(window) = window.as_ref().filter(|_| behind) {
+            self.put_behind(window, front).await;
+        }
         match &window {
             Some(window) => {
                 payload["window"] = json!({
@@ -171,7 +187,7 @@ impl ToolRegistry {
                     "title": self.safe_window_title(window),
                     "process_name": window.process_name
                 });
-                if !is_ai_host_browser_window(window) {
+                if !behind && !is_ai_host_browser_window(window) {
                     self.runtime.set_last_target_window(Some(window.clone()));
                 }
             }
@@ -298,8 +314,13 @@ mod tests {
         assert_eq!(opened(&both, &chat, Some(20), "x"), Some(2));
         assert_eq!(opened(&both, &chat, None, "Notepad"), Some(2));
         assert_eq!(opened(&both, &editor, None, "report"), Some(2));
-        // A new window of another program behind the others is not it.
+        // A new window of another program behind the others is not it, unless nothing else comes.
         assert_eq!(opened(&both, &chat, None, "report"), None);
+        assert_eq!(look(&both, &chat, None, "report", 1_000), Some(2));
+        // An app from the Store has its window in another program.
+        let mut app = window(4, "Calculator", "ApplicationFrameHost.exe", 40);
+        app.class_name = "ApplicationFrameWindow".into();
+        assert_eq!(opened(&[chat.clone(), app], &chat, None, "calc"), Some(4));
         // Nothing has happened yet.
         assert_eq!(opened(&both[..1], &chat, None, "report"), None);
         // The title of the window in front changes all the time: a terminal in which something

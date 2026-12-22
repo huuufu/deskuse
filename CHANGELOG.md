@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Work in the background: with `background: true` the AI uses a window where it
+  is, behind the one the person works in. It can look, click, type, press
+  shortcuts, scroll, read and run a batch there, and open a program. The pointer
+  does not move, no key is pressed, and the window in front stays there.
+  Browsers, apps from the Store, the Explorer and classic programs can be used
+  that way. What takes the real mouse, a drag for example, is refused before
+  anything is done. It also works while a window with administrator rights is in
+  front.
 - `find` names a control by what it says: `click` with `find: "Save"`, `type`
   with `find: "Your name"`, `drag` from `start_find` to `end_find`. No
   screenshot is needed before, which saves the model a whole turn. `role`,
@@ -254,6 +262,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `read` with `find` or `element_id` returns what the control says when it has
   no text document, for example a label. It tried to read the pixels, which
   fails for small letters.
+- A click on a file or another entry of a list selects it, as with a hand.
+  DeskUse asked UI Automation to do what the entry is for, which opened it. In
+  lists that Windows brings along, the program was not even told that something
+  was chosen.
 - With strict approvals the question says everything that is being approved: the
   folder and the shell of a command, the button that Enter or Space presses, the
   field that a text goes into, the keys that are held during a click, and the
