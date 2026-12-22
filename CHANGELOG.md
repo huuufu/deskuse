@@ -52,8 +52,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - What tells no name is called by what a person reads on it: a button by the word
   next to its picture or by its tool tip, a row of a list by its texts when its
   name is only the class of its data. The policy looks at these words as well.
-- `observe` and `find` say which box is ticked (`checked`), which radio button, tab
-  or entry is chosen (`selected`), and which branch or section is open (`open`).
+- `observe` and `find` say which box is ticked (`checked`), which radio button,
+  tab or entry is chosen (`selected`), and which branch or section is open
+  (`open`).
 - The heads of columns are listed, found and clicked like other controls (`role:
   "header"`), and a date field of Windows is a field with its date.
 - An editor to which its page gives no role, as many libraries make them, and a
@@ -65,9 +66,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The action `find` lists what fits without touching anything. `scroll` with
   `find` scrolls until it is in view, also in lists that make their entries only
   then. In a list that is in order it goes right to where the entry has to be.
-- When nothing fits, the answer says what it may be: out of sight, of another role,
-  or in a page that nobody can see. A program that is too busy to answer ends the
-  call with `TIMEOUT` instead.
+- When nothing fits, the answer says what it may be: out of sight, of another
+  role, or in a page that nobody can see. A program that is too busy to answer
+  ends the call with `TIMEOUT` instead.
 - `type` takes more than text for a field: for a drop-down list the text of one of
   its entries, which is clicked then, for a slider a number, and for a date or a
   time `2026-12-24`, `18:05` or `2026-12-24T18:05`. Each part of a date goes to
@@ -104,9 +105,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   key and button. Before, the action was carried out to its end.
 - `control_guard.count_remote_input`: a person who uses the PC through
   remote-control software or an input aid can interrupt the AI with their mouse
-  and keyboard. It can be changed in the console, too. Off by default, because every other program that sends input
-  would interrupt it too. Such input never counts as a sign that a person is at
-  the PC when an approval is answered.
+  and keyboard. It can be changed in the console, too. Off by default, because
+  every other program that sends input would interrupt it too. Such input never
+  counts as a sign that a person is at the PC when an approval is answered.
 - `status` says whether the desktop can be used at all, and if not why: it is
   locked, the window of the Remote Desktop client is minimized, or a program
   with administrator rights is in front.
@@ -194,13 +195,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`GET /api/local/actions`, up to 300 entries; the status has the last 30, the
   actions that run now and the list of the pictures).
 - 25 settings can be read and changed through the console's API
-  (`/api/local/settings`) and no longer only in `config.json`: the overlay, how a
-  person takes over, the picture, the tool groups, approvals and the language.
-  What is drawn on the desktop, look only, the preference for the background, whose
-  input counts, and the wait before control returns change at once, also in the other
-  servers of the same installation, and the rest at the next start. Only a person can change them: the server refuses a change that
-  comes with the token stored on disk, or right after its own mouse or keyboard
-  input. Options of the command line are never written to the file.
+  (`/api/local/settings`) and no longer only in `config.json`: the overlay, how
+  a person takes over, the picture, the tool groups, approvals and the language.
+  What is drawn on the desktop, look only, the preference for the background,
+  whose input counts, and the wait before control returns change at once, also
+  in the other servers of the same installation, and the rest at the next start.
+  Only a person can change them: the server refuses a change that comes with the
+  token stored on disk, or right after its own mouse or keyboard input. Options
+  of the command line are never written to the file.
 - "Allow similar for 10 minutes" can be taken back. The console's API lists the
   grants that are in force and ends one of them, or all (`/api/local/grants`);
   before, only an emergency stop or a takeover ended them early.
@@ -266,16 +268,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   window. When something lies over its middle, another place on it is used.
   Both used to end with `STALE_ELEMENT`.
 - The number of a control stands for the one that was seen, also in a list of
-  equal ones. After a new mail had come in at the top, the number of the box beside
-  one mail ticked the box of another. What stands beside it tells now which one
-  it is.
+  equal ones. After a new mail had come in at the top, the number of the box
+  beside one mail ticked the box of another. What stands beside it tells now
+  which one it is.
 - After an approval the target is looked at again, and nothing is done when it
   is not what the person approved.
-- `observe` finds all controls of a window with one question to UI Automation, also
-  in menus and lists that float above it, and reads the screen through desktop
-  duplication. On the PC it was measured on, an observation takes 35 to 45 ms
-  instead of 115 to 135, and the picture after an action 21 to 25 ms instead
-  of 63.
+- `observe` finds all controls of a window with one question to UI Automation,
+  also in menus and lists that float above it, and reads the screen through
+  desktop duplication. On the PC it was measured on, an observation takes 35 to
+  45 ms instead of 115 to 135, and the picture after an action 21 to 25 ms
+  instead of 63.
 - Answers are compact JSON, and a control is described without what models do not
   use: `center`, `patterns`, and the id of its programmer when it has a name.
   Whether a control is disabled is new. While a dialog is open, that is said of
@@ -310,17 +312,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Taking secrets out of the names of 200 controls takes 0.2 ms instead of 13.
   The date of the policy file was read once for every name; now it is looked at
   four times a second at most.
-- The skill for Gemini (`deskuse build-skill`) teaches the new way of working: name a
-  control instead of observing first, use the screenshot that every action
-  returns, and wait for what is expected.
+- The skill for Gemini (`deskuse build-skill`) teaches the new way of working:
+  name a control instead of observing first, use the screenshot that every
+  action returns, and wait for what is expected.
 - The Windows dialog that asks for an approval says what is going to happen as a
-  sentence in the language of the interface, names the window, and says why DeskUse
-  asks. It counts down the time for the answer, and closes itself when the question
-  was answered in the console or nobody waits for it any more. Enter, Esc and
-  closing it still deny.
+  sentence in the language of the interface, names the window, and says why
+  DeskUse asks. It counts down the time for the answer, and closes itself when
+  the question was answered in the console or nobody waits for it any more.
+  Enter, Esc and closing it still deny.
 - A server that an app has started (stdio) asks in that dialog, too. With
-  `--strict-approvals` there was no place to answer, and every action that needs an
-  approval was denied after a minute.
+  `--strict-approvals` there was no place to answer, and every action that needs
+  an approval was denied after a minute.
 - The console works in windows from 320 pixels wide and follows the reduced
   motion and high contrast settings of Windows. Each page carries the texts of
   its own language only; the language switcher fetches the others.
@@ -388,8 +390,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Of a text field with more than 200 characters `observe` tells the beginning. It
   looked like an empty one.
 - While the picker of a date or a colour is open in a browser, every control is
-  listed once, and what stands behind the field is listed at all. A click on
-  something in the picker goes to the picker and no longer to the page under it.
+  listed once, and what stands behind the field is listed as well.
 - The first look at a page with thousands of rows has the page in it.
 - A command that had ended was looked after until DeskUse itself ended when its
   console took a moment longer: the handle was kept, and an emergency stop
@@ -455,9 +456,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   folder and the shell of a command, the button that Enter or Space presses, the
   field that a text goes into, the keys that are held during a click, and the
   name that a control has now when it is not the one the AI has seen: "Pay 499
-  EUR" for "Pay". Characters that cannot be seen are shown. A NUL cut off the rest of the text in the
-  Windows dialog, and marks for the writing direction could turn a file name
-  around.
+  EUR" for "Pay". Characters that cannot be seen are shown. A NUL cut off the
+  rest of the text in the Windows dialog, and marks for the writing direction
+  could turn a file name around.
 - The list of actions shows what a program was started with, not only its name.
   A key that cannot be pressed is no longer quoted in the log.
 - Stopping and resuming between two steps of a batch ends the batch.

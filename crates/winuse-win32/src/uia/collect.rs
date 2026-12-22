@@ -676,10 +676,11 @@ fn name_by_words(elements: &mut Vec<ElementNode>, from: usize) {
             doubles.extend(parts.iter().map(|&(_, n)| n));
         }
     }
+    doubles.sort_unstable();
     let mut n = 0;
     elements.retain(|_| {
         n += 1;
-        !doubles.contains(&(n - 1))
+        doubles.binary_search(&(n - 1)).is_err()
     });
 }
 
@@ -694,11 +695,11 @@ fn leave_out_heads_of_rows(elements: &mut Vec<ElementNode>, from: usize) {
             && next.is_some_and(|next| {
                 !is_head(next)
                     && (next.rect.top - head.rect.top).abs() <= SAME
-                    && next.rect.left + SAME >= head.rect.right
+                    && (next.rect.left - head.rect.right).abs() <= SAME
             })
     };
     let heads: Vec<usize> = (from..elements.len()).filter(|&n| heads_a_row(n)).collect();
-    // The corner of a table stands above them.
+    // The corner of a table stands right above the first of them.
     let stands_above = |n: usize| {
         let corner = &elements[n];
         is_head(corner)
@@ -706,6 +707,7 @@ fn leave_out_heads_of_rows(elements: &mut Vec<ElementNode>, from: usize) {
                 let head = elements[head].rect;
                 (head.left - corner.rect.left).abs() <= SAME
                     && (head.right - corner.rect.right).abs() <= SAME
+                    && (head.top - corner.rect.bottom).abs() <= SAME
             })
     };
     let heads: Vec<usize> = (from..elements.len())
@@ -863,6 +865,17 @@ impl<'a> Look<'a> {
         Some(all)
     }
 
+    /// Whether a browser has a page with something in it by now.
+    unsafe fn has_a_page(&self, browser: &IUIAutomationElement) -> bool {
+        let is_page = VARIANT::from(UIA_DocumentControlTypeId.0);
+        let first = self
+            .uia
+            .CreatePropertyCondition(UIA_ControlTypePropertyId, &is_page)
+            .and_then(|is_page| browser.FindFirst(TreeScope_Descendants, &is_page))
+            .and_then(|page| self.uia.ControlViewWalker()?.GetFirstChildElement(&page));
+        first.is_ok()
+    }
+
     /// A date field of Windows. UI Automation tells of it as a surface without a content.
     unsafe fn date_field(&self, hwnd: isize) -> Option<ElementNode> {
         let control = self
@@ -993,7 +1006,7 @@ impl<'a> Look<'a> {
                 let Some(node) = self.seen(&control) else {
                     continue;
                 };
-                let is_text = looks_around && node.control_type == "Text";
+                let is_text = looks_around && node.control_type == "Text" && !self.time_is_up();
                 match is_text.then(|| self.around(&control)).flatten() {
                     Some(whole) if !nodes.contains(&whole[0]) => nodes.extend(whole),
                     Some(_) => {}
@@ -1005,7 +1018,7 @@ impl<'a> Look<'a> {
             }
             // One control with the right name is an answer.
             let ready = match self.req.only {
-                Some(_) => !nodes.is_empty(),
+                Some(_) => !nodes.is_empty() || (is_preparing && self.has_a_page(control)),
                 None => shows_a_page(&nodes),
             };
             if !ready && tries > 0 && left > BROWSER_NEEDS * 4 {
@@ -1013,7 +1026,7 @@ impl<'a> Look<'a> {
                 std::thread::sleep(BROWSER_NEEDS);
                 continue;
             }
-            if ready && self.req.only.is_none() {
+            if ready && (self.req.only.is_none() || nodes.is_empty()) {
                 has_shown_its_page(window);
             }
             self.misses_the_page.set(is_preparing && !ready);
@@ -1615,11 +1628,14 @@ mod tests {
             head("Name", 50, 90),
             head("Price", 100, 90),
             cell("Glue", 50, 110),
+            // One with its head at the same height as the first row of the table next to it.
+            head("Size", 0, 150),
+            cell("Oil", 90, 151),
         ];
         leave_out_heads_of_rows(&mut table, 0);
         let names: Vec<&str> = table.iter().map(|el| el.name.as_str()).collect();
         let told = [
-            "Name", "Sum", "Bolts", "12", "Nails", "Name", "Price", "Glue",
+            "Name", "Sum", "Bolts", "12", "Nails", "Name", "Price", "Glue", "Size", "Oil",
         ];
         assert_eq!(names, told);
     }

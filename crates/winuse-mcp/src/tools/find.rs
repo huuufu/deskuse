@@ -670,6 +670,9 @@ pub(super) fn shown_names(
 ) -> Vec<ElementNode> {
     for el in &mut controls {
         el.name = policy.redact_text(&el.name);
+        if el.is_password {
+            el.words.clear();
+        }
         for word in &mut el.words {
             *word = policy.redact_text(word);
         }
