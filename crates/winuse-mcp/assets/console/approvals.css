@@ -20,11 +20,11 @@
 .approval-bar span { display: block; width: 100%; height: 100%; background: var(--gwu-action); transform-origin: 0 50%; transition: transform 1s linear; }
 .approval[data-urgent="true"] .approval-bar span { background: var(--gwu-danger); }
 .approval[data-urgent="true"] .approval-left { color: var(--gwu-danger-text); font-weight: var(--gwu-weight-strong); }
-/* The summary is the action itself (a whole shell command, for example): every character of
-   it is shown, wrapped, in a box that scrolls when it is long. */
+/* What is asked for, and the command, the script or the files it is about: every character is
+   shown, wrapped, in a box that scrolls when it is long. */
 .approval-summary { margin-top: var(--gwu-space-4); font-size: var(--gwu-text-xl); line-height: 1.4; max-height: 40vh; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; text-wrap: wrap; }
 .approval-summary:focus { outline: none; }
-.approval-summary[data-code="true"] { padding: var(--gwu-space-4); border-radius: var(--gwu-radius-md); background: var(--gwu-bg-code); font-family: var(--gwu-font-mono); font-size: var(--gwu-text-md); font-weight: var(--gwu-weight-regular); line-height: 1.6; }
+.approval-quote { max-height: 40vh; margin: var(--gwu-space-4) 0 0; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; padding: var(--gwu-space-4); border-radius: var(--gwu-radius-md); background: var(--gwu-bg-code); font-family: var(--gwu-font-mono); font-size: var(--gwu-text-md); font-weight: var(--gwu-weight-regular); line-height: 1.6; }
 .approval-more { margin-top: var(--gwu-space-2); color: var(--gwu-text-muted); }
 .approval-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--gwu-space-5); margin-top: var(--gwu-space-4); }
 .approval-facts { flex: 1 1 18rem; display: grid; min-width: 0; }
@@ -40,7 +40,7 @@
 .approval-tech summary { width: fit-content; cursor: pointer; }
 .a-raw { max-height: 12rem; margin-top: var(--gwu-space-2); overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
 .approval-why { display: grid; gap: var(--gwu-space-1); margin-top: var(--gwu-space-4); color: var(--gwu-text-muted); font-size: var(--gwu-text-sm); }
-.approval[data-expired="true"] :is(.approval-summary, .approval-body) { opacity: .6; }
+.approval[data-expired="true"] :is(.approval-summary, .approval-quote, .approval-body) { opacity: .6; }
 /* Just after the cards moved, the approving buttons do not react (approvals.js, APPROVE_SETTLE_MS). */
 .approvals[data-settling="true"] .approval-btns .btn:not([data-decision="deny"]) { opacity: .5; }
 .approvals-note { max-width: 44rem; margin-top: var(--gwu-space-4); color: var(--gwu-text-muted); }

@@ -908,4 +908,26 @@ async fn s04_the_approval_prompt_carries_the_whole_shell_command() {
         Some("shell:stop-process")
     );
     assert!(rig.approvals.list_pending().is_empty());
+
+    // 5. The same words mean something else in another folder, so the prompt names it, also
+    //    when the call does not. What Windows would take for the end of the text can be seen.
+    let folder = std::env::temp_dir().to_string_lossy().into_owned();
+    let ticket = ticket_of_denied_call(
+        &rig,
+        "shell_start",
+        json!({ "command": "Remove-Item *", "cwd": folder, "shell": "pwsh" }),
+    )
+    .await;
+    assert_eq!(ticket.folder.as_deref(), Some(folder.as_str()));
+    let said = format!("Run a PowerShell 7 command in {folder}");
+    assert_eq!(ticket.said.english(), Some(said.as_str()));
+    let ticket = ticket_of_denied_call(
+        &rig,
+        "shell_start",
+        json!({ "command": "echo hello # \0\r\nRemove-Item *", "reason": "\u{202e}yrt a tsuj" }),
+    )
+    .await;
+    assert!(ticket.folder.is_some_and(|folder| !folder.is_empty()));
+    assert_eq!(ticket.quote, "echo hello # \u{2400}\nRemove-Item *");
+    assert_eq!(ticket.reason, "<U+202E>yrt a tsuj");
 }

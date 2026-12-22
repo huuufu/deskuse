@@ -351,6 +351,9 @@ pub struct ApprovalTicket {
     /// The action as a sentence, for the person.
     #[serde(default)]
     pub said: LocalizedText,
+    /// What the sentence is about, word by word: a command, a script, or a list of files.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub quote: String,
     /// Why the model wants it, in its own words.
     pub reason: String,
     pub risk_rule: String,
@@ -359,6 +362,9 @@ pub struct ApprovalTicket {
     pub why: LocalizedText,
     pub target_process: String,
     pub target_window_title: String,
+    /// Where a command runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     pub grant_scope_key: Option<String>,
     pub timeout_sec: u64,
     #[serde(skip_serializing_if = "Option::is_none")]

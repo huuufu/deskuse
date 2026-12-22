@@ -52,20 +52,43 @@ fn arg_bool(args: &Value, key: &str) -> Option<bool> {
 
 /// What a click is asked about with: the control under it, by its name when it has one, and the
 /// place. The console makes a sentence of it (`requestText` in approvals.js).
+/// `known` is what the AI has seen, `live` what is there now. Usually they have one name. When
+/// they do not and the policy asks because of the live one, the person has to read that one.
 fn click_summary(
-    button: PointerButton,
-    clicks: u32,
-    control: Option<&ElementNode>,
+    input: &ClickInput,
+    known: Option<&ElementNode>,
+    live: Option<&ElementNode>,
+    asked_for_live: bool,
     point: Option<(i32, i32)>,
 ) -> String {
-    let mut text = format!("click {} x{clicks}", button.as_str());
-    if let Some(control) = control.filter(|c| !c.name.trim().is_empty()) {
-        text.push_str(&format!(" on '{}'", control.name));
+    let name = |control: Option<&ElementNode>| -> Option<String> {
+        let name = control?.name.trim();
+        (!name.is_empty()).then(|| name.to_string())
+    };
+    let mut text = format!("click {} x{}", input.button.as_str(), input.clicks);
+    if !input.modifiers.is_empty() {
+        text.push_str(&format!(" with {}", input.modifiers.join("+")));
     }
+    text.push_str(&match (name(known), name(live)) {
+        (Some(known), Some(live)) if asked_for_live && known != live => {
+            format!(" on '{live}' (was '{known}')")
+        }
+        (Some(name), _) | (None, Some(name)) => format!(" on '{name}'"),
+        (None, None) => String::new(),
+    });
     if let Some((x, y)) = point {
         text.push_str(&format!(" at ({x}, {y})"));
     }
     text
+}
+
+/// The control in the words of a summary, for example ` on 'Delete'`.
+fn named(how: &str, control: Option<&ElementNode>) -> String {
+    let name = control.map_or("", |control| control.name.trim());
+    match name {
+        "" => String::new(),
+        name => format!(" {how} '{name}'"),
+    }
 }
 
 /// Notches of the wheel for one `scroll`.
@@ -1199,12 +1222,12 @@ impl ToolRegistry {
         let decision = self
             .policy
             .evaluate_click(window, aimed.live.iter().chain(&aimed.known));
-        let summary = click_summary(
-            input.button,
-            input.clicks,
-            aimed.known.as_ref().or(aimed.live.as_ref()),
-            aimed.point,
-        );
+        let (known, live) = (aimed.known.as_ref(), aimed.live.as_ref());
+        // Text read from pixels has the whole window behind it, whose name says nothing. It is
+        // only shown when it is what makes the policy ask.
+        let harmless = self.policy.rate_click(window, known).action == PolicyAction::Allow;
+        let asked_for_live = decision.action == PolicyAction::Approve && harmless;
+        let summary = click_summary(&input, known, live, asked_for_live, aimed.point);
         let reason = arg_str(args, "reason").unwrap_or("UI click");
         let permit = self
             .permit(decision, LABEL, &summary, reason, window)
@@ -1309,7 +1332,11 @@ impl ToolRegistry {
             text_presses_enter(text, press_enter),
             [aimed.live.as_ref(), aimed.known.as_ref()],
         );
-        let summary = format!("type {} chars (enter={press_enter})", text.chars().count());
+        let summary = format!(
+            "type {} chars (enter={press_enter}){}",
+            text.chars().count(),
+            named("into", aimed.live.as_ref().or(aimed.known.as_ref()))
+        );
         let permit = self
             .permit(decision, LABEL, &summary, reason, window)
             .await?;
@@ -1370,6 +1397,13 @@ impl ToolRegistry {
         let mut decision = self
             .policy
             .evaluate_hotkey(aimed.window.as_ref(), &input.keys);
+        if decision.rule == "high_risk_hotkey" && input.repeat > 1 {
+            // Each press goes to the window that is in front by then.
+            return Err(WinUseError::InvalidParams(format!(
+                "'{}' can close or start something, so it is pressed only once per call",
+                input.keys.join("+")
+            )));
+        }
         // Enter and Space activate the control that has the keyboard focus, like a
         // click on it, in whatever chord they are sent. With approval prompts on,
         // that control is looked up and rated by the risk keywords a click would be
@@ -1384,7 +1418,16 @@ impl ToolRegistry {
                 decision = decision.stricter(activation_key_decision(&self.policy, key, probe));
             }
         }
-        let summary = format!("hotkey {}", input.keys.join("+"));
+        let times = match input.repeat {
+            1 => String::new(),
+            n => format!(" x{n}"),
+        };
+        let pressed = activates.as_ref().and_then(Option::as_ref);
+        let summary = format!(
+            "hotkey {}{times}{}",
+            input.keys.join("+"),
+            named("on", pressed)
+        );
         let reason = arg_str(args, "reason").unwrap_or("hotkey");
         let permit = self
             .permit(decision, LABEL, &summary, reason, aimed.window.as_ref())
@@ -2151,6 +2194,44 @@ pub(super) fn observe_capture_hwnd(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The page had changed "Continue" into "Continue and pay 499 EUR", and the person was asked
+    /// about "Continue".
+    #[test]
+    fn a_click_is_named_by_what_the_person_has_to_know() {
+        let control = |name: &str| ElementNode {
+            name: name.into(),
+            ..ElementNode::default()
+        };
+        let input = ClickInput {
+            clicks: 1,
+            ..ClickInput::default()
+        };
+        let (seen, now) = (control("Continue"), control("Continue and pay 499 EUR"));
+        let (shop, blank) = (control("Shop"), control(" "));
+        let say = |known, live, asked_for_live| {
+            click_summary(&input, known, live, asked_for_live, Some((6, 8)))
+        };
+        assert_eq!(
+            say(Some(&seen), Some(&now), true),
+            "click left x1 on 'Continue and pay 499 EUR' (was 'Continue') at (6, 8)"
+        );
+        // Text that was read from pixels, with the whole window behind it.
+        let text = "click left x1 on 'Continue' at (6, 8)";
+        assert_eq!(say(Some(&seen), Some(&shop), false), text);
+        assert_eq!(say(Some(&seen), None, true), text);
+        assert_eq!(say(None, Some(&seen), false), text);
+        assert_eq!(say(None, Some(&blank), false), "click left x1 at (6, 8)");
+        let held = ClickInput {
+            clicks: 2,
+            modifiers: vec!["ctrl".into(), "shift".into()],
+            ..ClickInput::default()
+        };
+        assert_eq!(
+            click_summary(&held, Some(&seen), None, false, None),
+            "click left x2 with ctrl+shift on 'Continue'"
+        );
+    }
 
     /// DeskUse's own secrets cannot be read. Their folder could be put on the clipboard and
     /// pasted somewhere else, where they were files like any other.

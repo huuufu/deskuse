@@ -10,7 +10,7 @@ use winuse_common::{
     RuntimeState, UtcTimestamp, WinUseError, WinUseResult,
 };
 
-use crate::asking::{action_in_words, rule_in_words};
+use crate::asking::{action_in_words, rule_in_words, visible};
 
 struct PendingApproval {
     ticket: ApprovalTicket,
@@ -75,6 +75,24 @@ pub struct ActiveGrant {
     pub tool: String,
     pub granted_at: UtcTimestamp,
     pub expires_at: UtcTimestamp,
+}
+
+/// What the person is asked about, as the action names it.
+#[derive(Debug, Clone, Default)]
+pub struct Request {
+    pub tool_name: String,
+    /// The action in the words of the log.
+    pub summary: String,
+    /// Why the model wants it, in its own words.
+    pub reason: String,
+    pub risk_rule: String,
+    pub target_process: String,
+    pub target_window_title: String,
+    /// Where a command runs.
+    pub folder: Option<String>,
+    pub grant_scope_key: Option<String>,
+    pub timeout_sec: u64,
+    pub preview_image_b64: Option<String>,
 }
 
 /// Asynchronous multi-channel approval broker with session grants & fail-closed timeout.
@@ -319,7 +337,24 @@ impl ApprovalBroker {
         timeout_sec: u64,
         preview_image_b64: Option<String>,
     ) -> WinUseResult<ApprovalResolution> {
-        if let Some(ref key) = grant_scope_key {
+        let request = Request {
+            tool_name: tool_name.into(),
+            summary: summary.into(),
+            reason: reason.into(),
+            risk_rule: risk_rule.into(),
+            target_process: target_process.into(),
+            target_window_title: target_window_title.into(),
+            folder: None,
+            grant_scope_key,
+            timeout_sec,
+            preview_image_b64,
+        };
+        self.ask(request).await
+    }
+
+    /// Ask the person and wait for the answer.
+    pub async fn ask(&self, request: Request) -> WinUseResult<ApprovalResolution> {
+        if let Some(ref key) = request.grant_scope_key {
             if self.has_active_session_grant(key) {
                 return Ok(ApprovalResolution {
                     ticket_id: "session-grant".to_string(),
@@ -335,23 +370,25 @@ impl ApprovalBroker {
         let opened_generation = self.runtime.stop_generation();
 
         let ticket_id = Uuid::new_v4().to_string();
-        let risk_rule = risk_rule.into();
+        let timeout_sec = request.timeout_sec;
         let mut ticket = ApprovalTicket {
             ticket_id: ticket_id.clone(),
             created_at: UtcTimestamp::now(),
-            tool_name: tool_name.into(),
-            summary: summary.into(),
+            tool_name: request.tool_name,
+            summary: visible(&request.summary),
             said: LocalizedText::default(),
-            reason: reason.into(),
-            why: rule_in_words(&risk_rule),
-            risk_rule,
-            target_process: target_process.into(),
-            target_window_title: target_window_title.into(),
-            grant_scope_key,
+            quote: String::new(),
+            reason: visible(&request.reason),
+            why: rule_in_words(&request.risk_rule),
+            risk_rule: request.risk_rule,
+            target_process: visible(&request.target_process),
+            target_window_title: visible(&request.target_window_title),
+            folder: request.folder.as_deref().map(visible),
+            grant_scope_key: request.grant_scope_key,
             timeout_sec,
-            preview_image_b64,
+            preview_image_b64: request.preview_image_b64,
         };
-        ticket.said = action_in_words(&ticket);
+        (ticket.said, ticket.quote) = action_in_words(&ticket);
 
         let (tx, mut rx) = oneshot::channel();
         self.pending.insert(
@@ -681,11 +718,13 @@ mod tests {
             tool_name: "shell_start".to_string(),
             summary: "run: Remove-Item z".to_string(),
             said: LocalizedText::default(),
+            quote: String::new(),
             reason: "cleanup".to_string(),
             risk_rule: "high_risk_shell_command".to_string(),
             why: LocalizedText::default(),
             target_process: "system".to_string(),
             target_window_title: String::new(),
+            folder: None,
             grant_scope_key: Some("shell:mutating".to_string()),
             timeout_sec: 60,
             preview_image_b64: None,

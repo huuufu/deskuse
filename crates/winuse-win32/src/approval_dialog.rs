@@ -18,7 +18,8 @@ pub struct ApprovalQuestion<'a> {
 impl ApprovalQuestion<'_> {
     /// What is going to happen and where, why DeskUse asks, and why the model wants it. A
     /// dialog grows with its text and cannot scroll: a long command would push the buttons off
-    /// the screen. It gets the beginning and the end, and a note about the rest.
+    /// the screen. It gets the beginning and the end, and a note about the rest. What is not to
+    /// be seen in a text has been made visible in the ticket.
     fn content(&self) -> String {
         let (locale, ticket) = (self.locale, self.ticket);
         let note = if self.console {
@@ -28,6 +29,9 @@ impl ApprovalQuestion<'_> {
         };
         let cut = |hidden: usize| locale.tf(note, &[("count", &hidden)]);
         let mut parts = vec![dialog_text(ticket.said.resolve(locale), 900, 600, 250, cut)];
+        if !ticket.quote.is_empty() {
+            parts.push(dialog_text(&ticket.quote, 900, 600, 250, cut));
+        }
         let (title, program) = (&ticket.target_window_title, &ticket.target_process);
         if !title.trim().is_empty() {
             let title = dialog_text(title, 120, 90, 20, |_| "\u{2026}".into());
@@ -160,7 +164,9 @@ mod windows_dialog {
         *mut BOOL,
     ) -> HRESULT;
 
+    /// A NUL would end the text for Windows, and hide what follows.
     fn wide(text: &str) -> Vec<u16> {
+        let text = text.replace('\0', "\u{2400}");
         text.encode_utf16().chain(Some(0)).collect()
     }
 
@@ -407,11 +413,13 @@ mod tests {
             tool_name: "desktop_click".into(),
             summary: "click left x1 on 'Delete'".into(),
             said: winuse_common::LocalizedText::render(|_| "Click Delete".into()),
+            quote: String::new(),
             reason: " The person asked me to. ".into(),
             risk_rule: "high_risk_element_click".into(),
             why: winuse_common::LocalizedText::render(|_| "It says delete.".into()),
             target_process: "explorer.exe".into(),
             target_window_title: "Downloads".into(),
+            folder: None,
             grant_scope_key: None,
             timeout_sec: 60,
             preview_image_b64: None,

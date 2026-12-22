@@ -372,6 +372,20 @@ impl Drop for Unanswered {
     }
 }
 
+/// The program that runs a command. Windows PowerShell stands in for a name nobody knows.
+pub fn shell_program(shell: Option<&str>) -> &'static str {
+    match shell
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "cmd" => "cmd.exe",
+        "pwsh" => "pwsh.exe",
+        _ => "powershell.exe",
+    }
+}
+
 impl ShellManager {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
@@ -389,15 +403,15 @@ impl ShellManager {
         timeout_ms: u64,
         interactive: bool,
     ) -> WinUseResult<ShellReadResult> {
-        let shell_kind = shell.unwrap_or("powershell").to_ascii_lowercase();
-        let mut cmd = match shell_kind.as_str() {
-            "cmd" => {
-                let mut c = Command::new("cmd.exe");
+        let program = shell_program(shell);
+        let mut cmd = match program {
+            "cmd.exe" => {
+                let mut c = Command::new(program);
                 c.args(["/C", &format!("chcp 65001>nul & {command}")]);
                 c
             }
-            "pwsh" => {
-                let mut c = Command::new("pwsh.exe");
+            "pwsh.exe" => {
+                let mut c = Command::new(program);
                 c.args([
                     "-NoProfile",
                     "-NonInteractive",
@@ -409,7 +423,7 @@ impl ShellManager {
                 c
             }
             _ => {
-                let mut c = Command::new("powershell.exe");
+                let mut c = Command::new(program);
                 c.args([
                     "-NoProfile",
                     "-NonInteractive",
@@ -442,9 +456,9 @@ impl ShellManager {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
 
-        let mut child = cmd.spawn().map_err(|e| {
-            WinUseError::Internal(format!("failed spawning shell '{shell_kind}': {e}"))
-        })?;
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| WinUseError::Internal(format!("failed starting {program}: {e}")))?;
 
         let pid = child.id();
         let job = ProcessJob::new().and_then(|j| {
@@ -468,7 +482,7 @@ impl ShellManager {
         let session = Arc::new(ShellSession {
             id: id.clone(),
             command: command.to_string(),
-            shell: shell_kind,
+            shell: program.trim_end_matches(".exe").to_string(),
             cwd: cwd.map(|s| s.to_string()),
             pid,
             started_at: UtcTimestamp::now(),

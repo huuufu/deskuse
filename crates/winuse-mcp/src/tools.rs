@@ -24,7 +24,7 @@ use winuse_security::{
     arg_contains_loopback_http_url, args_contain_executable_or_script,
     is_local_control_url_for_port, is_loopback_http_url, is_script_interpreter,
     is_script_or_executable_file, neutralize_untrusted_markers, wrap_untrusted_screen_text,
-    ApprovalBroker, PolicyEngine,
+    ApprovalBroker, PolicyEngine, Request,
 };
 use winuse_sys::{
     doc_csv_query, doc_excel_read, doc_excel_write, doc_pdf_read, doc_word_read, doc_word_write,
@@ -106,6 +106,17 @@ impl DispatchOutput {
             error_detail: Some(error_detail),
         }
     }
+}
+
+/// Where something is going to happen, for the person who is asked about it.
+enum Place<'a> {
+    Nowhere,
+    Window(&'a WindowInfo),
+    /// A command, in this folder.
+    Folder {
+        shell: &'static str,
+        folder: &'a str,
+    },
 }
 
 /// While it lives, its call has the desktop for itself.
@@ -454,6 +465,19 @@ impl ToolRegistry {
         reason: &str,
         window: Option<&WindowInfo>,
     ) -> WinUseResult<RiskLevel> {
+        let place = window.map_or(Place::Nowhere, Place::Window);
+        self.enforce_policy_at(decision, tool_name, summary, reason, place)
+            .await
+    }
+
+    async fn enforce_policy_at(
+        &self,
+        decision: PolicyDecision,
+        tool_name: &str,
+        summary: &str,
+        reason: &str,
+        place: Place<'_>,
+    ) -> WinUseResult<RiskLevel> {
         match decision.action {
             PolicyAction::Allow => Ok(decision.risk_level),
             PolicyAction::Deny => Err(WinUseError::PolicyDenied(decision.reason)),
@@ -462,24 +486,28 @@ impl ToolRegistry {
                 if self.cfg.autonomous_mode {
                     return Ok(decision.risk_level);
                 }
-                let proc_name = window.map(|w| w.process_name.as_str()).unwrap_or("system");
-                let win_title = window.map(|w| w.title.as_str()).unwrap_or("");
+                let (program, title, folder) = match place {
+                    Place::Nowhere => ("system", "", None),
+                    Place::Window(w) => (w.process_name.as_str(), w.title.as_str(), None),
+                    Place::Folder { shell, folder } => (shell, "", Some(folder.to_string())),
+                };
                 // The person is shown this as the model's own words, so a tool's name for
                 // what it does must not stand in when the model said nothing.
                 let reason = if trace::has_reason() { reason } else { "" };
                 let _waiting = phase("approval");
                 self.approvals
-                    .request_approval(
-                        tool_name,
-                        summary,
-                        reason,
-                        decision.rule,
-                        proc_name,
-                        win_title,
-                        decision.grant_scope_key,
-                        self.policy.approval_timeout_sec(),
-                        None,
-                    )
+                    .ask(Request {
+                        tool_name: tool_name.into(),
+                        summary: summary.into(),
+                        reason: reason.into(),
+                        risk_rule: decision.rule,
+                        target_process: program.into(),
+                        target_window_title: title.into(),
+                        folder,
+                        grant_scope_key: decision.grant_scope_key,
+                        timeout_sec: self.policy.approval_timeout_sec(),
+                        preview_image_b64: None,
+                    })
                     .await?;
                 // Re-check emergency stop / human takeover after approval wait completes.
                 self.runtime.ensure_can_act()?;
@@ -952,13 +980,23 @@ impl ToolRegistry {
                 if !shown_whole {
                     dec.grant_scope_key = None;
                 }
+                // The same command can mean very different things in two folders.
+                let folder = match effective_cwd {
+                    Some(folder) => folder.to_string(),
+                    None => std::env::current_dir()
+                        .map(|folder| folder.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                };
                 let risk = self
-                    .enforce_policy(
+                    .enforce_policy_at(
                         dec,
                         "shell_start",
                         &format!("run: {shown_command}"),
                         reason,
-                        None,
+                        Place::Folder {
+                            shell: winuse_sys::shell_program(shell),
+                            folder: &approval_text(&folder).0,
+                        },
                     )
                     .await?;
                 // Subscribe BEFORE checking state so an emergency stop or human takeover firing

@@ -24,6 +24,8 @@ function resolveApproval(id, decision, btn, why) {
 }
 // What is asked for, whole, as a sentence in the language of the page.
 const requestText = (a) => I18N.pick(a.said, String(a.summary || ''));
+// In a line of its own a command says more than that there is one.
+const requestLine = (a) => a.quote && /^shell_/.test(a.tool_name) ? String(a.quote) : requestText(a);
 function buildApproval(a) {
   const node = $('tplApproval').content.firstElementChild.cloneNode(true);
   const id = String(a.ticket_id || '');
@@ -61,7 +63,8 @@ function renderApprovals() {
     const name = actionName(a);
     setText(q('.approval-top .tag'), actionTitle(name) || t('web.approval.needed'));
     setText(q('.approval-summary'), requestText(a));
-    setAttr(q('.approval-summary'), 'data-code', /^(run|stdin\([^)]*\)): /.test(a.summary) ? 'true' : 'false');
+    setText(q('.approval-quote'), String(a.quote || ''));
+    show(q('.approval-quote'), !!a.quote);
     setText(q('.a-raw'), String(a.tool_name || '') + ' · ' + String(a.risk_rule || '') + '\n' + String(a.summary || ''));
     setText(q('.a-program'), String(a.target_process || ''));
     show(q('.a-program').parentNode, !!a.target_process && a.target_process !== 'system');
@@ -94,7 +97,7 @@ function renderApprovals() {
   }
   show($('approvals'), list.length > 0);
   if (fresh.length) {
-    $('approvalLive').textContent = fresh.map((a) => t('web.approval.announce', { summary: requestText(a) || String(a.tool_name || '') })).join(' ');
+    $('approvalLive').textContent = fresh.map((a) => t('web.approval.announce', { summary: [requestText(a) || a.tool_name, a.quote].filter(Boolean).join(': ') })).join(' ');
   }
   renderTitle();
   tickApprovals();
@@ -110,7 +113,7 @@ function showFirstApproval() {
   setText(note, t('web.approval.session_note', { min: grantMinutes() }));
   show(note, !!first && !first.querySelector('.a-session').hidden);
   // The whole text is there; say so when only its beginning is in sight.
-  if (first && view === 'approvals') { const text = first.querySelector('.approval-summary'); show(first.querySelector('.approval-more'), text.scrollHeight > text.clientHeight + 4); }
+  if (first && view === 'approvals') { const texts = [...first.querySelectorAll('.approval-summary, .approval-quote')]; show(first.querySelector('.approval-more'), texts.some((text) => text.scrollHeight > text.clientHeight + 4)); }
   renderQueue();
 }
 // Reading another request puts its card first. The cards move, so approving is held back.
@@ -132,7 +135,7 @@ function renderQueue() {
     if (approvalNodes.get(id).el === first) btn.setAttribute('aria-current', 'true');
     const mark = el('span', 'kind-ico');
     mark.appendChild(icon(actionInfo(actionName(a)).icon));
-    btn.append(mark, el('span', 'queue-text', requestText(a) || String(a.tool_name || '')), el('span', 'queue-left'));
+    btn.append(mark, el('span', 'queue-text', requestLine(a) || String(a.tool_name || '')), el('span', 'queue-left'));
     btn.dataset.id = id;
     li.appendChild(btn);
     return li;

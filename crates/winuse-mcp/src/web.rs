@@ -1477,20 +1477,23 @@ mod tests {
         assert!(approvals
             .contains("const requestText = (a) => I18N.pick(a.said, String(a.summary || ''));"));
         assert!(CONSOLE_HTML.contains("data-i18n=\"web.approval.more\""));
+        assert!(approvals.contains("setText(q('.approval-quote'), String(a.quote || ''));"));
         let page = console_page(Locale::EN);
-        let rule = page
-            .split("\n.approval-summary { ")
-            .nth(1)
-            .and_then(|rest| rest.split('}').next())
-            .expect(".approval-summary");
-        for part in [
-            "overflow: auto;",
-            "overflow-wrap: anywhere;",
-            "white-space: pre-wrap;",
-        ] {
-            assert!(rule.contains(part), "{part}");
+        for class in [".approval-summary", ".approval-quote"] {
+            let rule = page
+                .split(&format!("\n{class} {{ "))
+                .nth(1)
+                .and_then(|rest| rest.split('}').next())
+                .expect(class);
+            for part in [
+                "overflow: auto;",
+                "overflow-wrap: anywhere;",
+                "white-space: pre-wrap;",
+            ] {
+                assert!(rule.contains(part), "{class}: {part}");
+            }
+            assert!(!rule.contains("text-overflow") && !rule.contains("line-clamp"));
         }
-        assert!(!rule.contains("text-overflow") && !rule.contains("line-clamp"));
     }
 
     /// An action, a part of one, or an error that the page has no words for is shown by the name
