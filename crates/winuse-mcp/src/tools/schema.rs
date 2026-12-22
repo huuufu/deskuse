@@ -385,7 +385,7 @@ Key rules for reliable GUI control: \
                 "description": "Window title or process name substring (e.g. 'LINE', 'WeChat', 'Notepad') to bring to foreground and verify before acting. For observe it only brings the window to the foreground: the screenshot still covers the whole monitor (monitor_index), not just that window."
             },
             "hwnd": { "type": "integer", "description": "Optional Win32 window handle. For observe: capture only this window." },
-            "background": { "type": "boolean", "default": false, "description": "Leave the window where it is, behind the person's own: they keep the mouse, the keyboard and the focus. For observe, click, type, hotkey, scroll, read, zoom, launch_app and batch (all steps). Needs target_window or hwnd. NOT_SUPPORTED means that only real input does it: call again with background=false." },
+            "background": { "type": "boolean", "default": false, "description": "Leave the window where it is, behind the person's own: they keep the mouse, the keyboard and the focus. For observe, click, type, hotkey, scroll, read, zoom, wait, launch_app and batch (all steps). Needs target_window or hwnd. NOT_SUPPORTED means that only real input does it: call again with background=false." },
             "observation_id": { "type": "string", "description": "Optional observation_id from an earlier observe or post-action screenshot to anchor coordinates and element_id." },
             "steps": {
                 "type": "array",
@@ -625,7 +625,7 @@ pub(super) fn build_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
             "ms": { "type": "integer", "description": "A fixed time (default 800, at most 15000). With until='rest': how long nothing may change (default 600)." },
             "timeout_ms": { "type": "integer", "default": 8000, "maximum": 30000 },
             "return_screenshot": { "type": "boolean", "description": "Default true, false for a fixed time or a file." }
-        })], &[]), true, false),
+        }), background_arg()], &[]), true, false),
         tool_def("desktop_point", "Show the person at the PC where something is: the drawn pointer goes there and a frame marks it, with a few words if text is given. Nothing is clicked or moved.", takes(&[target_args(), window_args(), json!({
             "text": { "type": "string", "description": "What to say about it, a few words." },
             "seconds": { "type": "integer", "minimum": 1, "maximum": 30, "default": 8 }

@@ -254,9 +254,8 @@ impl ToolRegistry {
                 "The cursor is in a password field; nothing was typed. Let the person fill it in (request_human)."
                     .into(),
             )),
-            _ => Err(WinUseError::InvalidParams(
-                "In the background it has to be said where the text goes: with 'find' or 'element_id'."
-                    .into(),
+            _ => Err(needs_the_front(
+                "Typing without saying where, with 'find' or 'element_id',",
             )),
         }
     }

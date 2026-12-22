@@ -729,6 +729,7 @@ impl ToolRegistry {
         let in_a_window = matches!(
             name,
             "desktop_observe"
+                | "desktop_find"
                 | "desktop_click"
                 | "desktop_type"
                 | "desktop_hotkey"
