@@ -97,7 +97,7 @@ Use the GUI actions (`observe`, `click`, `type`, `hotkey`) on the running applic
 - work with a file format the readers do not handle, such as `.doc`;
 - read a scanned PDF (the screen observation can use offline OCR).
 
-This takes more steps and is less exact, because the AI works from screenshots and numbered marks. It also moves your mouse and types into your windows. See [how it sees the screen](../concepts/observation.md) and [how it works](../concepts/how-it-works.md).
+This takes more steps and is less exact, because the AI works from screenshots and numbered marks. It also moves your mouse and types into your windows, unless the AI [works in the background](./work-in-background.md). See [how it sees the screen](../concepts/observation.md) and [how it works](../concepts/how-it-works.md).
 
 ## Related pages
 

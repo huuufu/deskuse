@@ -98,7 +98,7 @@ Some tests use the default configuration. Without `DESKUSE_DATA_DIR`, they write
    cargo test --workspace --locked
    ```
 
-Tests that need the real desktop are ignored by default. They move the mouse, show windows and type, so run them only on a desktop nobody is using:
+Tests that need the real desktop are ignored by default. They move the mouse, show windows and type, so run them only on a desktop nobody is using. In the second command, the tests whose name begins with `quietly` neither move the mouse nor bring a window to the front; add `quietly` before `--` to run only those:
 
 ```powershell
 cargo test -p winuse-win32 --test desktop -- --ignored --test-threads=1 --nocapture

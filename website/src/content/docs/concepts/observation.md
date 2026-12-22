@@ -38,7 +38,9 @@ What is captured depends on whether the observation is tied to one window.
 | That window is covered by another window | The window is rendered off-screen with `PrintWindow` (`PW_RENDERFULLCONTENT`), so the other window does not appear. |
 | That window is minimized or hidden | `PrintWindow`, then a screen copy as the last resort. |
 
-`target_window` on `observe` brings the named window to the front, but the capture is still the monitor. Use `hwnd` or `lock_target` to capture only one window.
+`target_window` on `observe` brings the named window to the front, but the capture is still the monitor. Use `hwnd` or `lock_target` to capture only one window. With `background: true` the window stays where it is, and the picture is made from the window itself and its menus and dialogs, whatever lies over it ([work in the background](../guides/work-in-background.md)). The same happens when `observe` would bring a window to the front while you are typing or moving the mouse.
+
+A browser, or an app built on one, stops drawing while other windows cover it completely, so a picture of it can be old then. The answer has a `note` in that case.
 
 The pixels come from the Desktop Duplication API of Windows, which also tells the server what has changed on the screen. Where Windows does not offer it (a rotated screen or some graphics drivers), and in the first moments while the connection is opened, the screen is copied with GDI instead. DeskUse's own [overlay](./human-control.md#the-live-overlay) is never in the picture.
 
@@ -170,7 +172,7 @@ The checks for sensitive windows, password fields and the policy are the same as
 | `read` | The text of a window, of one control, or with `selection` of what is selected, also what is scrolled out of sight | 8,000 characters per call by default, at most 40,000. `offset` goes on from there, and a negative one counts from the end. A terminal is read from its end. |
 | `zoom` | A part of the screen in full resolution, enlarged up to three times | The image stays within `max_image_edge`. Coordinates in it can be used in the next call. |
 
-`read` asks the program in several ways and says in `method` which one worked: the document that UI Automation offers (`ui_automation`), the text that the main control tells Windows (`window_text`), what all controls say, row by row (`controls`; for one control, such as a label, what it says itself), or the pixels (`ocr`). Only the last one needs the window in front, and it returns only what is visible.
+`read` asks the program in several ways and says in `method` which one worked: the document that UI Automation offers (`ui_automation`), the text that the main control tells Windows (`window_text`), what all controls say, row by row (`controls`; for one control, such as a label, what it says itself), or the pixels (`ocr`). None of them needs the window in front. The last one returns only what is scrolled into view, and what it reads can be old when a browser is covered completely.
 
 Both hide what an observation hides. A sensitive window is refused, and while a sensitive dialog of a window is open, the text of that window as a whole is refused too. Both work on the desktop of this PC only, not in a guest.
 
@@ -186,6 +188,8 @@ An action with the mouse, the keyboard or a window waits until the screen has co
 - A video or an animation never comes to rest. It is recognized after about 0.4 seconds, and no wait goes beyond 0.9 seconds while the screen keeps changing. The answer then says `still_changing`.
 
 `wait_after_ms` waits for exactly that time instead (at most 3,000). Where changes cannot be watched, for example in a guest, the wait is a fixed 0.18 seconds.
+
+**In the background** the window itself is looked at until it has come to rest, and the screenshot shows only that window.
 
 **What the answer says.** `screen` tells whether anything changed (`changed`), where (`area`, in pixels of the picture), and how long the server waited. When the change was on another monitor than the picture, `area` is left out and `note` says so. `hit` names the type and the name of the control that was used, and says when it is disabled.
 
@@ -229,7 +233,7 @@ Larger images and more elements make results bigger; some clients limit the size
 
 - Needs an unlocked, interactive desktop session.
 - An observation lists the controls of the foreground or target window only, up to 120. `find` looks at up to 3,000 controls of a window.
-- Programs that only paint pixels have no controls for UI Automation. Their text needs OCR, which gives positions of text, and only while the window is in front.
+- Programs that only paint pixels have no controls for UI Automation. Their text needs OCR, which gives positions of text, not controls.
 - OCR recognizes only languages installed for your Windows user.
 - Pixels are not scanned for personal data.
 - The screenshot after an action masks password fields only when UI Automation answers in time or the fields were seen in that window shortly before.

@@ -41,7 +41,7 @@ Anthropic's [computer use tool](https://platform.claude.com/docs/en/agents-and-t
 - **Per-app permission.** Claude and ChatGPT ask before they use each application, and Claude lets you block apps. DeskUse has no per-app prompt: by default it acts in any window except sensitive ones (password managers, credential prompts), and high-risk actions run without asking unless you start it with `--strict-approvals`.
 - **Terminals.** Claude cannot type into terminals and ChatGPT cannot automate terminal apps. With DeskUse in its default mode, typing into a terminal window and running shell commands both happen without asking, apart from a list of destructive commands that is always denied.
 - **Prompt-injection checks.** Anthropic says it scans for signs of prompt injection. DeskUse only marks screen text as untrusted content for the model; nothing enforces that the model treats it as data.
-- **Working beside you.** Gemini's Mac feature works in its own window. Claude on macOS 15 or later can work in background windows. On Windows, OpenAI's feature takes over the foreground. DeskUse also shares your mouse and keyboard whenever it sends real input, although many element clicks and typing go through UI Automation without moving the pointer.
+- **Working beside you.** Gemini's Mac feature works in its own window. Claude on macOS 15 or later can work in background windows. On Windows, OpenAI's feature takes over the foreground. DeskUse shares your mouse and keyboard whenever it sends real input. On request it [works in a window behind yours](../guides/work-in-background.md) without them, but drags, right clicks and some menus need the front.
 
 ## What an MCP server adds
 

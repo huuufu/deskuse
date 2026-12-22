@@ -67,7 +67,7 @@ In `sandbox` and `hyperv` mode the host has no live window information for the g
 - the policy rules that depend on the window: sensitive windows (also the `window_control` refusal), terminal and admin programs, messaging apps. A click by coordinates gets no element check at all; a click on a numbered element is checked only against the name recorded in the observation, and a `type` call with no target gets no check of the control that has the keyboard focus;
 - the strict-mode rating of Enter and Space by the control that has the keyboard focus.
 
-The post-action screenshot is a full observation from the guest without numbered marks. It is taken after a fixed time, because the host cannot see when the screen of the guest has come to rest, and the answer has no `screen` field. `launch_app` does not wait for the window of the program.
+The post-action screenshot is a full observation from the guest without numbered marks. It is taken after a fixed time, because the host cannot see when the screen of the guest has come to rest, and the answer has no `screen` field. `launch_app` does not wait for the window of the program, and `background` has no effect.
 
 The [live overlay](./human-control.md#the-live-overlay) does not show what happens in the guest: no pointer, no frames, no lit edges. The status pill still appears on the host when you stop the AI or take over, and for messages from the AI.
 

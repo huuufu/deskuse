@@ -150,29 +150,34 @@ action. Further limits of the approval flow:
   same kind, not only the one shown; for a shell command, every later command
   that contains the same high-risk commands, with any arguments (the same
   delete command on another path). It ends when it expires, when you end it in
-  the Console, when the server exits, and at every emergency stop and human
-  takeover, also when the answer and the stop arrive at the same moment; resuming
-  does not bring it back.
+  the Console, when the server exits, when look only is turned on, and at every
+  emergency stop and human takeover, also when the answer and the stop arrive at
+  the same moment; resuming does not bring it back.
 - Shell commands that send keyboard or mouse input or drive other windows
   (`input_control_shell_patterns`), a change of isolation mode, and Enter or
   Space when the focused control cannot be determined are asked every time,
   with no "allow similar". With strict approvals, on the host desktop, Enter
-  and Space are rated by the control that has the keyboard focus, like a click
-  on it.
+  and Space, in whatever chord, are rated by the control that has the keyboard
+  focus, like a click on it; so they are in a page of the Chrome extension. For a
+  window in the background the focus is not known for certain, so they are always
+  asked about.
 - The prompt says in the language of the interface what is going to happen: the
   control, the shortcut and how often it is pressed, the keys that are held
   during a click, the field a text goes into, the button that Enter or Space
   presses, and the name a control has now if that name is why DeskUse asks and
   the AI saw another one. For a shell command it shows the shell, the folder and
   the command. Characters that cannot be seen are made visible: one that turns
-  the writing direction around appears as `<U+202E>`.
+  the writing direction around appears as `<U+202E>`. For an action in Chrome it
+  names the element, the mouse button and the number of clicks, the keys, and the
+  address of an embedded page that DeskUse cannot look into.
 - The prompt shows the whole shell command up to 6,000 characters; a longer one
   is shown with its first 4,000 and last 1,500 characters and cannot be
   answered with "allow similar". The native dialog shows up to 900 characters
   (both ends) and says that the Console shows the whole text, or, without a
   Console, that you can deny and ask the AI for it.
-- A shortcut from the high-risk list (Alt+F4 and others) is pressed only once per
-  call.
+- A shortcut from the high-risk list (Alt+F4 and others) is recognized whatever
+  names its keys have in the call (`del` or `delete`) and in whatever order they
+  stand, and it is pressed only once per call.
 - "Allow once" on the native dialog given while the server is sending mouse or
   keyboard input, or within 1.5 seconds after it with no physical input in
   between, counts as "Deny". In the Console the server refuses an approval in the
@@ -181,7 +186,8 @@ action. Further limits of the approval flow:
   focus never moves to one of them by itself. A denial is always taken.
 - An emergency stop or a human takeover also denies every request that is
   still waiting for an answer (`APPROVAL_DENIED`), and an answer given later
-  for such a request is ignored. The native dialog closes by itself then, and also
+  for such a request is ignored. Turning on look only ends such requests with
+  `LOOK_ONLY`. The native dialog closes by itself then, and also
   when the request was answered in the Console, the client took the call back or
   the time is over.
 - The prompt shows the reason text supplied by the model, and says that it is the
@@ -350,9 +356,10 @@ sends input and for 1.5 seconds after it, unless physical input followed. See
   stop every DeskUse server on this Windows desktop, also those that other apps
   started in stdio mode; the button in the pill stops only the server it belongs
   to. A server that starts during such a stop is stopped, too. If another program
-  owns the hotkeys, they work only while the AI is at work and for a minute
-  after; if they are turned off, only the buttons work. The Console and the
-  startup output say which of these is the case. Apps launched from the
+  owns the hotkeys, they work only while the AI is at work, to the end of a
+  command that is running, and for a minute after its last action; if they are
+  turned off, only the buttons work. The Console and the startup output say which
+  of these is the case. Apps launched from the
   allow-list and opened URLs are not closed.
 - **Human takeover:** Pause in the Console, Pause AI in the tray, or the model
   asking for a person, refuses every action until you resume. It ends the same
@@ -365,28 +372,47 @@ sends input and for 1.5 seconds after it, unless physical input followed. See
   the pause. If you interrupt again within 30 seconds after control went back to
   the AI by itself, only you can end that pause. Takeover and emergency stop
   never end by themselves. Right after your input, the AI's click, move, type,
-  hotkey, scroll and drag actions wait until you have been idle for 1.5 seconds.
+  hotkey, scroll and drag actions, and everything that would bring a window to
+  the front, wait until you have been idle for 1.5 seconds. While you are in
+  control at one server, the AIs of the others wait for a longer pause
+  (`resume_after_idle_sec`, or 10 seconds).
   Input injected by other software does not count unless
   `control_guard.count_remote_input` is on, and never as a sign that a person is
   at the PC.
+- **Work in the background:** with `background: true`, or with
+  `control_guard.prefer_background` on (off by default; the Console asks before
+  it is turned on), the AI uses a window behind the one you work in, through UI
+  Automation and window messages. Your input does not pause this. The checks of
+  the window and the control, the policy, the approvals and the log are the same
+  as for a window in front, and so are the emergency stop, a takeover and look
+  only. A sensitive window or one of the server's own is refused. Typing without
+  a target is refused unless a classic text field that is not a password field
+  has the cursor of that window. The pill says what happens; no pointer and no
+  frame are drawn.
 - **Look only:** `control_guard.look_only` refuses everything that changes
   something: input, window changes, program starts, clipboard writes, shell
   commands, file and document writes, `browser_navigate` and the Chrome
   extension tools that act. A tool that is not on the list of reading tools is
   refused. Turned on in the Console or the tray, it holds at once for every
   DeskUse server on the desktop, also when `config.json` cannot be written; a
-  server that starts later goes by its own `config.json`. Turning it off is
-  refused while the server sends input and for 1.5 seconds after it, unless
-  physical input followed. Commands that already run go on.
+  server that starts later goes by its own `config.json`. It also ends the
+  commands and tracked programs that the AI has started, requests that are
+  waiting for approval and "allow similar" grants. Turning it off is refused
+  while the server sends input and for 1.5 seconds after it, unless physical
+  input followed.
 - **Several servers on one desktop:** each app that uses DeskUse in stdio mode has
   a server of its own. Only one of them at a time uses the mouse, the keyboard,
   windows or the clipboard; the others wait up to 45 seconds and then fail
-  without having done anything. The servers tell each other about a stop, a
-  resume, look only and changed settings with window messages. A stop and look
-  only are believed whoever sends them, because they only hold the AI back. A
-  resume and changed settings count only when the sender is a DeskUse server that
-  runs from the same file and confirms that it has said so; for settings the
-  receiver reads `config.json` itself.
+  without having done anything. Clicks, text, shortcuts, the wheel and pictures
+  in the background (`background: true`) need no turn. The servers tell each
+  other about a stop, a resume, look only and changed settings with window
+  messages. A stop and look only are believed whoever sends them, because they
+  only hold the AI back. A resume and changed settings count only when the sender
+  is a DeskUse server that runs from the same file and confirms that it has said
+  so; for settings the receiver reads `config.json` itself. A server that does
+  not take a resume shows its own pill, where you can resume it. No action of an
+  AI on the tray menu or a window of any DeskUse server on the desktop is carried
+  out.
 - **Live overlay:** a drawn pointer, lit screen edges and a status pill show
   what the AI does on the desktop and who is in control. The pill has Resume
   and Stop while you are in control, also in stdio mode, where there is no
@@ -652,11 +678,13 @@ item is removed when its fix is merged, and the fix is recorded in
 - An emergency stop does not reach a server started with `--no-guards`, one of
   version 2.1.1 or earlier, or one in another Windows session.
 - The checks that keep the AI from giving control back to itself know the input
-  of their own server. The Console, the approval dialog and the buttons of the
-  pill are also refused as targets for the AI of every other server, by their
-  title. The notification-area icon and its menu are not: with several AI apps
-  at work, the AI of one could open the menu of another server there and choose
-  "Resume AI control". This follows from the code; it has not been tried.
+  of their own server. The windows and the tray menu of every server on the
+  desktop are refused as targets for each AI, but shell commands and programs
+  that it has started are not held back by that.
+- Your mouse and keyboard do not pause what the AI does in the background. A
+  window that a program pushes to the front meanwhile goes back behind yours,
+  but not when you used the mouse or the keyboard in that moment; what you type
+  then can end up in it.
 - While another program owns Ctrl+Alt+F12, the keys are seen by the input hooks
   only. They do not work then while a window of a program that runs as
   administrator is in front, or with human yield turned off.

@@ -76,6 +76,27 @@ When a page opens a dialog while text is being typed, the rest of that call (for
 
 With `return_screenshot`, a click, text or a key waits before the picture is taken: until the page has stopped changing, at most 0.4 seconds, or until the page it leads to can be read, at most 3 seconds.
 
+### Several steps in one call
+
+After one `chrome_read_page`, the AI can fill in a whole form with a single [`batch`](../reference/tools.md#batch):
+
+```json
+{
+  "action": "batch",
+  "tab_id": "1042",
+  "steps": [
+    { "action": "chrome_form_input", "ref": "e4", "value": "Ada" },
+    { "action": "chrome_form_input", "ref": "e7", "value": "Osaka" },
+    { "action": "chrome_click", "ref": "e12" }
+  ]
+}
+```
+
+- **Which actions can be steps:** those that do something in a page: `chrome_navigate`, `chrome_click`, `chrome_type`, `chrome_key`, `chrome_scroll`, `chrome_form_input`, `chrome_upload` and `chrome_dialog`. Reading a page is a call of its own, because the answer of a batch keeps only 500 characters of each step.
+- **`tab_id`** next to `steps` counts for all of them. A step can name another tab.
+- **The answer** says what each step did and ends with a picture of the page.
+- **When a step fails,** the batch stops there, unless the step says `"on_fail": "continue"`. Every step is checked and rated like a single call, so with strict approvals a "Send" button still asks.
+
 ## What you see in the page
 
 While DeskUse works in a tab that is in front, the page shows it, much like the overlay that DeskUse draws over the desktop. This needs version 0.4.0 of the extension; `chrome://extensions` shows the version under **Details**.
@@ -95,16 +116,16 @@ If animation effects are off in Windows (**Settings > Accessibility > Visual eff
 ## Stay in control
 
 - **Only the DeskUse group.** Drag a tab into the group to let the AI use it; drag it out to take it back: DeskUse lets go of it at once, also in the middle of an action. A tab that a DeskUse tab opens (a link with `target=_blank`) joins the group and is put behind your tab again.
-- **Stop.** Click **Stop** in the page or in the extension's popup, or **Cancel** on Chrome's debugging bar. Nothing is done in Chrome until you press **Resume** in the popup. There is no Resume in the page, so that no web page can press it. DeskUse's own clicks never land on Stop: the pill moves out of the way first. DeskUse's emergency stop and **Pause AI** also stop the Chrome actions and detach the debugger. Each of these also ends an action that is already running.
+- **Stop.** Click **Stop** in the page or in the extension's popup, or **Cancel** on Chrome's debugging bar. Nothing is done in Chrome until you press **Resume** in the popup. There is no Resume in the page, so that no web page can press it. DeskUse's own clicks never land on Stop: the pill moves out of the way first. DeskUse's emergency stop, **Pause AI** and turning on **Look, but do not touch** also stop the Chrome actions and detach the debugger. Each of these also ends an action that is already running.
 - **The popup.** Click the DeskUse icon in Chrome's toolbar (pin it with the puzzle-piece button) to see whether DeskUse is ready, working or stopped, which tabs it has and when it last did something. A click on a tab in the list goes there. The icon carries an amber "AI" while DeskUse works, a red square after a stop, and "!" when it is not connected.
 - **Pages the AI may not use.** DeskUse's own console and sign-in pages, banking, payment and crypto-exchange sites (`system_tools.chrome_blocked_sites` in `config.json`: `paypal.com` covers that host and its subdomains, `*bank*` any host that contains "bank"; edit the list to change it), and tabs whose title marks them as sensitive (the `sensitive_window_title_patterns` of the policy) are refused. AI chat pages (Gemini, AI Studio, Claude, ChatGPT, Copilot) can be read but not operated, so the AI cannot answer its own approval prompts there.
 - **Embedded frames.** A page can embed a frame from another site (a payment form, a sign-in box). The rules above apply to such a frame as well: before a click or a key, DeskUse finds the frames at the click point or around the keyboard focus, refuses when one of them shows a page the AI may not use, and the extension refuses to act if the point or the focus is in other frames by the time it acts. Where DeskUse cannot look into a frame, it does not type or press keys there (except Tab, Shift+Tab and Escape), and a click there asks first with strict approvals.
-- **Policy.** Opening a URL is rated like `browser_navigate`. Clicks, typing and keys are rated like the desktop actions, by the element's name: with strict approvals, a "Send" or "Delete" button asks first. Password fields get no text and no keys. With strict approvals, `chrome_upload` and `chrome_javascript` ask every time, with the files or the script in the prompt and without "allow similar". A file the AI may not read cannot be uploaded.
+- **Policy.** Opening a URL is rated like `browser_navigate`. Clicks, typing and keys are rated like the desktop actions, by the element's name: with strict approvals, a "Send" or "Delete" button asks first, also when Enter or Space would press it, in whatever key combination. The question names the button or field, the mouse button and the number of clicks, the keys that are held, how often a key is pressed, and the address of an embedded page that DeskUse cannot look into. If the page has put something else there while you were asked, nothing is done (`STALE_ELEMENT`). Password fields get no text and no keys. With strict approvals, `chrome_upload` and `chrome_javascript` ask every time, with the files or the script in the prompt and without "allow similar". A file the AI may not read cannot be uploaded.
 - **What reaches the model.** Page text, titles and URLs are scrubbed and marked as untrusted content, like screen text.
 - **DeskUse's own files.** The AI cannot change the extension's files in `%LOCALAPPDATA%\DeskUse` (`chrome-extension`, `chrome-host`, `chrome-bridge`) with the file tools, or read the bridge's tokens in `chrome-bridge`, and shell commands that name these folders are denied.
 - **Isolation modes.** In `sandbox` and `hyperv` mode the Chrome actions are refused: they would act in the Chrome of this PC, not in the guest.
 
-Physical input does not pause these actions: they do not use your mouse or keyboard. The desktop actions still yield to you as before.
+Physical input does not pause these actions: they do not use your mouse or keyboard. The desktop actions yield to you, unless they [work in the background](./work-in-background.md) too.
 
 ## JavaScript is off by default
 

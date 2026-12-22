@@ -28,6 +28,7 @@ An observation combines a **screenshot**, the **UI Automation tree** (Windows' o
 | Emergency-stop hotkey, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd>, for every DeskUse server on the desktop | on |
 | Pause when you use the mouse or keyboard during an AI action; it ends by itself after 10 seconds without input | on |
 | Live overlay: what the AI does, drawn on your screen, with **Resume** and **Stop** while you are in control | on |
+| Work in the background: windows stay behind yours, and your input does not pause the AI there | **off** until you or the AI ask for it in a call, or you turn on **Work in the background where it can** in the console |
 | Look only: the AI may look and read, but change nothing | **off** until you turn on **Look, but do not touch** in the console or tray, or set it in `config.json` |
 | Approval prompts for high-risk actions | **off** until you start with `--strict-approvals` |
 

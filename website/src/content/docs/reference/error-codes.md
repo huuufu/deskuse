@@ -57,7 +57,7 @@ A failed [`batch`](./tools.md#batch) uses a different shape; see [Batch failures
 | [`AMBIGUOUS`](#ambiguous) | Several windows or controls fit | model |
 | [`INVALID_PARAMS`](#invalid_params) | Missing or wrong arguments | model |
 | [`TIMEOUT`](#timeout) | Something did not happen, or did not finish, in time, or another AI app keeps the desktop busy | model |
-| [`NOT_SUPPORTED`](#not_supported) | This cannot be done here: the mode, the program or the Chrome extension does not allow it | model or you |
+| [`NOT_SUPPORTED`](#not_supported) | This cannot be done here: the mode, the program, the background or the Chrome extension does not allow it | model or you |
 | [`IO_ERROR`](#io_error) | A file operation failed in Windows | model |
 | [`INTERNAL`](#internal) | Anything else, for example Windows gave no picture of the screen | depends |
 
@@ -71,7 +71,7 @@ A failed [`batch`](./tools.md#batch) uses a different shape; see [Batch failures
 
 **You:** when you want the AI to continue, press resume in the status pill, the console or the tray menu. There is no hotkey to resume, and an emergency stop never ends by itself. The pill fades after a while; the next refused call shows it again. See [human control](../concepts/human-control.md).
 
-- **Several servers:** one resume, at any of them, lets all go on that were stopped together. It reaches only servers that run from the same `deskuse.exe` file, and not one with administrator rights if the server you resume has none. A server that you had taken over before the stop goes back to `HUMAN_TAKEOVER`, unless you press resume at that very server. One that was stopped with its own pill stays stopped until you resume it there.
+- **Several servers:** one resume, at any of them, lets all go on that were stopped together. It reaches only servers that run from the same `deskuse.exe` file, and not one with administrator rights if the server you resume has none. Such a server shows its own pill then, with **Resume**. A server that you had taken over before the stop goes back to `HUMAN_TAKEOVER`, unless you press resume at that very server. One that was stopped with its own pill stays stopped until you resume it there.
 - **stdio mode** has no console and no tray. If the pill is off there too (`control_guard.overlay.status` or `--no-guards`), and no other server can resume it, restart the server, for example by reconnecting it in your AI client.
 
 ### `HUMAN_TAKEOVER`
@@ -80,7 +80,7 @@ A failed [`batch`](./tools.md#batch) uses a different shape; see [Batch failures
 
 **Meaning:** the engine is in human takeover. You started it from the console or the tray, or the model called [`request_human`](./tools.md#desktop_request_human). Every tool except `status` returns this code; shell sessions and tracked processes were ended. With strict approvals, every "allow similar" grant given before the takeover has ended.
 
-**Model:** wait for the person to say they are done. Do not retry in a loop. To wait inside the call, use `request_human` with `timeout_ms`.
+**Model:** wait for the person to say they are done. Do not retry in a loop. To wait inside the call, use `request_human` with `timeout_ms`; in a batch the next step then follows.
 
 **You:** finish the manual step, then press resume in the status pill, the console or the tray menu. A takeover never ends by itself. A stop and resume at another DeskUse server does not end it either. In stdio mode the pill is the only place to resume; without it, restart the server.
 
@@ -88,12 +88,13 @@ A failed [`batch`](./tools.md#batch) uses a different shape; see [Batch failures
 
 **Message:** `USER_CONTROL: Physical mouse or keyboard input detected (<reason>); control yielded back to the user.`
 
-**Meaning:** you are using the physical mouse or keyboard, so the AI does not. Two cases:
+**Meaning:** you are using the physical mouse or keyboard, so the AI does not. Three cases:
 
 | Case | `<reason>` | Ends |
 | --- | --- | --- |
 | You clicked, pressed a key, turned the wheel or moved the mouse while the AI was sending input. This pauses the AI. | `physical mouse button click`, `physical keyboard press`, `physical mouse wheel` or `physical mouse movement` | By itself after `control_guard.resume_after_idle_sec` (10 seconds by default) without input, or when you press resume. |
-| You were typing or moving the mouse when an action was about to begin, and went on for about 4 seconds. | `the person is typing or moving the mouse` | By itself, once you pause for `control_guard.human_yield_cooldown_ms` (1500 ms by default). |
+| You were typing or moving the mouse when an action was about to begin or a window was about to come to the front, and went on for about 4 seconds. | `the person is typing or moving the mouse` | By itself, once you pause for `control_guard.human_yield_cooldown_ms` (1500 ms by default). |
+| The same, while you are in control at another DeskUse server: its AI has asked you for something, or you paused it. The call waits longer then: for as long as the pause has to be. | `the person is doing something that another AI app has asked them for` | By itself, once you pause for `control_guard.resume_after_idle_sec`, or for 10 seconds when that is 0 or the status pill is off. |
 
 A call that meets a pause waits up to 45 seconds for control to come back. It ends with `USER_CONTROL` only if that does not happen in time, or not by itself at all:
 
@@ -102,7 +103,9 @@ A call that meets a pause waits up to 45 seconds for control to come back. It en
 
 If control does come back in time, looking is simply repeated and any other call ends with [`CONTROL_RETURNED`](#control_returned).
 
-When a long text was interrupted, the reason also says how much of it was typed: `…; 128 of 600 characters were typed`. In a batch the reason can be `the person stopped the AI during this batch`; that is also what a step after `request_human` ends with once control is back.
+When a long text was interrupted, the reason also says how much of it was typed: `…; 128 of 600 characters were typed`. In a batch the reason can be `the person stopped the AI during this batch`: you stopped it, or turned on look only, between two steps.
+
+What the AI does [in the background](./tools.md#working-in-the-background) is not paused by your input, and `observe` with a `target_window` does not end with this code while you go on: it looks at the window where it is.
 
 **Model:** stop, tell the person, and wait for them. Do not retry in a loop.
 
@@ -130,13 +133,15 @@ A batch keeps the code `USER_CONTROL` for the step that was interrupted, and say
 
 | Area | Refused | Still works |
 | --- | --- | --- |
-| Desktop | `click`, `move`, `type`, `hotkey`, `scroll`, `drag`, `focus_window`, `window_control`, `launch_app`, `switch_mode`, clipboard writes, and any call that would have to bring a window to the front | `observe`, `list_windows`, `find`, `read`, `zoom`, `wait`, `status`, clipboard reads, `lock_target` and `unlock_target` of `window_control` |
+| Desktop | `click`, `move`, `type`, `hotkey`, `scroll`, `drag`, `focus_window`, `window_control`, `launch_app`, `switch_mode`, clipboard writes, and any call that would have to bring a window to the front or show a minimized one | `observe`, also with `background: true`, `list_windows`, `find`, `read`, `zoom`, `wait`, `status`, clipboard reads, `lock_target` and `unlock_target` of `window_control` |
 | Commands | `shell_start`, `shell_input` | `shell_read`, `shell_kill`, `sys_list_processes` |
 | Files and documents | `fs_write`, `fs_edit`, `doc_excel_write`, `doc_word_write` | `fs_list`, `fs_read`, `fs_search`, `doc_excel_read`, `doc_word_read`, `doc_pdf_read`, `doc_csv_query` |
 | Browser | `browser_navigate`, and the `chrome_*` actions that act | `browser_list_tabs`, `browser_dom_snapshot`, `browser_scrape`, and the `chrome_*` actions that only read |
 | The person | | `point`, `notify`, `request_human` |
 
 The steps of a batch are checked one by one. `save_as` is refused, because it would replace a recipe.
+
+When you turn it on, commands and tracked programs that the AI has started are ended, as with a takeover. An approval question that is open ends with this code, and "allow similar" grants are void.
 
 **Model:** do not try another way to do the same. Tell the person what you would do, or show them where with [`point`](./tools.md#desktop_point).
 
@@ -181,7 +186,7 @@ The client gets no answer to a call that it took back, so a model normally never
 
 **Message:** `APPROVAL_DENIED: <feedback>`, or `APPROVAL_DENIED: User explicitly denied the action.`
 
-**Meaning:** strict approvals are on (`--strict-approvals` or `"autonomous_mode": false`), the action needed approval (L3), and it was denied: you chose **Deny** in the Windows dialog or in the console, or closed the dialog; an **Allow once** in the Windows dialog that came while the server was sending mouse or keyboard input, or within 1.5 seconds after it with no physical input in between, also counts as **Deny**; or you stopped the AI while the prompt was open. An emergency stop or a human takeover denies every prompt that is waiting at that moment, with the feedback `The person stopped the AI (emergency stop or human takeover) while this action was waiting for approval, so it was not approved. Do not repeat it unless the person asks.` Such a prompt stays denied after you resume. Approvals are off by default, so this code appears only in strict mode.
+**Meaning:** strict approvals are on (`--strict-approvals` or `"autonomous_mode": false`), the action needed approval (L3), and it was denied: you chose **Deny** in the Windows dialog or in the console, or closed the dialog; an **Allow once** in the Windows dialog that came while the server was sending mouse or keyboard input, or within 1.5 seconds after it with no physical input in between, also counts as **Deny**; or you stopped the AI while the prompt was open. An emergency stop or a human takeover denies every prompt that is waiting at that moment, with the feedback `The person stopped the AI (emergency stop or human takeover) while this action was waiting for approval, so it was not approved. Do not repeat it unless the person asks.` Such a prompt stays denied after you resume. (When you turn on look only, open prompts end with [`LOOK_ONLY`](#look_only) instead.) Approvals are off by default, so this code appears only in strict mode.
 
 **Model:** do not repeat the action. Ask the person how to proceed; the feedback text, if any, says why.
 
@@ -272,11 +277,12 @@ The action `find` does not end with this code. It answers with `"found": 0`.
 
 **Message:** `INPUT_BLOCKED: <reason>`
 
-**Meaning:** Windows does not let the mouse and keyboard input of DeskUse through, so nothing useful can be sent. Two cases:
+**Meaning:** Windows does not let the mouse and keyboard input of DeskUse through, so nothing useful can be sent. Three cases:
 
 | Message begins | Cause | What you can do |
 | --- | --- | --- |
-| `The window in front belongs to '<program>', which runs with administrator rights` | Windows drops all input from programs with fewer rights while such a window is in front, wherever the input is aimed. Nothing was sent. | Bring another window to the front, or start DeskUse as administrator. |
+| `The window in front belongs to '<program>', which runs with administrator rights` | Windows drops all input from programs with fewer rights while such a window is in front, wherever the input is aimed. Nothing was sent. | Bring another window to the front, or start DeskUse as administrator. A window behind it can be used [in the background](./tools.md#working-in-the-background). |
+| `'<program>' runs with administrator rights, and Windows lets no program without them use its windows.` | The call wanted to use the window of such a program in the background. Nothing was done. | Do this step yourself, or start DeskUse as administrator. |
 | `Windows did not take the mouse or keyboard input.` | The desktop is locked or disconnected, shows a UAC prompt, or another program blocks input. | Unlock the PC, open the Remote Desktop window again, or answer the prompt. |
 
 A key or button that the server held at that moment is let go as soon as Windows takes input again.
@@ -320,6 +326,7 @@ A control that the last picture does not show is listed without a place. In a ba
 - `batch` problems: no steps, more than 50, a nested `batch`, or an unknown `on_fail`;
 - recipes: there is none with this name (the message lists the names), a gap has no value (`'values' lacks: …`), or steps that cannot be kept (`this cannot be kept as a recipe: …`);
 - a key that does not exist (`key 2 of 2 is not one that can be pressed; …`; the message does not repeat the key), or one that cannot be held during a mouse action;
+- `background: true` without a window (`In the background it has to be said which window is meant: …`), or `type` with it and without a field (`In the background it has to be said where the text goes: …`);
 - `repeat` with a high-risk shortcut (`'alt+f4' can close or start something, so it is pressed only once per call`);
 - an unknown `until`, `level` or `clipboard_action`, a `region` that is not `[left, top, right, bottom]`, more than 200 points in `via`;
 - a `path` for `wait` or `paths` for the clipboard that are not absolute, more than 50 paths, or a folder with more than 5,000 files;
@@ -337,9 +344,10 @@ A control that the last picture does not show is listed without a place. In a ba
 
 **Meaning:** something did not happen, or did not finish, in time:
 
-- **`wait`:** what the call waited for did not come: `Waited 8.0 s: nothing says 'Done'. Call observe to see what is there instead.` The message says what was missing: a control, a window, a complete file, a change, or a still screen. With `gone`, it can also mean that DeskUse could not tell: `The program did not answer, or its window is behind others and shows its text only in the picture: bring it to the front with focus_window.` If no window had the name in `target_window`, the message says that. Versions up to 2.1.1 answered `matched: false` instead, which counted as a success.
+- **`wait`:** what the call waited for did not come: `Waited 8.0 s: nothing says 'Done'. Call observe to see what is there instead.` The message says what was missing: a control, a window, a complete file, a change, or a still screen. With `gone`, it can also mean that DeskUse could not tell: `The program did not answer, or its text could not be read.` In the background, a browser that other windows cover completely shows no change, and the message says so. If no window had the name in `target_window`, the message says that. Versions up to 2.1.1 answered `matched: false` instead, which counted as a success.
 - **Another AI app:** several DeskUse servers share this desktop, and another one kept using it: `Another AI app has been using this desktop for 45 s, so nothing was done. Try again later, or ask the person which of the two should go on.` The other server may also be waiting for an approval.
 - **UI Automation:** an action (Invoke or SetValue) started but did not confirm in time. The server then sends no mouse or keyboard input as a fallback, because the first action may already have taken effect (for example a dialog opened).
+- **A picture in the background:** `the program does not answer, so there is no picture of its window`.
 - **Chrome DevTools:** a command took more than 10 seconds.
 - **Shell:** writing to a shell session's stdin timed out because the process does not read it.
 
@@ -358,7 +366,8 @@ A control that the last picture does not show is listed without a place. In a ba
 | `The guest agent is an older version that cannot do this (…).` | `move`, `modifiers`, `hold_ms`, `repeat` or `via`, and the guest runs DeskUse 2.1.1 or older. | Update DeskUse in the guest. |
 | `The drawn pointer is turned off on this PC, so nothing can be pointed out.` | `point` while `control_guard.overlay.pointer` is off, or with `--no-guards`. | Describe the place in words. |
 | `The text cannot be read: …` | `read` of a password field, or of a program that does not answer. | Do not try another way for a password field. |
-| `This program does not tell its text, and it is behind other windows.` | `read` could only use the pixels, and they are covered. | Call `focus_window`, then `read` again. |
+| `… cannot be done in the background, so nothing was done. Call it again with background=false to bring the window to the front.` | Only real input does it: a drag, a right click, a menu that Windows draws, and [more](./tools.md#working-in-the-background). | Call it again with `background: false`. The window comes to the front then. |
+| `A dialog of this window is open, and the window takes nothing until that is closed.` | An action in the background on a window that waits for the answer to one of its own dialogs. | Call `observe` and answer the dialog first. |
 | `No text was found in this window, …` | `read` found nothing in any way. | Use `observe` or `zoom`. |
 
 From the `chrome_*` tools of the [Chrome extension](../guides/chrome-extension.md), when the extension cannot be used as it is:
@@ -372,6 +381,8 @@ From the `chrome_*` tools of the [Chrome extension](../guides/chrome-extension.m
 | `Chrome does not let DeskUse act in this tab right now` | Another extension shows a frame of its own inside the page, for example a password manager's "save this login?" bar or autofill menu. While it is there, Chrome refuses the debugger that screenshots, clicks and typing need. DeskUse waits about a second for it to go away before it answers with this error. | Close that bar or menu in the tab, or let the AI open the address in a new tab. Reloading usually brings the bar back. |
 
 A minimized Chrome window (for screenshots) and a page the extension cannot reach, such as a `chrome://` page, are reported with this code too.
+
+With `control_guard.prefer_background`, a call that left `background` open does not end with the two messages about the background: it is carried out in front.
 
 **Model:** do not repeat the same call. Do what the message says, or tell the person what it asks for.
 
@@ -405,7 +416,7 @@ A minimized Chrome window (for screenshots) and a page the extension cannot reac
 
 ## Batch failures
 
-When a step of a [`batch`](./tools.md#batch) fails, the batch stops there and returns `isError: true`. (A step with `on_fail: "continue"` does not stop it. If the batch then reaches its end, `isError` is `false`, `ok` is `false`, and `failed_steps` says how many failed.) Instead of the shape above, the text item (inside the untrusted-content marker, with a screenshot unless `return_screenshot` is `false`) contains:
+When a step of a [`batch`](./tools.md#batch) fails, the batch stops there and returns `isError: true`. (A step with `on_fail: "continue"` does not stop it. If the batch then reaches its end, `isError` is `false`, `ok` is `false`, and `failed_steps` says how many failed.) Instead of the shape above, the text item (inside the untrusted-content marker, with a picture of what the last step has led to, unless `return_screenshot` is `false`) contains:
 
 | Field | Meaning |
 | --- | --- |

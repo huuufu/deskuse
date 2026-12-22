@@ -97,10 +97,11 @@ If the command starts, it prints log lines and waits; end it with <kbd>Ctrl</kbd
 
 ### `INPUT_BLOCKED: …`
 
-**Fix:** bring another window to the front, unlock the desktop, or answer the UAC prompt; then let the AI try again. **Why:** Windows did not let the mouse or keyboard input through. There are two cases:
+**Fix:** bring another window to the front, unlock the desktop, or answer the UAC prompt; then let the AI try again. **Why:** Windows did not let the mouse or keyboard input through. There are three cases:
 
-- `The window in front belongs to '…', which runs with administrator rights, …`: Windows drops the input of programs without administrator rights while such a window is in front, wherever it is aimed. Looking still works. Starting DeskUse as administrator would lift this, but then everything the AI starts runs as administrator too.
+- `The window in front belongs to '…', which runs with administrator rights, …`: Windows drops the input of programs without administrator rights while such a window is in front, wherever it is aimed. Looking still works, and so does working [in the background](../guides/work-in-background.md) in another window. Starting DeskUse as administrator would lift this, but then everything the AI starts runs as administrator too.
 - `Windows did not take the mouse or keyboard input. …`: the desktop is locked or disconnected, shows a UAC prompt, or another program blocks input.
+- `'…' runs with administrator rights, and Windows lets no program without them use its windows. …`: the AI wanted to use the window of such a program in the background. Do this step yourself.
 
 **More:** [`INPUT_BLOCKED`](../reference/error-codes.md#input_blocked).
 
@@ -117,7 +118,7 @@ If the command starts, it prints log lines and waits; end it with <kbd>Ctrl</kbd
 
 ### `observe` with `target_window` returns the whole screen
 
-**Fix:** ask the AI to observe with the window's `hwnd` (from `list_windows`), or to pin the window with `window_control` `lock_target`. **Why:** this is the documented behavior, not a fault: `target_window` only brings the window to the front; the capture is still the monitor. **More:** [capture](../concepts/observation.md#1-capture), [`desktop_observe`](../reference/tools.md#desktop_observe).
+**Fix:** ask the AI to observe with the window's `hwnd` (from `list_windows`), or to pin the window with `window_control` `lock_target`. **Why:** this is the documented behavior, not a fault: `target_window` only brings the window to the front; the capture is still the monitor. With `background: true` it is the window alone. **More:** [capture](../concepts/observation.md#1-capture), [`desktop_observe`](../reference/tools.md#desktop_observe).
 
 ### `ELEMENT_NOT_FOUND`, `STALE_ELEMENT` or `STALE_OBSERVATION_ID`
 
@@ -143,9 +144,17 @@ If the command starts, it prints log lines and waits; end it with <kbd>Ctrl</kbd
 
 ### `TIMEOUT: Waited … s: …`
 
-**Fix:** the model should look at the screen to see what is there instead, and wait longer (`timeout_ms`, at most 30 seconds) only if the program is still working. **Why:** a `wait` ended without what it waited for. In version 2.1.1 and older such a call counted as a success with `matched: false`; now it is an error, so that a batch stops there. If the message goes on with `The program did not answer, or its window is behind others …`, the window has to come to the front first. A video never comes to rest, so `until: "rest"` cannot end there.
+**Fix:** the model should look at the screen to see what is there instead, and wait longer (`timeout_ms`, at most 30 seconds) only if the program is still working. **Why:** a `wait` ended without what it waited for. In version 2.1.1 and older such a call counted as a success with `matched: false`; now it is an error, so that a batch stops there. If the message goes on with `The program did not answer, or its text could not be read.`, DeskUse could not tell whether it has happened. If it says that other windows cover the browser completely, leave a strip of it visible. A video never comes to rest, so `until: "rest"` cannot end there.
 
 `TIMEOUT: Another AI app has been using this desktop for 45 s, so nothing was done. …` is another case: several apps use DeskUse, and only one at a time gets the mouse and the keyboard. Wait until the other app is done, or stop its task. If the other app waits for your approval, answer that question. **More:** [`TIMEOUT`](../reference/error-codes.md#timeout).
+
+### `NOT_SUPPORTED: … cannot be done in the background, so nothing was done. …`
+
+**Fix:** nothing; the model should call again with `background: false`, which brings the window to the front. If you want to keep the front, do this step yourself. **Why:** the AI works in a window behind yours, and only real input does what it wanted: a drag, a right click or a menu that Windows draws, for example. **More:** [what it cannot do](../guides/work-in-background.md#what-it-cannot-do), [`NOT_SUPPORTED`](../reference/error-codes.md#not_supported).
+
+### The picture of a browser is old
+
+**Fix:** move your windows so that a strip of the browser is visible, or let the AI bring it to the front. **Why:** a browser, or an app built on one, stops drawing while other windows cover it completely. In the background the AI then gets the last picture; the answer has a `note` that says so. For Chrome, the [Chrome extension](../guides/chrome-extension.md) works without this limit. **More:** [limits](../guides/work-in-background.md#limits).
 
 ### The AI cannot click a program, although it sees it
 
@@ -159,7 +168,7 @@ If the command starts, it prints log lines and waits; end it with <kbd>Ctrl</kbd
 
 ### `USER_CONTROL: Physical mouse or keyboard input detected …`
 
-**Fix:** press **Resume** in the status pill at the top of the screen, in the local console or in the tray menu, or take your hands off the mouse and the keyboard for 10 seconds. **Why:** you used the mouse or keyboard while the AI was clicking or typing, so it let go. Control returns by itself after 10 seconds without input, but not when you interrupted twice within a short time, when `control_guard.resume_after_idle_sec` is `0`, or when the status pill is turned off. If the message names `the person is typing or moving the mouse`, you were using the PC when the action arrived; nothing is paused, and the AI can simply try again. **More:** [human yield](../concepts/human-control.md#human-yield), [`USER_CONTROL`](../reference/error-codes.md#user_control).
+**Fix:** press **Resume** in the status pill at the top of the screen, in the local console or in the tray menu, or take your hands off the mouse and the keyboard for 10 seconds. **Why:** you used the mouse or keyboard while the AI was clicking or typing, so it let go. Control returns by itself after 10 seconds without input, but not when you interrupted twice within a short time, when `control_guard.resume_after_idle_sec` is `0`, or when the status pill is turned off. If the message names `the person is typing or moving the mouse`, or says that you are doing something for another AI app, you were using the PC when the action arrived; nothing is paused, and the AI can simply try again. **More:** [human yield](../concepts/human-control.md#human-yield), [`USER_CONTROL`](../reference/error-codes.md#user_control).
 
 ### `CONTROL_RETURNED: The person used the PC …`
 
@@ -171,11 +180,11 @@ If the command starts, it prints log lines and waits; end it with <kbd>Ctrl</kbd
 
 ### The AI does not notice that I use the mouse
 
-**Fix:** if you use the PC through remote-control software or an input aid, turn on **Remote input counts as mine** in the **Settings** view of the console; it counts at once. Without a console, set `control_guard.count_remote_input` to `true` in `config.json` and restart the server. **Why:** input that another program sends does not count as yours by default. Your input also has no effect while the AI only looks or runs a shell command; <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> stops that too. With `--no-guards` nothing notices you. **More:** [remote-control software](../concepts/human-control.md#remote-control-software-and-input-aids).
+**Fix:** if you use the PC through remote-control software or an input aid, turn on **Remote input counts as mine** in the **Settings** view of the console; it counts at once. Without a console, set `control_guard.count_remote_input` to `true` in `config.json` and restart the server. **Why:** input that another program sends does not count as yours by default. Your input also has no effect while the AI only looks, runs a shell command or works in the background (the pill then begins with "In the background"); <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> stops that too. With `--no-guards` nothing notices you. **More:** [remote-control software](../concepts/human-control.md#remote-control-software-and-input-aids).
 
 ### I do not see the pointer, the lit edges or the pill
 
-**Fix:** check **What you see on the desktop** in the **Settings** view of the console, or the `control_guard.overlay` keys and `enable_amber_border` in `config.json`, and that the server was not started with `--no-guards`. **Why:** the overlay is drawn only while the AI works with the desktop, and for 12 seconds after. It does not show shell, file or `browser_*` actions, and in a guest mode it does not show what happens in the guest. In a screen recording or a shared screen it is missing on purpose, unless `control_guard.overlay.show_in_recordings` is on. **More:** [the live overlay](../concepts/human-control.md#the-live-overlay).
+**Fix:** check **What you see on the desktop** in the **Settings** view of the console, or the `control_guard.overlay` keys and `enable_amber_border` in `config.json`, and that the server was not started with `--no-guards`. **Why:** the overlay is drawn only while the AI works with the desktop, and for 12 seconds after. It does not show shell, file or `browser_*` actions, and in a guest mode it does not show what happens in the guest. While the AI works in the background, only the pill is shown. In a screen recording or a shared screen it is missing on purpose, unless `control_guard.overlay.show_in_recordings` is on. **More:** [the live overlay](../concepts/human-control.md#the-live-overlay).
 
 ### `EMERGENCY_STOPPED: Global kill switch is active. Reset emergency stop before resuming.`
 
@@ -187,7 +196,7 @@ If the command starts, it prints log lines and waits; end it with <kbd>Ctrl</kbd
 
 ### <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> does nothing
 
-**Fix:** use **Stop** in the console or **Emergency stop** in the tray, or move the mouse while the AI clicks or types and press **Stop** in the pill that appears; then find out which program owns the hotkey and close it or give it another one. DeskUse asks Windows for the hotkey again every 5 seconds, so it needs no restart. **Why:** Windows gives a hotkey to one program. Several copies of DeskUse share it: one has it and passes the stop on. If a program of another kind has it, or a DeskUse of version 2.1.1 or older, the keys stop the AI only while the AI is at work, and for a minute after (and not at all with `control_guard.enable_human_yield: false`). The console then says "Another program uses Ctrl+Alt+F12. Here the keys stop the AI only while it is at work.", and the `Emergency Stop` line of the startup banner says so, too. The hotkeys are off with `control_guard.enable_global_hotkey: false`, and a server that was started with `--no-guards` is stopped by no hotkey. **More:** [emergency stop limits](../concepts/human-control.md#emergency-stop), [stdio limits](../clients/index.md#limits-of-stdio-mode).
+**Fix:** use **Stop** in the console or **Emergency stop** in the tray, or move the mouse while the AI clicks or types and press **Stop** in the pill that appears; then find out which program owns the hotkey and close it or give it another one. DeskUse asks Windows for the hotkey again every 5 seconds, so it needs no restart. **Why:** Windows gives a hotkey to one program. Several copies of DeskUse share it: one has it and passes the stop on. If a program of another kind has it, or a DeskUse of version 2.1.1 or older, the keys stop the AI only while the AI is at work, to the end of a command that is running, and for a minute after its last action (and not at all with `control_guard.enable_human_yield: false`). The console then says "Another program uses Ctrl+Alt+F12. Here the keys stop the AI only while it is at work.", and the `Emergency Stop` line of the startup banner says so, too. The hotkeys are off with `control_guard.enable_global_hotkey: false`, and a server that was started with `--no-guards` is stopped by no hotkey. **More:** [emergency stop limits](../concepts/human-control.md#emergency-stop), [stdio limits](../clients/index.md#limits-of-stdio-mode).
 
 ### `APPROVAL_TIMEOUT: User approval timed out after 60s (fail-closed).`
 

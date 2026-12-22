@@ -260,7 +260,7 @@ The console page uses these routes. They are listed for completeness; they are n
 | `GET /api/local/events` | | `text/event-stream`, described [below](#events). |
 | `GET /api/local/frames/<observation_id>` | | That screenshot as the AI got it, masked, as JPEG or PNG bytes; `404` if it is not one of the last 24. |
 | `GET /api/local/actions?before=<id>&limit=<n>` | | `{"actions": […], "more": true}`: the newest first, at most `limit` of them (1 to 200, 50 by default), and only what was logged before the entry `before` when it is given. The server keeps 300. |
-| `GET /api/local/settings` | | `path` of the file, `fields` (24 of them) and, when the file is gone or cannot be read, `file_error` (the values are then those in force, and nothing can be changed but `control_guard.look_only`). Each field has `key`, `group`, `kind`, `value`, `default`, where it applies `min`, `max` and `choices`, `live` (in force at once, not at the next start), `loosens` (the change that gives the AI more room: `on`, `off`, `any`, `lower`, or `lower_or_from_zero` for a wait where 0 means that it does not end), `locked_by` (`command_line` or `environment`) and `restart_pending`. |
+| `GET /api/local/settings` | | `path` of the file, `fields` (25 of them) and, when the file is gone or cannot be read, `file_error` (the values are then those in force, and nothing can be changed but `control_guard.look_only`). Each field has `key`, `group`, `kind`, `value`, `default`, where it applies `min`, `max` and `choices`, `live` (in force at once, not at the next start), `loosens` (the change that gives the AI more room: `on`, `off`, `any`, `lower`, or `lower_or_from_zero` for a wait where 0 means that it does not end), `locked_by` (`command_line` or `environment`) and `restart_pending`. |
 | `POST /api/local/settings` | `{"changes": {"<key>": <value>}}` | `{"ok": true, "applied": […], "restart_needed": […], "errors": {}}`. If one value is not valid, `ok` is `false`, `errors` says what is wrong with it, and nothing is written. If the file cannot be written, `ok` is `false` too, and only `control_guard.look_only` holds, until the server ends; its text in `errors` says so. A list can also be changed with `{"add": […], "remove": […]}` as its value, which leaves the other entries in the file alone. Other DeskUse servers on this desktop are told as well; which settings reach them is described under [Configuration](./config.md#where-configuration-comes-from). |
 | `GET /api/local/diagnostics` | | Windows build, screens, guards, hotkeys, engine state, overlay settings, tunnel, times of the logged actions (median and 95th percentile) and the codes of the last errors. No window titles, paths, addresses or error texts. |
 | `GET /api/local/grants` | | `{"grants": [{"id", "scope", "tool", "granted_at", "expires_at"}]}` |
@@ -287,7 +287,7 @@ Some fields of `GET /api/local/status`:
 | `guards_enabled` | The guard thread runs (emergency-stop hotkeys, human-yield hooks, amber border); `false` with `serve --no-guards`. |
 | `hotkey_registered` | `true` when Ctrl+Alt+F12 stops the AI at any time: Windows gave the hotkey to this server or to another DeskUse server on the desktop, which passes the stop on. `null` until the guard thread has tried. `false` when the guards are off, or when no DeskUse server has the key, because another program owns it or `control_guard.enable_global_hotkey` is `false`. |
 | `hotkey_at_work` | `true` when the input hooks look for Ctrl+Alt+F12 and Ctrl+Alt+Pause, so that the keys stop the AI while it works, whoever owns the hotkey. It needs the guards, `enable_global_hotkey` and `enable_human_yield`. |
-| `asked_for` | During a takeover that the AI asked for with `request_human`: what it needs the person to do. Otherwise `null`. |
+| `asked_for` | During a takeover that the AI asked for with `request_human`: what it needs the person to do, up to 600 characters. (The status pill shows the first 90.) Otherwise `null`. |
 | `resumes_in_ms`, `resumes_after_ms` | While your own input has paused the AI: the time until it goes on by itself, and the whole wait. Otherwise `null`. |
 | `running` | The actions that run now, the oldest first: `id`, `action`, `elapsed_ms`, and when there is one `batch` (the ID of the batch it is a step of) and `target`. |
 | `frames` | The screenshots that can be read, the oldest first: `observation_id`, `image_size`, `capture_rect` (left, top, right, bottom in physical pixels), `elements`, `total_ms`, `mode`, `at`. |
@@ -299,11 +299,11 @@ An entry of the action log (`runtime.recent_actions`, `GET /api/local/actions`, 
 | `id` | Number of the entry in this run of the server. |
 | `timestamp`, `elapsed_ms` | When the action ended (RFC 3339), and how long the call took. |
 | `tool`, `action` | The tool that was called, and the short name of what it did, for example `click`. An entry that is not a tool call, such as a sign-in, has no `action`. |
-| `status`, `summary`, `detail` | `ok` or `error`; one line about it; the error message, or `null`. For a `hotkey` that presses a character alone, without Ctrl, Alt or Win, the line does not say which. |
+| `status`, `summary`, `detail` | `ok` or `error`; one line about it; the error message, or `null`. For a `hotkey` or `chrome_key` that presses a character alone, without Ctrl, Alt or Win, the line says that a character was typed, but not which. |
 | `risk_level` | The policy level, for example `L1_LOW`, or `null` for an error. |
 | `batch` | The `id` of the batch it was a step of. Missing otherwise. |
 | `target` | What the call was about, as it named it: a path, command, address, control or window, at most 300 characters. For `launch_app` with its arguments. Typed and written text is never in it. Missing when the call named nothing. |
-| `in_window` | `true` when `target` is only the window in which it was done, and the call named nothing in it. Missing otherwise. |
+| `in_window` | `true` when the call named nothing but the window in which it was done; `target` is that window then. Missing otherwise. |
 | `observation_id` | The screenshot the action returned. Missing when there was none. |
 | `phases` | Where the time went: a list of `name` and `ms`. The names are `check`, `approval` (waiting for an answer), `person` (waiting for the person), `turn` (waiting for another DeskUse server on the desktop), `focus`, `find`, `read`, `settle` (waiting for the screen to come to rest), `open` (waiting for the window of a program) and `screenshot`. Missing when there is none. |
 
@@ -335,7 +335,7 @@ The console pages (`/ui`, `/ui/auth`, the consent page and the error page) are r
 | `snapshot` | `status`: the same object as `GET /api/local/status`. |
 | `started` | An action begins: `id`, `batch`, `action`, `target`. |
 | `action` | An action has ended: its entry in the action log. |
-| `cue` | What is drawn on the desktop now: the aim, a click, a drag, scrolling, a key chord, the number of typed characters, a line of `notify`, a place that `point` shows. Never the typed text; a character that is pressed alone, without Ctrl, Alt or Win, counts as typed. |
+| `cue` | What is drawn on the desktop now: the aim (with `behind` when it is in the background, where nothing but the pill is drawn), a click, a drag, scrolling, a key chord, the number of typed characters, a line of `notify`, a place that `point` shows. Never the typed text; a character that is pressed alone, without Ctrl, Alt or Win, counts as typed. |
 | `frame` | A new screenshot: an object as in `frames`. |
 | `state` | The control state: `state` and `reason`, `look_only` when it is on, and, when they apply, `resumes_in_ms`, `resumes_after_ms` and `asked_for`. They mean the same as in the status. Sent again when the end of a pause has moved. |
 | `approval` | A request (`ticket`), or its answer (`ticket_id`, `decision`). |

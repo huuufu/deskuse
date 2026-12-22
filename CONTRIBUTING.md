@@ -179,12 +179,20 @@ What the tests do on your machine:
 
 Tests that need the real desktop are ignored by default. They move the mouse,
 show windows and type, so run them only on a desktop nobody is using. If you
-change input, capture, the overlay or how controls are found, run them before
-you open the pull request, and say so there:
+change input, capture, the overlay, work in the background or how controls are
+found, run them before you open the pull request, and say so there:
 
 ```powershell
 cargo test -p winuse-win32 --test desktop -- --ignored --test-threads=1 --nocapture
 cargo test -p winuse-mcp --test desktop -- --ignored --test-threads=1 --nocapture
+```
+
+In `winuse-mcp`, the tests whose name begins with `quietly` neither move the mouse
+nor bring a window to the front. They run beside your own work, and they cover
+the actions in the background:
+
+```powershell
+cargo test -p winuse-mcp --test desktop quietly -- --ignored --test-threads=1
 ```
 
 CI runs the tests for four language variants, the matrix of the `test` job in

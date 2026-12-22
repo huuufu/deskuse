@@ -31,7 +31,7 @@ Windows-MCP and DeskUse are both open-source MCP servers that let AI clients ope
 | Reading the screen | UI Automation tree with element ids (`Snapshot`), optional screenshot (`use_vision`), a `Screenshot` tool, a DOM mode for browsers | UI Automation list of the foreground or target window (up to 120 elements) plus a screenshot; controls can also be named directly; text of a window (`read`) | README "MCP Tools" |
 | Numbered marks on the screenshot | Unverified | Yes | README |
 | OCR | Not found | Windows OCR when UI Automation finds few elements; installed languages only | README |
-| Mouse and keyboard | Yes | Yes; tries UI Automation patterns first for element clicks and typing | README |
+| Mouse and keyboard | Yes | Yes; tries UI Automation patterns first for element clicks and typing; can [work in a window behind yours](../guides/work-in-background.md) without mouse and keyboard, with limits | README |
 | Shell and files | `PowerShell` and `FileSystem` tools | PowerShell and cmd sessions; file read, write, edit, list, search | README |
 | Office documents | Not found | Reads Excel, Word, PDF and CSV; creates new `.xlsx` and `.docx` files (does not edit existing ones) | README |
 | Browser | DOM mode through UI Automation for Chrome, Edge and Firefox; `Scrape` tool | Tabs, navigation and page text over the Chrome DevTools Protocol, only in a Chrome you started with a debugging port; plain HTTP scraping | README |

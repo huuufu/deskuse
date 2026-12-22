@@ -18,6 +18,8 @@ High-risk actions, such as clicking a "Delete" or "Send" button, closing a windo
 
 As soon as the AI uses the desktop, a second pointer with a soft light shows where it acts, the edges of the screen are lit, and a pill at the top says what is happening. Your own pointer often stays where it is. When nothing has happened for 12 seconds, all of it goes away. What each part means is explained in [the live overlay](../concepts/human-control.md#the-live-overlay).
 
+If you want to go on with your own work meanwhile, add "in the background" to your prompt and name the window: see [work in the background](../guides/work-in-background.md).
+
 ## Observe
 
 Ask:
@@ -137,7 +139,7 @@ It can wait for a control or a text, for a window with a certain title, for a fi
 
 ## Batch
 
-Several steps can go in one call with `action` set to `batch`: up to 50 steps, run in order, with one screenshot at the end. Between two steps the server waits until the screen has reacted. Every batch ends with that screenshot, of the whole monitor unless a window is locked with `lock_target`, even when none of its steps is a screen action (for example a batch of file reads); only `return_screenshot: false` turns it off. The result also names the window in front, by program and title.
+Several steps can go in one call with `action` set to `batch`: up to 50 steps, run in order, with one screenshot at the end. Between two steps the server waits until the screen has reacted. The screenshot shows what the last step has led to: the whole monitor, the one window that is locked with `lock_target` or used in the background, or the page when the step was one in Chrome. A batch of only files and commands returns none, unless the model asks for one. Except after a step in Chrome, the result also names a window by program and title: the one in front, or the one that was used in the background.
 
 ```json
 {
@@ -158,9 +160,9 @@ If a step fails, the batch stops there and returns what ran, unless the step say
 | To | Do this |
 |---|---|
 | Stop everything now | Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> (or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>), or choose **Stop** in the local console or **Emergency stop (Ctrl+Alt+F12)** in the tray menu. This stops the AI in every app that uses DeskUse on this desktop. |
-| Interrupt it for a moment | Use the mouse or keyboard while the AI is clicking or typing. The AI lets go, and goes on after 10 seconds without input from you. |
+| Interrupt it for a moment | Use the mouse or keyboard while the AI is clicking or typing. The AI lets go, and goes on after 10 seconds without input from you. This does not pause what it does in the background. |
 | Pause on purpose | Choose **Pause** in the console or **Pause AI** in the tray menu. This pauses only the clients that are connected to that DeskUse, not a client that started one of its own over stdio. |
-| Let it only look | Turn on **Look, but do not touch** in the tray menu or in the **Settings** view of the console. The AI then sees and reads, but changes nothing. |
+| Let it only look | Turn on **Look, but do not touch** in the tray menu or in the **Settings** view of the console. The AI then sees and reads, but changes nothing. Commands that it has started and that still run are ended. |
 | Resume | Press **Resume** in the pill at the top of the screen or in the console, or choose **Resume AI control** in the tray menu. There is no resume hotkey. |
 
 The console and the tray menu are there when DeskUse also runs on its own. A server that a client started over stdio has neither.

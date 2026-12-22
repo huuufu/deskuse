@@ -56,7 +56,7 @@ All keys are optional. "If absent" is the value the program uses when the key is
 
 Re-added entries are merged in memory only; the file on disk is not rewritten. For `pii_regex_rules` nothing is re-added, but a rule named `OPENAI_OR_API_KEY`, `BANK_CARD`, `JP_MY_NUMBER` or `CN_ID_CARD` whose pattern looks like an older shipped version is replaced with the current pattern. A rule that is missing from the file is not added.
 
-Name lists (`blocked_processes`, `high_risk_processes`, `messaging_processes`, `allowed_launch_apps`) and chord lists are compared after trimming and lower-casing, as whole strings. Regex lists use the Rust `regex` syntax: no look-around and no back-references.
+Name lists (`blocked_processes`, `high_risk_processes`, `messaging_processes`, `allowed_launch_apps`) are compared after trimming and lower-casing, as whole strings. Chord lists are compared key by key: every name of a key counts as the same key, and the order of the modifiers does not matter. Regex lists use the Rust `regex` syntax: no look-around and no back-references.
 
 ## Shipped values
 
@@ -177,7 +177,7 @@ A match is replaced with `[REDACTED:<NAME>]`. If the pattern has a named group `
 | L3 high risk | `L3_HIGH_APPROVAL` | approve | **runs without asking** | waits for a person; denied after `default_approval_timeout_sec` |
 | L4 always denied | `L4_DENY` | deny | `POLICY_DENIED` | `POLICY_DENIED` |
 
-In strict mode, a prompt that is still waiting when you press the emergency stop or take over control is denied at once (`APPROVAL_DENIED`) and stays denied after you resume.
+In strict mode, a prompt that is still waiting when you press the emergency stop or take over control is denied at once (`APPROVAL_DENIED`) and stays denied after you resume. When you turn on look only, it ends with `LOOK_ONLY`.
 
 ## Decisions by action
 
@@ -186,7 +186,7 @@ In strict mode, a prompt that is still waiting when you press the emergency stop
 | Observe, find, read, zoom, point, list windows, status, notify, wait, read clipboard | L0 | | Observing, or looking into, a sensitive or own window; the text of a window as a whole while a sensitive dialog of it is open; `wait` for a file that must not be read |
 | Click | L1 | Inside a `high_risk_processes` window; on a control whose name, automation ID, or both joined match `high_risk_element_patterns` | Sensitive or own window, console or consent window, password field, rate limit |
 | Type | L1 | Into a `high_risk_processes` window; `press_enter` in a `messaging_processes` window; Enter (`press_enter` or a line break in the text) in a control whose name or ID matches `high_risk_element_patterns`; a target, or with no target the focused control, that is not a text field and matches them | Text matching a deny pattern or built-in rule, password field (targeted, or holding the keyboard focus when the call has no target), sensitive or own window, rate limit |
-| Hotkey | L1 | Chord in `high_risk_hotkeys` (any window); `messaging_send_hotkeys` in a messaging app; in strict mode on the host desktop, a chord with Enter or Space while a control matching `high_risk_element_patterns` has the focus (Space not in a text field), or while the focused control cannot be determined | Sensitive or own window, rate limit |
+| Hotkey | L1 | Chord in `high_risk_hotkeys` (any window); `messaging_send_hotkeys` in a messaging app; in strict mode on the host desktop, a chord with Enter or Space while a control matching `high_risk_element_patterns` has the focus (Space not in a text field), or while the focused control cannot be determined, as for every window in the background | Sensitive or own window, rate limit |
 | Scroll, move the pointer | L1 | | Sensitive or own window |
 | Drag | L2 | Start or end window is a `high_risk_processes` window | Start or end window sensitive or own, rate limit |
 | Window control (focus, minimize, maximize, restore, move, put into a half or quarter, lock) | L1 | `close` (always) | Own or console windows; sensitive windows (every operation except `unlock_target`) |
@@ -205,7 +205,7 @@ Notes on this table:
 - When a click has both a live control under the pointer and the control that the call named (by number or with `find`), both are checked and the stricter decision wins.
 - After an approval in strict mode the target is looked at again. If another window or control is there now, nothing is done and the call fails with `STALE_ELEMENT`.
 - The password-field rule needs a control: the one the call names by number or with `find`, the control found at the given position, or, for a `type` call without a target, the control that has the keyboard focus. When `type` has to click its target first, the control that has the focus after the click is checked too, so a label does not lead text into a password field. The check of the focus runs on the host desktop only; if the focused control cannot be determined (no answer within 400 ms, no UI Automation, an error for the focused control, or a password flag that cannot be read), the call fails with `STALE_ELEMENT` and types nothing. If UI Automation answers that no control has the focus, the text is typed unchecked. Hotkeys and clipboard writes are not checked against password fields, so pasting into a focused password field with Ctrl+V is not stopped.
-- A chord is matched as the exact text of the key names the model sent, joined with `+` and lower-cased. The program also accepts other names for the same keys (`menu` for Alt, `del` for Delete, `esc` for Escape, `super`, `meta` or `lwin` for the Windows key, `return` for Enter). A chord written with those names, or in another order, does not match the list. The Enter and Space rating of strict mode is different: it uses the program's own key names, so `return`, `shift+enter` or `a+space` count like `enter` or `space`.
+- For the Enter and Space rating of strict mode, one of the two keys anywhere in the chord is enough: `shift+enter` and `a+space` count like `enter` and `space`. This holds for `chrome_key` too, with the element that has the focus in the page.
 - A chord from `high_risk_hotkeys` is pressed once per call, with or without strict approvals: a call with `repeat` above 1 fails with `INVALID_PARAMS`.
 - On the host desktop, hotkeys, scrolling, moving the pointer, the `focus_window` action and `window_control` refuse sensitive windows before the policy is asked. `window_control` refuses them for every operation that takes a window, including `lock_target`, with `window_control '<operation>' on blocked/sensitive window '[REDACTED_SENSITIVE_WINDOW]' (<program>) is forbidden.` `window_control` checks the window, its top-level window and the window that owns it, and refuses a handle it cannot describe (`WINDOW_NOT_FOUND`). The policy's own refusals of a click, typing or a hotkey in such a window name the program, not the title: `Clicking a blocked/sensitive window (<program>) is forbidden.`, `Typing into a blocked/sensitive window (<program>) is forbidden.`, `Sending a hotkey to a blocked/sensitive window (<program>) is forbidden.`
 - `browser_navigate` is rated like opening the same address with `launch_app`, and the "allow similar" grant is never offered for a loopback address. A host name is first looked up (at most 1.5 seconds); one that resolves to a loopback address is rated like a loopback address. `launch_app` rates an address by its text only.
@@ -268,7 +268,8 @@ The server's own windows are recognized the same way in every language. A window
 
 - **Element keywords:** each `high_risk_element_patterns` regex is tested against the control's UI Automation name, its automation ID, and both joined by a space; one match is enough. The English patterns use word boundaries, so `Sending` does not match `send`. The pattern for short labels matches a name of at most four words that starts with the keyword, whether or not the control has an automation ID. The Japanese and Chinese patterns have no boundaries and match inside longer text.
 - **Window titles:** each `sensitive_window_title_patterns` regex is tested against the full window title.
-- **Programs and chords:** exact match after lower-casing (`chrome.exe`, `alt+f4`).
+- **Programs:** exact match after lower-casing (`chrome.exe`).
+- **Chords:** the same keys, whatever names they have in the call and in the list, and in whatever order the modifiers stand (`del+shift` is `shift+delete`).
 - **Commands and typed text:** each `deny_text_patterns`, `high_risk_shell_patterns` and `input_control_shell_patterns` regex is searched anywhere in the text. The two shell lists are also tested against the command with PowerShell backticks and cmd carets removed and with `-EncodedCommand` payloads decoded, like the built-in rules. A command that matches both lists is rated by `input_control_shell_patterns`.
 
 ## Session grants (strict approvals)
@@ -288,7 +289,7 @@ In strict mode the console offers "Allow similar for 10 min" next to "Allow once
 
 Launches of interpreters and script files, launches with risky arguments, non-allow-listed launches with arguments, loopback addresses (opened with `launch_app` or `browser_navigate`) and host names that resolve to a loopback address (opened with `browser_navigate`), shell commands that match `input_control_shell_patterns`, shell commands longer than 6,000 characters, isolation mode switches, and Enter or Space when the focused control cannot be determined never get a grant.
 
-Grants live in memory. They end when they expire, when the server exits, and at every emergency stop or human takeover, whichever way it was started (hotkey, tray, console, or the model calling `request_human`). Resuming does not bring them back; a grant given after the stop is a new decision. Each grant belongs to the stop state of the prompt it answered: an "allow similar" answer that arrives at the same moment as a stop is void. A pause caused by your own mouse or keyboard input (human yield) does not end them.
+Grants live in memory. They end when they expire, when the server exits, at every emergency stop or human takeover, whichever way it was started (hotkey, tray, console, or the model calling `request_human`), and when look only is turned on. Resuming does not bring them back; a grant given after the stop is a new decision. Each grant belongs to the stop state of the prompt it answered: an "allow similar" answer that arrives at the same moment as a stop is void. A pause caused by your own mouse or keyboard input (human yield) does not end them.
 
 ## Rate limit
 

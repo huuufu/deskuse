@@ -68,7 +68,7 @@ Things to know:
 In HTTP mode the server shows an icon in the notification area, unless you start it with `--no-tray`. The icon says who is in control:
 
 - **Grey frame:** ready.
-- **Amber frame:** the AI is in control. The frame turns amber when the AI uses the mouse or the keyboard, and stays so until 12 seconds after the last such action.
+- **Amber frame:** the AI is in control. The frame turns amber when the AI uses the mouse or the keyboard, and stays so until 12 seconds after the last such action. It stays grey while the AI [works in the background](./work-in-background.md).
 - **Pause badge:** you are in control.
 - **Red badge:** emergency stop.
 
@@ -88,7 +88,7 @@ The tray, the console and the approval dialog use the UI language the server cho
 | **Pause AI** | Human takeover: the AI's actions are refused until you resume; its shell sessions and tracked programs are ended. It pauses only the clients of this server, not those that started a DeskUse of their own over stdio. |
 | **Resume AI control** | Ends an emergency stop, a takeover or a pause caused by your mouse or keyboard. Such a pause also ends by itself after 10 seconds without input. After an emergency stop, every DeskUse that was stopped together goes on. |
 | **Emergency stop (Ctrl+Alt+F12)** | Stops every DeskUse on this desktop, whichever app started it: refuses every tool call except a status check and ends the AI's shell sessions and tracked programs (scripts and apps outside the allow-list that it started) |
-| **Look, but do not touch** (checkbox) | The AI sees the screen and reads files, but changes nothing. Holds at once for every DeskUse on this desktop, and after a restart ([look only](../concepts/human-control.md#look-only)) |
+| **Look, but do not touch** (checkbox) | The AI sees the screen and reads files, but changes nothing. Commands that are running and open approval questions end. Holds at once for every DeskUse on this desktop, and after a restart ([look only](../concepts/human-control.md#look-only)) |
 | **Start at Windows sign-in** (checkbox) | Turns autostart on or off for this copy |
 | **Exit DeskUse** | Shuts the server down: stops the tunnel and ends shell sessions |
 
@@ -103,7 +103,7 @@ The title of the page starts with `DeskUse · `. The state of control stays at t
 | View | What it shows or does |
 | --- | --- |
 | **Live** | The last picture the AI received, with its masking. Over it the console draws what DeskUse draws on the desktop: the AI's pointer, clicks, keys and the frame around the target. The **Timeline** next to it lists the actions with the time each part took. Earlier pictures can be opened again; the server keeps 24. |
-| **Activity** | The last 300 actions, grouped by batch: what each one was about, its result, its duration and the picture that belongs to it, with filters and a search. Nothing is saved to disk. |
+| **Activity** | The last 300 actions, grouped by batch: what each one was about, its result, its duration and the picture that belongs to it, with filters and a search. Typed text is not in it, and for a key that types a character it does not say which. Nothing is saved to disk. |
 | **Approvals** | Only with approval prompts, which are off by default: one waiting request at a time, the others next to it, with a countdown and **Allow once**, **Allow similar for 10 min** or **Deny**. **Allowed for now** lists what you allowed for a while, and **Ask again** ends it. See [turn on approval prompts](./strict-approvals.md). |
 | **Connect** | What your client needs, for **Gemini app**, **Another online app** or **Agent on this PC**: the **MCP address**, the 6-digit **Pairing code** with its remaining validity and **New code**, or a stdio configuration snippet. While a Tailscale tunnel is being set up, it also guides you through **Sign in to Tailscale**, **Enable Funnel**, **HTTPS certificate** and **Address ready**. |
 | **Settings** | The settings of [`config.json`](../reference/config.md) that the console can change, and the **Start at Windows sign-in** switch. **Public address** has **Reconnect** and **Switch Tailscale account…**. A change that gives the AI more room asks you first, and one that needs a restart says so. The others count at once, also for the servers that apps started over stdio with the same `config.json`. |

@@ -65,11 +65,15 @@ By default it runs everything except a short always-denied list without asking y
 
 ### How do I stop it?
 
-Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>, or choose **Stop** in the local console or **Emergency stop** in the tray menu. Every app that uses DeskUse on this desktop is stopped, and every action except a status check is refused until you press **Resume**. To interrupt it for a moment, move the mouse while it clicks or types: it lets go at once, and a pill at the top of the screen offers **Resume** and **Stop**. While another program owns the hotkey, it stops the AI only while the AI is at work, so test it once. See [Staying in control](../concepts/human-control.md).
+Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>, or choose **Stop** in the local console or **Emergency stop** in the tray menu. Every app that uses DeskUse on this desktop is stopped, and every action except a status check is refused until you press **Resume**. To interrupt it for a moment, move the mouse while it clicks or types: it lets go at once, and a pill at the top of the screen offers **Resume** and **Stop**. While another program owns the hotkey, it stops the AI only while the AI is at work, and for a minute after, so test it once. See [Staying in control](../concepts/human-control.md).
 
 ### What happens when I touch the mouse while the AI works?
 
-The AI lets go of the mouse and the keyboard, and you are in control. If you then do nothing for 10 seconds, control goes back to the AI, and the model is told to look at the screen again first; the pill at the top of the screen counts the seconds down. If you interrupt a second time soon after that, the AI waits until you press **Resume**. The time can be changed, or turned off, with `control_guard.resume_after_idle_sec`. See [Human yield](../concepts/human-control.md#human-yield).
+The AI lets go of the mouse and the keyboard, and you are in control. If you then do nothing for 10 seconds, control goes back to the AI, and the model is told to look at the screen again first; the pill at the top of the screen counts the seconds down. If you interrupt a second time soon after that, the AI waits until you press **Resume**. The time can be changed, or turned off, with `control_guard.resume_after_idle_sec`. What the AI does in the background goes on while you use the mouse. See [Human yield](../concepts/human-control.md#human-yield).
+
+### Can I go on working while the AI uses my PC?
+
+Yes, if the AI works in the background: it then uses a window behind yours, and you keep the mouse, the keyboard and the focus. Ask for it in your prompt ("in the background") and name the window, or turn on **Work in the background where it can** in the **Settings** view of the console. Some things, such as dragging and right clicks, still need the window in front. Your input does not pause the AI in the background; the emergency stop does. See [Work in the background](../guides/work-in-background.md).
 
 ### What is the second pointer on my screen?
 
@@ -77,7 +81,7 @@ It is a drawing that shows where the AI acts. It belongs to the live overlay, to
 
 ### Can the AI look at my screen without touching anything?
 
-Yes: turn on **Look, but do not touch** in the tray menu or in the **Settings** view of the console. The AI can then look at the screen, read files, documents and web pages, and point something out to you, but it changes nothing: no mouse, no keyboard, no windows, no programs, no commands, no files, nothing in the browser. It holds at once, for every app that uses DeskUse on this desktop. Without a tray icon, set `look_only` to `true` in the `control_guard` section of `config.json` and restart the apps that use DeskUse. See [Look only](../concepts/human-control.md#look-only).
+Yes: turn on **Look, but do not touch** in the tray menu or in the **Settings** view of the console. The AI can then look at the screen, read files, documents and web pages, and point something out to you, but it changes nothing: no mouse, no keyboard, no windows, no programs, no commands, no files, nothing in the browser. It holds at once, for every app that uses DeskUse on this desktop, and ends commands that are still running. Without a tray icon, set `look_only` to `true` in the `control_guard` section of `config.json` and restart the apps that use DeskUse. See [Look only](../concepts/human-control.md#look-only).
 
 ### What is sent to the AI provider?
 
@@ -113,7 +117,7 @@ No. Screen capture needs an unlocked, interactive desktop, so on a locked screen
 
 ### Can it use the Chrome I am signed in to?
 
-Partly: the Chrome actions work only with a Chrome you start yourself with a remote-debugging port, and since Chrome 136 that must be a separate profile, not your everyday one. With it, the AI can list tabs, open addresses and read page text, but not click or fill forms through the debugging port. The AI can still operate any visible Chrome window, including your normal one, through screenshots, mouse and keyboard. An open debugging port lets any program on the PC control that profile. See [Chrome through the debugging port](../guides/chrome-cdp.md).
+Yes, with the DeskUse extension: the AI then reads, clicks and fills in forms in tabs of a "DeskUse" tab group in your everyday Chrome, without your mouse and keyboard. It is off until you install it, because the AI can then act on the sites you are signed in to. See [the Chrome extension](../guides/chrome-extension.md). Without the extension, the AI can operate any Chrome window through screenshots, mouse and keyboard. A third way, a Chrome that you start with a remote-debugging port, needs a separate profile and can only list tabs, open addresses and read page text. See [Chrome through the debugging port](../guides/chrome-cdp.md).
 
 ### Can it edit my Excel and Word files?
 

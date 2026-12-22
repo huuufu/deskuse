@@ -102,7 +102,7 @@ The `deskuse` schema advertises these defaults for shared parameters. They match
 
 | Advertised | Values |
 | --- | --- |
-| Defaults | `exact` false, `button` `left`, `clicks` 1, `prefer_cursorless` true, `clear_first` false, `press_enter` false, `repeat` 1, `direction` `down`, `amount` 4, `duration_ms` 280, `monitor_index` 0, `include_som` true, `draw_grid` false, `gone` false, `selection` false, `shell` `powershell`, `interactive` false, `recent_limit` 12 |
+| Defaults | `background` false, `exact` false, `button` `left`, `clicks` 1, `prefer_cursorless` true, `clear_first` false, `press_enter` false, `repeat` 1, `direction` `down`, `amount` 4, `duration_ms` 280, `monitor_index` 0, `include_som` true, `draw_grid` false, `gone` false, `selection` false, `shell` `powershell`, `interactive` false, `recent_limit` 12 |
 | Ranges | `nth` 1 or more, `clicks` 1 to 3, `hold_ms` 0 to 10000, `repeat` 1 to 50, `amount` 1 to 20, `duration_ms` 60 to 3000, `seconds` 1 to 30, `recent_limit` 1 to 50 |
 
 Example (`tools/call` parameters):
@@ -172,17 +172,20 @@ Brings one window to the foreground and checks that it got there. Available only
 
 ### `batch`
 
-Runs 1 to 50 steps in order in one call and returns one screenshot at the end. Available only as a `deskuse` action.
+Runs 1 to 50 steps in order in one call and returns one picture at the end. Available only as a `deskuse` action.
 
 - **Policy level:** each step is checked like a single call; the batch itself is logged as L2.
 - **Steps:** each step is an object with its own `action` (any action except `batch`; aliases work) and that action's parameters. Every step is dispatched through `deskuse`, so `window_action` and `clipboard_action` apply inside steps too.
+- **Steps in Chrome:** with the [Chrome extension](../guides/chrome-extension.md#several-steps-in-one-call), `chrome_navigate`, `chrome_click`, `chrome_type`, `chrome_key`, `chrome_scroll`, `chrome_form_input`, `chrome_upload` and `chrome_dialog` can be steps. A `tab_id` next to `steps` is used for every step that has none.
 - **Default target:** a `target_window` or `hwnd` given next to `steps` is used for every step that has neither. If both are given, `hwnd` is used.
 - **Between steps:** after a step that acts on the screen, DeskUse gives the screen a short moment to react before a step that looks at it or acts on it. A window or control that the next step names is waited for as well; see [Naming a target](#naming-a-target). No `wait` is needed for that. For something that takes longer than 2.5 seconds, such as a page that loads, add a `wait` step with `find`. A step with its own `wait_after_ms` waits exactly that long.
-- **Screenshots:** steps return no screenshot unless a step asks for one, and a step's picture is not part of the answer. One screenshot is attached after the last step (`return_screenshot` and `wait_after_ms` next to `steps` control it).
-- **When a step fails:** the batch stops there and returns `isError: true` with the step log and a screenshot; see [Batch failures](./error-codes.md#batch-failures). Steps already done are not undone. A step with `on_fail: "continue"` does not stop the batch.
-- **When the person takes control:** the batch always ends, whatever `on_fail` says. This also holds when they stopped the AI and resumed it between two steps. A `request_human` step hands control to the person, so the steps after it are not carried out, also when it waited for the person with `timeout_ms`: put it last.
+- **The clipboard between steps:** a `clipboard` read after steps that act, such as <kbd>Ctrl</kbd>+<kbd>C</kbd>, waits up to a second until something new is on the clipboard. If nothing comes, the step has a `note` that says so. A `clipboard` write waits until the step before it has had its effect, so that a paste gets what it was meant to get.
+- **Screenshots:** steps return no screenshot unless a step asks for one, and a step's picture is not part of the answer. One picture is attached at the end (`return_screenshot` and `wait_after_ms` next to `steps` control it). It shows what the last step that shows anything has led to: the page in Chrome, or the screen. A batch of only files and commands returns no picture, unless `return_screenshot` is `true`.
+- **When a step fails:** the batch stops there and returns `isError: true` with the step log and a picture of where things stand; see [Batch failures](./error-codes.md#batch-failures). Steps already done are not undone. A step with `on_fail: "continue"` does not stop the batch.
+- **When the person takes control:** the batch always ends, whatever `on_fail` says. This also holds when they stopped the AI and resumed it between two steps, or turned on look only.
+- **Asking the person in between:** a `request_human` step with `timeout_ms` waits for the person, and the batch goes on with the next step once they have resumed. If the time is over first, or without `timeout_ms`, the next step fails with `HUMAN_TAKEOVER`. While the step waits, other AI apps can use the desktop.
 - **Notable errors:** `INVALID_PARAMS` (`steps` missing, empty, longer than 50, a step that is not an object, a nested `batch`, an unknown `on_fail`; see also [Recipes](#recipes)). All steps are checked for this before the first one runs. Also `LOOK_ONLY` (`save_as` while the AI may only look).
-- **Schema note:** the advertised step schema lists a subset of parameters. It has no `url`, `pattern`, `mode`, `prompt`, `offset`, `max_chars`, `filter`, `seconds` or `level`, for example. The server passes every key of a step through, but a client that validates arguments against the schema may reject the others.
+- **Schema note:** the advertised step schema lists a subset of parameters. It has no `pattern`, `mode`, `prompt`, `offset`, `max_chars`, `filter`, `seconds` or `level`, for example, and `tab_id`, `ref`, `value`, `url`, `history` and `accept` only while the Chrome extension tools are on. The server passes every key of a step through, but a client that validates arguments against the schema may reject the others.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
@@ -190,12 +193,14 @@ Runs 1 to 50 steps in order in one call and returns one screenshot at the end. A
 | `steps[].on_fail` | string: `stop`, `continue` | no | `stop` | What the batch does when this step fails. |
 | `target_window` | string | no | | Default target for steps without `target_window` or `hwnd`. |
 | `hwnd` | integer | no | | Default window handle for steps without `target_window` or `hwnd`. |
+| `background` | boolean | no | `false` | Default for steps without `background`; see [Working in the background](#working-in-the-background). |
+| `tab_id` | string | no | | Default tab for `chrome_*` steps without `tab_id`. |
 | `reason` | string | no | | Reason for the steps that give none of their own; see [Common parameters](#common-parameters). |
 | `save_as` | string, at most 60 characters | no | | Keep the steps under this name once all of them have worked. |
 | `recipe` | string | no | | Run the steps kept under this name instead of `steps`. |
 | `values` | object | no | | What goes into the gaps of the steps, for example `{"month": "March"}`. |
-| `return_screenshot` | boolean | no | `true` | Attach a screenshot after the batch. |
-| `wait_after_ms` | integer | no | | Take that screenshot after exactly this time (0 to 3000). |
+| `return_screenshot` | boolean | no | `true`; `false` for a batch of only files and commands | Attach a picture after the batch. |
+| `wait_after_ms` | integer | no | | Take that picture after exactly this time (0 to 3000). Not used for a page in Chrome. |
 
 The answer (inside the untrusted-content marker) has these fields, and those of [the answer to an action](#the-answer-to-an-action) that go with the screenshot:
 
@@ -204,7 +209,7 @@ The answer (inside the untrusted-content marker) has these fields, and those of 
 | `ok` | `true` when every step worked. `false` when a step with `on_fail: "continue"` failed. |
 | `completed_steps` | Number of steps that worked. |
 | `failed_steps` | Number of steps that failed; only when there are any. `isError` stays `false` when the batch reached its end. |
-| `steps` | One entry per step: `step`, `action`, `ok`, `summary`, and `output` with up to 500 characters of the step's text. A failed step has `error_code` and `error` instead, and `screen` with the list of controls when the code is `AMBIGUOUS`. |
+| `steps` | One entry per step: `step`, `action`, `ok`, `summary`, and `output` with up to 500 characters of the step's text. A failed step has `error_code` and `error` instead, and `screen` with the list of controls when the code is `AMBIGUOUS`. `note` says so when a `clipboard` read found nothing new. |
 | `saved_as` | Name of the recipe that was kept. |
 | `note` | Why the steps were not kept, when `save_as` was given and a step failed or the file could not be written. |
 
@@ -275,7 +280,7 @@ If two fit equally well, a control that can be used goes before plain text, and 
 
 **When no control fits:**
 
-- If the call has no `role`, or the role `text`, the pixels of the window are read with Windows OCR. An action then goes to the words themselves. `find` and `wait` do this only when the window is in front.
+- If the call has no `role`, or the role `text`, the pixels of the window are read with Windows OCR. An action then goes to the words themselves. The pixels of a window behind others are taken from the window itself.
 - `click`, `move`, `type`, `scroll` and `drag` then ask the program to scroll a control into view that it knows but does not show. Not every program can do that.
 - If there is still nothing, the call fails with [`ELEMENT_NOT_FOUND`](./error-codes.md#element_not_found). `find` answers with an empty list instead.
 
@@ -307,23 +312,71 @@ These parameters mean the same thing on every tool that accepts them. Those that
 
 | Parameter | Type | Meaning |
 | --- | --- | --- |
-| `target_window` | string | A window title or process name, or a part of one, without regard to case. An exact match goes before a partial one. A sensitive window or one of the server's own windows is matched by its process name only. It must lead to exactly one visible window (none: `FOCUS_FAILED`; several: `AMBIGUOUS`, with up to six candidates and their `hwnd`). Before input, the server brings that window to the foreground and verifies it (two attempts), otherwise `FOCUS_FAILED`. |
+| `target_window` | string | A window title or process name, or a part of one, without regard to case. An exact match goes before a partial one. A sensitive window or one of the server's own windows is matched by its process name only. It must lead to exactly one visible window (none: `FOCUS_FAILED`; several: `AMBIGUOUS`, with up to six candidates and their `hwnd`). Before input, the server brings that window to the foreground and verifies it (two attempts), otherwise `FOCUS_FAILED`. With `background` it stays where it is. |
 | `hwnd` | integer | Exact Win32 window handle, from `list_windows` or an observation. Most tools use it only when `target_window` is not given; `window_control` uses `hwnd` first. Unknown handle: `WINDOW_NOT_FOUND`. |
+| `background` | boolean | Default `false`. Leave the window where it is, behind the one the person works in; see [Working in the background](#working-in-the-background). |
 | `element_id` | integer | Number of an element in an observation (the numbered marks). Numbers come from `observe` only; screenshots after an action and `zoom` do not change them. They are valid for 60 seconds after the observation, then the call fails with `STALE_ELEMENT`. If the control has moved meanwhile, it is looked up again in its window; if that does not lead to exactly one control, the code is the same. Not in the observation: `ELEMENT_NOT_FOUND`. |
 | `x`, `y` | number | A point in the pixels of a picture: the one named by `observation_id`, else the latest one, whether it came from `observe`, from an action or from `zoom`. With no picture at all they are screen pixels. A point that is not on any monitor: `INVALID_PARAMS`. |
 | `observation_id` | string | The picture that `element_id` or the coordinates refer to. Every screenshot has one. The server keeps the 24 most recent. Unknown or expired: `STALE_OBSERVATION_ID`. |
-| `prefer_cursorless` | boolean | Default `true`. Try UI Automation first (Invoke, Toggle or Select for a plain left click on a control, Expand or Collapse for a menu entry with a menu of its own; ValuePattern for typing) before moving the real mouse or sending keystrokes. |
+| `prefer_cursorless` | boolean | Default `true`. Try UI Automation first (Invoke, Toggle or Select for a plain left click on a control, Expand or Collapse for a menu entry with a menu of its own; ValuePattern for typing) before moving the real mouse or sending keystrokes. An entry of a list, a table or a tree is always clicked with the mouse. |
 | `modifiers` | array of strings: `ctrl`, `shift`, `alt`, `win` | Keys held during `click`, `scroll` and `drag`. The call then uses the real mouse. |
 | `return_screenshot` | boolean | Attach a screenshot after the action. Default `true` where a tool does not say otherwise, and `false` for the steps of a batch. |
 | `wait_after_ms` | integer, 0 to 3000 | Take the screenshot after exactly this time instead of when the screen has come to rest. The time is waited also without a screenshot. Larger values are cut to 3000. |
 | `draw_grid` | boolean | Default `false`. Draw a coordinate grid on that screenshot. |
 | `reason` | string | Free text shown in the approval prompt when strict approvals are on. It does not change the policy decision. |
 
-**Which tools bring a window to the front.** Actions that send input do. `find`, `read`, `zoom`, `point` and `wait` do not, and they do not scroll.
+**Which tools bring a window to the front.** Actions that send input do, unless they work [in the background](#working-in-the-background). So do `focus_window`, `launch_app`, `window_control` with `focus`, `maximize` or `restore`, and `observe` with `target_window`. `find`, `read`, `zoom`, `point` and `wait` do not, and they do not scroll.
 
-**Waiting for the person.** Before any GUI input (`click`, `move`, `type`, `hotkey`, `scroll`, `drag`) the server looks at when the person last used the mouse or keyboard. If that was less than `control_guard.human_yield_cooldown_ms` ago (1500 ms by default), it waits for the rest of the pause. If they go on for about 4 seconds, the call fails with `USER_CONTROL`. See [human control](../concepts/human-control.md).
+**Waiting for the person.** The server looks at when the person last used the mouse or keyboard:
+
+- before `click`, `move`, `type`, `hotkey`, `scroll` and `drag`;
+- before everything that brings a window to the front: `focus_window`, `launch_app`, `window_control` with `focus`, `maximize` or `restore`, or when it changes the window in front, and `observe` with a `target_window` that is not in front.
+
+If that was less than `control_guard.human_yield_cooldown_ms` ago (1500 ms by default), it waits for the rest of the pause. If the person goes on for about 4 seconds, the call fails with `USER_CONTROL`. An `observe` does not fail: it looks at the window where it is, and the answer has `"background": true`. While the person is in control at another DeskUse server, the pause has to be longer, and the call waits for as long as that pause. Calls with `background: true` do not wait. See [human control](../concepts/human-control.md#human-yield).
 
 **Looking only.** While `control_guard.look_only` is on, every action that changes something fails with [`LOOK_ONLY`](./error-codes.md#look_only): mouse, keyboard, windows, programs, clipboard writes, commands, files and the browser. Looking and reading still work. The person can switch it while the server runs.
+
+## Working in the background
+
+With `background: true` an action uses a window where it is, behind the one the person works in. The pointer does not move, no key is pressed, and the window in front stays there. A guide for people: [Let the AI work in the background](../guides/work-in-background.md).
+
+**Which actions take it:** `observe`, `click`, `type`, `hotkey`, `scroll`, `read`, `zoom`, `wait`, `launch_app`, and `batch` for all of its steps. The call has to say which window is meant: with `target_window` or `hwnd`, a window pinned with `lock_target`, an `element_id`, or a point in a picture of one window. Otherwise it fails with `INVALID_PARAMS`. `launch_app` needs none of them, and `wait`, and `read` for a whole window, take the window in front then. `move` and `drag` refuse it. `focus_window` and `window_control` do what they always do, also as steps of a batch in the background. In a guest mode `background` has no effect.
+
+```json
+{ "name": "deskuse", "arguments": { "action": "type", "find": "Note", "text": "Paid on Friday", "target_window": "Ledger", "background": true } }
+```
+
+**The answer to an action** has `"background": true` and `window` instead of `foreground_window`. `observe` has `"background": true` and names the window in `active_window`; `read` and `zoom` answer as in front. The picture shows only that window, with its menus and dialogs, also when other windows cover it. `x` and `y` of the next call are pixels of that picture. `method` says how it was done:
+
+| `method` | How |
+| --- | --- |
+| `uia_…` | The control did it itself, through UI Automation. An entry of a list is selected, and opened by a double click. |
+| `bg_postmessage` | A click, as window messages |
+| `bg_text`, `bg_wm_char` | Text put into a classic field, or sent character by character |
+| `bg_keys` | A shortcut or a key |
+| `bg_wheel` | A turn of the wheel |
+
+`note` says when the answer has to be read with care: the window looks the same as before, so the program may take only real input; or it belongs to a browser that other windows cover completely.
+
+**A program that pushes itself to the front:** when the window has come to rest, the person's window gets the front back, unless they used the mouse or the keyboard meanwhile. With `wait_after_ms`, or with `return_screenshot: false` in a single call, DeskUse does not wait for that, and the program stays in front.
+
+**What is refused.** What only real input does fails with [`NOT_SUPPORTED`](./error-codes.md#not_supported) before anything is done, and the message says to call again with `background=false`:
+
+- `move` and `drag`;
+- a click with another button, a triple click, `hold_ms` and `modifiers`;
+- shortcuts with the Windows key;
+- the menus that Windows draws for classic programs;
+- `press_enter` and shortcuts where the program takes no messages, and controls that take neither UI Automation nor messages.
+
+A window that waits for the answer to one of its own dialogs takes nothing until the dialog is closed; the message says so. A window of a program with administrator rights fails with [`INPUT_BLOCKED`](./error-codes.md#input_blocked), unless DeskUse has them too.
+
+**`type` without a target** works only where a classic text field has the cursor of that window. Otherwise the call fails with `INVALID_PARAMS`; name the field. In a classic password field it fails with `POLICY_DENIED`.
+
+**A browser that is covered completely**, or an app built on one, stops drawing. It still carries out clicks and text, but the picture and the texts can be old, and the wheel does nothing. A strip of the window that stays visible is enough. For Chrome, the `chrome_*` actions work without that limit.
+
+**What is different for the person:** their mouse and keyboard do not pause the AI, and calls do not wait for them. With strict approvals, a `hotkey` with Enter or Space is always asked about (rule `activation_key_unverified`). The emergency stop, a takeover, look only, the policy and the log are the same as in front. Under look only, the actions that only read still work, unless the window is minimized.
+
+**When the person prefers it** (`control_guard.prefer_background` in [`config.json`](./config.md#control_guard)), a call that names a window and leaves `background` out is tried in the background first, and in front when that fails with `NOT_SUPPORTED`. `launch_app` opens its window behind. `background: false` turns it off for one call.
 
 ## Result format
 
@@ -359,10 +412,11 @@ Every `tools/call` that is answered returns a JSON-RPC result, also when the too
 
 | Field | Meaning |
 | --- | --- |
-| `ok`, `method`, `detail` | What was done and how: `uia_…` through UI Automation, `bg_…` with a message to the control, `send_input…` with the real mouse or keyboard, `guest_…` through a guest agent. |
+| `ok`, `method`, `detail` | What was done and how: `uia_…` through UI Automation, `bg_…` with a message to the control or its window, `send_input…` with the real mouse or keyboard, `guest_…` through a guest agent. |
 | `hit` | The control that was hit: `type`, `name` (at most 80 characters, never for a password field), and `enabled: false` when it is disabled. Missing when nothing is known about it. |
-| `note` | Something to know, for example that the control had moved and was found at its new place. |
-| `foreground_window` | The window in front now. |
+| `note` | Something to know, for example that the control had moved and was found at its new place, or that a picture from the background can be old. |
+| `background`, `window` | Only for an action [in the background](#working-in-the-background): `true`, and the window that was used (`hwnd`, `title`, `process_name`), or `closed` when it is gone. |
+| `foreground_window` | The window in front now. Missing for an action in the background. |
 | `refocused_target_window` | The window that had to be brought to the front first. |
 | `observation_id`, `image_size`, `capture_rect` | The screenshot: its ID, its size in pixels, and the part of the screen it shows (left, top, right, bottom, in screen pixels). |
 | `screen.changed` | Whether anything on the screen looks different after the action. |
@@ -389,9 +443,9 @@ Only changes that belong to the action count: those of the program that is worke
 ### When calls wait or are refused
 
 - **Stopped states:** during an emergency stop or a human takeover, every tool except `desktop_status` (action `status`) returns `EMERGENCY_STOPPED` or `HUMAN_TAKEOVER`.
-- **The person uses the PC:** when their input pauses the AI, the call waits up to 45 seconds for control to come back. `observe`, `list_windows`, `find`, `read`, `zoom` and `wait` are then carried out from the beginning. Any other call ends with [`CONTROL_RETURNED`](./error-codes.md#control_returned). If control does not come back, the call ends with [`USER_CONTROL`](./error-codes.md#user_control).
+- **The person uses the PC:** when their input pauses the AI, the call waits up to 45 seconds for control to come back. `observe`, `list_windows`, `find`, `read`, `zoom` and `wait` are then carried out from the beginning. Any other call ends with [`CONTROL_RETURNED`](./error-codes.md#control_returned). If control does not come back, the call ends with [`USER_CONTROL`](./error-codes.md#user_control). Their input does not pause what the AI does [in the background](#working-in-the-background).
 - **One at a time:** tools that work with the desktop (all `desktop_*` tools except `desktop_status`, `desktop_list_windows`, `desktop_wait`, `desktop_notify` and `desktop_request_human`; `focus_window`; `batch`) run one at a time across all clients of a server.
-- **Several servers on one desktop:** every app that uses DeskUse over stdio starts a server of its own. Only one server at a time uses the mouse, the keyboard, windows or the clipboard. The others wait for up to 45 seconds; then the call fails with [`TIMEOUT`](./error-codes.md#timeout), and nothing was done. Looking does not wait: `observe` without `target_window`, `list_windows`, `find`, `read`, `zoom` and `point`. A batch with a step that uses the desktop keeps its turn to its end.
+- **Several servers on one desktop:** every app that uses DeskUse over stdio starts a server of its own. Only one server at a time uses the mouse, the keyboard, windows or the clipboard. The others wait for up to 45 seconds; then the call fails with [`TIMEOUT`](./error-codes.md#timeout), and nothing was done. Looking does not wait: `observe` without `target_window`, `list_windows`, `find`, `read`, `zoom` and `point`. Neither do `observe`, `click`, `type`, `hotkey` and `scroll` with `background: true`; `control_guard.prefer_background` alone does not change that. A batch with a step that needs a turn keeps it to its end, except while a `request_human` step waits for the person.
 - **stdio:** in stdio mode all tool calls run one after another, in the order in which they came, so a call that waits holds up every later call. Other requests, such as `ping` and `tools/list`, are answered at once. See [Limits of stdio mode](../clients/index.md#limits-of-stdio-mode).
 
 ## Desktop tools
@@ -407,8 +461,8 @@ Returns the engine state and recent activity. It is the only tool that works whi
 
 | Field | Meaning |
 | --- | --- |
-| `runtime` | `state`, `isolation_mode`, `locked_hwnd`, `public_url`, `tunnel_provider`, `tunnel`, `has_observation`, `latest_observation_ms`, `total_actions`, `user_yield_reason`, `recent_actions`. `recent_actions` is scrubbed of secrets. The tunnel status `message` is always in English, whatever the UI language. |
-| `desktop` | `usable`, and when it is `false`, `why`: the desktop is locked or shows a UAC prompt, the window of the Remote Desktop client is minimized or closed, or a program with administrator rights is in front. In the last case Windows drops the input of DeskUse, but looking still works. Not present in a guest mode. |
+| `runtime` | `state`, `isolation_mode`, `locked_hwnd`, `public_url`, `tunnel_provider`, `tunnel`, `has_observation`, `latest_observation_ms`, `total_actions`, `user_yield_reason`, `recent_actions`. Each of the `recent_actions` has `timestamp`, `tool`, `action`, `summary`, `status`, `elapsed_ms`, `risk_level` and `detail`, and `in_window: true` when the call named only the window it worked in; they mean the same as in the [action log](./http-api.md#console-api-1). They are scrubbed of secrets. For a key that types a character, the summary does not say which. The tunnel status `message` is always in English, whatever the UI language. |
+| `desktop` | `usable`, and when it is `false`, `why`: the desktop is locked or shows a UAC prompt, the window of the Remote Desktop client is minimized or closed, or a program with administrator rights is in front. In the last case Windows drops the input of DeskUse, but looking, and working in the background, still work. Not present in a guest mode. |
 | `recipes` | The kept [recipes](#recipes), at most 100: `name`, `steps` (how many), and `values` (the names of its gaps). Missing when there are none. |
 | `isolation` | The isolation backends. `sandbox` and `hyperv` are `available: false` unless a guest agent is configured (see [`desktop_switch_mode`](#desktop_switch_mode)). |
 | `monitors` | The monitors with position, work area and scaling. |
@@ -448,8 +502,8 @@ Captures the screen or one window and returns it with numbered marks on the elem
 - **When to use it:** to see what is there. To act on something whose name is known, use `find` in the action itself; every action returns a screenshot of its own.
 - **Policy level:** L0. Denied (`POLICY_DENIED`) when `hwnd` or `target_window` points at a sensitive window or at the server's own windows.
 - **Annotations:** `readOnlyHint` true, `destructiveHint` false.
-- **What is captured:** the window given by `hwnd`; else the window locked with `window_control` `lock_target`; else monitor `monitor_index`. With `target_window`, that window is first brought to the foreground.
-- **Result:** an `image` item, then a text item (inside the untrusted-content marker) with `observation_id`, `mode`, `image_size`, `capture_rect`, `active_window`, `redacted_regions`, `ocr_used`, `visual_hint`, `timing_ms`, `elements_count` and `elements`.
+- **What is captured:** the window given by `hwnd`; else the window locked with `window_control` `lock_target`; else monitor `monitor_index`. With `target_window`, that window is first brought to the foreground. If the person goes on using the mouse or the keyboard, or with `background: true`, it stays where it is, and the picture shows only that window.
+- **Result:** an `image` item, then a text item (inside the untrusted-content marker) with `observation_id`, `mode`, `image_size`, `capture_rect`, `active_window`, `redacted_regions`, `ocr_used`, `visual_hint`, `timing_ms`, `elements_count` and `elements`; `background: true` when the window stayed where it is, and then perhaps a `note` that the picture can be old.
 - **Notable errors:** `WINDOW_NOT_FOUND`, `FOCUS_FAILED`, `AMBIGUOUS`, `POLICY_DENIED`, `LOOK_ONLY` (only when `target_window` would have to be brought to the front), `INTERNAL` (for example when the screen is locked).
 
 Each entry of `elements` holds what is needed to choose and use the control:
@@ -469,6 +523,7 @@ Each entry of `elements` holds what is needed to choose and use the control:
 | --- | --- | --- | --- | --- |
 | `hwnd` | integer | no | | Capture this window (its top-level window). |
 | `target_window` | string | no | | Bring this window to the foreground before capturing. The capture still covers the whole monitor, not just this window. |
+| `background` | boolean | no | `false` | With `target_window` or `hwnd`: a picture of that window where it is; see [Working in the background](#working-in-the-background). |
 | `monitor_index` | integer | no | `0` | Monitor to capture (0-based) when no window is given or locked. |
 | `include_som` | boolean | no | `true` | Draw the numbered marks. |
 | `include_ocr` | boolean | no | automatic | `true` or `false` forces OCR on or off. Omitted: OCR runs when UI Automation finds fewer than `capture.ocr_min_uia_elements` (8) elements and `capture.enable_ocr_fallback` is on; with the fallback off, or `ocr_min_uia_elements` set to 0, it does not run. The description sent to the model states the same rule with the configured numbers. |
@@ -488,7 +543,7 @@ Lists the controls of a window that say something, the best fit first. It touche
 - **Result** (inside the untrusted-content marker): `found` (how many fit), `elements` (the first 20), `window` (`hwnd`, `title`, `process_name`), and `note` when nothing was found or a place is missing.
 - **Each element** has `nth` (to use in the next call), `type`, `name`, `value` when it has content, `enabled: false` when it is disabled, and `bbox` in the pixels of the last picture. A control that the last picture does not show, for example after `zoom` or on another monitor, has no `bbox`; use it with `find` and `nth`.
 - **Nothing found is not an error:** `found` is 0. That answer comes 2.5 seconds after the last action at the earliest, because what that action opens may still come. The control may be scrolled out of sight; [`scroll`](#desktop_scroll) with the same `find` brings it into view.
-- **Text in pixels** is found only while the window is in front.
+- **Text in pixels** is found too, also in a window behind others. A browser that is covered completely does not draw, so its pixels can be old.
 - **Notable errors:** `INVALID_PARAMS` (no `find`, an unknown `role`), `FOCUS_FAILED` (no window matches, or none is in front), `AMBIGUOUS` (for `target_window`), `WINDOW_NOT_FOUND`, `POLICY_DENIED`.
 
 | Parameter | Type | Required | Default | Meaning |
@@ -540,7 +595,7 @@ DeskUse tries these ways in order. The first one that gives a text is used. For 
 | `ui_automation` | The document or control as the program describes it. |
 | `window_text` | The text that the main control of the window tells Windows. Whole window only. |
 | `controls` | What the controls say, row by row: all controls of the window, or the named control and what is inside of it, for example the words of a label. |
-| `ocr` | The pixels, read with Windows OCR: only what can be seen, and only while the window is in front. Characters can be wrong. |
+| `ocr` | The pixels of the window, read with Windows OCR: only what is scrolled into view. Characters can be wrong. |
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
@@ -549,6 +604,7 @@ DeskUse tries these ways in order. The first one that gives a text is used. For 
 | `max_chars` | integer, 100 to 40000 | no | `8000` | Most characters returned. Values outside the range are clamped. |
 | `find`, `role`, `near`, `nth`, `exact`, `element_id`, `x`, `y`, `observation_id` | | no | | One control instead of the window; see [Naming a target](#naming-a-target). |
 | `target_window`, `hwnd` | | no | pinned window, else the one in front | See [Common parameters](#common-parameters). |
+| `background` | boolean | no | `false` | One control, also when other windows cover it; see [Working in the background](#working-in-the-background). Not with `selection`. |
 
 The last 2,000 characters of a terminal:
 
@@ -575,6 +631,7 @@ Returns a part of the screen enlarged, for what is too small to read in a screen
 | `x`, `y` | number | see above | | A point. A quarter of the width and height of the monitor around it is shown. |
 | `observation_id` | string | no | latest | The picture that the numbers refer to. |
 | `target_window`, `hwnd` | | no | pinned window, else the one in front | Where `find` looks. |
+| `background` | boolean | no | `false` | Enlarge a part of that window, also when other windows cover it; see [Working in the background](#working-in-the-background). |
 
 ```json
 { "name": "deskuse", "arguments": { "action": "zoom", "region": [900, 40, 1280, 200] } }
@@ -589,7 +646,7 @@ Clicks a control by what it says, by its number, or at a point in the screenshot
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
 - **Checks before clicking:** the person's hands are off the mouse and keyboard; the target window is in front; the point lies on a monitor; the window under the point is the expected one; the control is still what it was; the window is not one of the server's own.
 - **A covered or moved control:** when something lies over the middle of a control, another place on it is used. A numbered control that has moved is looked up again in its window; the answer says so in `note`.
-- **Input:** a plain left click on a control tries UI Automation Invoke, Toggle or Select first when `prefer_cursorless` is true. A menu entry that has a menu of its own is opened (`method` is `uia_expand`), or closed when it is open (`uia_collapse`). Points, right, middle and double clicks, `modifiers` and `hold_ms` use the real mouse. The pointer goes back to where the person had it a moment later (`restore_cursor_after_fallback` in `policy.yaml`).
+- **Input:** a plain left click on a control tries UI Automation Invoke, Toggle or Select first when `prefer_cursorless` is true. A menu entry that has a menu of its own is opened (`method` is `uia_expand`), or closed when it is open (`uia_collapse`). An entry of a list, a table or a tree gets a real click, which selects it as with a hand; a double click opens it. Points, right, middle and double clicks, `modifiers` and `hold_ms` use the real mouse. The pointer goes back to where the person had it a moment later (`restore_cursor_after_fallback` in `policy.yaml`).
 - **After an approval** (strict approvals), the target is looked at again. If it is no longer what the person approved, nothing is done and the call fails with `STALE_ELEMENT`.
 - **Answer:** see [The answer to an action](#the-answer-to-an-action).
 - **Notable errors:** `INVALID_PARAMS`, `ELEMENT_NOT_FOUND`, `AMBIGUOUS`, `STALE_ELEMENT`, `STALE_OBSERVATION_ID`, `FOCUS_FAILED`, `WINDOW_NOT_FOUND`, `INPUT_BLOCKED`, `LOOK_ONLY`, `POLICY_DENIED`, `USER_CONTROL`, `CONTROL_RETURNED`, `TIMEOUT`.
@@ -601,7 +658,8 @@ Clicks a control by what it says, by its number, or at a point in the screenshot
 | `x`, `y` | number | see above | | A point in the picture. |
 | `observation_id` | string | no | latest | Picture the number or point refers to. |
 | `target_window`, `hwnd` | | no | | Window to focus and verify first. |
-| `button` | string: `left`, `right`, `middle` | no | `left` | Mouse button. |
+| `background` | boolean | no | `false` | Leave the window where it is; see [Working in the background](#working-in-the-background). |
+| `button` | string: `left`, `right`, `middle` | no | `left` | Mouse button. `left` is the one that presses buttons and `right` the one for context menus, also when the buttons are swapped in Windows. |
 | `clicks` | integer, 1 to 3 | no | `1` | Number of clicks. |
 | `hold_ms` | integer, 0 to 10000 | no | `0` | Hold the button this long. It is then pressed once, whatever `clicks` says. Larger values are cut to 10000. |
 | `modifiers` | array of strings: `ctrl`, `shift`, `alt`, `win` | no | | Keys held during the click. |
@@ -657,6 +715,7 @@ Types Unicode text into a field named by what it says, into an element, at a poi
 | `x`, `y` | number | no | | Click here first, then type. |
 | `observation_id` | string | no | latest | Picture the number or point refers to. |
 | `target_window`, `hwnd` | | no | | Window to focus and verify first. |
+| `background` | boolean | no | `false` | Leave the window where it is; see [Working in the background](#working-in-the-background). |
 | `clear_first` | boolean | no | `false` | Replace what is in the field. |
 | `press_enter` | boolean | no | `false` | Press Enter after typing. |
 | `prefer_cursorless` | boolean | no | `true` | Set the text through UI Automation where that is possible, instead of keystrokes. Not used with `press_enter`. |
@@ -671,10 +730,10 @@ Types Unicode text into a field named by what it says, into an element, at a poi
 Presses a key combination in the foreground window, once, several times, or for a while.
 
 - **`deskuse` action:** `hotkey` (aliases `key`, `keys`, `press`)
-- **Policy level:** L1; L3 for keys listed as high-risk in the policy and for send keys in messaging apps; L4 for sensitive windows. With strict approvals, on the host desktop, a chord that contains Enter or Space (in any position) is also rated by the control that has the keyboard focus: L3 when its name or automation ID matches a risk keyword (rule `high_risk_element_key`; Space in a text field is not rated), and L3 when the focused control cannot be determined (rule `activation_key_unverified`, no "allow similar").
+- **Policy level:** L1; L3 for keys listed as high-risk in the policy and for send keys in messaging apps; L4 for sensitive windows. With strict approvals, on the host desktop, a chord that contains Enter or Space (in any position) is also rated by the control that has the keyboard focus: L3 when its name or automation ID matches a risk keyword (rule `high_risk_element_key`; Space in a text field is not rated), and L3 when the focused control cannot be determined, which is always so in the background (rule `activation_key_unverified`, no "allow similar").
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
-- **Key names** (case-insensitive): `ctrl`/`control`, `lctrl`, `rctrl`, `shift`, `lshift`, `rshift`, `alt`/`menu`, `lalt`, `ralt`, `win`/`super`/`meta`/`cmd`/`lwin`, `rwin`, `enter`/`return`, `tab`, `space`, `esc`/`escape`, `backspace`/`bs`, `delete`/`del`, `insert`/`ins`, `home`, `end`, `pageup`/`pgup`, `pagedown`/`pgdn`, `up`, `down`, `left`, `right`, `pause`/`break`, `printscreen`/`prtsc`, `apps`/`context`, `f1` to `f12`, single letters and digits, and the punctuation keys `` - = [ ] \ ; ' , . / ` ``.
-- **Input:** always real keystrokes.
+- **Key names** (case-insensitive): `ctrl`/`control`, `lctrl`, `rctrl`, `shift`, `lshift`, `rshift`, `alt`/`menu`, `lalt`, `ralt`, `win`/`super`/`meta`/`cmd`/`lwin`, `rwin`, `enter`/`return`, `tab`, `space`, `esc`/`escape`, `backspace`/`bs`, `delete`/`del`, `insert`/`ins`, `home`, `end`, `pageup`/`pgup`, `pagedown`/`pgdn`, `up`, `down`, `left`, `right`, `pause`/`break`, `printscreen`/`prtsc`, `apps`/`context`, `f1` to `f12`, single letters and digits, and the punctuation keys `` - = [ ] \ ; ' , . / ` ``. The name that is used makes no difference to the policy, and neither does the order of the modifiers.
+- **Input:** real keystrokes; in the background, the messages that Windows makes of them.
 - **High-risk shortcuts** (`high_risk_hotkeys` in the policy, such as `alt+f4`) are pressed once per call. With `repeat` above 1 the call fails with `INVALID_PARAMS`, and nothing is pressed.
 - **Answer:** see [The answer to an action](#the-answer-to-an-action).
 - **Notable errors:** `INVALID_PARAMS` (missing or empty `keys`, an unknown key, `repeat` for a high-risk shortcut), `FOCUS_FAILED`, `AMBIGUOUS`, `INPUT_BLOCKED`, `LOOK_ONLY`, `POLICY_DENIED`, `USER_CONTROL`, `CONTROL_RETURNED`.
@@ -685,6 +744,7 @@ Presses a key combination in the foreground window, once, several times, or for 
 | `repeat` | integer, 1 to 50 | no | `1` | Press the keys this many times. Values outside the range are clamped. |
 | `hold_ms` | integer, 0 to 10000 | no | `0` | Hold the keys this long. `repeat` is then ignored. |
 | `target_window`, `hwnd` | | no | | Window to focus and verify first. |
+| `background` | boolean | no | `false` | Leave the window where it is; see [Working in the background](#working-in-the-background). |
 | `return_screenshot`, `wait_after_ms`, `reason` | | no | | See [Common parameters](#common-parameters). |
 
 ```json
@@ -698,8 +758,8 @@ Scrolls by an amount, or, with `find`, until something is in view.
 - **`deskuse` action:** `scroll`
 - **Policy level:** L1. No policy-engine evaluation (so no keyword rules and no rate limit); sensitive windows and the server's own windows are refused with `POLICY_DENIED`.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
-- **By an amount:** an element is scrolled with the UI Automation ScrollPattern when possible, otherwise with the mouse wheel on it; with `x`, `y` the wheel is turned at that point; with neither, at the current pointer position.
-- **With `find`:** if the control is in view already, nothing is scrolled. If the program can scroll it into view itself, it is asked to. Otherwise the wheel is turned in `direction`, `amount` notches at a time, until the control shows, nothing moves any more, or 20 seconds have passed. The wheel turns at `x`, `y` if given, else in the middle of the window. `modifiers` are not used.
+- **By an amount:** an element is scrolled with the UI Automation ScrollPattern when possible, otherwise with the mouse wheel on it; with `x`, `y` the wheel is turned at that point. With neither, it is turned under the pointer if that is over the window (the target, or the one in front), else in the middle of it.
+- **With `find`:** if the control is in view already, nothing is scrolled. If the program can scroll it into view itself, it is asked to. Otherwise the wheel is turned in `direction`, `amount` notches at a time, until the control shows, nothing moves any more, or 20 seconds have passed. The wheel turns at `x`, `y` if given, else under the pointer or in the middle of the window, as above. `modifiers` are not used.
 - **Answer:** see [The answer to an action](#the-answer-to-an-action). With `find`, `hit` is the control that was found.
 - **Notable errors:** `ELEMENT_NOT_FOUND` (with `find`: the end was reached, or there is more and the same call goes on from here; the message says which), `STALE_ELEMENT`, `STALE_OBSERVATION_ID`, `FOCUS_FAILED`, `INPUT_BLOCKED`, `LOOK_ONLY`, `POLICY_DENIED`, `USER_CONTROL`, `CONTROL_RETURNED`.
 
@@ -711,6 +771,7 @@ Scrolls by an amount, or, with `find`, until something is in view.
 | `element_id` | integer | no | | Element to scroll. It goes before `find`. |
 | `x`, `y` | number | no | | Point to scroll at. |
 | `observation_id` | string | no | latest | Picture the number or point refers to. |
+| `background` | boolean | no | `false` | Leave the window where it is; see [Working in the background](#working-in-the-background). |
 | `modifiers` | array of strings: `ctrl`, `shift`, `alt`, `win` | no | | Keys held meanwhile, for example `ctrl` to change the zoom of a page. |
 | `target_window`, `hwnd` | | no | | Window to focus and verify first. |
 | `return_screenshot`, `wait_after_ms` | | no | | See [Common parameters](#common-parameters). `reason` is accepted and not used. |
@@ -743,7 +804,7 @@ Drags with the mouse from one place to another, straight or along a path.
 | `via` | array of `[x, y]`, at most 200 | no | | Points to pass on the way, in the pixels of the same picture. |
 | `observation_id` | string | no | latest | Picture the numbers and points refer to. |
 | `target_window`, `hwnd` | | no | | Window to focus and verify first. |
-| `button` | string: `left`, `right`, `middle` | no | `left` | Mouse button held during the drag. |
+| `button` | string: `left`, `right`, `middle` | no | `left` | Mouse button held during the drag, as for a click. |
 | `modifiers` | array of strings: `ctrl`, `shift`, `alt`, `win` | no | | Keys held during the drag, for example `ctrl` to copy a file. |
 | `duration_ms` | integer, 60 to 3000 | no | `280` | Length of the drag in milliseconds. Values outside the range are clamped to it. |
 | `return_screenshot`, `wait_after_ms`, `reason` | | no | | See [Common parameters](#common-parameters). |
@@ -799,13 +860,15 @@ Starts an application or opens an `http` or `https` URL, and waits for its windo
 - **Waiting for the window:** the call returns as soon as the window is there, and after `timeout_ms` at the latest. If no window has opened by then, the call still succeeds and `note` says so.
 - **Which window counts:** one that has opened since and belongs to the program or is in front; an existing one that came to the front; or the one that was in front already, if it belongs to the program, its title now names the opened file, or a browser opened the address in it.
 - **Answer:** `ok`, `method`, `detail`, `window` (`hwnd`, `title`, `process_name`) and a screenshot; see [The answer to an action](#the-answer-to-an-action). In a guest mode the call does not wait, and neither `window` nor a `note` about it is returned.
-- **Process tracking:** scripts, interpreters, apps not on the allow-list and allow-listed apps started with risky arguments are placed in a Job Object and ended by an emergency stop or a human takeover. Allow-listed apps and web URLs are not tracked and stay open.
-- **Notable errors:** `INVALID_PARAMS`, `LOOK_ONLY`, `POLICY_DENIED`, `APPROVAL_DENIED`, `APPROVAL_TIMEOUT`, `EMERGENCY_STOPPED`, `HUMAN_TAKEOVER`.
+- **In the background:** with `background: true` the window goes behind the one the person works in, and they get the focus back. It can be in front for a moment first. If the person uses the mouse or the keyboard in that moment, it stays in front.
+- **Process tracking:** scripts, interpreters, apps not on the allow-list and allow-listed apps started with risky arguments are placed in a Job Object and ended by an emergency stop, by a human takeover and when look only is turned on. Allow-listed apps and web URLs are not tracked and stay open.
+- **Notable errors:** `INVALID_PARAMS`, `LOOK_ONLY`, `POLICY_DENIED`, `APPROVAL_DENIED`, `APPROVAL_TIMEOUT`, `EMERGENCY_STOPPED`, `HUMAN_TAKEOVER`, `USER_CONTROL`.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `target` | string | yes | | App name, executable path, or `http(s)://` URL. |
 | `args` | array of strings | no | | Command-line arguments. |
+| `background` | boolean | no | `false` | Open the window behind the one the person works in. |
 | `timeout_ms` | integer, 0 to 30000 | no | `5000` | How long to wait for the window. `0` does not wait. Larger values are cut to 30000. |
 | `return_screenshot`, `wait_after_ms`, `reason` | | no | | See [Common parameters](#common-parameters). |
 
@@ -824,6 +887,7 @@ Reads the clipboard, or puts text or files there.
 - **Writing text** returns `ok` and `chars`.
 - **Writing files** with `paths` returns `ok`, `files` (how many) and a `hint`. Paste them with `ctrl+v`; in a chat or a mail they become attachments. A folder is copied only if everything in it may be read. It may hold at most 5,000 files and folders, and no links to other places. This needs `enable_filesystem` and works on the host desktop only.
 - **No screenshot** is returned.
+- **In a batch** the clipboard is waited for; see [`batch`](#batch).
 - **Notable errors:** `INVALID_PARAMS` (missing or unknown `action` when the tool is called directly, write without `text` or `paths`, a path that is not absolute or does not exist), `LOOK_ONLY` (write), `NOT_SUPPORTED` (files in a guest mode), `POLICY_DENIED`, `INTERNAL` (another program keeps the clipboard busy).
 
 | Parameter | Type | Required | Default | Meaning |
@@ -859,10 +923,11 @@ A call waits for one thing. If it names several, the first in this table counts:
 | none of these | `ms` have passed | |
 
 - **`find` with `target_window`:** the window may open or close while the call waits. If no window has that name, the call goes on waiting, and the message of `TIMEOUT` says so.
-- **`gone` with `find`** ends only when the whole window could be looked at. If the program does not answer, or the window is behind others and shows its text only in the picture, the call goes on waiting. It then ends with `TIMEOUT`, and the message says so.
+- **`gone` with `find`** ends only when the whole window could be looked at. If the program does not answer, or its text cannot be read, the call goes on waiting. It then ends with `TIMEOUT`, and the message says so.
+- **`gone` for something that is not there** at the first look: it may only be about to appear, so the call waits for it until 2.5 seconds after the last action. If it never was there, the answer has `"seen": false`. This holds for a control, a window and a file.
 - **Window titles** are compared after secrets were removed, without regard to the case of ASCII letters. Sensitive windows and the server's own windows never match.
 - **Files:** `path` is absolute. The file name may contain `*`, for example `C:\Users\me\Downloads\report*.pdf`. Then the newest file counts that fits and was changed at the earliest 60 seconds before the call; unfinished downloads (`.crdownload`, `.part` and similar) do not count. This needs `enable_filesystem`.
-- **`until`** looks at the window given with `target_window` or `hwnd`, else at the pinned window, else at the monitor with the window in front. Where Windows does not report changes, `change` compares pictures, and `rest` waits for `ms` once.
+- **`until`** looks at the window given with `target_window` or `hwnd`, else at the pinned window, else at the monitor with the window in front. Where Windows does not report changes, `change` compares pictures, and `rest` waits for `ms` once. With `background: true` the window itself is looked at, also when other windows cover it; otherwise its place on the screen is.
 - **Answer** (inside the untrusted-content marker): `waited_ms`; `matched` true, except for a fixed time; and what was found: `hit` for a control, `hwnd`, `title`, `process_name` and `is_responding` for a window, `path` and `size` for a file. With `gone` and `find`, `window` is `closed` when the window of the control has closed, and `not_found` when no window of the name in `target_window` was there at all; a `note` then says so, because the name may be wrong. The rest is as in [The answer to an action](#the-answer-to-an-action).
 
 | Parameter | Type | Required | Default | Meaning |
@@ -875,6 +940,7 @@ A call waits for one thing. If it names several, the first in this table counts:
 | `ms` | integer | no | `800`; with `until: "rest"`, `600` | The fixed time, limited to 50 to 15000. With `until: "rest"`: how long nothing may change, limited to 100 to 5000. |
 | `timeout_ms` | integer | no | `8000` | Give up after this time, limited to 300 to 30000. |
 | `target_window`, `hwnd` | | no | pinned window; without one, the window in front for `find`, its monitor for `until` | Where `find` and `until` look. |
+| `background` | boolean | no | `false` | Look at the window itself, and return a picture of it; see [Working in the background](#working-in-the-background). |
 | `return_screenshot` | boolean | no | `true`; `false` for a fixed time and for a file | Attach a screenshot when it has happened. |
 | `wait_after_ms` | integer | no | | See [Common parameters](#common-parameters). |
 
@@ -963,8 +1029,8 @@ Hands control to the person, for example for a password, a CAPTCHA or a payment,
 - **Policy level:** L0.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false. The call changes the engine state, so it is not marked read-only.
 - **Effect:** switches the engine to human takeover. With strict approvals this also ends "allow similar" grants and denies approval prompts that are still waiting. Running shell sessions and tracked launched processes are ended. Every later call except `status` returns `HUMAN_TAKEOVER` until the person gives control back. A takeover never ends by itself.
-- **What the person sees:** the status pill shows the prompt (at most 90 characters of it) next to its **Resume** button. The console shows it too. They can also resume in the console or the tray menu. In stdio mode there is no console and no tray, so the pill is the only way; without it (`control_guard.overlay.status` off, or `--no-guards`) the server must be restarted.
-- **Waiting:** without `timeout_ms` the call returns at once. With it, the call waits until the person gives control back or the time is over.
+- **What the person sees:** the status pill shows the prompt (at most 90 characters of it) next to its **Resume** button. The console shows up to 600 characters. They can also resume in the console or the tray menu. In stdio mode there is no console and no tray, so the pill is the only way; without it (`control_guard.overlay.status` off, or `--no-guards`) the server must be restarted.
+- **Waiting:** without `timeout_ms` the call returns at once. With it, the call waits until the person gives control back or the time is over. In a [batch](#batch), the next step follows then.
 - **Result:** `status`, the `prompt`, and an `instruction` for the model. `status` is `RESUMED` when control is back: the model should look at the screen again. It is `WAITING_FOR_HUMAN` otherwise: the model should tell the person what to do and wait for their reply.
 - **Notable errors:** `EMERGENCY_STOPPED` when the person stops the AI meanwhile.
 

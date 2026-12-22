@@ -57,7 +57,7 @@ Run the recipe "Export report" for May.
 { "action": "batch", "recipe": "Export report", "values": { "month": "May" } }
 ```
 
-The answer is that of a batch: what each step did, and a screenshot at the end. A step that fails ends the recipe there, unless it says `"on_fail": "continue"`. If a value is missing, nothing runs, and the error names the values that are needed. A value is a text, a number, or true or false.
+The answer is that of a batch: what each step did, and a picture of what the last one led to. `"background": true` next to `recipe` runs the steps in a window [behind yours](./work-in-background.md). A step that fails ends the recipe there, unless it says `"on_fail": "continue"`. If a value is missing, nothing runs, and the error names the values that are needed. A value is a text, a number, or true or false.
 
 The `status` action lists the recipes with the number of their steps and the names of their values, so the model can find out what there is. With `target_window` in the call, a recipe runs in another window than the one it was kept for.
 
@@ -87,9 +87,10 @@ Nothing in a recipe is trusted. Every step passes the same checks and the same p
 - **It repeats, it does not understand.** The steps run as they were kept. If the program shows something unexpected, a step fails, and the model has to look at the screen and decide.
 - **Labels are what it goes by.** An update of the program that renames a button, or another display language, breaks the steps that name it.
 - **It does not undo.** When a recipe stops in the middle, the steps before it have happened. Running it again starts from the first step.
-- **You can interrupt it like any batch.** Your mouse or keyboard ends it at the step that is running, and it does not go on by itself ([staying in control](../concepts/human-control.md#human-yield)).
+- **You can interrupt it like any batch.** Your mouse or keyboard ends it at the step that is running, and it does not go on by itself ([staying in control](../concepts/human-control.md#human-yield)). In [the background](./work-in-background.md) they do not end it; the emergency stop does.
 - **Other apps wait.** A recipe that uses the mouse, the keyboard or a window keeps the desktop until its end. Another app that uses DeskUse waits for it, at most 45 seconds.
-- **Look only.** While the AI may [only look](../concepts/human-control.md#look-only), no recipe can be kept, and one that runs stops with `LOOK_ONLY` at the first step that would change something.
+- **Look only.** While the AI may [only look](../concepts/human-control.md#look-only), no recipe can be kept, and a recipe stops with `LOOK_ONLY` at the first step that would change something. One that is running when you turn it on ends.
+- **Not for pages in Chrome.** The `chrome_*` steps name an element by its reference (`ref`), which is good only for the page as it was read.
 
 ## Related pages
 
