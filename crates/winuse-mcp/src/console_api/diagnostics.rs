@@ -20,6 +20,8 @@ const RECENT_ERRORS: usize = 20;
 const BATCH: &str = "batch";
 /// Takes as long as the AI asked for.
 const WAIT: &str = "wait";
+/// Parts of an action in which it waited for the person, or for another server on the desktop.
+const NOT_ITS_OWN: [&str; 3] = ["approval", "person", "turn"];
 
 pub(super) fn report(st: &HttpAppState) -> Value {
     let rt = &st.runtime;
@@ -52,7 +54,7 @@ pub(super) fn report(st: &HttpAppState) -> Value {
             "human_yield_cooldown_ms": guards.human_yield_cooldown_ms,
             "resume_after_idle_sec": guards.resume_after_idle_sec
         },
-        // Whether Windows gave this server the keys; null while it is still asking.
+        // Whether the keys stop the AI; null while the guards are still starting.
         "hotkeys": {
             "ctrl_alt_f12": status.hotkey_registered,
             "ctrl_alt_pause": status.pause_hotkey_registered
@@ -115,8 +117,8 @@ fn nearest_rank(sorted: &[f64], percent: usize) -> Option<f64> {
 }
 
 /// How long the actions of the log took that did what they were asked. One that is refused
-/// returns at once and would make the rest look fast. The time a person took to answer an
-/// approval question is theirs and is left out.
+/// returns at once and would make the rest look fast. The time in which an action waited for the
+/// person or for another server is left out.
 fn latency(log: &[ActionLogEntry]) -> Latency {
     let mut by_action: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
     for entry in log.iter().filter(|e| e.status == "ok") {
@@ -126,7 +128,8 @@ fn latency(log: &[ActionLogEntry]) -> Latency {
         if [BATCH, WAIT].contains(&action) {
             continue;
         }
-        let waiting = entry.phases.iter().filter(|p| p.name == "approval");
+        let parts = entry.phases.iter();
+        let waiting = parts.filter(|p| NOT_ITS_OWN.contains(&p.name.as_str()));
         let ms = entry.elapsed_ms - waiting.map(|p| p.ms).sum::<f64>();
         let ms = (ms.max(0.0) * 100.0).round() / 100.0;
         by_action.entry(action).or_default().push(ms);
@@ -218,10 +221,12 @@ mod tests {
     #[test]
     fn the_times_are_those_of_actions_that_were_done() {
         let mut asked = entry("shell_start", 30_100.0, "ok", "ran");
-        asked.phases = vec![ActionPhase {
-            name: "approval".into(),
-            ms: 30_000.0,
-        }];
+        asked.phases = [("approval", 29_000.0), ("turn", 1_000.0), ("focus", 5.0)]
+            .map(|(name, ms)| ActionPhase {
+                name: name.into(),
+                ms,
+            })
+            .into();
         let log = [
             entry("click", 30.0, "ok", "clicked"),
             entry("click", 10.0, "ok", "clicked"),

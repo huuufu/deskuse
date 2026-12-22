@@ -246,6 +246,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   can set. It is added at the end now.
 - The screenshot after an action that closes a window shows the monitor on which
   something is in front now, no longer always the first one.
+- The answer to an unknown action lists all actions that there are.
 - Stopping and resuming between two steps of a batch ends the batch.
 - `INPUT_BLOCKED` while a program that runs as administrator is in front: Windows
   drops all input then, and every action reported success.

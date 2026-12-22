@@ -28,9 +28,13 @@ const S = {
 const ACTION = {
   observe: { icon: 'i-eye', name: 'web.action.observe', kind: 'screen' },
   list_windows: { icon: 'i-window', name: 'web.action.list_windows', kind: 'screen' },
+  find: { icon: 'i-search', name: 'web.action.find', kind: 'screen' },
+  read: { icon: 'i-list', name: 'web.action.read', kind: 'screen' },
+  zoom: { icon: 'i-expand', name: 'web.action.zoom', kind: 'screen' },
   focus_window: { icon: 'i-window', name: 'web.action.window', kind: 'screen' },
   window_control: { icon: 'i-window', name: 'web.action.window', kind: 'screen' },
   click: { icon: 'i-pointer', name: 'web.action.click', kind: 'screen' },
+  move: { icon: 'i-pointer', name: 'web.action.move', kind: 'screen' },
   type: { icon: 'i-type', name: 'web.action.type', kind: 'screen' },
   hotkey: { icon: 'i-keyboard', name: 'web.action.hotkey', kind: 'screen' },
   scroll: { icon: 'i-scroll', name: 'web.action.scroll', kind: 'screen' },
@@ -41,6 +45,8 @@ const ACTION = {
   batch: { icon: 'i-layers', name: 'web.action.batch', kind: 'screen' },
   status: { icon: 'i-info', name: 'web.action.status', kind: 'screen' },
   switch_mode: { icon: 'i-swap', name: 'web.action.switch_mode', kind: 'screen' },
+  point: { icon: 'i-pointer', name: 'web.action.point', kind: 'screen' },
+  notify: { icon: 'i-chat', name: 'web.action.notify', kind: 'screen' },
   request_human: { icon: 'i-user', name: 'web.action.request_human', kind: 'screen' },
   shell_start: { icon: 'i-terminal', name: 'web.action.shell_start', kind: 'shell' },
   shell_read: { icon: 'i-terminal', name: 'web.action.shell_read', kind: 'shell' },
@@ -95,7 +101,8 @@ const DOING = {
   window: { plain: 'overlay.status.window' },
   launch: { plain: 'overlay.status.launch', named: 'overlay.status.launch_name' },
   clipboard: { plain: 'overlay.status.clipboard' },
-  wait: { plain: 'overlay.status.wait' }
+  wait: { plain: 'overlay.status.wait' },
+  point: { plain: 'overlay.status.point' }
 };
 // What makes no sign on the desktop is named by its group.
 const DOING_ELSEWHERE = { shell: 'web.now.shell', files: 'web.now.files', web: 'web.now.web' };
@@ -150,9 +157,11 @@ function subject(entry) {
     case 'scroll':
       m = /(up|down|left|right) x(\d+)/.exec(text);
       return { text: entry.seen || (m ? { up: '↑', down: '↓', left: '←', right: '→' }[m[1]] + ' ' + m[2] : text), full: text };
+    case 'find': case 'read': case 'zoom': case 'move': case 'point': case 'notify':
+      return { text: called.text || entry.seen || '', full: text };
     case 'wait':
       m = /waited (\d+)ms/.exec(text);
-      return { text: m ? msText(m[1]) : (quoted ? quoted[1] : text), full: text };
+      return { text: called.text || (m ? msText(m[1]) : text), full: text };
     case 'batch':
       m = /executed (\d+) steps/.exec(text);
       return { text: m ? t('web.act.steps', { n: numberText(m[1]) }) : text, full: text };
@@ -165,7 +174,7 @@ function subject(entry) {
 }
 
 const ERROR_TEXT = {
-  EMERGENCY_STOPPED: 'web.err.stopped', HUMAN_TAKEOVER: 'web.err.takeover', USER_CONTROL: 'web.err.user_control', POLICY_DENIED: 'web.err.policy',
+  EMERGENCY_STOPPED: 'web.err.stopped', HUMAN_TAKEOVER: 'web.err.takeover', USER_CONTROL: 'web.err.user_control', CONTROL_RETURNED: 'web.err.returned', LOOK_ONLY: 'web.err.look_only', POLICY_DENIED: 'web.err.policy',
   APPROVAL_DENIED: 'web.err.denied', APPROVAL_TIMEOUT: 'web.err.approval_timeout', ELEMENT_NOT_FOUND: 'web.err.element', STALE_ELEMENT: 'web.err.stale',
   STALE_OBSERVATION_ID: 'web.err.stale', WINDOW_NOT_FOUND: 'web.err.window', FOCUS_FAILED: 'web.err.focus', INPUT_BLOCKED: 'web.err.blocked',
   AMBIGUOUS: 'web.err.ambiguous', TIMEOUT: 'web.err.timeout'
@@ -176,7 +185,7 @@ const ERROR_KIND = {
   IO_ERROR: 'web.err.io', INVALID_PARAMS: 'web.err.params', NOT_SUPPORTED: 'web.err.unsupported', INTERNAL: 'web.err.internal', CANCELLED: 'web.err.cancelled'
 };
 function errorCode(entry) {
-  const m = /^([A-Z][A-Z_]{3,})(?::|$)/.exec(String(entry.summary || '')) || /\b(EMERGENCY_STOPPED|HUMAN_TAKEOVER|USER_CONTROL|POLICY_DENIED|APPROVAL_DENIED|APPROVAL_TIMEOUT|ELEMENT_NOT_FOUND|STALE_ELEMENT|STALE_OBSERVATION_ID|WINDOW_NOT_FOUND|FOCUS_FAILED|INPUT_BLOCKED|AMBIGUOUS|TIMEOUT)\b/.exec(String(entry.summary || ''));
+  const m = /^([A-Z][A-Z_]{3,})(?::|$)/.exec(String(entry.summary || '')) || /\b(EMERGENCY_STOPPED|HUMAN_TAKEOVER|USER_CONTROL|CONTROL_RETURNED|LOOK_ONLY|POLICY_DENIED|APPROVAL_DENIED|APPROVAL_TIMEOUT|ELEMENT_NOT_FOUND|STALE_ELEMENT|STALE_OBSERVATION_ID|WINDOW_NOT_FOUND|FOCUS_FAILED|INPUT_BLOCKED|AMBIGUOUS|TIMEOUT)\b/.exec(String(entry.summary || ''));
   return m ? m[1] : '';
 }
 function errorText(entry) {
@@ -191,11 +200,12 @@ const PHASES = [
   { id: 'other', name: 'web.part.other' },
   { id: 'approval', name: 'web.part.approval' },
   { id: 'focus', name: 'web.part.focus' },
+  { id: 'find', name: 'web.part.find' },
   { id: 'act', name: 'web.part.act' },
   { id: 'settle', name: 'web.part.settle' },
   { id: 'shot', name: 'web.part.shot' }
 ];
-const PHASE_OF = { approval: 'approval', focus: 'focus', settle: 'settle', screenshot: 'shot', check: 'other' };
+const PHASE_OF = { approval: 'approval', person: 'approval', focus: 'focus', find: 'find', read: 'act', settle: 'settle', open: 'settle', screenshot: 'shot' };
 function phasesOf(entry) {
   const sum = {};
   let known = 0;
@@ -211,10 +221,12 @@ function phasesOf(entry) {
   sum[own] = (sum[own] || 0) + rest;
   return PHASES.filter((p) => sum[p.id] > 0).map((p) => ({ id: p.id, name: p.name, ms: sum[p.id] }));
 }
-// The time the person or a fixed wait took says nothing about the speed of an action.
+// The time the person, another AI app or a fixed wait took says nothing about the speed of an
+// action.
+const NOT_OWN = ['approval', 'person', 'turn'];
 function ownTime(entry) {
   let ms = Number(entry.elapsed_ms) || 0;
-  for (const p of entry.phases || []) if (p.name === 'approval') ms -= Number(p.ms) || 0;
+  for (const p of entry.phases || []) if (NOT_OWN.includes(p.name)) ms -= Number(p.ms) || 0;
   return Math.max(0, ms);
 }
 // One that is refused returns at once and would make the rest look fast.
@@ -408,6 +420,8 @@ function takeCue(cue, at) {
         if (run && run.seen !== cue.name) { run.seen = cue.name; soon(renderTimeline); }
       }
       if (cue.point || cue.name) S.aim = { action: cue.action, point: cue.point || (again && S.aim ? S.aim.point : null), target: cue.target || null, name: cue.name || '', at: at };
+    } else if (cue.cue === 'point') {
+      S.now = { kind: 'point', name: '', at: at };
     } else if (cue.cue === 'press') {
       markFrame(cue.point);
     } else if (cue.cue === 'typing' && S.now) {

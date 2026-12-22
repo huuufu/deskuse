@@ -136,7 +136,7 @@ fn hold_arg() -> Value {
 
 /// The actions of the unified tool that this configuration offers. One that is turned off is
 /// neither listed nor named.
-pub(super) fn allowed_actions(cfg: &AppConfig) -> Vec<&'static str> {
+pub(crate) fn allowed_actions(cfg: &AppConfig) -> Vec<&'static str> {
     let mut all = vec![
         "observe",
         "list_windows",

@@ -1490,6 +1490,48 @@ mod tests {
         assert!(!rule.contains("text-overflow") && !rule.contains("line-clamp"));
     }
 
+    /// An action, a part of one, or an error that the page has no words for is shown by the name
+    /// it has in the program.
+    #[test]
+    fn the_page_has_words_for_every_action_part_and_error() {
+        let actions = console_js("actions.js");
+        let mut everything = winuse_common::AppConfig::default();
+        everything.system_tools.enable_chrome_extension = true;
+        everything.system_tools.chrome_allow_javascript = true;
+        for action in crate::tools::allowed_actions(&everything) {
+            let named = [format!("\n  {action}: {{ icon: "), format!(" {action}: '")];
+            assert!(named.iter().any(|n| actions.contains(n)), "{action}");
+        }
+        let part = Regex::new(r#"\bphase\("([a-z]+)"\)"#).unwrap();
+        let known = actions.split("const PHASE_OF = {").nth(1).unwrap();
+        let known = known.split('}').next().unwrap();
+        for source in [
+            include_str!("tools.rs"),
+            include_str!("tools/aim.rs"),
+            include_str!("tools/desktop.rs"),
+            include_str!("tools/find.rs"),
+            include_str!("tools/people.rs"),
+            include_str!("tools/programs.rs"),
+            include_str!("tools/read.rs"),
+            include_str!("tools/wait.rs"),
+        ] {
+            let code = source.split("\nmod tests {").next().unwrap();
+            for name in part.captures_iter(code).map(|c| c[1].to_string()) {
+                // Checks, and waiting for another server, are "the rest".
+                let rest = matches!(name.as_str(), "check" | "turn");
+                assert_eq!(known.contains(&format!(" {name}: ")), !rest, "{name}");
+            }
+        }
+        let code = Regex::new(r#"=> "([A-Z_]+)","#).unwrap();
+        let errors = include_str!("../../winuse-common/src/error.rs");
+        let errors = errors.split("pub fn code(").nth(1).unwrap();
+        let errors = errors.split("\n    }\n").next().unwrap();
+        assert!(code.captures_iter(errors).count() > 20);
+        for name in code.captures_iter(errors).map(|c| c[1].to_string()) {
+            assert!(actions.contains(&format!(" {name}: 'web.err.")), "{name}");
+        }
+    }
+
     /// A command that waits for an answer while another client clicks: the control under the
     /// pointer has nothing to do with it and must not be drawn as what the AI wants to use.
     #[test]

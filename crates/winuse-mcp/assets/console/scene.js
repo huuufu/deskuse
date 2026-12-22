@@ -326,6 +326,21 @@ function createScene(host) {
         say(2);
         break;
       }
+      case 'point':
+        // The AI shows the person something: the pointer, a frame, and its words.
+        busy = acted = false;
+        touch();
+        clearTimeout(restTimer);
+        fly(c.point);
+        showTarget(c.target);
+        targetGoes(c.duration_ms);
+        if (c.text) {
+          pills[2].replaceChildren(document.createTextNode(c.text));
+          labelWidth[2] = pills[2].offsetWidth;
+          say(2);
+          restTimer = setTimeout(() => fade(label, false), c.duration_ms);
+        }
+        break;
       case 'done':
         busy = false;
         targetGoes(SCENE.targetRest);

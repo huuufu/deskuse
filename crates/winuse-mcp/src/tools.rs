@@ -61,8 +61,8 @@ mod wait;
 
 use aim::arg_hwnd;
 use live::Shown;
-pub(crate) use schema::is_known_action;
 use schema::*;
+pub(crate) use schema::{allowed_actions, is_known_action};
 use trace::{action_name, phase, Trace};
 
 /// For the model, after the person has used the PC for a while and stopped.
