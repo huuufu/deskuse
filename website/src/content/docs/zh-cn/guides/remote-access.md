@@ -53,7 +53,7 @@ Tailscale 会为这个地址签发公开的 TLS 证书。Tailscale 的文档说�
 3. **登录 Tailscale。** 首次启动时，服务器会在浏览器中打开一个 `login.tailscale.com` 登录链接。同一个链接也会显示在控制台里，并以 `Action Link` 的形式打印在终端中。如果不想让它替你打开浏览器，请加上 `--no-auto-open-login`。
 4. **开启 Funnel。** 登录后，服务器会显示第二个链接。它会打开一个 Tailscale 页面，请你为自己的 tailnet 批准 Funnel。Tailscale 要求开启 MagicDNS 和 HTTPS 证书，并在 tailnet 策略文件中加入 `funnel` 属性；修改策略文件需要你是该 tailnet 的 Owner、Admin 或 Network admin。服务器每隔几秒重新检查一次，直到 Funnel 可用。
 5. **等待证书。** 边车程序会先申请 HTTPS 证书，然后才报告地址已就绪。Tailscale 提到，tailnet 域名的公网 DNS 记录最多可能需要 10 分钟才会出现。
-6. **复制 MCP URL。** 隧道就绪后，控制台会在 **MCP 地址**下显示这个 URL，旁边有**复制地址**按钮；托盘菜单项**复制 MCP 地址**也能复制它，终端也会打印出来。它的形式是 `https://<name>.<tailnet>.ts.net/mcp`；除非你改过 `tunnel.tsnet_hostname`，否则 `<name>` 就是 `deskuse`。
+6. **复制 MCP URL。** 隧道就绪后，控制台的**连接**视图会在 **MCP 地址**下显示这个 URL，旁边有**复制**按钮；托盘菜单项**复制 MCP 地址**也能复制它，终端也会打印出来。它的形式是 `https://<name>.<tailnet>.ts.net/mcp`；除非你改过 `tunnel.tsnet_hostname`，否则 `<name>` 就是 `deskuse`。
 7. **从外部检查。** 在另一台设备上（例如使用移动数据的手机）打开 `https://<name>.<tailnet>.ts.net/health`。你应该会看到包含 `"ok": true` 的 JSON。
 
 登录信息保存在数据目录（默认是 `%LOCALAPPDATA%\DeskUse`）下的 `tsnet_state` 文件夹中。之后再启动时会跳过第 3 到第 5 步，地址保持不变。如果边车程序意外退出，服务器会稍等片刻后重新启动它。
@@ -122,7 +122,7 @@ C:\Tools\deskuse\deskuse.exe config --tunnel-mode tsnet
 - **停止服务器：** 从托盘菜单停止，或在它的终端里按 <kbd>Ctrl</kbd>+<kbd>C</kbd>。边车程序会随之停止，这个地址也不再响应。
 - **如果用的是已安装的 Tailscale 客户端：** 程序崩溃或被强制结束后，Funnel 可能仍然开着。用 `tailscale funnel status` 检查，用 `tailscale funnel --https=443 off` 关闭。`tailscale funnel reset` 会清除该客户端的所有 Funnel 设置，包括你自己做的设置。
 - **撤销已配对的客户端：** 没有客户端列表，也没有撤销按钮。请停止服务器，删除数据目录中的 `oauth\store.json`；所有客户端都必须重新配对。详见[远程认证](../concepts/remote-auth.md#revoke-access)。
-- **切换 Tailscale 账号：** 控制台**设置与信息**下的**切换 Tailscale 账号…** 按钮会先请你确认，然后删除边车程序的 `tsnet_state` 文件夹并开始新的登录，不管设置的是哪种隧道模式。在服务器停止时删除该文件夹，效果相同。
+- **切换 Tailscale 账号：** 控制台**设置**视图中**公网地址**一项的**切换 Tailscale 账号…** 按钮会先请你确认，然后删除边车程序的 `tsnet_state` 文件夹并开始新的登录，不管设置的是哪种隧道模式。在服务器停止时删除该文件夹，效果相同。
 - **把这台电脑从 tailnet 中移除：** 见[卸载](../help/uninstall.md)。
 
 ## 限制

@@ -39,7 +39,7 @@ Cloudflare's [Quick Tunnels page](https://developers.cloudflare.com/cloudflare-o
    ```
 
    The server runs `cloudflared tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:18765`, with its own `cf_quick_home` folder in the data folder, and reads the address from cloudflared's output.
-3. Copy the MCP URL from the console or the terminal. The console's **Reachable from** tile shows **The internet, temporary address**, and the tray tooltip says **temporary public address**.
+3. Copy the MCP URL from the console or the terminal. The console's **Connect** view shows **The internet, temporary address** above the URL, and the tray tooltip says **temporary public address**.
 4. Add it to your client and pair with the 6-digit code.
 
 At the next start the address is different. Clients that stored the old address stop working: in the Gemini app you have to remove the custom app and add the new URL, then pair again.

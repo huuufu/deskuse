@@ -148,9 +148,10 @@ action. Further limits of the approval flow:
   is available in the Console only. Such a grant covers every action of the
   same kind, not only the one shown; for a shell command, every later command
   that contains the same high-risk commands, with any arguments (the same
-  delete command on another path). It ends when it expires, when the server
-  exits, and at every emergency stop and human takeover, also when the answer
-  and the stop arrive at the same moment; resuming does not bring it back.
+  delete command on another path). It ends when it expires, when you end it in
+  the Console, when the server exits, and at every emergency stop and human
+  takeover, also when the answer and the stop arrive at the same moment; resuming
+  does not bring it back.
 - Shell commands that send keyboard or mouse input or drive other windows
   (`input_control_shell_patterns`), a change of isolation mode, and Enter or
   Space when the focused control cannot be determined are asked every time,
@@ -163,9 +164,10 @@ action. Further limits of the approval flow:
   (both ends) and says that the Console shows the whole text.
 - A Yes on the native dialog given while the server is sending mouse or
   keyboard input, or within 1.5 seconds after it with no physical input in
-  between, counts as No. In the Console, the approving buttons do not react
-  for 0.8 seconds after a card appears or goes away, and the keyboard focus
-  never moves to an approving button by itself.
+  between, counts as No. In the Console the server refuses an approval in the
+  same case, and the request goes on waiting. The approving buttons there do
+  not react for 0.8 seconds after a card appears or goes away, and the keyboard
+  focus never moves to one of them by itself. A denial is always taken.
 - An emergency stop or a human takeover also denies every request that is
   still waiting for an answer (`APPROVAL_DENIED`), and an answer given later
   for such a request is ignored. A native dialog that was open at that moment
@@ -282,13 +284,31 @@ sidecar are refused. Whether an installed Tailscale client's Funnel or a
 Cloudflare tunnel always adds such headers has not been tested.
 It authenticates with a key that is generated at start-up and kept in the
 server's memory; the Console page keeps it in the browser's `sessionStorage`.
-Answering approval requests, human takeover (Pause AI) and resuming need that
-key, together with the `X-WinUse-Local: 1` header; the bearer token stored on
-disk is not enough. The other `/api/local` endpoints (status, the latest
-screenshot, emergency stop, pairing-code rotation, autostart, tunnel restart,
-switching the Tailscale account) also accept the stored bearer token on a
-direct loopback connection, without the key or the Host and Origin checks, so
-any program running as the same user can use them.
+Answering approval requests, human takeover (Pause), resuming and changing
+settings need that key, together with the `X-WinUse-Local: 1` header; the bearer
+token stored on disk is not enough. The other `/api/local` endpoints (status, the
+event stream, the last screenshots, the action log, reading the settings,
+diagnostics, emergency stop, ending "allow similar" grants, pairing-code
+rotation, autostart, tunnel restart, switching the Tailscale account) also accept
+the stored bearer token on a direct loopback connection, without the key or the
+Host and Origin checks, so any program running as the same user can use them.
+
+Resuming, ending a takeover, an approval and a change of settings are refused
+when they arrive while the server sends mouse or keyboard input, or within 1.5
+seconds after it with no physical input in between. Pause, Stop and Deny are
+not. No key of the Console approves a request, gives control back or loosens a
+setting. A request for approval ends with its call: when the client goes away,
+an answer has no effect and leaves no "allow similar" grant. The Console reads
+and changes a fixed list of settings; tokens and secrets are not on it. Options
+of the command line stand above the settings and cannot be changed there.
+
+What the Console shows is kept in memory and ends with the server: the last 24
+screenshots as the AI got them (masked), and the last 300 actions with the path,
+command, address or window that each call used. Typed and written text is not
+part of that log, and a character that is pressed alone is logged without its
+name. Commands are: a password in a command is shown in the Console, as it is in
+an approval request, and to any program that reads the log with the stored
+bearer token.
 
 The launch and browser tools refuse the Console URL, and shell commands that
 name it are denied (a text check: a URL assembled at run time is not
@@ -317,7 +337,7 @@ sends input and for 1.5 seconds after it, unless physical input followed. See
   hotkeys, or they are turned off, registration fails: the Console and the
   startup output then say that the hotkey is not active, and only the buttons
   work. Apps launched from the allow-list and opened URLs are not closed.
-- **Human takeover:** the Pause AI button in the Console or tray, or the model
+- **Human takeover:** Pause in the Console, Pause AI in the tray, or the model
   asking for a person, refuses every action until you resume. It ends the same
   sessions, programs, waiting requests and grants as an emergency stop.
 - **Human yield:** physical mouse or keyboard input during an AI input action
@@ -622,9 +642,11 @@ item is removed when its fix is merged, and the fix is recorded in
   separator, a translator that ignores the page's request not to be
   translated) is not recognized as protected.
 - A window message posted directly to the tray window by another process can
-  still open a signed-in Console; the Console's approve buttons in the browser
-  are protected by the title check only; the Console key is in the browser's
-  `sessionStorage` while the tab is open.
+  still open a signed-in Console; the Console's approve and resume buttons in the
+  browser are protected by the title check and refused while the server sends
+  input and for 1.5 seconds after it, but a program the AI has started can press
+  them later; the Console key is in the browser's `sessionStorage` while the tab
+  is open.
 - Live thumbnails (Task View, Alt+Tab, taskbar previews) can show protected
   windows unmasked in screenshots; the URL of a sensitive tab is still listed;
   a terminal that ignores application titles is not protected.

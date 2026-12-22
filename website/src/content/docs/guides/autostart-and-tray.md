@@ -90,21 +90,24 @@ The tray shows no notifications. While the AI works, and while you are in contro
 
 The console is a web page served by the server itself at `http://127.0.0.1:18765/ui` (another port if you changed it). It only answers direct requests from this PC. Through the bundled Tailscale sidecar it refuses every request; whether it also refuses requests through an installed Tailscale client's Funnel or a Cloudflare tunnel has not been tested ([details](./remote-access.md#what-gets-exposed)).
 
-The page is titled "DeskUse · Console". Its sections, from the top:
+The title of the page starts with `DeskUse · `. The state of control stays at the top of every view: what the AI is doing and for how long, with **Pause** and **Stop** (**Resume** takes the place of **Pause** while the AI is paused or stopped). Below it the console has six views:
 
-| Section | What it shows or does |
+| View | What it shows or does |
 | --- | --- |
-| **Control status** | The engine state, the **Pause AI** and **Emergency stop** buttons (**Resume AI control** takes the place of **Pause AI** while the AI is paused or stopped) and the hotkey <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> if it is registered; otherwise a note that the hotkey is not active, or is off because of `--no-guards` |
-| **Waiting for your approval** | Only with `--strict-approvals` (approval prompts are off by default): one card per waiting high-risk action, with a countdown and **Allow once**, **Allow similar for 10 min** or **Deny**. See [turn on approval prompts](./strict-approvals.md). |
-| Three tiles | **Reachable from** (this PC only, the internet, or a temporary address, with the tunnel provider), **AI client** (whether a client has an open session) and **Approval prompts** (**On** or **Off**) |
-| **Connect an AI client** | The **MCP address** with **Copy address**; the 6-digit **Pairing code** with its remaining validity, **Copy code** and **New code**; tabs **Remote app**, **Gemini app** and **Agent on this PC** (a stdio configuration snippet). While a Tailscale tunnel is being set up, it also guides you through **Sign in to Tailscale**, **Enable Funnel**, **HTTPS certificate** and **Address ready**, with a **Reconnect** button. |
-| **Latest observation** | The latest screenshot the AI client received, with its numbered marks and masking |
-| **Activity** | The last 30 actions with their result and duration, and the number of actions since start (the server keeps 300 in memory; nothing is saved to disk) |
-| **Settings and information** | The **Start at Windows sign-in** switch; **Reconnect tunnel** and **Switch Tailscale account…**; the version, isolation mode, number of tools and uptime; links to the documentation and the source |
+| **Live** | The last picture the AI received, with its masking. Over it the console draws what DeskUse draws on the desktop: the AI's pointer, clicks, keys and the frame around the target. The **Timeline** next to it lists the actions with the time each part took. Earlier pictures can be opened again; the server keeps 24. |
+| **Activity** | The last 300 actions, grouped by batch: what each one was about, its result, its duration and the picture that belongs to it, with filters and a search. Nothing is saved to disk. |
+| **Approvals** | Only with approval prompts, which are off by default: one waiting request at a time, the others next to it, with a countdown and **Allow once**, **Allow similar for 10 min** or **Deny**. **Allowed for now** lists what you allowed for a while, and **Ask again** ends it. See [turn on approval prompts](./strict-approvals.md). |
+| **Connect** | What your client needs, for **Gemini app**, **Another online app** or **Agent on this PC**: the **MCP address**, the 6-digit **Pairing code** with its remaining validity and **New code**, or a stdio configuration snippet. While a Tailscale tunnel is being set up, it also guides you through **Sign in to Tailscale**, **Enable Funnel**, **HTTPS certificate** and **Address ready**. |
+| **Settings** | The settings of [`config.json`](../reference/config.md) that the console can change, and the **Start at Windows sign-in** switch. **Public address** has **Reconnect** and **Switch Tailscale account…**. A change that gives the AI more room asks you first, and one that needs a restart says so. |
+| **Diagnostics** | Whether the hotkey, your mouse and keyboard, the approvals, the public address and the client work, how long actions take, and the last errors. **Copy report** copies them without window titles, file paths and keys. |
+
+Before the first client has connected, the console opens on **Connect**, and it moves on to **Live** when the client arrives. <kbd>Ctrl</kbd>+<kbd>K</kbd> opens a list of commands, and <kbd>?</kbd> lists the keyboard shortcuts. No key approves a request or gives control back to the AI; that takes a button.
+
+While the server is sending mouse or keyboard input, and for 1.5 seconds after, the console takes no **Resume**, no approval and no changed setting unless your own physical click or key press came in between; press again if it refuses one. **Pause**, **Stop** and **Deny** always work.
 
 **Switch Tailscale account…** asks for confirmation, then deletes the bundled sidecar's Tailscale sign-in and starts a new one, whatever tunnel mode is set. Use it only when you mean to.
 
-The page has its own language switcher. It changes the language of the browser pages only, not of the tray, the dialog or the terminal.
+The page has its own language switcher. It changes the language of the browser pages only, not of the tray, the dialog or the terminal. Theirs is the **Language** setting, which counts from the next start.
 
 ### Signing in to the console
 

@@ -24,6 +24,7 @@ Rules for `config.json`:
 - **Created on first start.** `serve`, `guest-agent` and the writing forms of `config` create the file with defaults and newly generated random secrets if it does not exist, and fill in an empty secret or path.
 - **Missing keys take their defaults.** You can write only the keys you want to change. Keys the program does not know are ignored.
 - **Read once.** Changes take effect at the next start; there is no reload while running (unlike `policy.yaml`).
+- **The console changes some keys.** Its **Settings** view writes 22 of them to the file: the overlay, how you take over, the pictures, the tool groups, approvals and the language. The overlay and `resume_after_idle_sec` change at once, the rest at the next start. A setting given on the command line is shown as such and cannot be changed there, and secrets are not among them. Only the changed values are replaced: the rest of the file stays as it is, also keys the program does not know. If the file is gone or not valid JSON, the console says so and writes nothing.
 - **Saved atomically** through `config.json.tmp`, then renamed.
 - **Invalid JSON** stops every command with `failed parsing config JSON at <path>`; a value of the wrong type gives `failed decoding config JSON at <path>`.
 - **No `autonomous_mode` key** (a file from an older version): it is treated as `true` and a warning is logged.

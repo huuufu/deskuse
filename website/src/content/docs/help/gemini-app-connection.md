@@ -21,7 +21,7 @@ Your account probably does not meet Google's conditions. Google currently allows
 ## Gemini does not accept the URL
 
 1. **Use the full MCP URL**, ending in `/mcp`, starting with `https://`: for example `https://<name>.<tailnet>.ts.net/mcp`. An `http://127.0.0.1:18765/mcp` address cannot work, because Gemini connects from Google's servers.
-2. **Wait until the tunnel is ready.** The MCP address in the console must be the public `https://…/mcp` address, not the local `http://127.0.0.1:18765/mcp`. While "Reachable from" reads "Setup step 1 of 3" (Tailscale sign-in) or "Setup step 2 of 3" (enable Funnel), the tunnel is not ready. See [Remote access](../guides/remote-access.md).
+2. **Wait until the tunnel is ready.** The MCP address in the console must be the public `https://…/mcp` address, not the local `http://127.0.0.1:18765/mcp`. While the console's **Connect** view reads "Setup step 1 of 3" (Tailscale sign-in) or "Setup step 2 of 3" (enable Funnel), the tunnel is not ready. See [Remote access](../guides/remote-access.md).
 3. **Check the address from outside your PC**, for example from a phone on mobile data: `https://<name>.<tailnet>.ts.net/health` must return JSON with `"ok": true`.
 4. **Check the OAuth answers** from any PowerShell window:
 
@@ -70,7 +70,7 @@ Choose **New code** next to the pairing code in the local console. That clears e
 
 ## Pairing worked, but Gemini shows an error afterwards
 
-If the console's "Activity" list shows an `oauth_authorize` entry, the server accepted the code and sent Gemini back with an authorization code. The next step, Gemini exchanging that code for tokens, happens between Google and your server and is not logged.
+If the console's **Activity** view shows "Client signed in" (the action `oauth_authorize`), the server accepted the code and sent Gemini back with an authorization code. The next step, Gemini exchanging that code for tokens, happens between Google and your server and is not logged.
 
 - The authorization code is valid for 5 minutes and can be used once. If the exchange did not happen in time, remove the app in Gemini and add it again.
 - A [community report on the Google AI Developers Forum](https://discuss.ai.google.dev/t/gemini-spark-custom-mcp-oauth-stops-after-302-callback-and-never-calls-token/177327) found that a `form-action` rule in another server's consent page blocked Google's redirect, so Gemini never asked for tokens. This server's consent page sets no `form-action` rule.

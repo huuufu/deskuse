@@ -39,7 +39,7 @@ Cloudflare 的 [Quick Tunnels 页面](https://developers.cloudflare.com/cloudfla
    ```
 
    服务器会运行 `cloudflared tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:18765`，使用数据目录中它自己的 `cf_quick_home` 文件夹，并从 cloudflared 的输出中读取地址。
-3. 从控制台或终端复制 MCP URL。控制台的**可访问范围**状态卡会显示**互联网（临时地址）**，托盘图标的提示文字也会显示**临时公网地址**。
+3. 从控制台或终端复制 MCP URL。控制台的**连接**视图会在 URL 上方显示**互联网（临时地址）**，托盘图标的提示文字也会显示**临时公网地址**。
 4. 把它添加到你的客户端，并用 6 位配对码完成配对。
 
 下次启动时地址会不同。保存了旧地址的客户端会失效：在 Gemini 应用中，你需要删除这个自定义应用，添加新的 URL，然后重新配对。

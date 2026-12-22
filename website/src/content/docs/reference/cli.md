@@ -248,7 +248,7 @@ C:\Tools\deskuse\deskuse.exe tools
 
 ### `config`
 
-Saves the tunnel mode, the public base URL or the UI language to `config.json`, or prints the configuration. Other keys are changed by editing `config.json` (see [configuration reference](./config.md)).
+Saves the tunnel mode, the public base URL or the UI language to `config.json`, or prints the configuration. Other keys are changed in the console's **Settings** view or by editing `config.json` (see [configuration reference](./config.md)).
 
 | Flag | Value | Default | Effect |
 | --- | --- | --- | --- |

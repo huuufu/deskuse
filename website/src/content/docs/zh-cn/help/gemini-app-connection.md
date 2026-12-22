@@ -21,7 +21,7 @@ Gemini 应用的整套流程还没有做过端到端测试（见[使用 Gemini �
 ## Gemini 不接受这个地址
 
 1. **使用完整的 MCP 地址**：以 `https://` 开头、以 `/mcp` 结尾，例如 `https://<name>.<tailnet>.ts.net/mcp`。`http://127.0.0.1:18765/mcp` 这样的地址不可能成功，因为 Gemini 是从 Google 的服务器发起连接的。
-2. **等隧道准备好。** 控制台里的 MCP 地址必须是公网的 `https://…/mcp` 地址，而不是本地的 `http://127.0.0.1:18765/mcp`。只要“可访问范围”还显示“设置：第 1 步，共 3 步”（登录 Tailscale）或“设置：第 2 步，共 3 步”（启用 Funnel），隧道就还没有准备好。见[远程访问](../guides/remote-access.md)。
+2. **等隧道准备好。** 控制台里的 MCP 地址必须是公网的 `https://…/mcp` 地址，而不是本地的 `http://127.0.0.1:18765/mcp`。只要控制台的**连接**视图还显示“设置：第 1 步，共 3 步”（登录 Tailscale）或“设置：第 2 步，共 3 步”（启用 Funnel），隧道就还没有准备好。见[远程访问](../guides/remote-access.md)。
 3. **从电脑外部检查这个地址**，例如用开着移动数据的手机访问：`https://<name>.<tailnet>.ts.net/health` 必须返回包含 `"ok": true` 的 JSON。
 4. **检查 OAuth 的响应**，在任意 PowerShell 窗口中运行：
 
@@ -70,7 +70,7 @@ Gemini 之前完成的注册已经不存在了。在客户端完成配对之前�
 
 ## 配对成功，但 Gemini 随后报错
 
-如果控制台的“活动记录”列表中有一条 `oauth_authorize` 记录，说明服务器已经接受了配对码，并带着授权码把 Gemini 重定向了回去。下一步是 Gemini 用这个授权码换取令牌，这发生在 Google 和你的服务器之间，不会被记录。
+如果控制台的**活动**视图中有一条“客户端登录”（操作名 `oauth_authorize`），说明服务器已经接受了配对码，并带着授权码把 Gemini 重定向了回去。下一步是 Gemini 用这个授权码换取令牌，这发生在 Google 和你的服务器之间，不会被记录。
 
 - 授权码 5 分钟内有效，且只能使用一次。如果没能及时完成兑换，请在 Gemini 中删除这个应用，再重新添加。
 - [Google AI Developers Forum 上的一份社区报告](https://discuss.ai.google.dev/t/gemini-spark-custom-mcp-oauth-stops-after-302-callback-and-never-calls-token/177327)发现，另一个服务器的授权页面里有一条 `form-action` 规则拦住了 Google 的重定向，导致 Gemini 始终没有去请求令牌。本服务器的授权页面没有设置 `form-action` 规则。

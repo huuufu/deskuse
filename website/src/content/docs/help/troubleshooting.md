@@ -198,7 +198,7 @@ If the command starts, it prints log lines and waits; end it with <kbd>Ctrl</kbd
 - The `.vbs` and `.bat` launchers and autostart do not pass `--strict-approvals`; set `"autonomous_mode": false` in `config.json` instead and restart.
 - `doctor` shows the value in `config.json`, not a flag given to a running server.
 - Only high-risk (L3) actions ask. File writes, the Excel and Word writers and shell commands that match no risk pattern never ask.
-- An **Allow similar for 10 min** answer in the console lets matching actions run without a prompt until it expires, or until an emergency stop or **Pause AI** ends it.
+- An **Allow similar for 10 min** answer in the console lets matching actions run without a prompt until it expires, or until an emergency stop, a pause or **Ask again** in the console's **Approvals** view ends it.
 
 **More:** [what still runs without asking](../guides/strict-approvals.md#what-still-runs-without-asking).
 
@@ -218,7 +218,7 @@ If the command starts, it prints log lines and waits; end it with <kbd>Ctrl</kbd
 
 ## Tunnel and remote access
 
-The phase names in the headings below are the values in the startup banner's `Tunnel Status` line and in the status API. The console shows the same states in words: "Reachable from" reads "Setup step 1 of 3", "2 of 3" or "3 of 3" for the three phases, and the tunnel line in "Settings and information" reads, for example, "Tailscale Funnel, bundled sidecar · waiting for sign-in".
+The phase names in the headings below are the values in the startup banner's `Tunnel Status` line and in the status API. The console shows the same states in words: the **Connect** view reads "Setup step 1 of 3", "2 of 3" or "3 of 3" for the three phases, and **Public address** in the **Settings** and **Diagnostics** views reads, for example, "Tailscale Funnel, bundled sidecar · waiting for sign-in".
 
 ### The tunnel waits for a Tailscale sign-in (`needs_login`)
 
