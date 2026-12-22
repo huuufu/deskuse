@@ -3,7 +3,7 @@ use std::sync::{mpsc, Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
-use winuse_common::{ElementNode, Rect};
+use winuse_common::{spawn_vital, ElementNode, Rect};
 
 #[cfg(windows)]
 mod collect;
@@ -309,17 +309,15 @@ const PASSWORD_QUERY_STUCK_AFTER: Duration = Duration::from_secs(30);
 impl PersistentUiaWorker {
     fn spawn(thread_name: &str) -> Self {
         let (tx, rx) = mpsc::channel::<UiaCommand>();
-        let spawned = std::thread::Builder::new()
-            .name(thread_name.into())
-            .spawn(move || {
-                #[cfg(windows)]
-                uia_sta_loop(rx);
-                #[cfg(not(windows))]
-                {
-                    let _ = rx;
-                }
-            })
-            .expect("spawn UIA STA worker thread");
+        let spawned = spawn_vital(thread_name, move || {
+            #[cfg(windows)]
+            uia_sta_loop(rx);
+            #[cfg(not(windows))]
+            {
+                let _ = rx;
+            }
+        })
+        .expect("spawn UIA STA worker thread");
         #[cfg(not(test))]
         drop(spawned);
         Self {

@@ -17,11 +17,11 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 // ---------------------------------------------------------------------------------------
 // Limits of the document readers.
 //
-// The release build aborts the whole process on a panic and on a failed allocation, so a
-// document that makes a parser allocate without bound, or run into a bug, would end the
-// server together with its tray icon and emergency-stop hotkey. A file handed to these
-// readers can come from anywhere (a download, a mail attachment), so every reader checks
-// what it can before and while it parses, and answers a violation with an ordinary error.
+// A failed allocation ends the whole process, together with its tray icon and
+// emergency-stop hotkey, and so does a stack that overflows. (A parser that panics only
+// costs the answer to the call.) A file handed to these readers can come from anywhere (a
+// download, a mail attachment), so every reader checks what it can before and while it
+// parses, and answers a violation with an ordinary error.
 // ---------------------------------------------------------------------------------------
 
 /// Largest Word or spreadsheet file that is opened. Both readers keep the unpacked content in
@@ -1032,8 +1032,8 @@ mod tests {
         fs::write(path, bytes).unwrap();
     }
 
-    /// Security review S-14: the readers had no limits, and the release build aborts the
-    /// whole process when an allocation fails. Each limit answers with an ordinary error.
+    /// Security review S-14: the readers had no limits, and the whole process ends when an
+    /// allocation fails. Each limit answers with an ordinary error.
     #[test]
     fn document_readers_refuse_oversized_and_overnested_input_with_an_error() {
         let dir = temp_dir("limits");

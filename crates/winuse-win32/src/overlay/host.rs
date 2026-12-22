@@ -21,7 +21,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SM_REMOTESESSION, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
 };
 use winuse_common::{
-    ControlGuardConfig, EngineState, LiveCue, Rect, RuntimeState, OWN_INPUT_GUARD_WINDOW,
+    spawn_vital, ControlGuardConfig, EngineState, LiveCue, Rect, RuntimeState,
+    OWN_INPUT_GUARD_WINDOW,
 };
 
 use super::pill::Button;
@@ -136,9 +137,7 @@ fn take_in(shared: &Arc<Shared>, cue: &LiveCue) {
     }
     if !shared.running.swap(true, Ordering::AcqRel) {
         let thread = Arc::clone(shared);
-        let started = std::thread::Builder::new()
-            .name("deskuse-overlay".into())
-            .spawn(move || run(&thread));
+        let started = spawn_vital("deskuse-overlay", move || run(&thread));
         if started.is_err() {
             shared.running.store(false, Ordering::Release);
         }

@@ -15,11 +15,11 @@ use winuse_security::{is_loopback_http_url, PolicyEngine};
 use winuse_win32::{
     clipboard_read_text, clipboard_write_text, control_window, focus_window,
     is_valid_child_of_root, is_window_busy, launch_app_with_options, list_windows, observe_desktop,
-    observe_fast_visual, post_background_click, post_background_text, send_hotkey,
-    send_mouse_click, send_mouse_drag, send_mouse_move, send_mouse_scroll, send_unicode_text,
-    uia_focused_element_checked, uia_invoke_element, uia_scroll_element, uia_set_value,
-    virtual_screen_rect, wait_until_settled, watch_from_now, ClickStyle, ControlAt, ObserveParams,
-    Patience, UiaActionError,
+    observe_fast_visual, post_background_click, post_background_text, release_held_input,
+    send_hotkey, send_mouse_click, send_mouse_drag, send_mouse_move, send_mouse_scroll,
+    send_unicode_text, uia_focused_element_checked, uia_invoke_element, uia_scroll_element,
+    uia_set_value, virtual_screen_rect, wait_until_settled, watch_from_now, ClickStyle, ControlAt,
+    ObserveParams, Patience, UiaActionError,
 };
 
 mod input;
@@ -121,7 +121,11 @@ async fn blocking<T: Send + 'static>(
 ) -> WinUseResult<T> {
     tokio::task::spawn_blocking(move || session.run(work))
         .await
-        .map_err(|e| WinUseError::Internal(e.to_string()))?
+        .unwrap_or_else(|e| {
+            // It ended in the middle, perhaps with a key or a button down.
+            release_held_input();
+            Err(WinUseError::Internal(e.to_string()))
+        })
 }
 
 /// Default host driver (acts on the interactive desktop; isolates nothing):

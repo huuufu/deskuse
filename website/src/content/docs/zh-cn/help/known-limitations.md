@@ -55,7 +55,7 @@ DeskUse 2.1.1 确实存在不足：审批提示默认关闭，隔离模式能力
 
 **`allowed_roots`。** 它限制文件和文档工具可以写入的位置，但不限制读取、列出文件夹或 Shell 命令。见[限制文件工具可以写入的位置](../guides/customize-policy.md#limit-where-the-file-tools-may-write)。
 
-**文档。** 写入功能只能新建简单的 `.xlsx` 和 `.docx` 文件，不能编辑已有文档，遇到同名的已有文件会直接替换，不会询问。读取 Word 时返回的是段落文本。读取功能会拒绝超过固定大小的文件（Word 和电子表格为 64 MiB，PDF 为 256 MiB，每个工作表 5,000,000 个单元格）。5,000,000 个单元格的上限只适用于 `.xlsx`、`.xlsm` 和 `.xlsb`：`.xls` 和 `.ods` 文件打开时会被完整解析，只受 64 MiB 文件大小上限的约束。在任何一个读取功能中，解析器的缺陷一旦引发 panic，都会结束服务器进程（发布版本遇到 panic 会直接中止）。见 [Excel、Word、PDF 和 CSV](../guides/office-documents.md#limits)。
+**文档。** 写入功能只能新建简单的 `.xlsx` 和 `.docx` 文件，不能编辑已有文档，遇到同名的已有文件会直接替换，不会询问。读取 Word 时返回的是段落文本。读取功能会拒绝超过固定大小的文件（Word 和电子表格为 64 MiB，PDF 为 256 MiB，每个工作表 5,000,000 个单元格）。5,000,000 个单元格的上限只适用于 `.xlsx`、`.xlsm` 和 `.xlsb`：`.xls` 和 `.ods` 文件打开时会被完整解析，只受 64 MiB 文件大小上限的约束。解析器的缺陷如果引发 panic，只影响这一次调用的结果；栈溢出或内存耗尽则会结束服务器进程。见 [Excel、Word、PDF 和 CSV](../guides/office-documents.md#limits)。
 
 **Shell 输出和网页。** 每个 Shell 会话只保留最后 512 KiB 的输出。`browser_scrape` 只是一个普通的 HTTP 请求，不执行 JavaScript，超时时间为 15 秒，一个网页最多只读取 8 MiB。见[工具参考](../reference/tools.md)。
 

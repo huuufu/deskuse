@@ -106,7 +106,7 @@ static TRAFFIC_LOG_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 ///
 /// The text can come from a client (a JSON-RPC method name, a user agent, an error message
 /// that quotes the request), so it is cut by characters, never in the middle of one
-/// (`String::truncate` panics there, and a release build aborts on a panic), and control
+/// (`String::truncate` panics there), and control
 /// characters, line breaks above all, become spaces so that it cannot start a line of its own.
 fn log_text(text: &str, max_chars: usize) -> String {
     text.chars()
@@ -1782,7 +1782,7 @@ mod tests {
 
     /// A client chooses the method name of a request, and an error message can quote it. A
     /// log line once cut such text by bytes: with a multi-byte character across the cut that
-    /// panicked, and a release build (`panic = "abort"`) exited on one request.
+    /// panicked, and a release build, which ended on a panic then, exited on one request.
     #[test]
     fn traffic_log_values_are_cut_by_characters_and_cannot_break_the_line() {
         // "rpc=" + "a" puts every "é" (two bytes) across an even byte offset, 160 included.

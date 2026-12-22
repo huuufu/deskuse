@@ -536,8 +536,8 @@ item is removed when its fix is merged, and the fix is recorded in
   secrets in ordinary files is a display filter, not access control.
 - The 5,000,000-cell limit applies to `.xlsx`, `.xlsm` and `.xlsb` only: `.xls`
   and `.ods` are parsed fully when opened, bounded only by the 64 MiB file
-  limit. In every document reader, a parser bug that panics ends the server
-  process (release builds abort on panic).
+  limit. A parser bug that panics costs the answer to that call; a stack that
+  overflows, or memory that runs out, ends the server process.
 
 **Sensitive windows and password fields**
 

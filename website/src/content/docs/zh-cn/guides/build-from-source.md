@@ -42,7 +42,7 @@ rustup toolchain install stable --component rustfmt --component clippy
    cargo build --release --locked -p winuse-cli
    ```
 
-   产物是 `target\release\deskuse.exe`。release 配置使用 thin LTO、单个 codegen unit、`panic = "abort"`，并剥离符号。`.cargo\config.toml` 会静态链接 C 运行时（`-C target-feature=+crt-static`），所以程序不需要 Visual C++ Redistributable（Visual C++ 可再发行组件包）；如果你的环境中设置了 `RUSTFLAGS` 或 `CARGO_ENCODED_RUSTFLAGS`，cargo 会忽略这个文件里的参数。
+   产物是 `target\release\deskuse.exe`。release 配置使用 thin LTO 和单个 codegen unit，并剥离符号。`.cargo\config.toml` 会静态链接 C 运行时（`-C target-feature=+crt-static`），所以程序不需要 Visual C++ Redistributable（Visual C++ 可再发行组件包）；如果你的环境中设置了 `RUSTFLAGS` 或 `CARGO_ENCODED_RUSTFLAGS`，cargo 会忽略这个文件里的参数。
 
 3. 检查构建结果，不会改动你电脑上的任何东西：
 

@@ -192,6 +192,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and report success.
 - A key or a mouse button that the server holds, for a drag for example, no
   longer stays down when a UAC prompt or the lock screen comes up in between.
+- A tool call that runs into a bug, for example in the parser of a damaged PDF,
+  fails with an error. It ended the whole server.
 - The emergency-stop hotkey could fail while an action was running. The keyboard
   hook answered every key press of the person by releasing the modifier keys, and
   so took Ctrl and Alt out of Ctrl+Alt+F12.

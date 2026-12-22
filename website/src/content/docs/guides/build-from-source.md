@@ -42,7 +42,7 @@ From the repository root:
    cargo build --release --locked -p winuse-cli
    ```
 
-   The result is `target\release\deskuse.exe`. The release profile uses thin LTO, one codegen unit, `panic = "abort"` and strips symbols. `.cargo\config.toml` links the C runtime statically (`-C target-feature=+crt-static`), so the program does not need the Visual C++ Redistributable; cargo ignores that file's flags when `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` is set in your environment.
+   The result is `target\release\deskuse.exe`. The release profile uses thin LTO and one codegen unit and strips symbols. `.cargo\config.toml` links the C runtime statically (`-C target-feature=+crt-static`), so the program does not need the Visual C++ Redistributable; cargo ignores that file's flags when `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` is set in your environment.
 
 3. Check it without changing anything on your PC:
 

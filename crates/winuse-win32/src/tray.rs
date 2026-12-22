@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::thread::{self, JoinHandle};
+use std::thread::JoinHandle;
 
-use winuse_common::{EngineState, RuntimeState};
+use winuse_common::{spawn_vital, EngineState, RuntimeState};
 
 #[cfg(windows)]
 use crate::autostart::{is_autostart_enabled, set_autostart_enabled};
@@ -35,12 +35,10 @@ impl SystemTrayHandle {
         let stop_clone = Arc::clone(&stop_flag);
         let (tx, rx) = mpsc::channel::<u32>();
 
-        let join_handle = thread::Builder::new()
-            .name("winuse-tray".to_string())
-            .spawn(move || {
-                run_tray_loop(runtime, callbacks, stop_clone, tx);
-            })
-            .ok();
+        let join_handle = spawn_vital("winuse-tray", move || {
+            run_tray_loop(runtime, callbacks, stop_clone, tx);
+        })
+        .ok();
 
         let thread_id = rx
             .recv_timeout(std::time::Duration::from_secs(2))

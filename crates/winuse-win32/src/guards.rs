@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use winuse_common::{ControlGuardConfig, EngineState, RuntimeState};
+use winuse_common::{spawn_vital, ControlGuardConfig, EngineState, RuntimeState};
 
 #[cfg(windows)]
 use {
@@ -94,11 +94,9 @@ impl DesktopGuardHandle {
                 let thread_id = Arc::clone(&handle.thread_id);
                 runtime.install_guard_waker(move || post_to(&thread_id, WAKE));
             }
-            let _ = std::thread::Builder::new()
-                .name("winuse-win32-guards".into())
-                .spawn(move || {
-                    run_win32_guard_loop(&runtime, &cfg, &stop_flag, &thread_id);
-                });
+            let _ = spawn_vital("winuse-win32-guards", move || {
+                run_win32_guard_loop(&runtime, &cfg, &stop_flag, &thread_id);
+            });
         }
         handle
     }

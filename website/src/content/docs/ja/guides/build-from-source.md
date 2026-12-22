@@ -43,7 +43,7 @@ rustup toolchain install stable --component rustfmt --component clippy
    cargo build --release --locked -p winuse-cli
    ```
 
-   ビルド結果は `target\release\deskuse.exe` です。リリースプロファイルでは、thin LTO、コード生成ユニット 1 つ、`panic = "abort"` を使い、シンボルを取り除きます。`.cargo\config.toml` で C ランタイムを静的にリンクする（`-C target-feature=+crt-static`）ため、このプログラムには Visual C++ 再頒布可能パッケージが不要です。ただし、環境変数 `RUSTFLAGS` か `CARGO_ENCODED_RUSTFLAGS` が設定されていると、cargo はこのファイルのフラグを無視します。
+   ビルド結果は `target\release\deskuse.exe` です。リリースプロファイルでは、thin LTO とコード生成ユニット 1 つを使い、シンボルを取り除きます。`.cargo\config.toml` で C ランタイムを静的にリンクする（`-C target-feature=+crt-static`）ため、このプログラムには Visual C++ 再頒布可能パッケージが不要です。ただし、環境変数 `RUSTFLAGS` か `CARGO_ENCODED_RUSTFLAGS` が設定されていると、cargo はこのファイルのフラグを無視します。
 
 3. パソコン上の何も変更せずに、動作を確認します。
 
