@@ -16,7 +16,9 @@ use windows::Win32::Foundation::{
     CloseHandle, HANDLE, HWND, LPARAM, LRESULT, WAIT_ABANDONED, WAIT_OBJECT_0, WPARAM,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
+use windows::Win32::System::Threading::{
+    CreateMutexExW, ReleaseMutex, WaitForSingleObject, SYNCHRONIZATION_SYNCHRONIZE,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowExW,
     GetWindowLongPtrW, PostMessageW, RegisterClassW, RegisterWindowMessageW, SetWindowLongPtrW,
@@ -161,10 +163,19 @@ fn take_turn_of(name: &str, limit: Duration) -> Option<Turn> {
         }
     }
     let name = wide(name);
+    // Only the right to wait: a server without administrator rights gets no more when one that
+    // has them made it.
     // SAFETY: a text that ends with a zero.
-    let mutex = match unsafe { CreateMutexW(None, false, PCWSTR(name.as_ptr())) } {
+    let mutex = unsafe {
+        CreateMutexExW(
+            None,
+            PCWSTR(name.as_ptr()),
+            0,
+            SYNCHRONIZATION_SYNCHRONIZE.0,
+        )
+    };
+    let mutex = match mutex {
         Ok(handle) => Turnstile(handle),
-        // It belongs to a server with other rights, which cannot be waited for.
         Err(e) => {
             tracing::debug!("other servers on this desktop are not waited for: {e}");
             return Some(Turn { _until: None });

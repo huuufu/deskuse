@@ -189,7 +189,8 @@ pub(super) fn action_name(tool: &str, args: &Value) -> String {
 /// Longer ones are cut; the whole text is in the summary of an action that was done.
 const TARGET_MAX_CHARS: usize = 300;
 
-fn text_arg<'a>(args: &'a Value, name: &str) -> Option<&'a str> {
+/// A text argument that is not blank.
+pub(super) fn text_arg<'a>(args: &'a Value, name: &str) -> Option<&'a str> {
     let text = args.get(name)?.as_str()?.trim();
     (!text.is_empty()).then_some(text)
 }

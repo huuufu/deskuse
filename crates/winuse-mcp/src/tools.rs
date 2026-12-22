@@ -63,7 +63,7 @@ use aim::arg_hwnd;
 use live::Shown;
 use schema::*;
 pub(crate) use schema::{allowed_actions, is_known_action};
-use trace::{action_name, phase, Trace};
+use trace::{action_name, phase, text_arg, Trace};
 
 /// For the model, after the person has used the PC for a while and stopped.
 const CONTROL_RETURNED_HINT: &str = "The person used the mouse or the keyboard and has stopped; control is back. The screen may have changed: call observe, then go on with the task.";
@@ -111,8 +111,10 @@ impl DispatchOutput {
 /// While it lives, its call has the desktop for itself.
 struct Desktop<'a> {
     runtime: &'a RuntimeState,
-    _turn: tokio::sync::MutexGuard<'a, ()>,
-    _among_servers: Option<Turn>,
+    _gui: tokio::sync::MutexGuard<'a, ()>,
+    /// Of the calls that touch something; see [`needs_turn`].
+    turn: Option<Turn>,
+    _in_line: Option<tokio::sync::MutexGuard<'a, ()>>,
 }
 
 impl Drop for Desktop<'_> {
@@ -137,6 +139,9 @@ pub struct ToolRegistry {
     #[cfg(test)]
     chrome_bridge_dir: Option<std::path::PathBuf>,
     gui_lock: tokio::sync::Mutex<()>,
+    /// Calls that wait for the other servers on this desktop, one at a time. Whoever takes both
+    /// locks takes this one first.
+    turn_lock: tokio::sync::Mutex<()>,
     /// When the last action that changes the screen was carried out.
     acted: parking_lot::Mutex<Option<Instant>>,
     definitions: Vec<Value>,
@@ -192,6 +197,7 @@ impl ToolRegistry {
                 #[cfg(test)]
                 chrome_bridge_dir: own_bridge_dir,
                 gui_lock: tokio::sync::Mutex::new(()),
+                turn_lock: tokio::sync::Mutex::new(()),
                 acted: parking_lot::Mutex::new(None),
                 definitions,
             }
@@ -310,23 +316,30 @@ impl ToolRegistry {
     /// touches something also waits for the other servers on this desktop: every app that uses
     /// DeskUse over stdio has one of its own.
     async fn desktop(&self, touches: bool) -> WinUseResult<Desktop<'_>> {
-        let turn = self.gui_lock.lock().await;
-        let among_servers = match touches {
-            true => self.turn_among_servers().await?,
-            false => None,
+        // The other servers first: as long as they keep this call waiting, one that only looks
+        // can go on.
+        let (in_line, turn) = match touches {
+            true => {
+                let in_line = self.turn_lock.lock().await;
+                (Some(in_line), self.turn_among_servers().await?)
+            }
+            false => (None, None),
         };
+        let gui = self.gui_lock.lock().await;
         let call = CALL.try_with(Arc::clone).ok();
         self.runtime.set_call_on_desktop(call);
         Ok(Desktop {
             runtime: &self.runtime,
-            _turn: turn,
-            _among_servers: among_servers,
+            _gui: gui,
+            turn,
+            _in_line: in_line,
         })
     }
 
     async fn turn_among_servers(&self) -> WinUseResult<Option<Turn>> {
-        /// The other one may wait for a person who has to approve something.
-        const PATIENCE: Duration = Duration::from_secs(60);
+        /// The other one may wait for a person who has to approve something. Clients give a
+        /// call up after a minute, and then nobody would learn why it took so long.
+        const PATIENCE: Duration = Duration::from_secs(45);
         const LOOK_UP: Duration = Duration::from_millis(500);
         if !self.is_host_desktop() || self.runtime.ensure_may_touch().is_err() {
             return Ok(None);
@@ -625,7 +638,7 @@ impl ToolRegistry {
             return self.dispatch_unified(args, holding_gui_lock).await;
         }
         let _desktop = if !holding_gui_lock && needs_gui_lock(name) {
-            Some(self.desktop(touches_the_desktop(name)).await?)
+            Some(self.desktop(needs_turn(name, args)).await?)
         } else {
             None
         };
@@ -642,11 +655,13 @@ impl ToolRegistry {
             .get("action")
             .and_then(|v| v.as_str())
             .ok_or_else(|| WinUseError::InvalidParams("missing 'action' for deskuse tool".into()))?
-            .trim();
+            .trim()
+            .to_ascii_lowercase();
+        let mapped = map_unified_action_name(&action);
 
         let merged = merge_unified_args(args);
 
-        if action.eq_ignore_ascii_case("batch") {
+        if mapped == "batch" {
             if holding_gui_lock {
                 return Err(WinUseError::InvalidParams(
                     "nested 'batch' actions are not allowed".into(),
@@ -655,7 +670,7 @@ impl ToolRegistry {
             return self.dispatch_batch(&merged).await;
         }
 
-        if action.eq_ignore_ascii_case("focus_window") || action.eq_ignore_ascii_case("focus") {
+        if mapped == FOCUS_WINDOW {
             let _desktop = if !holding_gui_lock {
                 Some(self.desktop(true).await?)
             } else {
@@ -665,7 +680,6 @@ impl ToolRegistry {
             return Ok(DispatchOutput::ok(content, summary, risk));
         }
 
-        let mapped = map_unified_action_name(action);
         let mut routed = merged;
         if let Some(obj) = routed.as_object_mut() {
             if mapped == "desktop_window_control" {
@@ -682,7 +696,7 @@ impl ToolRegistry {
             }
         }
         let _desktop = if !holding_gui_lock && needs_gui_lock(mapped) {
-            Some(self.desktop(touches_the_desktop(mapped)).await?)
+            Some(self.desktop(needs_turn(mapped, &routed)).await?)
         } else {
             None
         };
@@ -1836,21 +1850,27 @@ fn route_unified_clipboard_action(obj: &mut serde_json::Map<String, Value>) {
     }
 }
 
-/// The actions that use the mouse, the keyboard, windows or the clipboard. Two servers must not
-/// do that at the same time.
-fn touches_the_desktop(tool: &str) -> bool {
-    matches!(
-        tool,
+/// Brings a window to the front. There is no tool of its own for it, only an action.
+const FOCUS_WINDOW: &str = "focus_window";
+
+/// Whether this call uses the mouse, the keyboard, windows or the clipboard. Two servers must
+/// not do that at the same time. `args` are the merged ones.
+fn needs_turn(tool: &str, args: &Value) -> bool {
+    match tool {
         "desktop_click"
-            | "desktop_move"
-            | "desktop_type"
-            | "desktop_hotkey"
-            | "desktop_scroll"
-            | "desktop_drag"
-            | "desktop_window_control"
-            | "desktop_launch_app"
-            | "desktop_clipboard"
-    )
+        | "desktop_move"
+        | "desktop_type"
+        | "desktop_hotkey"
+        | "desktop_scroll"
+        | "desktop_drag"
+        | "desktop_window_control"
+        | "desktop_launch_app"
+        | "desktop_clipboard"
+        | FOCUS_WINDOW => true,
+        // It brings the window to the front, away from what another server types into.
+        "desktop_observe" => text_arg(args, "target_window").is_some(),
+        _ => false,
+    }
 }
 
 fn needs_gui_lock(mapped_tool: &str) -> bool {
@@ -2061,6 +2081,7 @@ fn merge_unified_args(args: &Value) -> Value {
 fn map_unified_action_name(action: &str) -> &str {
     match action {
         "observe" | "screenshot" | "screen" | "desktop_observe" => "desktop_observe",
+        "focus" | "focus_window" => FOCUS_WINDOW,
         "list_windows" | "windows" | "desktop_list_windows" => "desktop_list_windows",
         "status" | "desktop_status" => "desktop_status",
         "click" | "desktop_click" => "desktop_click",

@@ -55,64 +55,39 @@ impl ToolRegistry {
     pub(super) async fn dispatch_batch(&self, args: &Value) -> WinUseResult<DispatchOutput> {
         let (args, keep) = self.batch_to_run(args)?;
         let args = &args;
-        let steps = check_steps(args)?;
-        let touches = steps
-            .iter()
-            .any(|step| acts_on_the_screen(&action_name("deskuse", step)));
-        let _desktop = self.desktop(touches).await?;
+        let steps = &steps_to_run(args)?;
+        let mut desktop = self.desktop(steps.iter().any(step_needs_turn)).await?;
         self.runtime.ensure_can_act()?;
         // Stopping and resuming between two steps voids the rest: the person did not stop
         // the AI to have it go on where it was.
         let generation = self.runtime.stop_generation();
 
-        let default_hwnd = arg_hwnd(args);
-        let default_window = args
-            .get("target_window")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
         let mut report: Vec<Value> = Vec::with_capacity(steps.len());
-        let mut last_hwnd = default_hwnd;
+        let mut last_hwnd = arg_hwnd(args);
         let mut failures = 0usize;
 
         for (index, step) in steps.iter().enumerate() {
             let number = index + 1;
             let asked = step.get("action").and_then(Value::as_str).unwrap_or("");
             let action = action_name("deskuse", step);
-            let mut step = step.clone();
-            if let Some(map) = step.as_object_mut() {
-                // One picture at the end is enough.
-                map.entry("return_screenshot").or_insert(json!(false));
-                let own_hwnd = map
-                    .get("hwnd")
-                    .and_then(Value::as_i64)
-                    .filter(|&h| h != 0)
-                    .map(|h| h as isize);
-                let own_window = map
-                    .get("target_window")
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| !s.trim().is_empty());
-                if own_hwnd.is_some() {
-                    last_hwnd = own_hwnd;
-                } else if !own_window {
-                    if let Some(hwnd) = default_hwnd {
-                        map.insert("hwnd".into(), json!(hwnd));
-                        last_hwnd = Some(hwnd);
-                    } else if let Some(window) = default_window {
-                        map.insert("target_window".into(), json!(window));
-                    }
-                }
-            }
+            last_hwnd = arg_hwnd(step).or(last_hwnd);
 
-            let trace = Trace::begin(&self.runtime, "deskuse", &step);
+            let trace = Trace::begin(&self.runtime, "deskuse", step);
+            if action == "request_human" {
+                // It may take the person ten minutes. The other servers go on meanwhile.
+                desktop.turn = None;
+            }
             let run = async {
+                if desktop.turn.is_none() && step_needs_turn(step) {
+                    desktop.turn = self.turn_among_servers().await?;
+                }
                 self.runtime.ensure_may_go_on()?;
                 if self.runtime.stop_generation() != generation {
                     return Err(WinUseError::UserControlYielded {
                         reason: "the person stopped the AI during this batch".into(),
                     });
                 }
-                Box::pin(self.dispatch_unified(&step, true)).await
+                Box::pin(self.dispatch_unified(step, true)).await
             };
             let outcome = trace.run(run).await;
             let tool = format!("batch:{asked}");
@@ -158,7 +133,7 @@ impl ToolRegistry {
                 // Whoever is in control now decides; no step may go on against that.
                 let still_in_control = self.runtime.ensure_may_go_on().is_ok()
                     && self.runtime.stop_generation() == generation;
-                if still_in_control && OnFail::of(&step)? == OnFail::Continue {
+                if still_in_control && OnFail::of(step)? == OnFail::Continue {
                     continue;
                 }
                 return Ok(self
@@ -258,6 +233,44 @@ impl ToolRegistry {
     }
 }
 
+fn step_needs_turn(step: &Value) -> bool {
+    let action = step.get("action").and_then(Value::as_str).unwrap_or("");
+    let action = action.trim().to_ascii_lowercase();
+    needs_turn(map_unified_action_name(&action), step)
+}
+
+/// The steps of a batch as they are carried out: with the window and the reason of the batch
+/// where a step has none of its own.
+fn steps_to_run(args: &Value) -> WinUseResult<Vec<Value>> {
+    let hwnd = arg_hwnd(args);
+    let window = text_arg(args, "target_window");
+    let reason = text_arg(args, "reason");
+    let with_the_rest = |step: &Value| {
+        let mut step = merge_unified_args(step);
+        let own_window = arg_hwnd(&step).is_some() || text_arg(&step, "target_window").is_some();
+        let own_reason = text_arg(&step, "reason").is_some();
+        if let Some(map) = step.as_object_mut() {
+            // One picture at the end is enough.
+            map.entry("return_screenshot").or_insert(json!(false));
+            match (hwnd, window) {
+                _ if own_window => {}
+                (Some(hwnd), _) => {
+                    map.insert("hwnd".into(), json!(hwnd));
+                }
+                (None, Some(window)) => {
+                    map.insert("target_window".into(), json!(window));
+                }
+                (None, None) => {}
+            }
+            if let (false, Some(reason)) = (own_reason, reason) {
+                map.insert("reason".into(), json!(reason));
+            }
+        }
+        step
+    };
+    Ok(check_steps(args)?.iter().map(with_the_rest).collect())
+}
+
 /// The steps of a batch, checked before the first one runs.
 fn check_steps(args: &Value) -> WinUseResult<&Vec<Value>> {
     let invalid = |why: String| Err(WinUseError::InvalidParams(why));
@@ -301,6 +314,36 @@ mod tests {
         let odd = json!({"steps": [{"action": "click", "on_fail": "retry"}]});
         assert!(why(odd).contains("unknown on_fail 'retry'"));
         assert_eq!(check_steps(&json!({"steps": [step]})).unwrap().len(), 1);
+    }
+
+    /// The other servers on the desktop wait for a batch that touches it, whatever the step is
+    /// called and wherever its window is named.
+    #[test]
+    fn a_step_has_what_the_batch_says_and_waits_for_the_others() {
+        let turn = |batch: Value| steps_to_run(&batch).unwrap().iter().any(step_needs_turn);
+        assert!(turn(json!({"steps": [{"action": "Focus", "hwnd": 5}]})));
+        assert!(turn(
+            json!({"steps": [{"action": "clipboard", "text": "x"}]})
+        ));
+        assert!(!turn(
+            json!({"steps": [{"action": "observe"}, {"action": "find"}]})
+        ));
+        // An observe that brings a window to the front.
+        let inside =
+            json!({"steps": [{"action": "observe", "params": {"target_window": "Notes"}}]});
+        assert!(turn(inside));
+        let batch = |own: Value| {
+            let batch = json!({"target_window": "Notes", "reason": "to save it", "steps": [own]});
+            steps_to_run(&batch).unwrap().remove(0)
+        };
+        assert!(step_needs_turn(&batch(json!({"action": "observe"}))));
+        let step = batch(json!({"action": "click", "reason": " "}));
+        assert_eq!(step["target_window"], "Notes");
+        assert_eq!(step["reason"], "to save it");
+        assert_eq!(step["return_screenshot"], false);
+        let own = batch(json!({"action": "click", "params": {"hwnd": 7, "reason": "mine"}}));
+        assert_eq!((&own["hwnd"], &own["reason"]), (&json!(7), &json!("mine")));
+        assert!(own.get("target_window").is_none());
     }
 
     #[test]
