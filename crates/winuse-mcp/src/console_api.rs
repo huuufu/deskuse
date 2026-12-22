@@ -24,7 +24,7 @@ use crate::http_server::{
     OptionalPeer,
 };
 
-use crate::clients::{found, Client, Places, Start};
+use crate::clients::{found, Client, NotMade, Places, Problem, Start};
 use settings::{Answer, Changes, Refusal};
 
 mod diagnostics;
@@ -44,6 +44,8 @@ pub struct ConsoleContext {
     settings: Arc<SettingsStore>,
     /// See `with_clients`.
     clients: Option<(Places, Start)>,
+    /// Held while one of them is changed.
+    changing_client: tokio::sync::Mutex<()>,
     /// True once the server shuts down.
     closing: watch::Sender<bool>,
 }
@@ -53,6 +55,7 @@ impl ConsoleContext {
         Self {
             settings: settings.into(),
             clients: None,
+            changing_client: tokio::sync::Mutex::new(()),
             closing: watch::Sender::new(false),
         }
     }
@@ -368,7 +371,8 @@ struct ConnectReq {
 }
 
 /// Writes DeskUse into the configuration of an AI client, which starts programs with it. So
-/// only a person can ask for it.
+/// only a person can ask for it. The answer has the clients as they are after it, and the
+/// `problem` when the change was not made.
 async fn h_connect_client(
     State(st): State<Arc<HttpAppState>>,
     OptionalPeer(peer): OptionalPeer,
@@ -382,15 +386,18 @@ async fn h_connect_client(
     let client = Client::by_id(&req.id).ok_or(StatusCode::NOT_FOUND)?;
     let answer = tokio::task::spawn_blocking(move || {
         let (places, start) = st.console.clients.as_ref()?;
-        let done = match req.remove {
-            true => client.disconnect(places, start),
-            false => client.connect(places, start),
+        // Two at a time would undo each other: every one writes the whole file of its client.
+        let done = match (st.console.changing_client.try_lock(), req.remove) {
+            (Err(_), _) => Err(NotMade::new(Problem::Busy, "another change is running")),
+            (Ok(_alone), true) => client.disconnect(places, start),
+            (Ok(_alone), false) => client.connect(places, start),
         };
-        let why = done.err().map(|why| format!("{why:#}"));
         let mut answer = clients_of(&st.console);
-        // The page shows the reason itself.
         answer["ok"] = json!(true);
-        answer["error"] = json!(why);
+        if let Err(why) = done {
+            answer["problem"] = json!(why.problem);
+            answer["detail"] = json!(why.detail);
+        }
         Some(answer)
     });
     let answer = answer

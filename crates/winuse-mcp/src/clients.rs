@@ -2,24 +2,27 @@
 //!
 //! Every client has a file of its own for its MCP servers, and wants the same in it: start this
 //! program with `serve --stdio`. A path with doubled backslashes in the right place of the
-//! right file is where most first steps end, so DeskUse can write it. The rest of the file stays
-//! as it is, and a copy from before is kept next to it.
+//! right file is where most first steps end, so DeskUse can write it. Only the entry of DeskUse
+//! changes, and of that no more than it takes: what a person has added to it stays. Before
+//! DeskUse comes into a file, a copy is kept next to it.
 
 use std::ffi::OsStr;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
-use regex::Regex;
 use serde::Serialize;
 use serde_json::{json, Value};
 use winuse_common::{json_with, json_without};
 
 /// The name of the entry in every file.
 const ENTRY: &str = "deskuse";
-/// Where most of them have their servers.
-const SERVERS: &str = "mcpServers";
+/// Under these names an entry has the address of a server, instead of a program to start.
+const ADDRESSES: [&str; 3] = ["url", "httpUrl", "serverUrl"];
+/// The words that make this program a server for a client on the same PC.
+const SERVING: [&str; 2] = ["serve", "--stdio"];
 
 /// The folders in which the files are.
 #[derive(Debug, Clone, Default)]
@@ -37,18 +40,18 @@ pub struct Places {
 impl Places {
     /// Those of the person who runs this program.
     pub fn of_this_person() -> Option<Self> {
-        let folder = |name: &str| {
+        let place = |name: &str| {
             std::env::var_os(name)
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from)
         };
         let path = std::env::var_os("PATH").unwrap_or_default();
         Some(Self {
-            home: folder("USERPROFILE")?,
-            roaming: folder("APPDATA")?,
+            home: place("USERPROFILE")?,
+            roaming: place("APPDATA")?,
             path: std::env::split_paths(&path).collect(),
-            codex_home: folder("CODEX_HOME"),
-            copilot_home: folder("COPILOT_HOME"),
+            codex_home: place("CODEX_HOME"),
+            copilot_home: place("COPILOT_HOME"),
         })
     }
 
@@ -59,6 +62,16 @@ impl Places {
         let files =
             folders.flat_map(|dir| ["exe", "cmd"].map(|end| dir.join(name).with_extension(end)));
         files.into_iter().find(|file| file.is_file())
+    }
+
+    fn codex(&self) -> PathBuf {
+        let usual = || self.home.join(".codex");
+        self.codex_home.clone().unwrap_or_else(usual)
+    }
+
+    fn copilot(&self) -> PathBuf {
+        let usual = || self.home.join(".copilot");
+        self.copilot_home.clone().unwrap_or_else(usual)
     }
 }
 
@@ -71,6 +84,23 @@ enum Kind {
     Toml,
     /// Its own command knows best how. Its file is only read.
     ClaudeCode,
+}
+
+impl Kind {
+    /// Where the servers are in the file.
+    fn servers(&self) -> &'static str {
+        match self {
+            Kind::Toml => "mcp_servers",
+            Kind::Json(..) | Kind::ClaudeCode => "mcpServers",
+        }
+    }
+
+    fn parse(&self, text: &str) -> Result<Value> {
+        match self {
+            Kind::Toml => codex::parse(text),
+            Kind::Json(..) | Kind::ClaudeCode => Ok(serde_json::from_str(object(text))?),
+        }
+    }
 }
 
 /// An AI client that runs on this PC.
@@ -107,7 +137,7 @@ const CLIENTS: &[Client] = &[
         id: "codex",
         name: "Codex",
         kind: Kind::Toml,
-        is_here: |p| codex_folder(p).is_dir(),
+        is_here: |p| p.codex().is_dir(),
     },
     Client {
         id: "cursor",
@@ -122,10 +152,10 @@ const CLIENTS: &[Client] = &[
         id: "vscode",
         name: "VS Code (GitHub Copilot)",
         kind: Kind::Json(
-            |p| copilot_folder(p).join("mcp-config.json"),
+            |p| p.copilot().join("mcp-config.json"),
             || json!({"type": "stdio", "tools": ["*"]}),
         ),
-        is_here: |p| copilot_folder(p).is_dir() || p.roaming.join(r"Code\User").is_dir(),
+        is_here: |p| p.copilot().is_dir() || p.roaming.join(r"Code\User").is_dir(),
     },
     Client {
         id: "gemini-cli",
@@ -152,24 +182,19 @@ const CLIENTS: &[Client] = &[
     },
 ];
 
-fn codex_folder(places: &Places) -> PathBuf {
-    let usual = || places.home.join(".codex");
-    places.codex_home.clone().unwrap_or_else(usual)
-}
-
-fn copilot_folder(places: &Places) -> PathBuf {
-    let usual = || places.home.join(".copilot");
-    places.copilot_home.clone().unwrap_or_else(usual)
-}
-
 /// Whether a client knows DeskUse.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum State {
     NotAdded,
-    /// It starts this program.
+    /// It starts this program, with whatever other options.
     Added,
-    /// It has an entry of this name that starts something else, another copy for example.
+    /// It starts another `deskuse.exe`, from an old place for example, or this one without the
+    /// words that it needs.
+    Moved {
+        command: String,
+    },
+    /// Its entry of this name is something else: another program, or an address.
     Other {
         command: String,
     },
@@ -190,6 +215,47 @@ pub struct Found {
     pub state: State,
 }
 
+/// Why a client was not changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Problem {
+    /// Its file has a form that DeskUse does not change.
+    ByHand,
+    /// Its own command did not do it.
+    ClientRefused,
+    /// Another change is running.
+    Busy,
+    Failed,
+}
+
+/// A change that was not made.
+#[derive(Debug)]
+pub struct NotMade {
+    pub problem: Problem,
+    /// The reason in a few words of English.
+    pub detail: String,
+}
+
+impl NotMade {
+    pub fn new(problem: Problem, detail: impl Into<String>) -> Self {
+        Self {
+            problem,
+            detail: detail.into(),
+        }
+    }
+
+    fn by_hand(file: &Path, why: impl fmt::Display) -> Self {
+        let detail = format!("{} was not changed: {why}", file.display());
+        Self::new(Problem::ByHand, detail)
+    }
+}
+
+impl From<anyhow::Error> for NotMade {
+    fn from(why: anyhow::Error) -> Self {
+        Self::new(Problem::Failed, format!("{why:#}"))
+    }
+}
+
 /// What a client is to start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Start {
@@ -201,7 +267,7 @@ impl Start {
     /// This program, over stdio, with the configuration file of this run if it is not the usual.
     pub fn this_program(config: Option<&Path>) -> Result<Self> {
         let program = std::env::current_exe().context("locating deskuse.exe")?;
-        let mut args = vec!["serve".to_string(), "--stdio".to_string()];
+        let mut args = SERVING.map(String::from).to_vec();
         if let Some(config) = config {
             args.push("--config".into());
             args.push(std::path::absolute(config)?.display().to_string());
@@ -212,9 +278,56 @@ impl Start {
         })
     }
 
-    fn is(&self, command: &str, args: &[String]) -> bool {
-        self.command.eq_ignore_ascii_case(command) && self.args == args
+    /// What it means for DeskUse that a client starts `command` with `args`.
+    fn compare(&self, places: &Places, command: &str, args: &[String]) -> State {
+        let name = |path: &str| {
+            let name = Path::new(path.trim()).file_stem().unwrap_or_default();
+            name.to_string_lossy().to_ascii_lowercase()
+        };
+        let command = command.to_string();
+        if name(&command) != ENTRY && name(&command) != name(&self.command) {
+            return State::Other { command };
+        }
+        match (self.is_this(places, &command), serves(args)) {
+            (true, true) => State::Added,
+            (true, false) => State::Moved {
+                command: [&[command], args].concat().join(" "),
+            },
+            (false, _) => State::Moved { command },
+        }
     }
+
+    /// Whether `command` is this program, however it is written.
+    fn is_this(&self, places: &Places, command: &str) -> bool {
+        let command = command.trim().replace('/', "\\");
+        if command.eq_ignore_ascii_case(&self.command) {
+            return true;
+        }
+        // To look at a file on another PC can take a long time.
+        if command.starts_with(r"\\") {
+            return false;
+        }
+        let file = match command.contains('\\') {
+            true => Some(PathBuf::from(&command)),
+            false => places.program(&command),
+        };
+        let real = |file: &Path| std::fs::canonicalize(file).ok();
+        let file = file.and_then(|file| real(&file));
+        file.is_some() && file == real(Path::new(&self.command))
+    }
+}
+
+fn serves(args: &[String]) -> bool {
+    SERVING
+        .iter()
+        .all(|word| args.iter().any(|arg| arg == word))
+}
+
+/// `args` with the words that are missing. The other options stay.
+fn serving(args: &[String]) -> Vec<String> {
+    let others = args.iter().filter(|arg| !SERVING.contains(&arg.as_str()));
+    let words = SERVING.map(String::from).into_iter();
+    words.chain(others.cloned()).collect()
 }
 
 impl Client {
@@ -231,127 +344,214 @@ impl Client {
     fn file(&self, places: &Places) -> PathBuf {
         match self.kind {
             Kind::Json(file, _) => file(places),
-            Kind::Toml => codex_folder(places).join("config.toml"),
+            Kind::Toml => places.codex().join("config.toml"),
             Kind::ClaudeCode => places.home.join(".claude.json"),
         }
     }
 
-    fn state(&self, places: &Places, start: &Start) -> State {
-        let text = match read(&self.file(places)) {
-            Ok(text) => text,
-            Err(why) => {
-                return State::Unreadable {
-                    why: format!("{why:#}"),
-                }
-            }
-        };
-        let entry = match self.kind {
-            Kind::Toml => codex::entry(&text),
-            Kind::Json(..) | Kind::ClaudeCode => entry_in_json(&text),
-        };
-        match entry {
-            Ok(None) => State::NotAdded,
-            Ok(Some((command, args))) if start.is(&command, &args) => State::Added,
-            Ok(Some((command, _))) => State::Other { command },
+    pub fn state(&self, places: &Places, start: &Start) -> State {
+        let all = read(&self.file(places)).and_then(|text| self.kind.parse(without_mark(&text)));
+        match all {
+            Ok(all) => self.state_in(&all, places, start),
             Err(why) => State::Unreadable {
                 why: format!("{why:#}"),
             },
         }
     }
 
-    /// Add DeskUse to this client, or have an entry that is there start this program.
-    pub fn connect(&self, places: &Places, start: &Start) -> Result<()> {
-        let file = self.file(places);
-        match self.kind {
-            Kind::ClaudeCode => {
-                if self.state(places, start) != State::NotAdded {
-                    self.run_claude(places, &["mcp", "remove", "--scope", "user", ENTRY])?;
-                }
-                let mut args = vec![
-                    "mcp",
-                    "add",
-                    "--transport",
-                    "stdio",
-                    "--scope",
-                    "user",
-                    ENTRY,
-                    "--",
-                ];
-                args.push(&start.command);
-                args.extend(start.args.iter().map(String::as_str));
-                self.run_claude(places, &args)?;
+    fn state_in(&self, all: &Value, places: &Places, start: &Start) -> State {
+        let entry = &all[self.kind.servers()][ENTRY];
+        if entry.is_null() {
+            return State::NotAdded;
+        }
+        let text = |name: &str| entry[name].as_str().filter(|text| !text.is_empty());
+        // With an address it is a server somewhere else, whatever else it has.
+        let address = ADDRESSES.iter().find_map(|name| text(name));
+        match (address, text("command")) {
+            (None, Some(command)) => start.compare(places, command, &args_of(entry)),
+            (address, _) => State::Other {
+                command: address.unwrap_or("?").to_string(),
+            },
+        }
+    }
+
+    /// Have this client start this program. What was there tells how: nothing happens to an
+    /// entry that does so already, one that starts another `deskuse.exe` gets the new place and
+    /// keeps the rest, and one that is something else is replaced. The answer is what was there.
+    pub fn connect(&self, places: &Places, start: &Start) -> Result<State, NotMade> {
+        let before = self.state(places, start);
+        match (&before, self.kind) {
+            (State::Added, _) => return Ok(before),
+            (_, Kind::ClaudeCode) => self.tell_claude(places, start, &before)?,
+            (State::Moved { .. }, _) => {
+                self.change(places, start, &before, State::Added, |text| {
+                    self.with_place(text, start)
+                })?
             }
-            Kind::Toml => change(&file, |text| codex::with(text, start).map(Some))?,
-            Kind::Json(_, besides) => {
+            (_, Kind::Toml) => self.change(places, start, &before, State::Added, |text| {
+                codex::with(text, start)
+            })?,
+            (_, Kind::Json(_, besides)) => {
                 let mut entry = besides();
                 entry["command"] = json!(start.command);
                 entry["args"] = json!(start.args);
-                change(&file, |text| {
-                    let mut new = json_with(object(text), &[SERVERS, ENTRY], &entry)?;
-                    if text.is_empty() {
-                        new.push('\n');
-                    }
-                    Ok(Some(new))
+                let path = [self.kind.servers(), ENTRY];
+                self.change(places, start, &before, State::Added, |text| {
+                    let end = if text.trim().is_empty() { "\n" } else { "" };
+                    Ok(json_with(object(text), &path, &entry)? + end)
                 })?;
             }
         }
-        match self.state(places, start) {
-            State::Added => Ok(()),
-            other => bail!("{} did not take it: {other:?}", file.display()),
-        }
+        self.is_now(State::Added, places, start).map(|()| before)
     }
 
-    /// Take DeskUse out of this client. Nothing happens when it is not there.
-    pub fn disconnect(&self, places: &Places, start: &Start) -> Result<()> {
-        if self.state(places, start) == State::NotAdded {
+    /// Take DeskUse out of this client. The answer is what was there.
+    pub fn disconnect(&self, places: &Places, start: &Start) -> Result<State, NotMade> {
+        let before = self.state(places, start);
+        match (&before, self.kind) {
+            (State::NotAdded, _) => return Ok(before),
+            (State::Unreadable { why }, Kind::ClaudeCode) => {
+                return Err(NotMade::by_hand(&self.file(places), why));
+            }
+            (_, Kind::ClaudeCode) => {
+                run_claude(places, &["mcp", "remove", "--scope", "user", ENTRY])?;
+            }
+            (_, Kind::Toml) => {
+                self.change(places, start, &before, State::NotAdded, codex::without)?;
+            }
+            (_, Kind::Json(..)) => {
+                let path = [self.kind.servers(), ENTRY];
+                self.change(places, start, &before, State::NotAdded, |text| {
+                    let without = json_without(object(text), &path)?;
+                    Ok(without.unwrap_or_else(|| text.to_string()))
+                })?;
+            }
+        }
+        self.is_now(State::NotAdded, places, start).map(|()| before)
+    }
+
+    /// The file with another place of the program in the entry, and nothing else.
+    fn with_place(&self, text: &str, start: &Start) -> Result<String> {
+        let all = self.kind.parse(text)?;
+        let args = args_of(&all[self.kind.servers()][ENTRY]);
+        let args = (!serves(&args)).then(|| serving(&args));
+        if let Kind::Toml = self.kind {
+            return codex::with_place(text, &start.command, args.as_deref());
+        }
+        let place = |name| [self.kind.servers(), ENTRY, name];
+        let mut new = json_with(text, &place("command"), &json!(start.command))?;
+        if let Some(args) = args {
+            new = json_with(&new, &place("args"), &json!(args))?;
+        }
+        Ok(new)
+    }
+
+    /// Write what `edit` makes of the file. Nothing is written unless the result can be read
+    /// again, has what is `wanted`, and differs in the entry of DeskUse only.
+    fn change(
+        &self,
+        places: &Places,
+        start: &Start,
+        before: &State,
+        wanted: State,
+        edit: impl FnOnce(&str) -> Result<String>,
+    ) -> Result<(), NotMade> {
+        let file = self.file(places);
+        let whole = read(&file)?;
+        let old = without_mark(&whole);
+        let new = edit(old).and_then(|new| {
+            let (was, is) = (self.kind.parse(old)?, self.kind.parse(&new)?);
+            let right = self.state_in(&is, places, start) == wanted;
+            if !right || others(was, self.kind.servers()) != others(is, self.kind.servers()) {
+                bail!("it lists the servers in a form that DeskUse does not change");
+            }
+            Ok(new)
+        });
+        let new = new.map_err(|why| NotMade::by_hand(&file, format!("{why:#}")))?;
+        if new == old {
             return Ok(());
         }
-        match self.kind {
-            Kind::ClaudeCode => {
-                self.run_claude(places, &["mcp", "remove", "--scope", "user", ENTRY])
+        // The file may be a link to one in another folder, and has to stay that.
+        let file = std::fs::canonicalize(&file).unwrap_or(file);
+        // With DeskUse in it already, the copy from before is the better one.
+        if matches!(before, State::NotAdded | State::Other { .. }) && !old.trim().is_empty() {
+            keep(&file, &whole)?;
+        }
+        let mark = &whole[..whole.len() - old.len()];
+        Ok(write(&file, &[mark, &new].concat())?)
+    }
+
+    fn is_now(&self, wanted: State, places: &Places, start: &Start) -> Result<(), NotMade> {
+        match self.state(places, start) {
+            now if now == wanted => Ok(()),
+            now => {
+                let file = self.file(places);
+                Err(anyhow!("{} did not take it: {now:?}", file.display()).into())
             }
-            Kind::Toml => change(&self.file(places), codex::without),
-            Kind::Json(..) => change(&self.file(places), |text| {
-                Ok(json_without(object(text), &[SERVERS, ENTRY])?)
-            }),
         }
     }
 
-    fn run_claude(&self, places: &Places, args: &[&str]) -> Result<()> {
-        const LONGEST: Duration = Duration::from_secs(30);
-        let program = places
-            .program("claude")
-            .context("the command 'claude' was not found")?;
-        let mut command = Command::new(&program);
-        command
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
+    fn tell_claude(&self, places: &Places, start: &Start, before: &State) -> Result<(), NotMade> {
+        if let State::Unreadable { why } = before {
+            return Err(NotMade::by_hand(&self.file(places), why));
         }
-        let mut child = command
-            .spawn()
-            .with_context(|| format!("starting {}", program.display()))?;
-        let until = Instant::now() + LONGEST;
-        let status = loop {
-            match child.try_wait()? {
-                Some(status) => break status,
-                None if Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
-                None => {
-                    let _ = child.kill();
-                    bail!("'claude {}' did not finish in time", args.join(" "));
-                }
+        if *before != State::NotAdded {
+            run_claude(places, &["mcp", "remove", "--scope", "user", ENTRY])?;
+        }
+        let mut args = vec![
+            "mcp",
+            "add",
+            "--transport",
+            "stdio",
+            "--scope",
+            "user",
+            ENTRY,
+            "--",
+        ];
+        args.push(&start.command);
+        args.extend(start.args.iter().map(String::as_str));
+        run_claude(places, &args)
+    }
+}
+
+fn run_claude(places: &Places, args: &[&str]) -> Result<(), NotMade> {
+    const LONGEST: Duration = Duration::from_secs(30);
+    let refused = |detail: String| Err(NotMade::new(Problem::ClientRefused, detail));
+    let program = places
+        .program("claude")
+        .context("the command 'claude' was not found")?;
+    let mut command = Command::new(&program);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command
+        .spawn()
+        .with_context(|| format!("starting {}", program.display()))?;
+    let until = Instant::now() + LONGEST;
+    let status = loop {
+        match child.try_wait().context("waiting for claude")? {
+            Some(status) => break status,
+            None if Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
+            None => {
+                let _ = child.kill();
+                return refused(format!(
+                    "'claude {}' did not finish in time",
+                    args.join(" ")
+                ));
             }
-        };
-        match status.success() {
-            true => Ok(()),
-            false => Err(anyhow!("'claude {}' failed ({status})", args.join(" "))),
         }
+    };
+    match status.success() {
+        true => Ok(()),
+        false => refused(format!("'claude {}' failed ({status})", args.join(" "))),
     }
 }
 
@@ -376,197 +576,266 @@ fn read(file: &Path) -> Result<String> {
     }
 }
 
-/// An empty file stands for an empty object. Some editors put a mark in front of the text.
+/// Some editors put a mark in front of the text. It is not part of it, and stays in the file.
+fn without_mark(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
+/// An empty file stands for an empty object.
 fn object(text: &str) -> &str {
-    match text.trim_start_matches('\u{feff}') {
-        blank if blank.trim().is_empty() => "{}",
-        text => text,
+    match text.trim().is_empty() {
+        true => "{}",
+        false => text,
     }
 }
 
-fn entry_in_json(text: &str) -> Result<Option<(String, Vec<String>)>> {
-    let all: Value = serde_json::from_str(object(text))?;
-    let entry = &all[SERVERS][ENTRY];
-    if entry.is_null() {
-        return Ok(None);
-    }
-    // One without a command is a server at an address.
-    let command = entry["command"]
-        .as_str()
-        .or(entry["url"].as_str())
-        .unwrap_or("?");
+fn args_of(entry: &Value) -> Vec<String> {
     let args = entry["args"].as_array().into_iter().flatten();
-    let args = args
-        .filter_map(|arg| arg.as_str().map(str::to_string))
-        .collect();
-    Ok(Some((command.to_string(), args)))
+    args.filter_map(|arg| arg.as_str().map(str::to_string))
+        .collect()
 }
 
-/// Write what `edit` makes of a file, `None` for no change. What was there before stays next to
-/// it, and nobody ever reads half of the new one.
-fn change(file: &Path, edit: impl FnOnce(&str) -> Result<Option<String>>) -> Result<()> {
-    let old = read(file)?;
-    let by_hand = || format!("{} was not changed; add the entry by hand", file.display());
-    let Some(new) = edit(&old).with_context(by_hand)? else {
-        return Ok(());
-    };
-    // The file may be a link to one in another folder, and has to stay that.
-    let file = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
-    let folder = file.parent().context("a file in a folder")?;
-    std::fs::create_dir_all(folder)?;
-    let name = file.file_name().and_then(OsStr::to_str).unwrap_or("config");
-    if !old.is_empty() {
-        std::fs::write(folder.join(format!("{name}.before-deskuse")), &old)?;
+/// What a file says besides the entry of DeskUse.
+fn others(mut all: Value, servers: &str) -> Value {
+    let list = all.get_mut(servers).and_then(Value::as_object_mut);
+    let empty = list.is_some_and(|list| {
+        list.remove(ENTRY);
+        list.is_empty()
+    });
+    if let (true, Some(all)) = (empty, all.as_object_mut()) {
+        all.remove(servers);
     }
-    let draft = folder.join(format!("{name}.deskuse-tmp"));
-    let written = std::fs::write(&draft, new).and_then(|()| std::fs::rename(&draft, &file));
+    all
+}
+
+fn beside(file: &Path, end: &str) -> PathBuf {
+    let name = file.file_name().and_then(OsStr::to_str).unwrap_or("config");
+    file.with_file_name(format!("{name}.{end}"))
+}
+
+/// Keep what is in a file next to it.
+fn keep(file: &Path, text: &str) -> Result<()> {
+    let copy = beside(file, "before-deskuse");
+    std::fs::write(&copy, text).with_context(|| format!("writing {}", copy.display()))
+}
+
+/// Nobody ever reads half of the new text.
+fn write(file: &Path, text: &str) -> Result<()> {
+    let folder = file.parent().context("a file in a folder")?;
+    std::fs::create_dir_all(folder).with_context(|| format!("making {}", folder.display()))?;
+    let draft = beside(file, "deskuse-tmp");
+    let written = std::fs::write(&draft, text).and_then(|()| std::fs::rename(&draft, file));
     if written.is_err() {
         let _ = std::fs::remove_file(&draft);
     }
     written.with_context(|| format!("writing {}", file.display()))
 }
 
-/// The table of DeskUse in the `config.toml` of Codex. The file belongs to the person and has
-/// comments in it, so only the lines of that table are touched.
+/// The `config.toml` of Codex. The file belongs to the person: the parser tells where the entry
+/// of DeskUse is, and only those letters of the text are touched. To write the file anew from
+/// what was parsed would change line ends and the order of some keys.
 mod codex {
+    use std::ops::Range;
+
+    use toml_edit::{Document, Item, Key, Table, TableLike, Value as Toml};
+
     use super::*;
 
-    const HEAD: &str = "[mcp_servers.deskuse]";
+    const SERVERS: &str = "mcp_servers";
 
-    /// The lines of the table, without its head.
-    struct Table {
-        head: usize,
-        end: usize,
-    }
-
-    fn is_head(line: &str) -> bool {
-        let line = line.split('#').next().unwrap_or("");
-        let plain: String = line
-            .chars()
-            .filter(|c| !c.is_whitespace() && *c != '"' && *c != '\'')
-            .collect();
-        plain == HEAD
-    }
-
-    fn table(lines: &[&str]) -> Result<Option<Table>> {
-        // The same in another form of the language, which nothing here can change.
-        let other = Regex::new(r#"(?m)^\s*(mcp_servers\s*=|mcp_servers\s*\.|"?deskuse"?\s*[.=])"#)?;
-        if lines.iter().any(|line| other.is_match(line)) {
-            bail!("it lists the servers in a form that DeskUse does not change");
-        }
-        let Some(head) = lines.iter().position(|line| is_head(line)) else {
-            return Ok(None);
-        };
-        let rest = &lines[head + 1..];
-        let next = rest
-            .iter()
-            .position(|line| line.trim_start().starts_with('['));
-        let end = head + 1 + next.unwrap_or(rest.len());
-        Ok(Some(Table { head, end }))
-    }
-
-    /// With the line ends that the file has.
-    fn joined<S: AsRef<str>>(like: &str, lines: &[S]) -> String {
-        let end = if like.contains("\r\n") { "\r\n" } else { "\n" };
-        let whole = lines.iter().map(|line| [line.as_ref(), end].concat());
-        whole.collect()
-    }
-
-    fn value<'a>(lines: &[&'a str], key: &str) -> Option<&'a str> {
-        lines.iter().find_map(|line| {
-            let (name, value) = line.split_once('=')?;
-            (name.trim() == key).then(|| value.trim())
+    fn document(text: &str) -> Result<Document<&str>> {
+        Document::parse(text).map_err(|why| {
+            let at = why.span().map_or(0, |span| span.start);
+            let line = text[..at].matches('\n').count() + 1;
+            anyhow!("{} in line {line}", why.message())
         })
     }
 
-    /// A text of the language: in single quotes everything stands for itself.
-    fn text_of(value: &str) -> Option<String> {
-        if let Some(rest) = value.strip_prefix('\'') {
-            return rest.split('\'').next().map(str::to_string);
+    /// The same as JSON, for a look at what it says.
+    pub fn parse(text: &str) -> Result<Value> {
+        fn item(from: &Item) -> Value {
+            match from {
+                Item::None => Value::Null,
+                Item::Value(one) => value(one),
+                Item::Table(table) => object(table),
+                Item::ArrayOfTables(tables) => tables.iter().map(|one| object(one)).collect(),
+            }
         }
-        let end = Regex::new(r#"^"(?:[^"\\]|\\.)*""#).ok()?.find(value)?.end();
-        serde_json::from_str(&value[..end]).ok()
+        fn object(from: &dyn TableLike) -> Value {
+            let members = from.iter().map(|(name, one)| (name.to_string(), item(one)));
+            Value::Object(members.collect())
+        }
+        fn value(from: &Toml) -> Value {
+            match from {
+                Toml::String(text) => json!(text.value()),
+                Toml::Integer(number) => json!(number.value()),
+                Toml::Float(number) => json!(number.value().to_string()),
+                Toml::Boolean(yes) => json!(yes.value()),
+                Toml::Datetime(at) => json!(at.value().to_string()),
+                Toml::Array(all) => all.iter().map(value).collect(),
+                Toml::InlineTable(table) => object(table),
+            }
+        }
+        Ok(object(document(text)?.as_table()))
     }
 
+    fn line_end(text: &str) -> &'static str {
+        match text.contains("\r\n") {
+            true => "\r\n",
+            false => "\n",
+        }
+    }
+
+    /// The place of whole lines, with the end of the last one.
+    fn lines(text: &str, part: Range<usize>) -> Range<usize> {
+        let start = text[..part.start].rfind('\n').map_or(0, |at| at + 1);
+        let end = text[part.end..].find('\n');
+        start..end.map_or(text.len(), |at| part.end + at + 1)
+    }
+
+    /// In single quotes everything stands for itself.
     fn quoted(text: &str) -> String {
-        match text.contains('\'') {
+        match text.contains(|c: char| c == '\'' || c.is_control()) {
             true => json!(text).to_string(),
             false => format!("'{text}'"),
         }
     }
 
-    pub fn entry(text: &str) -> Result<Option<(String, Vec<String>)>> {
-        let lines: Vec<&str> = text.lines().collect();
-        let Some(Table { head, end }) = table(&lines)? else {
-            return Ok(None);
-        };
-        let own = &lines[head + 1..end];
-        let command = value(own, "command").or_else(|| value(own, "url"));
-        let command = command.and_then(text_of).unwrap_or_else(|| "?".into());
-        let args = value(own, "args").unwrap_or("[]");
-        let one = Regex::new(r#"'[^']*'|"(?:[^"\\]|\\.)*""#)?;
-        let args = one
-            .find_iter(args)
-            .filter_map(|arg| text_of(arg.as_str()))
-            .collect();
-        Ok(Some((command, args)))
+    fn list(args: &[String]) -> String {
+        let args: Vec<_> = args.iter().map(|arg| json!(arg).to_string()).collect();
+        format!("[{}]", args.join(", "))
     }
 
+    /// With a table of its own at the end, in place of what is there under the name.
     pub fn with(text: &str, start: &Start) -> Result<String> {
-        let args: Vec<String> = start
-            .args
-            .iter()
-            .map(|arg| json!(arg).to_string())
-            .collect();
-        let ours = [
-            format!("command = {}", quoted(&start.command)),
-            format!("args = [{}]", args.join(", ")),
-        ];
-        let lines: Vec<&str> = text.lines().collect();
-        let mut out: Vec<String> = Vec::new();
-        match table(&lines)? {
-            Some(Table { head, end }) => {
-                let gone = |line: &&&str| {
-                    let name = line.split('=').next().unwrap_or("").trim();
-                    !matches!(name, "command" | "args" | "url")
-                };
-                out.extend(lines[..=head].iter().map(|line| line.to_string()));
-                out.extend(ours);
-                out.extend(
-                    lines[head + 1..end]
-                        .iter()
-                        .filter(gone)
-                        .map(|line| line.to_string()),
-                );
-                out.extend(lines[end..].iter().map(|line| line.to_string()));
-            }
-            None => {
-                out.extend(lines.iter().map(|line| line.to_string()));
-                if lines.last().is_some_and(|line| !line.trim().is_empty()) {
-                    out.push(String::new());
-                }
-                out.push(HEAD.into());
-                out.extend(ours);
-                // A batch, or a call that waits for the person, can take longer than a minute.
-                out.push("tool_timeout_sec = 120".into());
-            }
+        let mut new = without(text)?;
+        let end = line_end(text);
+        if !new.is_empty() && !new.ends_with('\n') {
+            new += end;
         }
-        Ok(joined(text, &out))
+        if new
+            .lines()
+            .last()
+            .is_some_and(|line| !line.trim().is_empty())
+        {
+            new += end;
+        }
+        let ours = [
+            format!("[{SERVERS}.{ENTRY}]"),
+            format!("command = {}", quoted(&start.command)),
+            format!("args = {}", list(&start.args)),
+            // A batch, or a call that waits for the person, can take longer than a minute.
+            "tool_timeout_sec = 120".to_string(),
+        ];
+        Ok(ours.iter().fold(new, |new, line| new + line + end))
     }
 
-    pub fn without(text: &str) -> Result<Option<String>> {
-        let lines: Vec<&str> = text.lines().collect();
-        let Some(Table { mut head, end }) = table(&lines)? else {
-            return Ok(None);
+    /// With another program in the entry, and other arguments when it needs them.
+    pub fn with_place(text: &str, command: &str, args: Option<&[String]>) -> Result<String> {
+        let document = document(text)?;
+        let entry = document.get(SERVERS).and_then(|all| all.get(ENTRY));
+        let entry = entry.and_then(Item::as_table_like).context("no entry")?;
+        let place = |name: &str| -> Option<(Range<usize>, Range<usize>)> {
+            let (key, value) = entry.get_key_value(name)?;
+            Some((key.span()?, value.span()?))
         };
-        while head > 0 && lines[head - 1].trim().is_empty() {
-            head -= 1;
+        let (key, value) = place("command").context("no command")?;
+        let mut changes = vec![(value.clone(), quoted(command))];
+        if let Some(args) = args {
+            changes.push(match place("args") {
+                Some((_, value)) => (value, list(args)),
+                None if document[SERVERS][ENTRY].is_inline_table() => {
+                    (value.end..value.end, format!(", args = {}", list(args)))
+                }
+                None => {
+                    // A line like that of the command, which may name the table as well.
+                    let line = lines(text, key.start..value.end);
+                    let front = &text[line.start..key.start];
+                    let end = line_end(text);
+                    let ended = text[line.clone()].ends_with('\n');
+                    let gap = if ended { "" } else { end };
+                    let new = format!("{gap}{front}args = {}{end}", list(args));
+                    (line.end..line.end, new)
+                }
+            });
         }
-        let mut rest = [&lines[..head], &lines[end..]].concat();
-        if head > 0 && end < lines.len() {
-            rest.insert(head, "");
+        changes.sort_by_key(|(place, _)| std::cmp::Reverse(place.start));
+        let mut new = text.to_string();
+        for (place, with) in changes {
+            new.replace_range(place, &with);
         }
-        Ok(Some(joined(text, &rest)))
+        Ok(new)
+    }
+
+    /// Without the entry and every table below it, wherever they are. Comments stay, except for
+    /// those between the lines of a table that goes.
+    pub fn without(text: &str) -> Result<String> {
+        let document = document(text)?;
+        let mut gone = Vec::new();
+        if let Some(servers) = document.get(SERVERS).and_then(Item::as_table) {
+            if let Some((key, entry)) = servers.get_key_value(ENTRY) {
+                collect(key, entry, &mut gone);
+            }
+        }
+        let mut gone: Vec<_> = gone.into_iter().map(|part| lines(text, part)).collect();
+        gone.sort_by_key(|part| part.start);
+        // The lines of one table lie in each other.
+        gone.dedup_by(|next, last| {
+            let within = next.start <= last.end;
+            if within {
+                last.end = last.end.max(next.end);
+            }
+            within
+        });
+
+        let blank = |line: &str| line.trim().is_empty();
+        let mut new = String::new();
+        let mut at = 0;
+        for part in gone {
+            new += &text[at..part.start];
+            at = part.end;
+            // Where an empty line is left on both sides of it, one of them goes along.
+            let next = text[at..].split_inclusive('\n').next().unwrap_or("");
+            let last = new.split_inclusive('\n').next_back().unwrap_or("");
+            match (blank(last), blank(next)) {
+                (true, true) if new.is_empty() => at += next.len(),
+                (true, true) => new.truncate(new.len() - last.len()),
+                _ => {}
+            }
+        }
+        Ok(new + &text[at..])
+    }
+
+    /// The places of what an entry is made of: a value with its key, a table from its head to
+    /// its last value.
+    fn collect(key: &Key, item: &Item, places: &mut Vec<Range<usize>>) {
+        match item {
+            Item::None => {}
+            Item::Value(value) => {
+                let place = key.span().zip(value.span());
+                places.extend(place.map(|(key, value)| key.start..value.end));
+            }
+            Item::Table(table) => collect_table(table, places),
+            Item::ArrayOfTables(tables) => {
+                for table in tables {
+                    collect_table(table, places);
+                }
+            }
+        }
+    }
+
+    fn collect_table(table: &Table, places: &mut Vec<Range<usize>>) {
+        // One without a head is there because something below it is.
+        if let (false, Some(head)) = (table.is_implicit(), table.span()) {
+            let values = table.get_values().into_iter();
+            let ends = values.filter_map(|(_, value)| Some(value.span()?.end));
+            places.push(head.start..ends.max().unwrap_or(head.end));
+        }
+        for (name, item) in table {
+            if let Some(key) = table.key(name) {
+                collect(key, item, places);
+            }
+        }
     }
 }
 
@@ -596,8 +865,33 @@ mod tests {
             file
         }
 
+        fn text(&self, path: &str) -> String {
+            std::fs::read_to_string(self.0.home.join(path)).unwrap()
+        }
+
         fn state(&self, id: &str) -> State {
             Client::by_id(id).unwrap().state(&self.0, &start())
+        }
+
+        fn connect(&self, id: &str) -> Result<State, NotMade> {
+            Client::by_id(id).unwrap().connect(&self.0, &start())
+        }
+
+        fn disconnect(&self, id: &str) -> Result<State, NotMade> {
+            Client::by_id(id).unwrap().disconnect(&self.0, &start())
+        }
+
+        /// What connecting Codex makes of a `config.toml`.
+        fn codex(&self, text: &str) -> (State, String) {
+            self.file(CODEX, text);
+            let before = self.connect("codex").unwrap();
+            (before, self.text(CODEX))
+        }
+
+        fn without_codex(&self, text: &str) -> String {
+            self.file(CODEX, text);
+            self.disconnect("codex").unwrap();
+            self.text(CODEX)
         }
     }
 
@@ -607,10 +901,27 @@ mod tests {
         }
     }
 
+    const CODEX: &str = r".codex\config.toml";
+    const PROGRAM: &str = r"C:\Tools\deskuse\deskuse.exe";
+    const OLD: &str = r"D:\old\deskuse.exe";
+    const TABLE: &str = "[mcp_servers.deskuse]\ncommand = 'C:\\Tools\\deskuse\\deskuse.exe'\nargs = [\"serve\", \"--stdio\"]\ntool_timeout_sec = 120\n";
+
     fn start() -> Start {
         Start {
-            command: r"C:\Tools\deskuse\deskuse.exe".into(),
+            command: PROGRAM.into(),
             args: vec!["serve".into(), "--stdio".into()],
+        }
+    }
+
+    fn moved(command: &str) -> State {
+        State::Moved {
+            command: command.into(),
+        }
+    }
+
+    fn other(command: &str) -> State {
+        State::Other {
+            command: command.into(),
         }
     }
 
@@ -628,17 +939,17 @@ mod tests {
     #[test]
     fn an_entry_goes_into_the_file_and_everything_else_stays() {
         let home = Home::new("json");
-        let theirs = "\u{feff}{\n  \"mcpServers\": {\n    \"other\": { \"url\": \"https://x.example\" }\n  },\n  \"theme\": \"dark\"\n}\n";
+        let theirs = "\u{feff}{\r\n  \"mcpServers\": {\r\n    \"other\": { \"url\": \"https://x.example\" }\r\n  },\r\n  \"theme\": \"dark\"\r\n}\r\n";
         let file = home.file(r".cursor\mcp.json", theirs);
-        let cursor = Client::by_id(" Cursor ").unwrap();
+        assert!(Client::by_id(" Cursor ").is_some());
         assert_eq!(home.state("cursor"), State::NotAdded);
-        cursor.connect(&home.0, &start()).unwrap();
+        assert_eq!(home.connect("cursor").unwrap(), State::NotAdded);
         assert_eq!(home.state("cursor"), State::Added);
-        let text = std::fs::read_to_string(&file).unwrap();
-        let all: Value = serde_json::from_str(&text).unwrap();
+        let text = home.text(r".cursor\mcp.json");
+        let all: Value = serde_json::from_str(without_mark(&text)).unwrap();
         assert_eq!(
             all["mcpServers"]["deskuse"],
-            json!({"type": "stdio", "command": r"C:\Tools\deskuse\deskuse.exe", "args": ["serve", "--stdio"]})
+            json!({"type": "stdio", "command": PROGRAM, "args": ["serve", "--stdio"]})
         );
         assert!(
             text.contains("\"other\": { \"url\": \"https://x.example\" }"),
@@ -647,19 +958,9 @@ mod tests {
         let before = file.with_file_name("mcp.json.before-deskuse");
         assert_eq!(std::fs::read_to_string(before).unwrap(), theirs);
 
-        // Another copy of the program is told, and replaced when that is wanted.
-        let moved = Start {
-            command: r"D:\deskuse.exe".into(),
-            ..start()
-        };
-        let command = start().command;
-        assert_eq!(cursor.state(&home.0, &moved), State::Other { command });
-        cursor.connect(&home.0, &moved).unwrap();
-        assert_eq!(cursor.state(&home.0, &moved), State::Added);
-        cursor.disconnect(&home.0, &moved).unwrap();
-        let text = std::fs::read_to_string(&file).unwrap();
-        assert_eq!(text, theirs.trim_start_matches('\u{feff}'));
-        cursor.disconnect(&home.0, &moved).unwrap();
+        assert_eq!(home.disconnect("cursor").unwrap(), State::Added);
+        assert_eq!(home.text(r".cursor\mcp.json"), theirs);
+        assert_eq!(home.disconnect("cursor").unwrap(), State::NotAdded);
     }
 
     #[test]
@@ -671,91 +972,300 @@ mod tests {
             "gemini-cli",
             "antigravity",
             "cline",
+            "codex",
         ] {
-            let client = Client::by_id(id).unwrap();
-            client.connect(&home.0, &start()).unwrap();
+            home.connect(id).unwrap();
             assert_eq!(home.state(id), State::Added, "{id}");
         }
-        let theirs = "{\n  // my servers\n  \"mcpServers\": {}\n}";
-        let file = home.file(r".gemini\settings.json", theirs);
-        let gemini = Client::by_id("gemini-cli").unwrap();
-        assert!(matches!(home.state("gemini-cli"), State::Unreadable { .. }));
-        let why = format!("{:#}", gemini.connect(&home.0, &start()).unwrap_err());
-        assert!(why.contains("by hand"), "{why}");
-        assert_eq!(std::fs::read_to_string(file).unwrap(), theirs);
+        assert_eq!(home.text(CODEX), TABLE);
+        for (id, path, theirs) in [
+            (
+                "gemini-cli",
+                r".gemini\settings.json",
+                "{\n  // my servers\n  \"mcpServers\": {}\n}",
+            ),
+            ("codex", CODEX, "model = 'x'\nmodel = 'y'\n"),
+        ] {
+            home.file(path, theirs);
+            assert!(matches!(home.state(id), State::Unreadable { .. }), "{id}");
+            for done in [home.connect(id), home.disconnect(id)] {
+                let why = done.unwrap_err();
+                assert_eq!(why.problem, Problem::ByHand, "{id}");
+                assert!(why.detail.contains("line 2"), "{}", why.detail);
+            }
+            assert_eq!(home.text(path), theirs);
+        }
+    }
+
+    /// The options are the choice of the person, and one of them turns the questions on.
+    #[test]
+    fn an_entry_that_starts_this_program_is_not_touched() {
+        let home = Home::new("added");
+        for theirs in [
+            "[mcp_servers.deskuse]\ncommand = 'C:\\Tools\\deskuse\\deskuse.exe'\nargs = [\n  \"serve\",\n  \"--stdio\", # over stdio\n]\n",
+            "[mcp_servers.deskuse]\ncommand = '''\nC:\\Tools\\deskuse\\deskuse.exe'''\nargs = ['serve', '--stdio']\n",
+            "[mcp_servers.\"deskuse\"]\n\"command\" = \"c:/tools/deskuse/DeskUse.exe\"\n\"args\" = ['--config', 'x', 'serve', '--stdio', '--strict-approvals']\n",
+            "\u{feff}[mcp_servers.deskuse]\r\ncommand = 'C:\\Tools\\deskuse\\deskuse.exe'\r\nargs = ['serve', '--stdio']",
+            "[mcp_servers]\n'deskuse' = { command = 'C:\\Tools\\deskuse\\deskuse.exe', args = ['serve', '--stdio'] }\n",
+            "[mcp_servers]\n'deskuse'.command = 'C:\\Tools\\deskuse\\deskuse.exe'\ndeskuse.args = ['serve', '--stdio']\n",
+        ] {
+            assert_eq!(home.codex(theirs), (State::Added, theirs.to_string()));
+        }
+        let theirs = r#"{"mcpServers":{"deskuse":{"command":"C:\\Tools\\deskuse\\deskuse.exe","args":["serve","--stdio","--strict-approvals"],"timeout":600000,"env":{"A":"b"},"includeTools":["deskuse"]}}}"#;
+        home.file(r".gemini\settings.json", theirs);
+        assert_eq!(home.connect("gemini-cli").unwrap(), State::Added);
+        assert_eq!(home.text(r".gemini\settings.json"), theirs);
+        for folder in [".codex", ".gemini"] {
+            let files = std::fs::read_dir(home.0.home.join(folder)).unwrap();
+            assert_eq!(files.count(), 1, "{folder}");
+        }
     }
 
     #[test]
-    fn codex_gets_a_table_and_keeps_its_comments() {
-        let home = Home::new("toml");
-        let theirs = "# mine\nmodel = \"gpt\"\n\n[mcp_servers.other]\ncommand = \"npx\"\n";
-        let file = home.file(r".codex\config.toml", theirs);
-        let codex = Client::by_id("codex").unwrap();
-        assert_eq!(home.state("codex"), State::NotAdded);
-        codex.connect(&home.0, &start()).unwrap();
-        let ours = "\n[mcp_servers.deskuse]\ncommand = 'C:\\Tools\\deskuse\\deskuse.exe'\nargs = [\"serve\", \"--stdio\"]\ntool_timeout_sec = 120\n";
-        assert_eq!(
-            std::fs::read_to_string(&file).unwrap(),
-            format!("{theirs}{ours}")
-        );
+    fn a_program_is_known_by_the_name_that_windows_finds_it_under() {
+        let home = Home::new("name");
+        let program = home.file(r"bin\deskuse.exe", "MZ");
+        let start = Start {
+            command: program.display().to_string(),
+            ..start()
+        };
+        let args = start.args.clone();
+        for name in ["deskuse", "DeskUse.exe"] {
+            assert_eq!(start.compare(&home.0, name, &args), State::Added, "{name}");
+        }
+        let same = home.0.home.join(r"bin\..\bin\deskuse.exe");
+        let same = same.display().to_string();
+        assert_eq!(start.compare(&home.0, &same, &args), State::Added);
+        assert_eq!(start.compare(&home.0, OLD, &args), moved(OLD));
+        assert_eq!(start.compare(&home.0, "npx", &args), other("npx"));
+    }
 
-        // An entry that is there keeps what the person has added to it.
-        let own = "[ mcp_servers.\"deskuse\" ] # local\nenabled = true\ncommand = \"C:\\\\old.exe\"\nargs = ['serve']\n\n[tui]\ntheme = 'x'\n";
-        std::fs::write(&file, own).unwrap();
-        let command = r"C:\old.exe".to_string();
-        assert_eq!(home.state("codex"), State::Other { command });
-        codex.connect(&home.0, &start()).unwrap();
-        assert_eq!(home.state("codex"), State::Added);
-        let text = std::fs::read_to_string(&file).unwrap();
-        assert!(
-            text.contains("enabled = true\n\n[tui]\ntheme = 'x'\n"),
-            "{text}"
-        );
-        codex.disconnect(&home.0, &start()).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(&file).unwrap(),
-            "[tui]\ntheme = 'x'\n"
-        );
-
-        // The line ends of Windows stay as well.
-        std::fs::write(&file, "model = 'x'\r\n").unwrap();
-        codex.connect(&home.0, &start()).unwrap();
-        let text = std::fs::read_to_string(&file).unwrap();
-        assert_eq!(text.matches('\n').count(), text.matches("\r\n").count());
-
-        for form in [
-            "mcp_servers = { deskuse = { command = 'x' } }\n",
-            "mcp_servers.a.command = 'x'\n",
+    #[test]
+    fn a_program_that_has_moved_gets_its_new_place_and_keeps_the_rest() {
+        let home = Home::new("moved");
+        for theirs in [
+            "# mine\r\n[ mcp_servers.\"deskuse\" ] # local\r\nenabled = true\r\ncommand = 'D:\\old\\deskuse.exe' # here\r\nargs = [\r\n  'serve', '--stdio',\r\n  '--strict-approvals',\r\n]\r\n\r\n[tui]\r\ntheme = 'x'\r\n[mcp_servers.deskuse.env]\r\nA = 'b'",
+            "[mcp_servers]\ndeskuse = { env = { A = 'b' }, command = 'D:\\old\\deskuse.exe', args = ['serve', '--stdio'] }\n",
+            "mcp_servers = { deskuse = { command = 'D:\\old\\deskuse.exe', args = ['serve', '--stdio'] } }\n",
+            "mcp_servers.deskuse.command = 'D:\\old\\deskuse.exe'\nmcp_servers.deskuse.args = ['serve', '--stdio']\n",
         ] {
-            std::fs::write(&file, form).unwrap();
-            assert!(codex.connect(&home.0, &start()).is_err());
-            assert_eq!(std::fs::read_to_string(&file).unwrap(), form);
+            let after = theirs.replace(OLD, PROGRAM);
+            assert_eq!(home.codex(theirs), (moved(OLD), after));
+        }
+        let theirs = r#"{"mcpServers": {"deskuse": {"args": ["serve","--stdio","--full-tools"], "command": "D:\\old\\deskuse.exe", "env": {"A": "b"}}}}"#;
+        home.file(r".cursor\mcp.json", theirs);
+        assert_eq!(home.connect("cursor").unwrap(), moved(OLD));
+        assert_eq!(
+            home.text(r".cursor\mcp.json"),
+            theirs.replace(r"D:\\old", r"C:\\Tools\\deskuse")
+        );
+    }
+
+    #[test]
+    fn an_entry_without_the_words_for_stdio_gets_them() {
+        let home = Home::new("words");
+        for (theirs, ours, what) in [
+            (
+                "[mcp_servers.deskuse]\n  command = 'C:\\Tools\\deskuse\\deskuse.exe' # here\n  env = {}",
+                "[mcp_servers.deskuse]\n  command = 'C:\\Tools\\deskuse\\deskuse.exe' # here\n  args = [\"serve\", \"--stdio\"]\n  env = {}",
+                PROGRAM.to_string(),
+            ),
+            (
+                "[mcp_servers.deskuse]\ncommand = 'C:\\Tools\\deskuse\\deskuse.exe'",
+                "[mcp_servers.deskuse]\ncommand = 'C:\\Tools\\deskuse\\deskuse.exe'\nargs = [\"serve\", \"--stdio\"]\n",
+                PROGRAM.to_string(),
+            ),
+            (
+                "[mcp_servers]\ndeskuse.command = 'C:\\Tools\\deskuse\\deskuse.exe'\n",
+                "[mcp_servers]\ndeskuse.command = 'C:\\Tools\\deskuse\\deskuse.exe'\ndeskuse.args = [\"serve\", \"--stdio\"]\n",
+                PROGRAM.to_string(),
+            ),
+            (
+                "[mcp_servers]\ndeskuse = { command = 'C:\\Tools\\deskuse\\deskuse.exe' }\n",
+                "[mcp_servers]\ndeskuse = { command = 'C:\\Tools\\deskuse\\deskuse.exe', args = [\"serve\", \"--stdio\"] }\n",
+                PROGRAM.to_string(),
+            ),
+            (
+                "[mcp_servers.deskuse]\nargs = ['serve', '--strict-approvals']\ncommand = 'C:\\Tools\\deskuse\\deskuse.exe'\n",
+                "[mcp_servers.deskuse]\nargs = [\"serve\", \"--stdio\", \"--strict-approvals\"]\ncommand = 'C:\\Tools\\deskuse\\deskuse.exe'\n",
+                format!("{PROGRAM} serve --strict-approvals"),
+            ),
+        ] {
+            assert_eq!(home.codex(theirs), (moved(&what), ours.to_string()));
+        }
+        let theirs = r#"{"mcpServers":{"deskuse":{"command":"deskuse","env":{"A":"b"}}}}"#;
+        home.file(r".cursor\mcp.json", theirs);
+        assert_eq!(home.connect("cursor").unwrap(), moved("deskuse"));
+        let all: Value = serde_json::from_str(&home.text(r".cursor\mcp.json")).unwrap();
+        assert_eq!(
+            all["mcpServers"]["deskuse"],
+            json!({"command": PROGRAM, "args": ["serve", "--stdio"], "env": {"A": "b"}})
+        );
+    }
+
+    /// A key that belongs to an address makes Codex refuse its whole configuration when it is
+    /// next to a command.
+    #[test]
+    fn an_entry_that_is_something_else_is_replaced_as_a_whole() {
+        let home = Home::new("other");
+        const URL: &str = "https://pc.example/mcp";
+        let rest = "[tui]\ntheme = 'x'\n";
+        for (theirs, what) in [
+            (
+                "[mcp_servers.deskuse]\nurl = \"https://pc.example/mcp\"\nbearer_token_env_var = \"TOK\"\n\n[tui]\ntheme = 'x'\n\n[mcp_servers.deskuse.http_headers]\nX = 'y'\n",
+                URL,
+            ),
+            (
+                "[mcp_servers.deskuse]\ncommand = 'npx'\nargs = [\n  'some-server',\n]\n[mcp_servers.deskuse.env]\nA = 'b'\n\n[tui]\ntheme = 'x'\n",
+                "npx",
+            ),
+            (
+                "mcp_servers.deskuse = { url = 'https://pc.example/mcp', http_headers = { A = 'b' } }\n[tui]\ntheme = 'x'\n",
+                URL,
+            ),
+            ("[mcp_servers.deskuse.env]\nA = 'b'\n[tui]\ntheme = 'x'\n", "?"),
+        ] {
+            let ours = format!("{rest}\n{TABLE}");
+            assert_eq!(home.codex(theirs), (other(what), ours));
+        }
+        for address in ADDRESSES {
+            let entry = json!({"type": "http", address: URL, "headers": {"Authorization": "x"}});
+            let theirs = json!({"mcpServers": {"deskuse": entry}, "theme": "dark"});
+            home.file(r".cursor\mcp.json", &theirs.to_string());
+            assert_eq!(home.connect("cursor").unwrap(), other(URL));
+            let all: Value = serde_json::from_str(&home.text(r".cursor\mcp.json")).unwrap();
+            let entry = json!({"type": "stdio", "command": PROGRAM, "args": ["serve", "--stdio"]});
+            assert_eq!(
+                all,
+                json!({"mcpServers": {"deskuse": entry}, "theme": "dark"})
+            );
         }
     }
+
+    #[test]
+    fn codex_gets_a_table_and_everything_else_stays_letter_by_letter() {
+        let home = Home::new("toml");
+        for theirs in [
+            "# mine\nmodel = \"gpt\"\n\n[mcp_servers.other]\ncommand = \"npx\"\n",
+            "\u{feff}# mine\r\nmodel = 'x'   # with\ttabs\r\n\r\n\r\n[[a.b]]\r\nz = 1.50\r\ny = '''\r\ntwo\r\nlines'''\r\n\r\n[mcp_servers.other]\r\ncommand = 'npx'\r\n# the end\r\n",
+            // The parser would write these keys in another order.
+            "a.x = 1\nb = 2\na.y = 3\n\n[t]\n",
+            "mcp_servers.other.command = 'x'\n",
+        ] {
+            let end = if theirs.contains('\r') { "\r\n" } else { "\n" };
+            let ours = TABLE.replace('\n', end);
+            let with = format!("{theirs}{end}{ours}");
+            assert_eq!(home.codex(theirs), (State::NotAdded, with.clone()));
+            assert_eq!(home.without_codex(&with), theirs);
+        }
+        // Without a line end at the end, or with empty lines there.
+        let with = format!("model = 'x'\n\n{TABLE}");
+        assert_eq!(home.codex("model = 'x'").1, with);
+        assert_eq!(home.codex("model = 'x'\n\n").1, with);
+    }
+
+    /// Codex does not start when a table below the entry is left without it.
+    #[test]
+    fn removing_takes_every_table_of_the_entry_and_no_comment_of_another() {
+        let home = Home::new("remove");
+        let theirs = "# one\n[mcp_servers.deskuse.tools.deskuse]\napproval_mode = \"approve\"\n\n# two\n[mcp_servers.other]\ncommand = 'npx'\n\n[mcp_servers.\"deskuse\"]\n# ours\ncommand = 'deskuse'\n# ours as well\nargs = [ # and this\n  'serve',\n] # and this\n\n# --- work ---\n# [mcp_servers.old]\n# command = \"npx\"\n\n[tui]\ntheme = 'x'\n\n[ mcp_servers . deskuse . env ]\nA = 'b'\n\n[[mcp_servers.deskuse.list]]\nx = 1\n[[mcp_servers.deskuse.list]]\nx = 2\n# last\n";
+        let rest = "# one\n\n# two\n[mcp_servers.other]\ncommand = 'npx'\n\n# --- work ---\n# [mcp_servers.old]\n# command = \"npx\"\n\n[tui]\ntheme = 'x'\n\n# last\n";
+        assert_eq!(home.without_codex(theirs), rest);
+        for (theirs, rest) in [
+            (
+                "[mcp_servers]\n# a\ndeskuse = { command = 'x' } # b\nother = { command = 'y' }\n",
+                "[mcp_servers]\n# a\nother = { command = 'y' }\n",
+            ),
+            (
+                "[mcp_servers]\ndeskuse.command = 'x'\nother.command = 'y'\ndeskuse.env.A = '''\nb'''\n",
+                "[mcp_servers]\nother.command = 'y'\n",
+            ),
+            (
+                "\u{feff}[mcp_servers.deskuse]\r\ncommand = 'x'\r\n\r\n[tui]\r\n",
+                "\u{feff}[tui]\r\n",
+            ),
+            ("a = 1\n\n[mcp_servers.deskuse]\ncommand = 'x'", "a = 1\n"),
+        ] {
+            assert_eq!(home.without_codex(theirs), rest);
+        }
+    }
+
+    #[test]
+    fn a_form_that_cannot_be_changed_is_left_alone() {
+        let home = Home::new("form");
+        for theirs in [
+            "mcp_servers = { deskuse = { command = 'x' } }\n",
+            "mcp_servers = { other = { command = 'x' } }\n",
+            "mcp_servers = 5\n",
+        ] {
+            let file = home.file(CODEX, theirs);
+            let why = home.connect("codex").unwrap_err();
+            assert_eq!(why.problem, Problem::ByHand);
+            assert!(!why.detail.contains('\n'), "{}", why.detail);
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), theirs);
+            assert!(!file.with_file_name("config.toml.before-deskuse").exists());
+        }
+        for theirs in ["{\"mcpServers\": []}", "[]"] {
+            home.file(r".cursor\mcp.json", theirs);
+            let why = home.connect("cursor").unwrap_err();
+            assert_eq!(why.problem, Problem::ByHand, "{theirs}");
+            assert_eq!(home.text(r".cursor\mcp.json"), theirs);
+        }
+    }
+
+    #[test]
+    fn the_copy_is_from_before_deskuse_came_into_the_file() {
+        let home = Home::new("copy");
+        let copy = r".codex\config.toml.before-deskuse";
+        let theirs = "[mcp_servers.deskuse]\nurl = 'https://pc.example/mcp'\n";
+        home.codex(theirs);
+        assert_eq!(home.text(copy), theirs);
+        // Neither a second time, nor a new place, nor taking it out changes the copy.
+        home.connect("codex").unwrap();
+        home.codex(&TABLE.replace(PROGRAM, OLD));
+        home.disconnect("codex").unwrap();
+        assert_eq!(home.text(copy), theirs);
+        assert_eq!(home.text(CODEX), "");
+        home.codex("model = 'x'\n");
+        assert_eq!(home.text(copy), "model = 'x'\n");
+    }
+
+    /// Stands for the command of Claude Code: notes what it is asked for, and has done it when
+    /// there is a file `<what>.json` for it. Otherwise it says why not.
+    #[cfg(windows)]
+    fn claude(home: &Home) {
+        home.file(
+            r"bin\claude.cmd",
+            "@echo off\r\necho %*>>\"%~dp0..\\asked.txt\"\r\nif not exist \"%~dp0..\\%2.json\" (\r\n  echo Adding it\r\n  echo Not allowed by your organization 1>&2\r\n  echo.\r\n  exit /b 1\r\n)\r\ncopy /y \"%~dp0..\\%2.json\" \"%~dp0..\\.claude.json\" >nul\r\n",
+        );
+        home.file("remove.json", "{}");
+    }
+
+    #[cfg(windows)]
+    fn asked(home: &Home) -> Vec<String> {
+        let asked = home.text("asked.txt");
+        let _ = std::fs::remove_file(home.0.home.join("asked.txt"));
+        asked.lines().map(|line| line.trim().to_string()).collect()
+    }
+
+    #[cfg(windows)]
+    const ADD: &str = r"mcp add --transport stdio --scope user deskuse -- C:\Tools\deskuse\deskuse.exe serve --stdio";
+    #[cfg(windows)]
+    const REMOVE: &str = "mcp remove --scope user deskuse";
 
     /// Claude Code is asked to do it itself: its file is written all the time while it runs.
     #[cfg(windows)]
     #[test]
     fn claude_code_is_told_with_its_own_command() {
         let home = Home::new("claude");
-        // Stands for the real one: notes what it is asked for, and does it.
-        let entry =
-            json!({"mcpServers": {"deskuse": {"command": start().command, "args": start().args}}});
-        home.file("entry.json", &entry.to_string());
-        home.file(
-            r"bin\claude.cmd",
-            "@echo %*>>\"%~dp0..\\asked.txt\"\r\n@if \"%2\"==\"add\" copy /y \"%~dp0..\\entry.json\" \"%~dp0..\\.claude.json\" >nul\r\n@if \"%2\"==\"remove\" del \"%~dp0..\\.claude.json\"\r\n",
-        );
-        let claude = Client::by_id("claude-code").unwrap();
-        claude.connect(&home.0, &start()).unwrap();
-        assert_eq!(home.state("claude-code"), State::Added);
-        claude.connect(&home.0, &start()).unwrap();
-        claude.disconnect(&home.0, &start()).unwrap();
-        assert_eq!(home.state("claude-code"), State::NotAdded);
-        let asked = std::fs::read_to_string(home.0.home.join("asked.txt")).unwrap();
-        let asked: Vec<&str> = asked.lines().map(str::trim).collect();
-        let add = r"mcp add --transport stdio --scope user deskuse -- C:\Tools\deskuse\deskuse.exe serve --stdio";
-        let remove = "mcp remove --scope user deskuse";
-        assert_eq!(asked, [add, remove, add, remove]);
+        claude(&home);
+        let entry = json!({"command": PROGRAM, "args": start().args, "env": {"KEY1": "b"}});
+        let entry = json!({"mcpServers": {"deskuse": entry}}).to_string();
+        home.file("add.json", &entry);
+        assert_eq!(home.connect("claude-code").unwrap(), State::NotAdded);
+        assert_eq!(home.connect("claude-code").unwrap(), State::Added);
+        assert_eq!(home.disconnect("claude-code").unwrap(), State::Added);
+        assert_eq!(home.disconnect("claude-code").unwrap(), State::NotAdded);
+        assert_eq!(asked(&home), [ADD, REMOVE]);
     }
 }

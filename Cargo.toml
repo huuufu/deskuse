@@ -52,6 +52,7 @@ thiserror = "2"
 time = { version = "0.3.47", features = ["parsing"] }
 tokio = { version = "1", features = ["full"] }
 tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
 tower = "0.5"
 tower-http = { version = "0.6", features = ["cors", "trace"] }
 tracing = "0.1"

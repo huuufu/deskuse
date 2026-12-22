@@ -807,32 +807,38 @@ async fn a_client_on_this_pc_is_connected_with_a_click() {
         let connect = rig.page(Method::POST, "/api/local/clients/connect");
         connect.json(&body).send()
     };
-    let done: Value = ask(json!({"id": "cursor"}))
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let click = async || -> Value {
+        let done = ask(json!({"id": "cursor"})).await.unwrap();
+        done.json().await.unwrap()
+    };
+    let done = click().await;
     assert_eq!(
-        (&done["error"], cursor(&done)),
-        (&json!(null), json!("added"))
+        (&done["ok"], &done["problem"], cursor(&done)),
+        (&json!(true), &json!(null), json!("added"))
     );
     let file = rig.dir.join(r"home\.cursor\mcp.json");
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.contains("deskuse-under-test.exe"), "{text}");
+
+    // Another change is still running.
+    std::fs::write(&file, "{}").unwrap();
+    let running = rig.st.console.changing_client.lock().await;
+    let done = click().await;
+    assert_eq!(
+        (&done["ok"], &done["problem"], cursor(&done)),
+        (&json!(true), &json!("busy"), json!("not_added"))
+    );
+    drop(running);
+
     // A file that cannot be read stays as it is, and the page is told why.
     std::fs::write(&file, "{ // mine\n}").unwrap();
-    let done: Value = ask(json!({"id": "cursor"}))
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert!(
-        done["error"].as_str().unwrap().contains("by hand"),
-        "{done}"
+    let done = click().await;
+    assert_eq!(
+        (&done["ok"], &done["problem"], cursor(&done)),
+        (&json!(true), &json!("by_hand"), json!("unreadable"))
     );
-    assert_eq!(cursor(&done), "unreadable");
+    let detail = done["detail"].as_str().unwrap();
+    assert!(detail.contains("mcp.json was not changed"), "{detail}");
     let unknown = ask(json!({"id": "notepad"})).await.unwrap();
     assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
 
