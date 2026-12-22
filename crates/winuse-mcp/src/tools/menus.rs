@@ -195,10 +195,16 @@ impl ToolRegistry {
         // menu: the next letter would choose an entry of it.
         if classic && is_menu_open(window.hwnd) {
             let hwnd = window.hwnd;
-            let closed = tokio::task::spawn_blocking(move || !behind && close_open_menu(hwnd));
-            if !closed.await.unwrap_or(false) {
+            if behind {
                 return Err(needs_the_front(
                     "Using a menu of a window that has one open",
+                ));
+            }
+            let closed = tokio::task::spawn_blocking(move || close_open_menu(hwnd));
+            if !closed.await.unwrap_or(false) {
+                return Err(WinUseError::NotSupported(
+                    "A menu of this window is open and does not close, so nothing was done. Press Esc with hotkey first."
+                        .into(),
                 ));
             }
         }

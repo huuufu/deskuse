@@ -81,8 +81,9 @@ fn bar_of(hwnd: isize) -> Option<isize> {
     (bar != 0).then_some(bar)
 }
 
-/// Whether the program of a window has a menu open that Windows draws, and waits for a choice.
-pub fn is_menu_open(hwnd: isize) -> bool {
+/// The window whose menu is open in the program of `hwnd`, when Windows draws it. The menu that
+/// a field shows after a right click belongs to the field.
+fn owner_of_open_menu(hwnd: isize) -> Option<isize> {
     let mut info = GUITHREADINFO {
         cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
         ..Default::default()
@@ -93,14 +94,25 @@ pub fn is_menu_open(hwnd: isize) -> bool {
         thread != 0 && GetGUIThreadInfo(thread, &mut info).is_ok()
     };
     let menu = GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE;
-    known && info.flags.0 & menu.0 != 0
+    if !known || info.flags.0 & menu.0 == 0 {
+        return None;
+    }
+    match info.hwndMenuOwner.0 as isize {
+        0 => Some(hwnd),
+        owner => Some(owner),
+    }
+}
+
+/// Whether the program of a window has a menu open that Windows draws, and waits for a choice.
+pub fn is_menu_open(hwnd: isize) -> bool {
+    owner_of_open_menu(hwnd).is_some()
 }
 
 /// Close the menu that a window has open. True when none is open any more.
 pub fn close_open_menu(hwnd: isize) -> bool {
     let until = Instant::now() + CLOSES_WITHIN;
-    while is_menu_open(hwnd) {
-        if Instant::now() >= until || tell(hwnd, WM_CANCELMODE, 0, 0).is_err() {
+    while let Some(owner) = owner_of_open_menu(hwnd) {
+        if Instant::now() >= until || tell(owner, WM_CANCELMODE, 0, 0).is_err() {
             return false;
         }
         std::thread::sleep(Duration::from_millis(10));
