@@ -5,13 +5,29 @@ const RECIPES_EVERY_MS = 3000;
 let recipes = null; // null: not known
 let recipesAt = 0; // when they were asked for
 const openRecipes = new Set();
+const readRecipes = new Set(); // whose steps the person has had before them
 let recipeCards = 0; // how many were made: each has an id of its own
 
-async function loadRecipes() {
+// The page reads the list again by itself, too. Then the steps that the person has read stay as
+// they are: Run sends those, and the server refuses them when the file has others by now.
+// `fresh`: they have opened the view, or were told that it is read again.
+async function loadRecipes(fresh) {
   recipesAt = Date.now();
   try {
     const d = await getJson('/api/local/recipes');
-    if (d) recipes = d.recipes || [];
+    if (d) {
+      const now = d.recipes || [];
+      const before = fresh || !recipes ? [] : recipes;
+      if (fresh) { readRecipes.clear(); for (const name of openRecipes) readRecipes.add(name); }
+      // Nobody loses the field they are typing in: the next letters would be keys of the page.
+      const field = document.activeElement.closest('.recipe input');
+      const typedIn = (r) => !!field && $('recipeList').rowsByKey.get(r.name).contains(field);
+      recipes = now.map((r) => {
+        const old = before.find((b) => b.name === r.name);
+        const stays = old && old.text !== r.text && (readRecipes.has(r.name) || typedIn(r));
+        return stays ? Object.assign(old, { age_sec: r.age_sec }) : r;
+      }).concat(before.filter((b) => typedIn(b) && !now.some((r) => r.name === b.name)));
+    }
   } catch (_) {}
   renderRecipes();
 }
@@ -39,7 +55,7 @@ function recipeStep(step, values) {
     return key;
   };
   const add = (className, what) => { if (what) text.append(' ', withGaps(el('span', className), what, values)); };
-  const how = take('button', BUTTON) || take('clicks', CLICKS);
+  const how = step.action === 'click' ? take('button', BUTTON) || take('clicks', CLICKS) : '';
   text.appendChild(el('b', '', how ? t(how) : actionTitle(step.action)));
   add('step-about', step.target);
   // Typing a line break is pressing Enter.
@@ -58,7 +74,7 @@ function recipeCard(r, old) {
   const id = 'recipe-' + recipeCards++;
   const labelled = (btn, key) => btn.setAttribute('aria-label', t(key) + ' \u00b7 ' + visible(r.name));
   const head = button('recipe-head', '', () => {
-    if (openRecipes.has(r.name)) openRecipes.delete(r.name); else openRecipes.add(r.name);
+    if (openRecipes.has(r.name)) openRecipes.delete(r.name); else { openRecipes.add(r.name); readRecipes.add(r.name); }
     const now = openRecipes.has(r.name);
     head.setAttribute('aria-expanded', now ? 'true' : 'false');
     show(more, now);
@@ -123,7 +139,7 @@ function renderRecipes() {
 }
 // The text goes along: what runs is what the person has read, or nothing.
 async function runRecipe(r, values, btn) {
-  if (await post('/api/local/recipes/run', { name: r.name, text: r.text, values: values }, btn)) { toast('web.recipes.started'); go('live'); } else loadRecipes();
+  if (await post('/api/local/recipes/run', { name: r.name, text: r.text, values: values }, btn)) { toast('web.recipes.started'); go('live'); } else loadRecipes(true);
 }
 async function deleteRecipe(r, btn) {
   if (await post('/api/local/recipes/delete', { name: r.name }, btn)) toast('web.recipes.deleted');

@@ -1125,7 +1125,15 @@ mod tests {
     fn run_sends_what_the_page_shows() {
         let run = function_of(console_js("recipes.js"), "runRecipe");
         assert!(run.contains("text: r.text"));
-        assert!(run.contains("else loadRecipes();"));
+        // Only this, and opening the view, takes in other steps than those that they have read.
+        assert!(run.contains("else loadRecipes(true);"));
+        let fresh = CONSOLE_JS
+            .iter()
+            .map(|(_, js)| js.matches("loadRecipes(true)").count());
+        assert_eq!(fresh.sum::<usize>(), 2);
+        // An argument that a click has must not stand for the name of another action.
+        let step = function_of(console_js("recipes.js"), "recipeStep");
+        assert!(step.contains("step.action === 'click' ? take('button', BUTTON)"));
         let api = console_js("api.js");
         for refused in [
             "own_input",

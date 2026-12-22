@@ -41,7 +41,7 @@ function onView(changed) {
     if (view !== 'live') { liveScene.clear(); pastId = ''; }
     if (view === 'live') { shownFrame = null; renderPicture(); renderStrip(); renderTimeline(); renderAsk(); }
     if (view === 'approvals') { renderApprovalsView(); refreshGrants(); }
-    if (view === 'recipes') { renderRecipes(); loadRecipes(); }
+    if (view === 'recipes') { renderRecipes(); loadRecipes(true); }
     if (view === 'connect') { renderConnect(); clientTrouble.clear(); loadClients(); }
     if (view === 'diagnostics') { renderDiagnostics(); loadDiagnostics(); }
     if (view === 'settings') { renderSettings(); renderSetNav(); }
