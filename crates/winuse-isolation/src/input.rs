@@ -1,9 +1,16 @@
 //! What the input actions need, one type per action. The tools fill them in, the drivers carry
 //! them out, and a guest agent gets them as JSON. A field that is missing there has its
-//! default, so an agent and a server of different versions still understand each other.
+//! default, so an agent and a server of different versions still understand each other. A
+//! field that an agent does not know is left out without a word, though: what came later is
+//! only sent to agents that say they understand it ([`INPUT_VERSION`]).
 
 use serde::{Deserialize, Serialize};
 use winuse_common::{ElementNode, PointerButton, DRAG_DURATION_MS_DEFAULT};
+
+/// What a guest agent understands. 1, up to DeskUse 2.1: no keys held during a mouse action,
+/// nothing held for a time or repeated, no moving without a click, no stops in a drag, and text
+/// only for a control or for what has the focus. 2: all of that.
+pub const INPUT_VERSION: u64 = 2;
 
 /// Most times a chord is pressed in one action.
 pub const REPEAT_MAX: u32 = 50;

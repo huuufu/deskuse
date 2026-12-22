@@ -186,6 +186,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Its menus and windows without a title are hidden now too.
 - stdio: several requests in one line (a JSON-RPC batch, part of protocol
   version 2025-03-26) are answered. They got a single error without an id.
+- Guest modes: an agent of an older version is not asked for what it does not
+  know. It would type into the field that happens to have the focus instead of
+  the one at the given place, and click without the keys that are to be held,
+  and report success.
 - The emergency-stop hotkey could fail while an action was running. The keyboard
   hook answered every key press of the person by releasing the modifier keys, and
   so took Ctrl and Alt out of Ctrl+Alt+F12.

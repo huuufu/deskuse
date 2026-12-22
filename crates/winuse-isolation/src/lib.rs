@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -545,6 +546,8 @@ pub struct GuestAgentDriver {
     base_url: String,
     token: String,
     http: reqwest::Client,
+    /// The [`INPUT_VERSION`] of the agent; 0 while it is not known.
+    input_version: AtomicU64,
 }
 
 impl GuestAgentDriver {
@@ -558,7 +561,42 @@ impl GuestAgentDriver {
             base_url: format!("http://{host}:{port}"),
             token: token.to_string(),
             http,
+            input_version: AtomicU64::new(0),
         }
+    }
+
+    /// Asked once, and again after the agent could not be reached: it may have been updated.
+    async fn input_version(&self) -> WinUseResult<u64> {
+        let known = self.input_version.load(Ordering::Acquire);
+        if known != 0 {
+            return Ok(known);
+        }
+        let answer = self.http.get(format!("{}/health", self.base_url)).send();
+        let answer = answer.await.map_err(|e| self.unreachable(&e))?;
+        let about = answer.json::<Value>().await.unwrap_or_default();
+        let version = about["input"].as_u64().unwrap_or(1);
+        self.input_version.store(version, Ordering::Release);
+        Ok(version)
+    }
+
+    /// An agent of an older version would leave this out, do something else, and say that it
+    /// is done.
+    async fn needs(&self, version: u64, what: &str) -> WinUseResult<()> {
+        if self.input_version().await? >= version {
+            return Ok(());
+        }
+        Err(WinUseError::NotSupported(format!(
+            "The guest agent is an older version that cannot do this ({what}). The person has to update DeskUse in the guest."
+        )))
+    }
+
+    fn unreachable(&self, why: &reqwest::Error) -> WinUseError {
+        self.input_version.store(0, Ordering::Release);
+        WinUseError::Internal(format!(
+            "Guest Agent ({}) unreachable at {}: {why}",
+            self.mode.as_str(),
+            self.base_url
+        ))
     }
 
     /// An input action: what was asked for goes along as JSON, the answer says what was done.
@@ -580,13 +618,7 @@ impl GuestAgentDriver {
             .json(&body)
             .send()
             .await
-            .map_err(|e| {
-                WinUseError::Internal(format!(
-                    "Guest Agent ({}) unreachable at {}: {e}",
-                    self.mode.as_str(),
-                    self.base_url
-                ))
-            })?;
+            .map_err(|e| self.unreachable(&e))?;
         if !resp.status().is_success() {
             let status = resp.status();
             let text = resp.text().await.unwrap_or_default();
@@ -656,28 +688,52 @@ impl IsolationDriver for GuestAgentDriver {
     }
 
     async fn click(&self, input: &ClickInput) -> WinUseResult<ActionOutcome> {
+        if !input.modifiers.is_empty() || input.hold_ms > 0 {
+            self.needs(2, "modifiers, hold_ms").await?;
+        }
         self.act("/api/click", input).await
     }
 
     async fn move_pointer(&self, x: i32, y: i32) -> WinUseResult<ActionOutcome> {
+        self.needs(2, "move").await?;
         self.act("/api/move", &json!({ "x": x, "y": y })).await
     }
 
     async fn type_text(&self, input: &TypeInput) -> WinUseResult<ActionOutcome> {
+        let place = input.screen_xy.filter(|_| input.element.is_none());
+        if place.is_some() && self.input_version().await? < 2 {
+            // Such an agent types where the focus is and does not look at the place.
+            let click = ClickInput {
+                screen_xy: place,
+                prefer_cursorless: false,
+                ..ClickInput::default()
+            };
+            self.act("/api/click", &click).await?;
+            tokio::time::sleep(Duration::from_millis(55)).await;
+        }
         self.act("/api/type", input).await
     }
 
     async fn hotkey(&self, input: &KeysInput) -> WinUseResult<ActionOutcome> {
+        if input.repeat > 1 || input.hold_ms > 0 {
+            self.needs(2, "repeat, hold_ms").await?;
+        }
         self.act("/api/hotkey", input).await
     }
 
     async fn scroll(&self, input: &ScrollInput) -> WinUseResult<ActionOutcome> {
+        if !input.modifiers.is_empty() {
+            self.needs(2, "modifiers").await?;
+        }
         self.act("/api/scroll", input).await
     }
 
     async fn drag(&self, input: &DragInput) -> WinUseResult<ActionOutcome> {
+        if input.path.len() > 2 || !input.modifiers.is_empty() {
+            self.needs(2, "via, modifiers").await?;
+        }
         let mut body = json!(input);
-        // An agent of version 2.1 or older knows the first and the last point only.
+        // What an agent of version 1 reads instead of the path.
         if let (Some(from), Some(to)) = (input.path.first(), input.path.last()) {
             body["sx"] = json!(from.0);
             body["sy"] = json!(from.1);
@@ -1018,6 +1074,106 @@ mod tests {
         assert_eq!(code(Err("no answer".into())), Err("STALE_ELEMENT"));
         assert_eq!(code(Ok(Some(control(false)))), Ok(()));
         assert_eq!(code(Ok(None)), Ok(()));
+    }
+
+    /// Something that answers like a guest agent, and notes what it was asked.
+    async fn guest(
+        health: Value,
+    ) -> (
+        GuestAgentDriver,
+        Arc<std::sync::Mutex<Vec<(String, Value)>>>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let notes = Arc::clone(&asked);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = Vec::new();
+                let (head, body) = loop {
+                    let mut part = [0u8; 4096];
+                    let n = stream.read(&mut part).await.unwrap();
+                    request.extend_from_slice(&part[..n]);
+                    let text = String::from_utf8_lossy(&request).to_string();
+                    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                        continue;
+                    };
+                    let length: usize = head
+                        .lines()
+                        .filter_map(|l| {
+                            l.to_lowercase()
+                                .strip_prefix("content-length:")?
+                                .trim()
+                                .parse()
+                                .ok()
+                        })
+                        .next()
+                        .unwrap_or(0);
+                    if body.len() >= length {
+                        break (head.to_string(), body.to_string());
+                    }
+                };
+                let path = head.split(' ').nth(1).unwrap_or("").to_string();
+                let answer = if path == "/health" {
+                    health.to_string()
+                } else {
+                    let body = serde_json::from_str(&body).unwrap_or(Value::Null);
+                    notes.lock().unwrap().push((path, body));
+                    json!({ "ok": true, "detail": "done" }).to_string()
+                };
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
+                    answer.len()
+                );
+                stream.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        let driver = GuestAgentDriver::new(IsolationMode::HyperV, "127.0.0.1", port, "t");
+        (driver, asked)
+    }
+
+    /// The agent in the guest is often not updated together with the server. One of version
+    /// 2.1 does not know the place of a text: it cleared and filled in the field that happened
+    /// to have the focus. And a click with ctrl became a click without, reported as done.
+    #[tokio::test]
+    async fn an_older_guest_agent_is_not_asked_for_what_it_does_not_know() {
+        let typing = TypeInput {
+            screen_xy: Some((30, 40)),
+            text: "hello".into(),
+            clear_first: true,
+            ..Default::default()
+        };
+        let add_to_selection = ClickInput {
+            screen_xy: Some((5, 6)),
+            modifiers: vec!["ctrl".into()],
+            ..Default::default()
+        };
+        let paths = |asked: &std::sync::Mutex<Vec<(String, Value)>>| -> Vec<String> {
+            let asked = asked.lock().unwrap();
+            asked.iter().map(|(path, _)| path.clone()).collect()
+        };
+
+        let (old, asked) = guest(json!({ "ok": true, "role": "guest_agent" })).await;
+        old.type_text(&typing).await.unwrap();
+        assert_eq!(paths(&asked), ["/api/click", "/api/type"]);
+        assert_eq!(asked.lock().unwrap()[0].1["screen_xy"], json!([30, 40]));
+        let why = old.click(&add_to_selection).await.unwrap_err();
+        assert_eq!(why.code(), "NOT_SUPPORTED");
+        assert!(old.move_pointer(1, 2).await.is_err());
+        let ten_times = KeysInput {
+            keys: vec!["down".into()],
+            repeat: 10,
+            ..Default::default()
+        };
+        assert!(old.hotkey(&ten_times).await.is_err());
+        assert_eq!(paths(&asked).len(), 2, "nothing else was asked for");
+
+        let health = json!({ "ok": true, "input": INPUT_VERSION });
+        let (new, asked) = guest(health).await;
+        new.type_text(&typing).await.unwrap();
+        new.click(&add_to_selection).await.unwrap();
+        assert_eq!(paths(&asked), ["/api/type", "/api/click"]);
     }
 
     /// A driver that does nothing and says so.

@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use winuse_common::{AppConfig, IsolationMode, RuntimeState, WinUseResult};
 use winuse_isolation::{
     ActionOutcome, ClickInput, DragInput, HostDriver, IsolationDriver, KeysInput, ScrollInput,
-    TypeInput,
+    TypeInput, INPUT_VERSION,
 };
 use winuse_security::{constant_time_eq, PolicyEngine};
 
@@ -49,7 +49,10 @@ pub async fn run_guest_agent_server(
     let app = Router::new()
         .route(
             "/health",
-            get(|| async { Json(json!({ "ok": true, "role": "guest_agent" })) }),
+            get(|| async {
+                let about = json!({ "ok": true, "role": "guest_agent", "input": INPUT_VERSION });
+                Json(about)
+            }),
         )
         .route("/api/list_windows", post(h_list_windows))
         .route("/api/observe", post(h_observe))
