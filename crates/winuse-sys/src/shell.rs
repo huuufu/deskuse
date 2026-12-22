@@ -289,6 +289,20 @@ struct ShellSession {
 }
 
 impl ShellSession {
+    /// Release the Job Object of a session whose root has exited, once nothing is left in it, and
+    /// mark the session as terminated so that it is never targeted again. False while detached
+    /// descendants are alive: an emergency stop kills them through the job, without a bare PID.
+    fn let_go_of_empty_job(&self) -> bool {
+        let mut job = self.job.lock();
+        match job.as_ref().and_then(|j| j.active_processes()) {
+            Some(1..) => return false,
+            Some(0) => *job = None,
+            None => {}
+        }
+        self.terminated.store(true, Ordering::Release);
+        true
+    }
+
     fn append_output(&self, chunk: &[u8]) {
         let mut buf = self.output.lock();
         buf.extend(chunk);
@@ -546,25 +560,16 @@ impl ShellManager {
             // Release fallback process handle after root exited so OS resources are reclaimed.
             *s_wait.proc_handle.lock() = None;
 
-            // If no detached grandchildren remain inside the Job Object, release the job and mark
-            // terminated=true immediately so historical completed sessions are never re-targeted.
-            let mut job_guard = s_wait.job.lock();
-            match job_guard.as_ref().and_then(|j| j.active_processes()) {
-                Some(0) => {
-                    *job_guard = None;
-                    s_wait.terminated.store(true, Ordering::Release);
-                }
-                None => {
-                    s_wait.terminated.store(true, Ordering::Release);
-                }
-                Some(_) => {
-                    // Detached descendant(s) are still alive inside the kernel Job Object.
-                    // Keep the job handle so emergency stop / shutdown kills them safely without bare-PID lookup.
-                }
-            }
-            drop(job_guard);
-
+            let mut ended = s_wait.let_go_of_empty_job();
             done_notify_bg.notify_waiters();
+            // The console host of a command is in the job as well, and ends a moment later.
+            for _ in 0..20 {
+                if ended {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                ended = s_wait.let_go_of_empty_job();
+            }
         });
 
         let wait_dur = Duration::from_millis(timeout_ms.clamp(200, 120_000));
@@ -1089,8 +1094,19 @@ mod tests {
         assert!(!res.running);
         assert_eq!(res.exit_code, Some(0));
 
-        // Give the background wait task a moment to clean up empty job & set terminated=true.
-        tokio::time::sleep(Duration::from_millis(60)).await;
+        // Its console host ends a moment after it, and a busy PC takes its time.
+        let marked = async {
+            let done = || {
+                mgr.sessions
+                    .iter()
+                    .all(|s| s.terminated.load(Ordering::Acquire))
+            };
+            while !done() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let marked = tokio::time::timeout(Duration::from_secs(10), marked).await;
+        marked.expect("a session that has ended is marked as such");
         let killed = mgr.kill_all_sessions().await;
         assert_eq!(
             killed, 0,

@@ -342,6 +342,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A command that had ended was looked after until DeskUse itself ended when its
+  console took a moment longer: the handle was kept, and an emergency stop
+  counted it as one more command that it had stopped.
 - `type` with `clear_first: false` replaced the text of a field that UI Automation
   can set. It is added at the end now.
 - The screenshot after an action that closes a window shows the monitor on which
