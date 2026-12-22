@@ -39,7 +39,7 @@ Yes: add DeskUse to the client's MCP configuration, and the client starts it on 
 
 ### Why does my AI client see only one tool?
 
-By default DeskUse exposes one tool, `deskuse`, and the AI picks an operation with its `action` parameter; start the server with `--full-tools` to list 35 tools instead: `deskuse` plus 34 fine-grained ones. One tool keeps the list short, and every client sees the same list. The trade-off is that allowing the tool once in your client allows every action, from a screenshot to a shell command. See [Tool reference](../reference/tools.md#one-tool-or-35).
+By default DeskUse exposes one tool, `deskuse`, and the AI picks an operation with its `action` parameter; start the server with `--full-tools` to list 41 tools instead: `deskuse` plus 40 fine-grained ones. One tool keeps the list short, and every client sees the same list. The trade-off is that allowing the tool once in your client allows every action, from a screenshot to a shell command. See [Tool reference](../reference/tools.md#one-tool-or-41).
 
 ### Do I need a tunnel?
 
@@ -65,11 +65,23 @@ By default it runs everything except a short always-denied list without asking y
 
 ### How do I stop it?
 
-Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>, or use **Emergency stop** in the local console or tray menu, and every action except a status check is refused until you choose **Resume AI control** there. Using your mouse or keyboard while the AI clicks or types also pauses it until you resume. In stdio mode there is no console or tray, so you restart the server from your client. The hotkey can fail if another program already owns it, so test it once. See [Staying in control](../concepts/human-control.md).
+Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>, or use **Emergency stop** in the local console or tray menu, and every action except a status check is refused until you press **Resume**. To interrupt it for a moment, move the mouse while it clicks or types: it lets go at once, and a pill at the top of the screen offers **Resume** and **Stop**. The hotkey can fail if another program already owns it, so test it once. See [Staying in control](../concepts/human-control.md).
+
+### What happens when I touch the mouse while the AI works?
+
+The AI lets go of the mouse and the keyboard, and you are in control. If you then do nothing for 10 seconds, control goes back to the AI, and the model is told to look at the screen again first; the pill at the top of the screen counts the seconds down. If you interrupt a second time soon after that, the AI waits until you press **Resume**. The time can be changed, or turned off, with `control_guard.resume_after_idle_sec`. See [Human yield](../concepts/human-control.md#human-yield).
+
+### What is the second pointer on my screen?
+
+It is a drawing that shows where the AI acts. It belongs to the live overlay, together with the lit edges of the screen, a frame around the control that is about to be used, and the pill that says what is happening. Clicks go through it, and it is not in the screenshots the AI gets or in screen recordings. You can turn each part off in `config.json`. See [The live overlay](../concepts/human-control.md#the-live-overlay).
+
+### Can the AI look at my screen without touching anything?
+
+Yes: set `look_only` to `true` in the `control_guard` section of `config.json` and restart the server. The AI can then look, read and point something out to you, and every click, key press, window change and program start is refused. Shell, file and browser actions are not covered; turn them off separately if you want none of them. See [Look only](../concepts/human-control.md#look-only).
 
 ### What is sent to the AI provider?
 
-Everything the AI observes goes to your AI client and its model provider: screenshots of the screen, the names of on-screen elements, file and document contents and shell output. Before that, the server blacks out password managers and password fields and scrubs known secret formats from text, but anything else visible on screen is sent as an image. The server keeps observations in memory only and writes no log files. See [What leaves your PC](../concepts/privacy.md).
+Everything the AI observes goes to your AI client and its model provider: screenshots of the screen, the names of on-screen elements, the text of windows it reads, file and document contents and shell output. Before that, the server blacks out password managers and password fields and scrubs known secret formats from text, but anything else visible on screen is sent as an image. The server keeps observations in memory only; in HTTP mode it writes one line per request to a log file, without arguments or results. See [What leaves your PC](../concepts/privacy.md).
 
 ### Can the AI see my passwords?
 
@@ -95,7 +107,7 @@ The binaries are not code-signed yet, so SmartScreen shows "Windows protected yo
 
 ### Does it work while the screen is locked?
 
-No. Screen capture needs an unlocked, interactive desktop, so on a locked screen observations fail with `BitBlt/GetDIBits captured 0 scanlines (screen locked or non-interactive session)`. Keep the PC on, signed in and unlocked while the AI works. See [Troubleshooting](./troubleshooting.md#bitbltgetdibits-captured-0-scanlines-screen-locked-or-non-interactive-session).
+No. Screen capture needs an unlocked, interactive desktop, so on a locked screen observations fail with `Windows gave no picture of the screen (…)`. Keep the PC on, signed in and unlocked while the AI works, and do not minimize the window of a Remote Desktop client it works in. See [Troubleshooting](./troubleshooting.md#windows-gave-no-picture-of-the-screen-).
 
 ## Features and limits
 
@@ -106,6 +118,10 @@ Partly: the Chrome actions work only with a Chrome you start yourself with a rem
 ### Can it edit my Excel and Word files?
 
 It reads Excel, Word, PDF and CSV files and creates new `.xlsx` and `.docx` files, but it does not edit existing documents; writing to the name of an existing file replaces that file without asking. PDF reading is text extraction only, with no OCR for scanned pages. To change an existing document, the AI can work in the real Excel or Word window instead. See [Work with Excel, Word, PDF and CSV files](../guides/office-documents.md).
+
+### Can it repeat a task without working it out again?
+
+Yes, as long as the steps are the same: the AI can keep a sequence of steps under a name and run it again in one call, with other values such as another month. Ask it to "keep these steps as a recipe". It finds the controls by name, so a recipe stops working when the program changes its labels. See [Recipes](../guides/recipes.md).
 
 ### Which languages does it support?
 

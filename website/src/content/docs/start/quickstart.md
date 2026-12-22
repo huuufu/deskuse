@@ -46,7 +46,7 @@ C:\Tools\deskuse\deskuse.exe doctor
     { "index": 0, "is_primary": true, "rect": { "bottom": 1080, "left": 0, "right": 1920, "top": 0 }, "scale_factor": 1.0 }
   ],
   "monitors_count": 1,
-  "version": "2.1.1",
+  "version": "2.2.0",
   "visible_windows_count": 12,
   "winrt_ocr_available": true
 }
@@ -128,21 +128,21 @@ The same command and arguments work in any MCP client that can start a local pro
    Open Notepad and type "Hello from my AI client".
    ```
 
-   Keep your hands off the mouse and keyboard while it works (see the caution below).
+   While it works, a pill at the top of the screen says what is happening. If you touch the mouse or keyboard in the middle, the AI lets go and goes on when you have been idle for 10 seconds.
 
-[Your first tasks](./first-task.md) walks through clicking numbered elements, typing, running commands and stopping the AI.
+[Your first tasks](./first-task.md) walks through using controls by name and number, typing, running commands and stopping the AI.
 
 ## What just happened
 
-- **Your client saw one tool, `deskuse`.** All actions go through it. Start the server with `--full-tools` to list 35 tools instead: `deskuse` plus 34 fine-grained ones.
+- **Your client saw one tool, `deskuse`.** All actions go through it. Start the server with `--full-tools` to list 41 tools instead: `deskuse` plus 40 fine-grained ones.
 - **A screenshot was sent to your AI client.** Each observation, and the result of each click, typing or other screen action, includes an image of the screen, which goes to your client and its model provider. Password-manager windows are blacked out in every image; password fields are blacked out in observations and, in most cases, in the screenshot after an action (a login form that appears right after an action can still show in that one image). Everything else visible is sent as it is. See [What leaves your PC](../concepts/privacy.md).
 - **Approvals are off by default.** Actions the policy rates as high risk, such as clicking a "Delete" button or running `Remove-Item`, run without asking. `--strict-approvals` turns prompts on, but in stdio mode they cannot be answered (see below). The [security model](../concepts/security-model.md) has the full defaults.
-- **<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> stops it.** The emergency stop refuses every tool call except a status check, and ends the shell sessions the AI started.
+- **<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> stops it.** The emergency stop refuses every tool call except a status check, and ends the shell sessions the AI started. To let the AI go on, press **Resume** in the pill at the top of the screen.
 
 :::caution[Limits of stdio mode]
 In stdio mode there is no console and no tray icon. That means:
 
-- **No resume.** After an emergency stop, or after you touched the mouse or keyboard while the AI was acting, the server refuses every action except a status check until it is restarted. Restart your client so that it starts the server again.
+- **The pill is the only place to resume.** After an emergency stop, press **Resume** in the pill at the top of the screen. If you turned the pill off or start the server with `--no-guards`, restart your client instead, so that it starts the server again.
 - **No approval prompts.** With `--strict-approvals`, every high-risk action waits 60 seconds and then fails with `APPROVAL_TIMEOUT`.
 - **The hotkey may belong to another copy.** If DeskUse is already running in the tray, that copy owns <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd>, and pressing it stops the tray copy, not the one your client started. Exit the tray copy first if you want the hotkey for your client.
 

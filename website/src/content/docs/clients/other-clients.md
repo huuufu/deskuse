@@ -46,10 +46,10 @@ Optional arguments:
 
 | Argument | Where | Effect |
 | --- | --- | --- |
-| `--full-tools` | after `--stdio` | List 35 tools (`deskuse` plus 34 fine-grained ones) instead of `deskuse` alone. See [Tool reference](../reference/tools.md) |
+| `--full-tools` | after `--stdio` | List 41 tools (`deskuse` plus 40 fine-grained ones) instead of `deskuse` alone. See [Tool reference](../reference/tools.md) |
 | `--config <path>` | before `serve` | Use another `config.json`. Its folder then also holds `policy.yaml` and the other state files, unless the file says otherwise |
 | `--strict-approvals` | after `--stdio` | Turns approvals on, but in stdio mode nothing can show the question: every high-risk action fails with `APPROVAL_TIMEOUT` after 60 seconds |
-| `--no-guards` | after `--stdio` | Turns off the emergency-stop hotkeys, the pause when you touch the mouse or keyboard, and the amber border. Not recommended |
+| `--no-guards` | after `--stdio` | Turns off the emergency-stop hotkeys, the pause when you touch the mouse or keyboard, and the live overlay. Not recommended |
 
 With `--config`, the arguments look like this:
 
@@ -59,7 +59,7 @@ With `--config`, the arguments look like this:
 }
 ```
 
-Read [Limits of stdio mode](./index.md#limits-of-stdio-mode) before you rely on stdio: there is no console, no resume control and no way to answer approval prompts. Full flag list: [Command-line reference](../reference/cli.md).
+Read [Limits of stdio mode](./index.md#limits-of-stdio-mode) before you rely on stdio: there is no console, no tray and no way to answer approval prompts; the pill at the top of the screen is the only place to resume. Full flag list: [Command-line reference](../reference/cli.md).
 
 ## Streamable HTTP
 

@@ -1,0 +1,97 @@
+---
+title: "Recipes: keep steps that worked and run them again"
+description: Let the AI keep a sequence of steps under a name and run it again in one call, with other values. What can be kept, where it is stored, and the limits.
+sidebar:
+  label: Recipes
+  order: 45
+---
+
+A recipe is a batch of steps that the AI keeps under a name once all of them have worked; later it runs all of them again in one call, with other values where the steps have gaps.
+
+The first time, a model needs several turns to find out how a report is exported from a program. The second time the steps are the same, and only the month is different. A recipe saves the turns in between.
+
+## Keep a recipe
+
+1. Let the AI do the task once, step by step. Any prompt will do, for example:
+
+   ```text wrap
+   In the Ledger window, export the report for March as a PDF.
+   ```
+
+2. When it has worked, ask the AI to keep the steps:
+
+   ```text wrap
+   Do that again for April in one batch, and keep it as a recipe called "Export report". The month should be a value I can change.
+   ```
+
+   The model sends the steps with `save_as`. `{{month}}` is a gap, and `values` says what goes into it this time:
+
+   ```json
+   {
+     "action": "batch",
+     "target_window": "Ledger",
+     "save_as": "Export report",
+     "values": { "month": "April" },
+     "steps": [
+       { "action": "click", "find": "Export" },
+       { "action": "type", "find": "Month", "text": "{{month}}", "clear_first": true },
+       { "action": "click", "find": "Create PDF", "role": "button" },
+       { "action": "wait", "find": "Export finished", "timeout_ms": 20000 }
+     ]
+   }
+   ```
+
+3. Check the answer. `saved_as` with the name means that the recipe is kept. If a step failed, nothing is kept, and `note` says so.
+
+A name has at most 60 characters. Names that differ only in capitals, spaces and signs are the same recipe, and keeping a recipe under a name that exists replaces the old one.
+
+## Run it again
+
+Ask for it by its name:
+
+```text wrap
+Run the recipe "Export report" for May.
+```
+
+```json
+{ "action": "batch", "recipe": "Export report", "values": { "month": "May" } }
+```
+
+The answer is that of a batch: what each step did, and a screenshot at the end. A step that fails ends the recipe there, unless it says `"on_fail": "continue"`. If a value is missing, nothing runs, and the error names the values that are needed. A value is a text, a number, or true or false.
+
+The `status` action lists the recipes with the number of their steps and the names of their values, so the model can find out what there is. With `target_window` in the call, a recipe runs in another window than the one it was kept for.
+
+## What can be kept
+
+| In a step | Kept? |
+| --- | --- |
+| `find` with `role`, `near`, `nth`; `target_window`; text, shortcuts, waits | Yes |
+| `x` and `y` of `window_control`, which say where a window goes | Yes |
+| Numbers of controls (`element_id`), coordinates, `region`, `via`, window handles (`hwnd`), `observation_id`, `session_id`, `tab_id` | No: they are only good for one screenshot or one run. The call is refused before a step runs. |
+| A text that looks like a secret or personal data, by the [redaction rules](../reference/policy.md#redaction-rules) of the policy | No. Use a gap and pass the text in `values`; values are not stored. |
+
+A recipe has at most 50 steps, like every batch. Shell, file and document steps can be part of it.
+
+## Where recipes are stored
+
+Each recipe is a file in the `recipes` folder of the data folder (`%LOCALAPPDATA%\DeskUse\recipes` by default), for example `recipe-export-report.json`. It is plain JSON that you can read, change and copy to another PC. To remove a recipe, delete its file; there is no action for it.
+
+Every AI client that uses this data folder sees the same recipes.
+
+:::caution[A recipe is not an approval]
+Nothing in a recipe is trusted. Every step passes the same checks and the same policy as a single action, and with `--strict-approvals` a high-risk step asks you as it would outside a recipe. The files are not protected either: the AI can read and change them with its file tools.
+:::
+
+## Limits
+
+- **It repeats, it does not understand.** The steps run as they were kept. If the program shows something unexpected, a step fails, and the model has to look at the screen and decide.
+- **Labels are what it goes by.** An update of the program that renames a button, or another display language, breaks the steps that name it.
+- **It does not undo.** When a recipe stops in the middle, the steps before it have happened. Running it again starts from the first step.
+- **You can interrupt it like any batch.** Your mouse or keyboard ends it at the step that is running, and it does not go on by itself ([staying in control](../concepts/human-control.md#human-yield)).
+
+## Related pages
+
+- [Tool reference](../reference/tools.md): every parameter of `batch`
+- [Your first tasks](../start/first-task.md#batch): batches
+- [What leaves your PC](../concepts/privacy.md#what-is-stored-on-disk): what is stored on disk
+- [How-to guides](./index.md)

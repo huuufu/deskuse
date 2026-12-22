@@ -140,7 +140,7 @@ install the `.mcpb` by double-clicking it.
   `server/` next to the exe. The icon is `assets/brand/icon-512.png` at 512×512. The bundle also
   carries `LICENSE.txt` and both `THIRD-PARTY-LICENSES-*.txt`.
 - **Tools:** `tools` lists `deskuse`, the one tool the server exposes in its default mode, with
-  `tools_generated: false`. With `--full-tools` the server lists 35 tools, but the bundle does not
+  `tools_generated: false`. With `--full-tools` the server lists 41 tools, but the bundle does not
   start it that way.
 - **`privacy_policies`** is left out. The spec requires it when the extension connects to
   external services that process user data. In stdio mode the server opens no network port and

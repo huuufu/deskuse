@@ -96,9 +96,9 @@ Claude should call the `deskuse` tool with an observe or list-windows action and
 
 ## What to know
 
-- Your client sees one tool, `deskuse`. To list 35 tools instead (`deskuse` plus 34 fine-grained ones), add `--full-tools` after `--stdio`. See [Tool reference](../reference/tools.md).
+- Your client sees one tool, `deskuse`. To list 41 tools instead (`deskuse` plus 40 fine-grained ones), add `--full-tools` after `--stdio`. See [Tool reference](../reference/tools.md).
 - Approval prompts are off by default: high-risk actions, such as clicking a "Delete" button, closing a window or running `Remove-Item`, run without asking. `--strict-approvals` turns them on, but in stdio mode nothing can show the question, so each high-risk action then fails with `APPROVAL_TIMEOUT` after 60 seconds. See [Strict approvals](../guides/strict-approvals.md). A pattern-based list of destructive actions is always denied; it is not a sandbox. See [Security model](../concepts/security-model.md).
-- To stop the AI at once, press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd>. In stdio mode there is no console or tray, so there is no resume button: restart the MCP server from Claude Code (`/mcp`) to continue. Read [Limits of stdio mode](./index.md#limits-of-stdio-mode).
+- To stop the AI at once, press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd>. To let it go on, press **Resume** in the pill at the top of the screen; in stdio mode there is no console or tray that could do it. Read [Limits of stdio mode](./index.md#limits-of-stdio-mode).
 - What the server observes, including screenshots, goes to Claude Code and its model provider. Password-manager windows are blacked out. Password fields are blacked out in full observations, and in the screenshot returned after an action when UI Automation answers in time (a login form that appears right after an action can still be sent unmasked in that frame); anything else visible on screen is sent as it is. See [What leaves your PC](../concepts/privacy.md).
 
 ### Claude Code limits that matter here
@@ -127,7 +127,11 @@ This usually means the program was not found at the path Claude Code tried (`ENO
 
 ### Claude stops with `USER_CONTROL` or `EMERGENCY_STOPPED`
 
-You touched the mouse or keyboard while Claude was clicking or typing, or pressed the emergency-stop hotkey. In stdio mode the only way back is to restart the server: type `/mcp` and reconnect `deskuse`, or restart Claude Code. (If you only used the mouse between two actions, the block lasts 1.5 seconds and ends by itself.) See [Limits of stdio mode](./index.md#limits-of-stdio-mode).
+You touched the mouse or keyboard while Claude was clicking or typing, or pressed the emergency-stop hotkey. Press **Resume** in the pill at the top of the screen. After your own input, control also returns by itself once you have been idle for 10 seconds; the call waits for that and then ends with `CONTROL_RETURNED`, and Claude looks at the screen again. If you turned the pill off, or started the server with `--no-guards`, restart the server: type `/mcp` and reconnect `deskuse`, or restart Claude Code. See [Limits of stdio mode](./index.md#limits-of-stdio-mode).
+
+### Stop a single action
+
+<kbd>Esc</kbd> takes the running call back. DeskUse ends the action within moments and lets go of every key and button; what was already clicked or typed stays. See [Taking a call back](../concepts/human-control.md#taking-a-call-back).
 
 ## Report your result
 

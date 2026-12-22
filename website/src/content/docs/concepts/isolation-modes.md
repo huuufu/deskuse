@@ -25,12 +25,14 @@ The status report marks `sandbox` and `hyperv` as available only when a guest ag
 
 ## What never goes through isolation
 
-Only the 11 GUI operations go to the guest: list windows, observe, click, type, hotkey, scroll, drag, window control, launch an app, read and write the clipboard. Everything else runs on the host in every mode:
+Only 12 GUI operations go to the guest: list windows, observe, click, move the pointer, type, hotkey, scroll, drag, window control, launch an app, read and write clipboard text. `find`, and actions that name their target with `find`, work through an observation of the guest: they know what is in its picture, up to 120 elements, and nothing that is scrolled out of sight. Everything else runs on the host in every mode:
 
 - `shell_start`, `shell_read`, `shell_input`, `shell_kill`, `sys_list_processes`;
 - `fs_list`, `fs_read`, `fs_write`, `fs_edit`, `fs_search`;
 - `doc_excel_read`, `doc_excel_write`, `doc_word_read`, `doc_word_write`, `doc_pdf_read`, `doc_csv_query`;
 - `browser_list_tabs`, `browser_navigate`, `browser_dom_snapshot`, `browser_scrape`.
+
+A `wait` for a file looks for it on the host too. Three actions work on the desktop of the host only and are refused with `NOT_SUPPORTED` in a guest mode: `read`, `zoom` and `point`. So is putting files on the clipboard.
 
 So in `sandbox` mode a request such as "delete the downloads folder" still runs on your real PC if the model uses the shell or file tools.
 
@@ -44,10 +46,14 @@ So in `sandbox` mode a request such as "delete the downloads folder" still runs 
 | Transport | Plain HTTP. Screenshots, typed text and clipboard contents cross the network unencrypted. |
 | Authentication | `Authorization: Bearer <token>`. The token is `--token`, or `isolation.guest_agent_token` from the `config.json` the agent loads. In a VM that is the guest's own file, with a different random value from the host's; on the server's own PC with the default data folder it is the same file, so the agent and the host share the token. An empty `guest_agent_token` in `config.json` is replaced with a new random value when the agent starts. The agent refuses to start with an empty or blank token (`--token ""` included), and its check never accepts a request when the expected token is empty. |
 | Policy | The default policy built into the program. Your `policy.yaml` is not read in the guest. |
-| Guards | None: no emergency-stop hotkeys, no human yield, no amber border inside the guest |
+| Guards | None: no emergency-stop hotkeys, no pause by your input, no live overlay inside the guest |
 | Approvals | None in the guest; the host decides before it forwards the call |
 
 `/health` on the agent answers without a token.
+
+### Agents of an older version
+
+An agent of DeskUse 2.1.1 or older does not know everything that this version can ask for. The host finds that out and refuses `move`, `modifiers`, `hold_ms`, `repeat` and `via` with `NOT_SUPPORTED`; what the older version knew works as before. Update DeskUse in the guest and start the agent again.
 
 ## Checks that are skipped in guest modes
 
@@ -57,13 +63,15 @@ In `sandbox` and `hyperv` mode the host has no live window information for the g
 - refusing clicks on a point covered by another window;
 - refusing actions on the server's own windows and console;
 - refusing coordinates that are not on a monitor;
-- the live UI Automation probe that makes sure a numbered element has not changed;
+- the live UI Automation probe that makes sure a numbered element has not changed, and the search for one that has moved;
 - the policy rules that depend on the window: sensitive windows (also the `window_control` refusal), terminal and admin programs, messaging apps. A click by coordinates gets no element check at all; a click on a numbered element is checked only against the name recorded in the observation, and a `type` call with no target gets no check of the control that has the keyboard focus;
 - the strict-mode rating of Enter and Space by the control that has the keyboard focus.
 
-The post-action screenshot is a full observation from the guest without numbered marks.
+The post-action screenshot is a full observation from the guest without numbered marks. It is taken after a fixed time, because the host cannot see when the screen of the guest has come to rest, and the answer has no `screen` field. `launch_app` does not wait for the window of the program.
 
-The emergency stop, takeover and the policy rules that need no window (deny patterns on typed text and clipboard writes, the launch rules, the high-risk hotkey list, the rate limit) still apply on the host, because every call passes the host first. The host's human-yield hooks watch the host's mouse and keyboard, not the guest's.
+The [live overlay](./human-control.md#the-live-overlay) does not show what happens in the guest: no pointer, no frames, no lit edges. The status pill still appears on the host when you stop the AI or take over, and for messages from the AI.
+
+The emergency stop, takeover, [look only](./human-control.md#look-only) and the policy rules that need no window (deny patterns on typed text and clipboard writes, the launch rules, the high-risk hotkey list, the rate limit) still apply on the host, because every call passes the host first. The host watches its own mouse and keyboard, not the guest's: input on the host makes the next action wait, but it does not interrupt an action that is running in the guest.
 
 ## What to do instead
 

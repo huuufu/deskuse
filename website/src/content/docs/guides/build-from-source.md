@@ -98,7 +98,12 @@ Some tests use the default configuration. Without `DESKUSE_DATA_DIR`, they write
    cargo test --workspace --locked
    ```
 
-The workspace has about 130 tests.
+Tests that need the real desktop are ignored by default. They move the mouse, show windows and type, so run them only on a desktop nobody is using:
+
+```powershell
+cargo test -p winuse-win32 --test desktop -- --ignored --test-threads=1 --nocapture
+cargo test -p winuse-mcp --test desktop -- --ignored --test-threads=1 --nocapture
+```
 
 To test the single-locale variants as CI does, keep `--workspace` and name the feature through `winuse-common`; a run with `-p <crate>` builds English only:
 
@@ -108,15 +113,11 @@ cargo test --workspace --locked --no-default-features --features winuse-common/l
 cargo test --workspace --locked --no-default-features --features winuse-common/locale-zh-cn
 ```
 
-What the tests do on your PC:
+What the other tests do on your PC:
 
-- They open no network sockets. The HTTP and OAuth tests drive the router inside the test process.
+- They open no network connections to other machines. The HTTP and OAuth tests drive the router inside the test process; a few tests start a small server on `127.0.0.1`.
 - They start hidden PowerShell processes and end them again.
-- Five tests request real mouse or keyboard input and pass because the server refuses it (stale observation, missing window, human-yield cooldown, window not found). If one of them starts to fail, the guard it checks may be broken and the test may really send input to your desktop. Do not keep re-running it; skip it and investigate:
-
-  ```powershell
-  cargo test -p winuse-mcp -- --skip tools::tests::human_yield_cooldown_blocks_gui_actions_between_turns
-  ```
+- A few tests ask for mouse or keyboard input and pass because the server refuses it (look only, a stale observation, a missing window). If one of them starts to fail, the guard it checks may be broken and the test may really send input to your desktop. Do not keep re-running it; skip it with `-- --skip <test name>` and investigate.
 
 ## Formatting and lints
 

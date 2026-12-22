@@ -46,11 +46,11 @@ Windows itself stops a standard account from changing most of `C:\Windows` and `
 
 ## Option 3: GUI actions only, through the guest agent
 
-The `sandbox` and `hyperv` modes send only the 11 GUI operations to a guest agent in a VM. Shell, file, document and browser tools keep running on your host. Use this only if you understand that limit; the project has not tested it end to end.
+The `sandbox` and `hyperv` modes send only 12 GUI operations to a guest agent in a VM. Shell, file, document and browser tools keep running on your host. Use this only if you understand that limit; the project has not tested it end to end.
 
 What you have to set up:
 
-1. A VM with Windows and an interactive desktop, and the release folder copied into it.
+1. A VM with Windows and an interactive desktop, and the release folder copied into it. Use the same version as on the host. An agent of DeskUse 2.1.1 or older still works, but refuses what it does not know: `move`, `modifiers`, `hold_ms`, `repeat` and the `via` points of a drag end with `NOT_SUPPORTED` until you update DeskUse in the VM and start the agent again.
 2. In the VM, start the agent on an address the host can reach, with a token you choose:
 
    ```powershell
@@ -61,7 +61,7 @@ What you have to set up:
 3. On the host, set `isolation.guest_agent_host`, `isolation.guest_agent_port` and `isolation.guest_agent_token` in `config.json` to the same values and restart the server.
 4. Switch with the `switch_mode` action (`sandbox` or `hyperv`; both use the same agent), or set `isolation.default_mode`. The server allows the switch only when `isolation.guest_agent_host` names an address that is not a loopback address (the VM's address) or `isolation.default_mode` is already a guest mode; if you reach the VM through a port forwarded to this PC's own address, set `isolation.default_mode` instead. With `--strict-approvals` every switch asks you.
 
-Limits: the traffic is plain HTTP, so screenshots and typed text cross the VM network unencrypted. The agent uses the built-in default policy and has no emergency-stop hotkey, human yield or border of its own. Several host-side checks are skipped in this mode, and with approvals off the AI can switch back to `host` mode itself without asking. Details: [isolation modes](../concepts/isolation-modes.md).
+Limits: the traffic is plain HTTP, so screenshots and typed text cross the VM network unencrypted. The agent uses the built-in default policy and has no emergency-stop hotkey, no pause by your input and no live overlay of its own; the overlay on the host does not show what happens in the guest. `read`, `zoom`, `point` and files on the clipboard do not work in the guest modes. Several host-side checks are skipped in this mode, and with approvals off the AI can switch back to `host` mode itself without asking. Details: [isolation modes](../concepts/isolation-modes.md).
 
 ## What not to rely on
 

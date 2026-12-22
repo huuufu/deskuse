@@ -85,10 +85,10 @@ stdio mode takes no lock, starts no HTTP server, tunnel or tray, and has no cons
 
 ### With or without `--no-guards`
 
-The guards are the emergency-stop hotkeys, the low-level mouse and keyboard hooks that pause the AI when you touch the mouse or keyboard, and the amber border.
+The guards are the emergency-stop hotkeys, the low-level mouse and keyboard hooks that pause the AI when you touch the mouse or keyboard, and the live overlay.
 
-- **Without `--no-guards`** (the recipe above): the hooks and the amber border work in the development instance, but its hotkeys usually do not (see point 4). Use this when you work on human yield or the border.
-- **With `--no-guards`**: the development instance has no hotkeys, no human yield and no border at all. Your installation keeps its hotkeys. Use this only together with `--strict-approvals` and only when you do not need those features.
+- **Without `--no-guards`** (the recipe above): the hooks and the overlay work in the development instance, but its hotkeys usually do not (see point 4). Use this when you work on human yield or the overlay. When both instances work at the same time, their status pills appear below each other.
+- **With `--no-guards`**: the development instance has no hotkeys, no human yield and no overlay at all. Your installation keeps its hotkeys. Use this only together with `--strict-approvals` and only when you do not need those features.
 
 ## Related pages
 

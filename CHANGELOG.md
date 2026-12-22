@@ -72,7 +72,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   until now nothing could end a pause there.
 - A pause that the person's own input caused ends by itself after ten seconds
   without input; the pill counts them down
-  (`control_guard.resume_after_idle_sec`, 0 turns it off). A person who
+  (`control_guard.resume_after_idle_sec`, 0 turns it off). With the pill turned
+  off the pause ends only when the person resumes. A person who
   interrupts again within 30 seconds keeps control until they press Resume, and
   so they do after a takeover and an emergency stop, which never end by
   themselves.

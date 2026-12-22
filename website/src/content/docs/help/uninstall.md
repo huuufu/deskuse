@@ -81,6 +81,7 @@ What you are deleting:
 | `config.json` | Settings and secrets in plain text: the local bearer token, OAuth client secret, tunnel tokens |
 | `policy.yaml` | The active policy, including your own edits |
 | `oauth\store.json` | Paired remote clients and their access and refresh tokens, in plain text |
+| `recipes\` | The [recipes](../guides/recipes.md) that the AI kept, one file each |
 | `tsnet_state\` | The login of the bundled Tailscale node |
 | `cf_quick_home\` | Only if you used a Cloudflare quick tunnel |
 | `exports\`, `logs\`, `sandbox_share\` | The skill ZIP if you built it there; the HTTP request log `mcp-http.log`; an empty folder |

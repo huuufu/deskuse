@@ -17,7 +17,7 @@ Every computer-use system runs the same four-step loop.
 1. **Observe.** Something captures the current state of the screen: a screenshot, a list of the controls on screen, or both.
 2. **Decide.** The model reads that observation together with the task and picks one action, for example "click the Save button" or "type the file name".
 3. **Act.** Something on the PC carries out the action: a mouse click, keystrokes, a scroll.
-4. **Check.** The loop observes again to see whether the action worked, and the model decides the next step.
+4. **Check.** The loop observes again to see whether the action worked, and the model decides the next step. Many tools return a new screenshot with the action, so that observing and checking are one step. The picture has to be taken at the right moment: too early, and the menu that was opened is not in it yet.
 
 Three parts take part in that loop, and they often come from different vendors:
 
@@ -40,6 +40,8 @@ There are three common ways to turn a Windows screen into something a model can 
 | **OCR** (text recognition) | Text lines and their positions, read from the pixels | Apps with no accessibility data | Text, not controls; only the languages the OCR engine has installed |
 
 **Numbered marks** connect the image and the list. The tool draws a small number on each control in the screenshot and returns the same numbers in the list. The model can then say "click 7" instead of guessing pixel coordinates. The technique is known as Set-of-Mark prompting ([Yang et al., 2023](https://arxiv.org/abs/2310.11441)).
+
+**Names** save the look altogether. When the model knows what a control says, it can ask for "the Save button", and the tool finds it in the UI Automation tree or in the text on the screen. That takes one step instead of two: no picture has to be read before the click. It works only for things that have a name, and the tool has to say so when several have the same one.
 
 Acting works in two ways on Windows. **Real input** moves the actual pointer and sends keystrokes, exactly as if you used the mouse and keyboard. **UI Automation patterns** ask the control itself to act ("invoke this button", "set this field's value"), which does not move your pointer but works only on controls that support it.
 
@@ -97,7 +99,7 @@ An MCP server separates the tool from the AI client. That has consequences in bo
 - **Remote use is possible.** A server that speaks MCP over HTTPS can be reached by AI apps that run in the vendor's cloud, not only by programs on the same PC.
 - **You are responsible for it.** You install it, keep it updated and decide what it may do. A built-in feature is maintained, supported and secured by the vendor of the AI app.
 
-DeskUse is one such server for Windows. It combines a UI Automation list of the foreground or target window (up to 120 elements), a screenshot with numbered marks, and the offline OCR built into Windows for apps with few UI Automation elements. For clicks on a numbered element and for typing, it tries UI Automation patterns first and falls back to real input; coordinate clicks, shortcuts and drags always use real input. Its limits are part of the description: OCR recognizes only the languages installed for your Windows user, the screen must be unlocked, and approval prompts for high-risk actions are off by default. [How DeskUse works](./how-it-works.md) and [How it sees the screen](./observation.md) explain the details.
+DeskUse is one such server for Windows. It combines a UI Automation list of the foreground or target window (up to 120 elements), a screenshot with numbered marks, and the offline OCR built into Windows for apps with few UI Automation elements. A control can also be named by what it says, without an observation before it, and every action returns a screenshot that is taken when the screen has come to rest. For clicks on a control and for typing into one, it tries UI Automation patterns first and falls back to real input; coordinate clicks, shortcuts and drags always use real input. While it works, it draws on the screen what it is doing, and it lets go when you touch the mouse. Its limits are part of the description: OCR recognizes only the languages installed for your Windows user, the screen must be unlocked, and approval prompts for high-risk actions are off by default. [How DeskUse works](./how-it-works.md) and [How it sees the screen](./observation.md) explain the details.
 
 ## The risks in one paragraph
 

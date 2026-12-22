@@ -1,6 +1,6 @@
 ---
 title: "Troubleshooting"
-description: "Fixes for common DeskUse problems: server disconnected, spawn ENOENT, screen capture fails, hotkey not working, tunnel waiting for login."
+description: "Fixes for common DeskUse problems: server disconnected, spawn ENOENT, screen capture fails, input blocked, AI paused, tunnel waiting for login."
 sidebar:
   order: 10
 ---
@@ -75,11 +75,11 @@ If the command starts, it prints log lines and waits; end it with <kbd>Ctrl</kbd
 
 ### Tool calls time out in the client
 
-**Fix:** check whether the AI is stopped or paused (see [Stopped, paused or refused](#stopped-paused-or-refused)), and whether strict approvals are on in stdio mode; then raise the client's own timeout if long shell commands need it. **Why:** with `--strict-approvals` in stdio mode, every high-risk action waits 60 seconds and then fails; a shell command waits up to its `timeout_ms` (30 seconds by default) before it returns; in stdio mode every later call waits until such a call ends ([stdio limits](../clients/index.md#limits-of-stdio-mode)); and each client has its own limits. **More:** [Cursor MCP timeout](../clients/cursor.md#cursor-mcp-timeout-or-failed-tool-call), [Codex](../clients/codex.md#tool-calls-time-out), [Claude Code limits](../clients/claude-code.md#claude-code-limits-that-matter-here).
+**Fix:** check whether the AI is stopped or paused (see [Stopped, paused or refused](#stopped-paused-or-refused)), and whether strict approvals are on in stdio mode; then raise the client's own timeout if long shell commands need it. **Why:** with `--strict-approvals` in stdio mode, every high-risk action waits 60 seconds and then fails; a shell command waits up to its `timeout_ms` (30 seconds by default) before it returns; a `wait` can take up to 30 seconds, and a call that you interrupted with the mouse waits up to 45 seconds for control to return; in stdio mode every later tool call waits until such a call ends ([stdio limits](../clients/index.md#limits-of-stdio-mode)); and each client has its own limits. **More:** [Cursor MCP timeout](../clients/cursor.md#cursor-mcp-timeout-or-failed-tool-call), [Codex](../clients/codex.md#tool-calls-time-out), [Claude Code limits](../clients/claude-code.md#claude-code-limits-that-matter-here).
 
 ### The client lists only one tool, `deskuse`
 
-**Fix:** nothing to fix; start the server with `--full-tools` if you want 35 tools: `deskuse` plus 34 fine-grained ones. **Why:** by default the server exposes one tool, `deskuse`, whose `action` parameter selects the operation. Every client and transport sees the same list. **More:** [one tool or 35](../reference/tools.md#one-tool-or-35).
+**Fix:** nothing to fix; start the server with `--full-tools` if you want 41 tools: `deskuse` plus 40 fine-grained ones. **Why:** by default the server exposes one tool, `deskuse`, whose `action` parameter selects the operation. Every client and transport sees the same list. **More:** [one tool or 41](../reference/tools.md#one-tool-or-41).
 
 ### The Gemini app cannot add or use the server
 
@@ -91,15 +91,24 @@ If the command starts, it prints log lines and waits; end it with <kbd>Ctrl</kbd
 
 ## Screen and input
 
-### `BitBlt/GetDIBits captured 0 scanlines (screen locked or non-interactive session)`
+### `Windows gave no picture of the screen (…)`
 
-**Fix:** unlock the PC and run the server in your signed-in desktop session. **Why:** screen capture needs an unlocked, interactive desktop. It fails on a locked screen, in a disconnected remote session and in a session without a desktop, such as a service. The error arrives with the code `INTERNAL`. **More:** [how it sees the screen](../concepts/observation.md#1-capture).
+**Fix:** unlock the PC, run the server in your signed-in desktop session, and if you are connected with Remote Desktop, restore the window of the Remote Desktop client. **Why:** screen capture needs an unlocked, interactive desktop that Windows draws. It fails on a locked screen, while the window of the Remote Desktop client is minimized or closed, and in a session without a desktop, such as a service. The error arrives with the code `INTERNAL`. The `status` action says under `desktop` whether the desktop can be used, and if not why. Version 2.1.1 and older said `BitBlt/GetDIBits captured 0 scanlines` instead. **More:** [how it sees the screen](../concepts/observation.md#1-capture).
+
+### `INPUT_BLOCKED: …`
+
+**Fix:** bring another window to the front, unlock the desktop, or answer the UAC prompt; then let the AI try again. **Why:** Windows did not let the mouse or keyboard input through. There are two cases:
+
+- `The window in front belongs to '…', which runs with administrator rights, …`: Windows drops the input of programs without administrator rights while such a window is in front, wherever it is aimed. Looking still works. Starting DeskUse as administrator would lift this, but then everything the AI starts runs as administrator too.
+- `Windows did not take the mouse or keyboard input. …`: the desktop is locked or disconnected, shows a UAC prompt, or another program blocks input.
+
+**More:** [`INPUT_BLOCKED`](../reference/error-codes.md#input_blocked).
 
 ### Few or no elements are found, or text is not recognized
 
 **Fix:** bring the app you want to the front or name it, observe again, and if the app shows few controls, ask the AI to observe with `include_ocr: true`; for text in another language, install that language for your Windows user. **Why:**
 
-- UI Automation reads only the foreground window, or the target window, up to 120 elements and within 2.5 seconds. Windows behind it and the taskbar are not read.
+- An observation reads only the foreground window, or the target window, up to 120 elements and within 2.5 seconds. Windows behind it and the taskbar are not read. In a large window, `find` with the name of the control looks further.
 - Games, canvas-based and some custom-drawn apps expose few controls. OCR then adds text lines, which are positions of text, not controls.
 - When the AI leaves `include_ocr` out, OCR runs on its own only if UI Automation found fewer than 8 elements. `include_ocr: false` turns it off.
 - OCR recognizes only the languages installed for your Windows user. `doctor` reports `winrt_ocr_available`.
@@ -112,7 +121,7 @@ If the command starts, it prints log lines and waits; end it with <kbd>Ctrl</kbd
 
 ### `ELEMENT_NOT_FOUND`, `STALE_ELEMENT` or `STALE_OBSERVATION_ID`
 
-**Fix:** the model should observe again and use a number from the new result; you need to do nothing. **Why:** element numbers belong to one observation. The server refuses an `element_id` that is not in the observation (`ELEMENT_NOT_FOUND: SoM element_id=<n> not found in latest observation.`), from an observation more than 60 seconds old, from a window that changed or is now covered (`STALE_ELEMENT`, usually ending in `call observe again.`), or from an observation it no longer keeps (it keeps the last 24). A `type` call without a target ends with `STALE_ELEMENT` (`Could not check which control has the keyboard focus before typing (…); refusing to type into an unverified control.`) when UI Automation cannot say which control has the keyboard focus: it did not answer in time, returned an error, or could not read whether the control is a password field. The model should target the field with an element number or a position; if it keeps happening in one app, click into the field yourself once. **More:** [`STALE_ELEMENT`](../reference/error-codes.md#stale_element), [`ELEMENT_NOT_FOUND`](../reference/error-codes.md#element_not_found), [`STALE_OBSERVATION_ID`](../reference/error-codes.md#stale_observation_id).
+**Fix:** the model should observe again, or name the control with `find`; you need to do nothing. **Why:** nothing in the window has the name that `find` asked for (`ELEMENT_NOT_FOUND: Nothing in window '…' (…) says '…'.`), or an element number is no longer good. Numbers belong to one observation. The server refuses an `element_id` that is not in the observation (`ELEMENT_NOT_FOUND: SoM element_id=<n> not found in latest observation.`), from an observation more than 60 seconds old, of a control that is gone or completely covered (`STALE_ELEMENT`, usually ending in `call observe again.`), or from an observation it no longer keeps (it keeps the last 24). A `type` call without a target ends with `STALE_ELEMENT` (`Could not check which control has the keyboard focus before typing (…); refusing to type into an unverified control.`) when UI Automation cannot say which control has the keyboard focus: it did not answer in time, returned an error, or could not read whether the control is a password field. The model should target the field with an element number or a position; if it keeps happening in one app, click into the field yourself once. **More:** [`STALE_ELEMENT`](../reference/error-codes.md#stale_element), [`ELEMENT_NOT_FOUND`](../reference/error-codes.md#element_not_found), [`STALE_OBSERVATION_ID`](../reference/error-codes.md#stale_observation_id).
 
 ### `FOCUS_FAILED`
 
@@ -128,23 +137,55 @@ If the command starts, it prints log lines and waits; end it with <kbd>Ctrl</kbd
 
 **Fix:** the model should retry with the `hwnd` of the right candidate from the message, or a longer part of the title. **Why:** `target_window` matched more than one visible window; the message lists up to six candidates. **More:** [`AMBIGUOUS`](../reference/error-codes.md#ambiguous).
 
+### `AMBIGUOUS: … controls fit '…' in window '…'`
+
+**Fix:** the model should say which one it means, with `nth`, with `near` (a text next to it), with `role`, or with more of the name. **Why:** several controls fit the name in `find` equally well, for example a "Delete" button in every row. Nothing was clicked. The controls are listed with their numbers in the second part of the answer. **More:** [naming a control](../concepts/observation.md#naming-a-control-instead), [`AMBIGUOUS`](../reference/error-codes.md#ambiguous).
+
+### `TIMEOUT: Waited … s: …`
+
+**Fix:** the model should look at the screen to see what is there instead, and wait longer (`timeout_ms`, at most 30 seconds) only if the program is still working. **Why:** a `wait` ended without what it waited for. In version 2.1.1 and older such a call counted as a success with `matched: false`; now it is an error, so that a batch stops there. If the message goes on with `The program did not answer, or its window is behind others …`, the window has to come to the front first. A video never comes to rest, so `until: "rest"` cannot end there. **More:** [`TIMEOUT`](../reference/error-codes.md#timeout).
+
+### The AI cannot click a program, although it sees it
+
+**Fix:** ask the AI to name the text on the button, or to use the position in the screenshot. **Why:** some programs paint everything themselves and tell UI Automation nothing. Their text is found by OCR, and clicked where it is written; symbols without text can only be clicked by position. **More:** [offline OCR](../concepts/observation.md#4-offline-ocr), [known limitations](./known-limitations.md#works-only-under-conditions).
+
+### A black area covers a part of the screenshot
+
+**Fix:** close or minimize the password manager, or move it away from the window the AI works with. **Why:** sensitive windows are blacked out where they can be seen. One that lies behind a terminal, a transparent window or a window that has just opened is blacked out too, because it could shine through. **More:** [sensitive windows](../concepts/observation.md#2-sensitive-windows).
+
 ## Stopped, paused or refused
 
 ### `USER_CONTROL: Physical mouse or keyboard input detected …`
 
-**Fix:** choose **Resume AI control** in the local console or the tray menu; in stdio mode, restart the server from your client. **Why:** you used the mouse or keyboard while the AI was clicking or typing, so the AI yielded to you and stays paused until a person resumes it. If the message ends in `ms ago (cooldown 1500ms)`, you only touched the mouse or keyboard between two actions; that block ends by itself after 1.5 seconds. **More:** [human yield](../concepts/human-control.md#human-yield), [`USER_CONTROL`](../reference/error-codes.md#user_control).
+**Fix:** press **Resume** in the status pill at the top of the screen, in the local console or in the tray menu, or take your hands off the mouse and the keyboard for 10 seconds. **Why:** you used the mouse or keyboard while the AI was clicking or typing, so it let go. Control returns by itself after 10 seconds without input, but not when you interrupted twice within a short time, when `control_guard.resume_after_idle_sec` is `0`, or when the status pill is turned off. If the message names `the person is typing or moving the mouse`, you were using the PC when the action arrived; nothing is paused, and the AI can simply try again. **More:** [human yield](../concepts/human-control.md#human-yield), [`USER_CONTROL`](../reference/error-codes.md#user_control).
+
+### `CONTROL_RETURNED: The person used the PC …`
+
+**Fix:** nothing; the model should look at the screen again and go on. **Why:** you interrupted an action and then stopped, so control is back with the AI. The action was not carried out, or not to its end. **More:** [`CONTROL_RETURNED`](../reference/error-codes.md#control_returned).
+
+### `LOOK_ONLY: The person lets the AI look at the desktop but not touch it …`
+
+**Fix:** set `control_guard.look_only` to `false` in `config.json` and restart the server, if the AI should act. **Why:** with this setting the AI may see the desktop, but every click, key press, window change and program start is refused. **More:** [look only](../concepts/human-control.md#look-only), [`LOOK_ONLY`](../reference/error-codes.md#look_only).
+
+### The AI does not notice that I use the mouse
+
+**Fix:** if you use the PC through remote-control software or an input aid, set `control_guard.count_remote_input` to `true` in `config.json` and restart the server. **Why:** input that another program sends does not count as yours by default. Your input also has no effect while the AI only looks or runs a shell command; <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> stops that too. With `--no-guards` nothing notices you. **More:** [remote-control software](../concepts/human-control.md#remote-control-software-and-input-aids).
+
+### I do not see the pointer, the lit edges or the pill
+
+**Fix:** check the `control_guard.overlay` keys and `enable_amber_border` in `config.json`, and that the server was not started with `--no-guards`. **Why:** the overlay is drawn only while the AI works with the desktop, and for 12 seconds after. It does not show shell, file or `browser_*` actions, and in a guest mode it does not show what happens in the guest. In a screen recording or a shared screen it is missing on purpose, unless `control_guard.overlay.show_in_recordings` is on. **More:** [the live overlay](../concepts/human-control.md#the-live-overlay).
 
 ### `EMERGENCY_STOPPED: Global kill switch is active. Reset emergency stop before resuming.`
 
-**Fix:** when you want the AI to continue, choose **Resume AI control** in the local console or the tray menu; in stdio mode, restart the server from your client. **Why:** someone pressed <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>, or **Emergency stop** in the console or tray. Every tool except `desktop_status` (the `status` action) is refused, and the AI's shell sessions were ended. There is no hotkey to resume. **More:** [emergency stop](../concepts/human-control.md#emergency-stop).
+**Fix:** when you want the AI to continue, press **Resume** in the status pill, or **Resume AI control** in the local console or the tray menu. The pill disappears after 30 seconds; it comes back when the AI tries to do something. In stdio mode with the pill turned off, restart the server from your client. **Why:** someone pressed <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>, **Stop** in the status pill, or **Emergency stop** in the console or tray. Every tool except `desktop_status` (the `status` action) is refused, and the AI's shell sessions were ended. There is no hotkey to resume. **More:** [emergency stop](../concepts/human-control.md#emergency-stop).
 
 ### `HUMAN_TAKEOVER: User manually took over desktop control.`
 
-**Fix:** finish the manual step, then choose **Resume AI control** in the local console or the tray menu; in stdio mode, restart the server. **Why:** you chose **Pause AI** in the console or tray, or the AI handed control to you with `request_human` (for a password, CAPTCHA or payment). **More:** [human takeover](../concepts/human-control.md#human-takeover).
+**Fix:** finish the manual step, then press **Resume** in the status pill, or **Resume AI control** in the local console or the tray menu. **Why:** you chose **Pause AI** in the console or tray, or the AI handed control to you with `request_human` (for a password, CAPTCHA or payment). **More:** [human takeover](../concepts/human-control.md#human-takeover).
 
 ### <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> does nothing
 
-**Fix:** use the stop button in the console or tray, then find out which program owns the hotkey; if another copy of DeskUse is running, exit the copy you do not need. **Why:** the hotkeys are registered when the server starts. If another program, or another copy of DeskUse (for example a tray copy and a stdio copy your client started), already holds the combination, registration fails and the log says `Global emergency stop hotkeys registered: F12=false, Pause=false`. In HTTP mode the console then shows "The emergency-stop hotkey Ctrl+Alt+F12 is not active", and the `Emergency Stop` line of the startup banner may say so too; a stdio copy only logs it. The hotkey then stops the other copy, not this one. The hotkeys are also off with `--no-guards` or `control_guard.enable_global_hotkey: false`. **More:** [emergency stop limits](../concepts/human-control.md#emergency-stop), [stdio limits](../clients/index.md#limits-of-stdio-mode).
+**Fix:** use the stop button in the console or tray, or move the mouse while the AI clicks or types and press **Stop** in the pill that appears; then find out which program owns the hotkey; if another copy of DeskUse is running, exit the copy you do not need. **Why:** the hotkeys are registered when the server starts. If another program, or another copy of DeskUse (for example a tray copy and a stdio copy your client started), already holds the combination, registration fails and the log says `Global emergency stop hotkeys registered: F12=false, Pause=false`. In HTTP mode the console then shows "The emergency-stop hotkey Ctrl+Alt+F12 is not active", and the `Emergency Stop` line of the startup banner may say so too; a stdio copy only logs it, and its status pill does not name the hotkey. The hotkey then stops the other copy, not this one. The hotkeys are also off with `--no-guards` or `control_guard.enable_global_hotkey: false`. **More:** [emergency stop limits](../concepts/human-control.md#emergency-stop), [stdio limits](../clients/index.md#limits-of-stdio-mode).
 
 ### `APPROVAL_TIMEOUT: User approval timed out after 60s (fail-closed).`
 

@@ -79,12 +79,12 @@ The tray, the console and the approval dialog use the UI language the server cho
 | **Copy MCP address** | Copies the public MCP URL (`https://<name>.<tailnet>.ts.net/mcp` with a tunnel) or the local one (`http://127.0.0.1:18765/mcp`) |
 | **Copy pairing code** | Copies the current 6-digit pairing code |
 | **Pause AI** | Human takeover: the AI's actions are refused until you resume; its shell sessions and tracked programs are ended |
-| **Resume AI control** | Clears an emergency stop, a takeover or a pause caused by your mouse or keyboard |
+| **Resume AI control** | Ends an emergency stop, a takeover or a pause caused by your mouse or keyboard. Such a pause also ends by itself after 10 seconds without input. |
 | **Emergency stop (Ctrl+Alt+F12)** | Refuses every tool call except a status check and ends the AI's shell sessions and tracked programs (scripts and apps outside the allow-list that it started) |
 | **Start at Windows sign-in** (checkbox) | Turns autostart on or off for this copy |
 | **Exit DeskUse** | Shuts the server down: stops the tunnel and ends shell sessions |
 
-The tray shows no notifications. While the server is sending mouse or keyboard input, and for 1.5 seconds after, a double-click, **Open console** and **Resume AI control** are ignored unless your own physical click or key press came in between; try again if one of them does nothing. The other menu items always work. What stop, takeover and resume do is explained in [staying in control](../concepts/human-control.md).
+The tray shows no notifications. While the AI works, and while you are in control, the [live overlay](../concepts/human-control.md#the-live-overlay) shows the state on the screen itself, with **Resume** and **Stop** when you need them. While the server is sending mouse or keyboard input, and for 1.5 seconds after, a double-click, **Open console** and **Resume AI control** are ignored unless your own physical click or key press came in between; try again if one of them does nothing. The other menu items always work. What stop, takeover and resume do is explained in [staying in control](../concepts/human-control.md).
 
 ## The local console
 

@@ -34,5 +34,5 @@ Out of the box, actions the policy rates as high-risk run **without asking you**
 :::
 
 - **Emergency stop:** press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd>. It is also in the console and the tray menu.
-- **Take over:** use the mouse or keyboard while the AI is acting and it pauses until you resume it.
-- **One tool by default:** clients see a single tool named `deskuse`. With `--full-tools` they see 35 tools: `deskuse` plus 34 fine-grained ones.
+- **Interrupt it:** use the mouse or keyboard while the AI is acting and it lets go. It goes on after 10 seconds without input from you, or when you press **Resume** in the pill at the top of the screen.
+- **One tool by default:** clients see a single tool named `deskuse`. With `--full-tools` they see 41 tools: `deskuse` plus 40 fine-grained ones.

@@ -55,18 +55,18 @@ export default ({ name, binary, license }: LandingContext): Landing => ({
 			{ term: 'Computer use', def: 'An AI model operating a computer through its screen, mouse and keyboard instead of an API.' },
 			{ term: 'Set-of-Mark (numbered marks)', def: 'Numbers drawn on a screenshot, one per button or field, so the model can say "click 7".' },
 			{ term: 'Pairing code', def: 'A 6-digit, one-time code shown only on your PC. A remote client gets access after you type it on the consent page.' },
-			{ term: 'Emergency stop', def: 'A hotkey, Ctrl+Alt+F12, that halts everything until you resume from the Console or the tray, which have a stop control too.' },
+			{ term: 'Emergency stop', def: 'A hotkey, Ctrl+Alt+F12, that halts everything until you resume on the screen, in the Console or in the tray, which have a stop control too.' },
 		],
 	},
 	caps: {
 		heading: 'What it does',
 		items: [
-			{ title: 'Sees the screen', body: 'A screenshot with a number on every button and field, read from Windows UI Automation. The AI says "click 7" and the server checks that element 7 is still there before it acts.' },
-			{ title: 'Reads text other tools miss', body: 'When an app exposes no UI elements, the OCR built into Windows reads the text on screen, offline, in the languages installed on your PC.' },
-			{ title: 'Uses the mouse and keyboard', body: 'Click, type, press shortcuts, scroll and drag. It tries UI Automation first, so many actions do not move your pointer.' },
+			{ title: 'Sees the screen', body: 'A screenshot with a number on every button and field, read from Windows UI Automation. The AI says "click 7", or names the control ("click Save") without taking a screenshot first, and the server checks what is really there before it acts.' },
+			{ title: 'Reads text other tools miss', body: 'When an app exposes no UI elements, the OCR built into Windows reads the text on screen, offline, in the languages installed on your PC. `read` returns the text of a window, also what is scrolled out of sight.' },
+			{ title: 'Uses the mouse and keyboard', body: 'Click, type, press shortcuts, scroll and drag, up to 50 steps in one call. It tries UI Automation first, so many actions do not move your pointer. A second pointer and a pill at the top of the screen show what it is doing.' },
 			{ title: 'Runs commands and edits files', body: 'PowerShell and cmd sessions, file read, write, edit and search. Commands run with the rights of your Windows account.' },
 			{ title: 'Works with documents', body: 'Reads Excel, Word, PDF and CSV without Office installed, and creates new .xlsx and .docx files.' },
-			{ title: 'One tool, or 35', body: 'By default your client sees a single tool, `deskuse`. Start with `--full-tools` and the server lists 35: `deskuse` plus 34 fine-grained tools.' },
+			{ title: 'One tool, or 41', body: 'By default your client sees a single tool, `deskuse`. Start with `--full-tools` and the server lists 41: `deskuse` plus 40 fine-grained tools.' },
 		],
 	},
 	connect: {
@@ -111,7 +111,7 @@ export default ({ name, binary, license }: LandingContext): Landing => ({
 		tableLink: 'The full table: what runs without asking',
 		points: [
 			{ title: 'Stop it', body: 'Press Ctrl+Alt+F12, or use the stop control in the Console or the tray. Everything halts until you resume.' },
-			{ title: 'Take over', body: 'Use your mouse or keyboard while the AI is acting and it pauses until you resume it.' },
+			{ title: 'Take over', body: 'Use your mouse or keyboard while the AI is acting and it lets go. It goes on when you have been idle for 10 seconds, or when you press Resume.' },
 			{ title: 'Know the limits', body: 'Approvals are opt-in, need the server running in HTTP mode, and cover the high-risk list only. The deny rules match text patterns; they are not a sandbox: the system-folder rule covers the file tools, not shell commands, and some rules do not look inside `cmd /c` or `powershell -Command`. Hotkeys and pasting into a focused password field are not checked. Anything visible on your screen is sent to the AI client as an image.' },
 		],
 		links: [
@@ -125,8 +125,8 @@ export default ({ name, binary, license }: LandingContext): Landing => ({
 			{ title: 'Your AI client calls a tool', body: 'Locally over stdio, or over HTTPS with an OAuth token.' },
 			{ title: 'The server checks first', body: 'Is the emergency stop on? Did you just touch the mouse? Is the target window in front? What does the policy say?' },
 			{ title: 'It observes', body: 'Screenshot, UI Automation, OCR and numbered marks for seeing.' },
-			{ title: 'It acts', body: 'UI Automation patterns first, real mouse and keyboard input when needed.' },
-			{ title: 'It reports back', body: 'The result, a fresh screenshot and an observation id go to the client. Known secret formats in text are scrubbed and sensitive windows are blacked out first.' },
+			{ title: 'It acts', body: 'UI Automation patterns first, real mouse and keyboard input when needed. The screen shows you where.' },
+			{ title: 'It reports back', body: 'When the screen has come to rest, the result, a fresh screenshot and an observation id go to the client. Known secret formats in text are scrubbed and sensitive windows are blacked out first.' },
 		],
 		diagram: {
 			label: `Diagram. An AI client connects over stdio or over HTTPS with OAuth to ${name}. Inside, a tool call passes safety checks and the policy, then goes either to the desktop (observe and act) or to shell, files, documents and browser. Results return to the client. The Console, tray and stop hotkey stay with the person.`,

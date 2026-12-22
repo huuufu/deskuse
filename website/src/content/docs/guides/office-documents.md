@@ -8,7 +8,7 @@ sidebar:
 
 DeskUse gives your AI client six document actions that read Excel, Word, PDF and CSV files and create new `.xlsx` and `.docx` files directly, without Microsoft Office and without opening any window.
 
-The document actions are part of `deskuse`, the single tool that DeskUse offers over MCP (the protocol AI clients use to call tools). By default your client sees only `deskuse` and passes the action name, for example `action: "doc_excel_read"`. With `--full-tools` the same six actions also appear as separate tools, 35 tools in total. Parameters and defaults are listed in the [tool reference](../reference/tools.md).
+The document actions are part of `deskuse`, the single tool that DeskUse offers over MCP (the protocol AI clients use to call tools). By default your client sees only `deskuse` and passes the action name, for example `action: "doc_excel_read"`. With `--full-tools` the same six actions also appear as separate tools, 41 tools in total. Parameters and defaults are listed in the [tool reference](../reference/tools.md).
 
 :::caution[Writing does not ask first]
 Approval prompts are off by default. Even with `--strict-approvals`, document writes never ask: the policy rates them medium risk (L2), and only high-risk (L3) actions ask. A write replaces any file that already exists at the given path. See the [security model](../concepts/security-model.md).

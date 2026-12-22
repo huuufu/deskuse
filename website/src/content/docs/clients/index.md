@@ -8,7 +8,7 @@ sidebar:
 
 To connect an AI client, add DeskUse to the client's MCP configuration: a client on the same PC starts the server itself over stdio, and a client that runs in the vendor's cloud reaches it over HTTPS with OAuth.
 
-MCP (Model Context Protocol) is the protocol AI clients use to call tools. Both connection types serve the same tools: by default one tool, `deskuse`; with `--full-tools`, 35 tools (`deskuse` plus 34 fine-grained ones).
+MCP (Model Context Protocol) is the protocol AI clients use to call tools. Both connection types serve the same tools: by default one tool, `deskuse`; with `--full-tools`, 41 tools (`deskuse` plus 40 fine-grained ones).
 
 ## Local or remote?
 
@@ -66,19 +66,20 @@ Optional arguments, placed after `"--stdio"`:
 
 | Argument | Effect |
 | --- | --- |
-| `--full-tools` | List 35 tools (`deskuse` plus 34 fine-grained ones) instead of `deskuse` alone |
+| `--full-tools` | List 41 tools (`deskuse` plus 40 fine-grained ones) instead of `deskuse` alone |
 | `--strict-approvals` | Ask before high-risk actions. In stdio mode nothing can show the question, so read [Limits of stdio mode](#limits-of-stdio-mode) first |
 
 To use a separate configuration file, put `"--config", "C:\\path\\to\\config.json"` before `"serve"`. See [Command-line reference](../reference/cli.md).
 
 ## Limits of stdio mode
 
-In stdio mode your client starts `deskuse.exe serve --stdio` and exchanges messages with it over standard input and output. The server then runs without any window of its own. That has consequences:
+In stdio mode your client starts `deskuse.exe serve --stdio` and exchanges messages with it over standard input and output. The server then runs without a window of its own, apart from the [live overlay](../concepts/human-control.md#the-live-overlay) while the AI works. That has consequences:
 
 - **No console, no tray icon.** There is also no pairing code, tunnel or OAuth; stdio does not need them.
-- **No resume.** After an emergency stop (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>), or after you use the mouse or keyboard while the AI is clicking or typing, the server refuses every action except a status check. Resume and stop controls exist only in the console and tray, so you continue by restarting the MCP server from your client, or by restarting the client. (Mouse or keyboard use between two AI actions only blocks GUI actions for 1.5 seconds; that ends by itself.)
-- **No approval prompts.** Approvals are off by default, so high-risk actions run without asking. If you add `--strict-approvals`, nothing can show you the question: every high-risk action fails with `APPROVAL_TIMEOUT` after 60 seconds.
-- **One request at a time.** The server reads the next request only after it has answered the current one. While a call waits, for example a `shell_start` that waits up to its `timeout_ms` (30 seconds by default) or a high-risk action waiting 60 seconds for an approval that cannot come, every later request waits too, including `ping` and a status call. In HTTP mode requests are handled side by side, and only GUI actions wait for each other.
+- **One place to resume.** While you are in control, a pill at the top of the screen offers **Resume** and **Stop**. After you used the mouse or keyboard during an action, control also returns by itself when you have been idle for 10 seconds; after an emergency stop or a takeover you have to press **Resume**. The pill disappears after a while and comes back when the AI tries to act. If you turned it off (`control_guard.overlay.status: false`) or started the server with `--no-guards`, restart the MCP server from your client instead. See [Staying in control](../concepts/human-control.md).
+- **No approval prompts.** Approvals are off by default, so high-risk actions run without asking. If you add `--strict-approvals`, the pill says that an approval is waiting, but there is no place to answer: every high-risk action fails with `APPROVAL_TIMEOUT` after 60 seconds.
+- **One tool call at a time.** Tool calls run one after another, in the order in which they came. While one waits, for example a `shell_start` that waits up to its `timeout_ms` (30 seconds by default) or a high-risk action waiting 60 seconds for an approval that cannot come, the next tool calls wait too, also a status call. Other requests, such as `ping`, are answered meanwhile, and the client can [take a call back](../concepts/human-control.md#taking-a-call-back). In HTTP mode calls run side by side, and only actions on the desktop wait for each other.
+- **The server ends with your client.** When the app that started the server is closed in the middle of an action, the action ends too.
 - **Hotkeys go to the first instance.** The emergency-stop hotkeys belong to whichever DeskUse process registered them first. If the HTTP server or another stdio instance is already running, the new process cannot register them, and the hotkey stops the other instance instead. The failure only shows as a line in the server's log.
 - **Shared settings.** Without `--config`, the stdio process reads the same `config.json` and `policy.yaml` as the HTTP server (in `%LOCALAPPDATA%\DeskUse`) and creates them on its first run.
 - **Logs go to standard error.** Where you can read them depends on the client; each client page says where.

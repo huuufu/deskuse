@@ -43,7 +43,7 @@ are a good place to start.
 | ---- | -------- |
 | `crates/winuse-common` | Configuration, runtime state, shared models, UI text, skill bundle builder |
 | `crates/winuse-security` | Policy engine, approval broker, OAuth 2.1 server, redaction |
-| `crates/winuse-win32` | Screen capture, UI Automation, OCR, input, tray, autostart, emergency-stop and human-yield guards |
+| `crates/winuse-win32` | Screen capture, UI Automation, OCR, input, live overlay, tray, autostart, emergency-stop and human-yield guards |
 | `crates/winuse-sys` | Shell sessions, file tools, Office/PDF/CSV readers and writers |
 | `crates/winuse-browser` | Chrome DevTools client and HTML scraper |
 | `crates/winuse-isolation` | Isolation drivers (`host`, guest agent) |
@@ -164,18 +164,27 @@ cargo test --workspace --locked
 
 Without it, some tests use the default configuration and write into
 `%LOCALAPPDATA%\DeskUse`, the data folder of your real installation.
-A run executes about 130 tests, in each of the language variants below.
 
 What the tests do on your machine:
 
-- They do not open network sockets; HTTP and OAuth tests drive the router in
-  process.
+- They open no connections to other machines; HTTP and OAuth tests drive the
+  router in process, and a few tests start a small server on `127.0.0.1`.
 - They start hidden PowerShell processes and stop them again.
 - A few tests ask the server for real mouse or keyboard input and pass because
-  the server refuses it (stale observation, missing window, human-yield
-  cooldown). If one of them starts failing, the guard it checks may be broken
-  and the test may really send input to your desktop. Do not keep re-running
-  it; skip it with `cargo test -- --skip <test name>` and investigate.
+  the server refuses it (look only, stale observation, missing window). If one
+  of them starts failing, the guard it checks may be broken and the test may
+  really send input to your desktop. Do not keep re-running it; skip it with
+  `cargo test -- --skip <test name>` and investigate.
+
+Tests that need the real desktop are ignored by default. They move the mouse,
+show windows and type, so run them only on a desktop nobody is using. If you
+change input, capture, the overlay or how controls are found, run them before
+you open the pull request, and say so there:
+
+```powershell
+cargo test -p winuse-win32 --test desktop -- --ignored --test-threads=1 --nocapture
+cargo test -p winuse-mcp --test desktop -- --ignored --test-threads=1 --nocapture
+```
 
 CI runs the tests for four language variants, the matrix of the `test` job in
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml): `universal`,
@@ -248,7 +257,7 @@ banner.
 - **Global hotkeys go to whoever registered them first.** With another instance
   running, Ctrl+Alt+F12 stops that instance, not your development one. Use the
   emergency stop button in the development console instead. `--no-guards`
-  turns the hotkeys, human yield and amber border off completely.
+  turns the hotkeys, human yield and the live overlay off completely.
 - **The desktop is real.** GUI tools move your mouse and type into your
   windows; shell and file tools act on your files. `--strict-approvals` makes
   risky actions wait for your approval in the console.
@@ -379,12 +388,15 @@ security impact in the pull request and include fail-closed tests.
   mode) needs a CHANGELOG entry under "Security" or "Changed".
 - `crates/winuse-mcp/src/http_server.rs`: authentication of `/mcp`, the console
   loopback checks, CORS and security headers.
-- `crates/winuse-mcp/src/tools.rs`: policy enforcement, redaction, emergency
-  stop and human-yield checks in dispatch.
+- `crates/winuse-mcp/src/tools.rs` and `src/tools/`: policy enforcement,
+  redaction, emergency stop, look-only and human-yield checks, and what is
+  really under a point before it is clicked.
 - `crates/winuse-mcp/src/tunnel.rs` and `sidecars/tsfunnel/`: anything that
   exposes the server to the internet.
 - `crates/winuse-win32/src/guards.rs` and `input.rs`: emergency stop, human
   yield, app launching.
+- `crates/winuse-win32/src/hidden.rs` and `observe.rs`: what is blacked out
+  before a picture is sent.
 - UI strings used as protected window titles (see above).
 - `scripts/build-release.ps1`, `packaging/` and `.github/workflows/`: what ends
   up in a release.

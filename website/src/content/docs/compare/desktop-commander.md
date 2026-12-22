@@ -40,7 +40,7 @@ If your AI client only needs to run commands and change files, you do not need c
 | Telemetry | Pseudonymous telemetry; turn off with `telemetryEnabled: false`. The README says file contents, paths and command arguments are not collected. | No telemetry, crash reporting or update check of its own found in the source (audited 2026-12-03). The bundled Tailscale helper, whenever it runs, uploads Tailscale's own client logs to Tailscale; a start without `--stdio` or `--tunnel none` can launch it. | README "Data Collection & Privacy" |
 | Clients documented | Claude Desktop, Claude Code, Cursor, Windsurf, VS Code, Cline, Roo Code, Trae, Kiro, Codex, JetBrains, Gemini CLI, Augment Code, Qwen Code, ChatGPT and Claude web | Claude Code, Claude Desktop and claude.ai, Cursor, VS Code, Codex and ChatGPT desktop, Gemini CLI, Antigravity, Cline, the Gemini app; none tested end to end | README |
 | Where to get it | npm, Smithery, Docker Hub, the MCP Registry | GitHub releases only; the `.exe` is not code-signed | README; registry |
-| Track record | Repository since 2024-12; 46 GitHub releases, latest v0.3.4 on 2026-11-18 | New project, no public track record | GitHub |
+| Track record | Repository since 2024-12; 46 GitHub releases, latest v0.3.4 on 2026-11-18 | New project; first GitHub release 2.0.0 on 2026-12-07 | GitHub |
 
 ## Where Desktop Commander is stronger
 

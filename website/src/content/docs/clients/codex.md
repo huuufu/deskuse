@@ -55,8 +55,8 @@ tool_timeout_sec = 120
 ```
 
 - The path is in single quotes. In TOML, single quotes take backslashes literally; in double quotes you would have to double each one.
-- `tool_timeout_sec` defaults to 60 seconds. A `batch` of many steps or a long shell command can take longer, so 120 gives some room. `startup_timeout_sec` defaults to 10 seconds.
-- To expose 35 tools (`deskuse` plus 34 fine-grained ones) instead of one, use `args = ["serve", "--stdio", "--full-tools"]`.
+- `tool_timeout_sec` defaults to 60 seconds. A `batch` of many steps, a long shell command or a call that waits while you use the PC can take longer, so 120 gives some room. `startup_timeout_sec` defaults to 10 seconds.
+- To expose 41 tools (`deskuse` plus 40 fine-grained ones) instead of one, use `args = ["serve", "--stdio", "--full-tools"]`.
 
 The vendor's page does not give a Windows-specific path for `config.toml`. `codex mcp add` writes to the right file for you.
 
@@ -105,9 +105,9 @@ Codex should call the `deskuse` tool with an observe or list-windows action. The
 
 ## What to know
 
-- Your client sees one tool, `deskuse`. To list 35 tools instead (`deskuse` plus 34 fine-grained ones), add `"--full-tools"` after `"--stdio"` in the arguments. See [Tool reference](../reference/tools.md).
+- Your client sees one tool, `deskuse`. To list 41 tools instead (`deskuse` plus 40 fine-grained ones), add `"--full-tools"` after `"--stdio"` in the arguments. See [Tool reference](../reference/tools.md).
 - Approval prompts are off by default: high-risk actions, such as clicking a "Delete" button, closing a window or running `Remove-Item`, run without asking. `--strict-approvals` turns them on, but in stdio mode nothing can show the question, so each high-risk action then fails with `APPROVAL_TIMEOUT` after 60 seconds. See [Strict approvals](../guides/strict-approvals.md). A pattern-based list of destructive actions is always denied; it is not a sandbox. See [Security model](../concepts/security-model.md).
-- To stop the AI at once, press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd>. In stdio mode there is no console or tray, so there is no resume button: restart Codex (or select **Restart** in the ChatGPT desktop app) to continue. Read [Limits of stdio mode](./index.md#limits-of-stdio-mode).
+- To stop the AI at once, press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd>. To let it go on, press **Resume** in the pill at the top of the screen; in stdio mode there is no console or tray that could do it. Read [Limits of stdio mode](./index.md#limits-of-stdio-mode).
 - What the server observes, including screenshots, goes to Codex and its model provider. Password-manager windows are blacked out. Password fields are blacked out in full observations, and in the screenshot returned after an action when UI Automation answers in time (a login form that appears right after an action can still be sent unmasked in that frame); anything else visible on screen is sent as it is. See [What leaves your PC](../concepts/privacy.md).
 
 ### This is not Codex's built-in computer use
@@ -124,7 +124,7 @@ The Codex app has its own computer-use feature. DeskUse is a separate MCP server
 
 ### Tool calls time out
 
-Raise `tool_timeout_sec` for `deskuse`. If every call fails at once after you touched the mouse or pressed the emergency stop, the server is paused; restart it. See [Limits of stdio mode](./index.md#limits-of-stdio-mode).
+Raise `tool_timeout_sec` for `deskuse`. If every call fails after you touched the mouse or pressed the emergency stop, the server is paused: press **Resume** in the pill at the top of the screen. See [Limits of stdio mode](./index.md#limits-of-stdio-mode).
 
 ### `redirect_uri does not exactly match any registered URI for this client`
 

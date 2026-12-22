@@ -23,7 +23,7 @@ For computer use on Windows, Windows-MCP is the established open-source MCP serv
 | Platforms | Windows only | Windows 10 and 11 | Windows, macOS, Linux | Windows, macOS, Linux | macOS, Windows, Linux |
 | Runtime to install | None: a native `.exe`; the built-in tunnel uses a second bundled `.exe` | Python 3.14+ and `uv` | Node.js 20+, or a `.mcpb` extension for Claude Desktop | Node.js, or Docker | An npm package with native binaries, or native archives from releases |
 | Mouse and keyboard | Yes | Yes | Yes | Not found | Yes |
-| Reads the UI Automation (accessibility) tree | Yes, foreground or target window, up to 120 elements | Yes | Yes | Not found | Yes |
+| Reads the UI Automation (accessibility) tree | Yes, foreground or target window, up to 120 elements; also acts by element name | Yes | Yes | Not found | Yes |
 | Numbered marks on the screenshot | Yes | Unverified | Not found (acts by element name) | Not found | Not found (element references in JSON) |
 | Offline OCR | Yes, Windows OCR, installed languages only | Not found | Yes | Not found | Not found |
 | Shell | Yes | `PowerShell` tool | Not in its tool list | Yes | Not in its command list |
@@ -35,15 +35,15 @@ For computer use on Windows, Windows-MCP is the established open-source MCP serv
 | Public HTTPS address built in | Yes, through a bundled Tailscale Funnel sidecar; a Tailscale account is needed | Not found | Not found | A hosted relay | Not found |
 | Asking before risky actions | **Off by default**; `--strict-approvals` turns on prompts for a list of high-risk actions (HTTP mode only) | A consent countdown before each period of AI control; an unanswered countdown starts control | No policy engine; one-time consent; opt-in confirm mode before send, delete, pay or close | Not found | Not found |
 | Rules that always deny | A pattern-based list of destructive commands and protected paths; not a sandbox | Tool allow and exclude lists | A few keys that lock the machine or end the session; no typing into AI-assistant windows | A command blocklist and allowed directories; its README says both can be bypassed | Not found |
-| Stop control | Emergency-stop hotkey; Console and tray buttons in HTTP mode | Takeover hotkey or mouse movement | Stop button and pause on an on-screen pill; `clawdcursor stop` | Not found | Not found |
-| When you use the mouse or keyboard | Pauses during AI input until you press resume | Returns the desktop to you; the AI may take it again after 10 seconds idle | On Windows and macOS, waits until you are idle for 1 second, then continues | Not applicable (no GUI control found) | Not found; acts without physical input by default |
+| Stop control | Emergency-stop hotkey; buttons on an on-screen pill while you are in control; Console and tray buttons in HTTP mode | Takeover hotkey or mouse movement | Stop button and pause on an on-screen pill; `clawdcursor stop` | Not found | Not found |
+| When you use the mouse or keyboard | Ends the AI's input action; the AI goes on after 10 seconds idle (configurable), or when you press **Resume** | Returns the desktop to you; the AI may take it again after 10 seconds idle | On Windows and macOS, waits until you are idle for 1 second, then continues | Not applicable (no GUI control found) | Not found; acts without physical input by default |
 | Sensitive data | Masks password-manager windows; masks password fields in observations and, when UI Automation answers in time, in the screenshot after an action; scrubs known secret formats in text; pixels not scanned | Not found | Never returns password field values | Not found | Its README warns that outputs can contain private desktop content |
 | Telemetry | None of its own found in the source (2026-12-03); the bundled Tailscale helper, whenever it runs, uploads Tailscale's client logs | Anonymous usage data, on by default, opt-out | Anonymous error reports, on by default, opt-out | Pseudonymous, opt-out | Not found |
 | Code-signed Windows binary | **No** | Not applicable (Python package) | Not applicable (npm package) | Not applicable (npm package) | Unverified |
 | In the MCP Registry | No | Yes | Yes | Yes | Not found by search |
 | Track record | New project, no release history | 21 releases since 2025-06; listed in Claude's connector directory | 57 releases since 2026-04 | 46 releases since 2025-03 | 52 releases; a Vercel Labs product |
 
-Sources, all read 2026-12-03: each project's README and releases page at the linked repository; the [MCP Registry](https://registry.modelcontextprotocol.io/) search API; the [Windows-MCP connector page](https://claude.com/connectors/windows-mcp). DeskUse: its source code as of 2026-12-03.
+Sources, all read 2026-12-03: each project's README and releases page at the linked repository; the [MCP Registry](https://registry.modelcontextprotocol.io/) search API; the [Windows-MCP connector page](https://claude.com/connectors/windows-mcp). DeskUse: its source code, version 2.2.0.
 
 ## Computer use built into AI apps
 

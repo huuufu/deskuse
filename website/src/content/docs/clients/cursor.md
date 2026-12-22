@@ -90,9 +90,9 @@ Cursor asks for approval before it uses an MCP tool, by default. The agent shoul
 
 ## What to know
 
-- Your client sees one tool, `deskuse`. To list 35 tools instead (`deskuse` plus 34 fine-grained ones), add `"--full-tools"` after `"--stdio"` in the arguments. See [Tool reference](../reference/tools.md).
+- Your client sees one tool, `deskuse`. To list 41 tools instead (`deskuse` plus 40 fine-grained ones), add `"--full-tools"` after `"--stdio"` in the arguments. See [Tool reference](../reference/tools.md).
 - Approval prompts are off by default: high-risk actions, such as clicking a "Delete" button, closing a window or running `Remove-Item`, run without asking. `--strict-approvals` turns them on, but in stdio mode nothing can show the question, so each high-risk action then fails with `APPROVAL_TIMEOUT` after 60 seconds. See [Strict approvals](../guides/strict-approvals.md). A pattern-based list of destructive actions is always denied; it is not a sandbox. See [Security model](../concepts/security-model.md).
-- To stop the AI at once, press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd>. In stdio mode there is no console or tray, so there is no resume button: turn the server off and on again in **Customize**, or restart Cursor, to continue. Read [Limits of stdio mode](./index.md#limits-of-stdio-mode).
+- To stop the AI at once, press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd>. To let it go on, press **Resume** in the pill at the top of the screen; in stdio mode there is no console or tray that could do it. Read [Limits of stdio mode](./index.md#limits-of-stdio-mode).
 - What the server observes, including screenshots, goes to Cursor and its model provider. Password-manager windows are blacked out. Password fields are blacked out in full observations, and in the screenshot returned after an action when UI Automation answers in time (a login form that appears right after an action can still be sent unmasked in that frame); anything else visible on screen is sent as it is. See [What leaves your PC](../concepts/privacy.md).
 - Cursor attaches images from tool results to the chat; whether the model looks at them depends on the model you picked.
 
@@ -108,7 +108,7 @@ The vendor documents no timeout value or setting for MCP calls. Check, in order:
 
 1. **The server did not start.** Read **MCP Logs**. Run the command yourself to see its output: `C:\Tools\deskuse\deskuse.exe serve --stdio` (end it with <kbd>Ctrl</kbd>+<kbd>C</kbd>). A wrong path or single backslashes in `mcp.json` are the usual cause.
 2. **The action waited.** A long shell command or a long `wait` can run for a while. Ask the agent to use shorter steps.
-3. **The AI was stopped.** After an emergency stop or a `USER_CONTROL` pause, every action is refused until the server restarts. See [Limits of stdio mode](./index.md#limits-of-stdio-mode).
+3. **The AI was stopped.** After an emergency stop, every action is refused until you press **Resume** in the pill at the top of the screen. After you used the mouse or keyboard during an action, control also returns by itself when you have been idle for 10 seconds. See [Limits of stdio mode](./index.md#limits-of-stdio-mode).
 
 ## Report your result
 

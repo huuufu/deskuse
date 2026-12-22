@@ -114,9 +114,9 @@ VS Code may ask you to trust the server before it starts and to approve tool cal
 
 ## What to know
 
-- Your client sees one tool, `deskuse`. To list 35 tools instead (`deskuse` plus 34 fine-grained ones), add `"--full-tools"` after `"--stdio"` in the arguments. See [Tool reference](../reference/tools.md).
+- Your client sees one tool, `deskuse`. To list 41 tools instead (`deskuse` plus 40 fine-grained ones), add `"--full-tools"` after `"--stdio"` in the arguments. See [Tool reference](../reference/tools.md).
 - Approval prompts are off by default: high-risk actions, such as clicking a "Delete" button, closing a window or running `Remove-Item`, run without asking. `--strict-approvals` turns them on, but in stdio mode nothing can show the question, so each high-risk action then fails with `APPROVAL_TIMEOUT` after 60 seconds. See [Strict approvals](../guides/strict-approvals.md). A pattern-based list of destructive actions is always denied; it is not a sandbox. See [Security model](../concepts/security-model.md).
-- To stop the AI at once, press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd>. In stdio mode there is no console or tray, so there is no resume button: stop the server from its controls in **MCP: List Servers** (the next request starts it again), or restart VS Code, to continue. Read [Limits of stdio mode](./index.md#limits-of-stdio-mode).
+- To stop the AI at once, press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd>. To let it go on, press **Resume** in the pill at the top of the screen; in stdio mode there is no console or tray that could do it. Read [Limits of stdio mode](./index.md#limits-of-stdio-mode).
 - What the server observes, including screenshots, goes to Copilot and its model provider. Password-manager windows are blacked out. Password fields are blacked out in full observations, and in the screenshot returned after an action when UI Automation answers in time (a login form that appears right after an action can still be sent unmasked in that frame); anything else visible on screen is sent as it is. See [What leaves your PC](../concepts/privacy.md).
 
 ## Problems

@@ -22,4 +22,4 @@ Start here when something does not work or a behaviour is unclear.
 
 1. Run `deskuse.exe doctor`. It prints a JSON report and changes nothing.
 2. Look at the local console. It shows the tunnel status, the MCP URL and the current pairing code.
-3. If every action returns `EMERGENCY_STOPPED`, `USER_CONTROL` or `HUMAN_TAKEOVER`, the emergency stop, the human-yield guard or a takeover is active. Give control back to the AI with **Resume AI control** in the console or the tray menu. In stdio mode there is no control for that: restart the client's MCP server.
+3. If every action returns `EMERGENCY_STOPPED`, `USER_CONTROL` or `HUMAN_TAKEOVER`, the emergency stop, the human-yield guard or a takeover is active. Give control back to the AI with **Resume** in the pill at the top of the screen, or with **Resume AI control** in the console or the tray menu. A pause that your own input caused also ends by itself after 10 seconds without input.

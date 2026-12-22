@@ -165,7 +165,9 @@ Change the value of the existing key:
 max_actions_per_minute: 60
 ```
 
-`0` turns the limit off. The count is of policy checks, not tool calls ([details](../reference/policy.md#rate-limit)).
+The default is 300. It is there to stop a model that runs in circles; a batch of 50 steps counts every step that the policy rates. A `policy.yaml` that was created by version 2.1.1 or older keeps its value of 120, which such batches can reach in normal work: raise it if actions fail with `Exceeded action rate limit`.
+
+`0` turns the limit off. It counts the actions that the policy rates, not every tool call ([details](../reference/policy.md#rate-limit)).
 
 ### Change approval timing (strict approvals)
 

@@ -18,13 +18,13 @@ on a computer that matters to you.
 
 | Version | Supported |
 | ------- | --------- |
-| 2.1.x   | Yes       |
-| < 2.1   | No        |
+| 2.2.x   | Yes       |
+| < 2.2   | No        |
 
-2.1.1, released on 2026-12-15, is the latest release; 2.0.0, released on
-2026-12-07, was the first. Fixes are made on the latest release line only, so
-please reproduce the problem on the latest release before reporting, and name
-the version you tested (or the commit, if you built from `main`).
+2.2.0 is the latest release; 2.0.0, released on 2026-12-07, was the first. Fixes
+are made on the latest release line only, so please reproduce the problem on the
+latest release before reporting, and name the version you tested (or the commit,
+if you built from `main`).
 
 ## Reporting a vulnerability
 
@@ -86,9 +86,10 @@ permission we credit reporters in the published advisory and in
   masking or the text redaction of the server's own secrets. Because L4 rules
   are pattern checks (see below), we treat a bypass of a pattern as a hardening
   report unless it also crosses one of the boundaries above.
-- Emergency stop, human takeover or user-yield states that do not stop tool
-  calls, and "allow similar" grants that survive an emergency stop or a
-  takeover.
+- Emergency stop, human takeover, user-yield or look-only states that do not
+  stop the tool calls they are meant to stop, ways for the AI to give control
+  back to itself, and "allow similar" grants that survive an emergency stop or
+  a takeover.
 - Vulnerabilities in the tunnel sidecar (`sidecars/tsfunnel`) code in this
   repository.
 - Problems with the integrity of release artifacts, checksums or build
@@ -285,7 +286,7 @@ Answering approval requests, human takeover (Pause AI) and resuming need that
 key, together with the `X-WinUse-Local: 1` header; the bearer token stored on
 disk is not enough. The other `/api/local` endpoints (status, the latest
 screenshot, emergency stop, pairing-code rotation, autostart, tunnel restart,
-switching the Tailscale account) also accepts the stored bearer token on a
+switching the Tailscale account) also accept the stored bearer token on a
 direct loopback connection, without the key or the Host and Origin checks, so
 any program running as the same user can use them.
 
@@ -307,45 +308,75 @@ sends input and for 1.5 seconds after it, unless physical input followed. See
 
 ### Keeping the person in control
 
-- **Emergency stop:** Ctrl+Alt+F12 or Ctrl+Alt+Pause, or the Console or tray
-  button. It kills the shell sessions and tracked processes started by the AI
-  (programs outside the allow-list, scripts and interpreters), denies requests
-  that are waiting for approval, ends every "allow similar" grant and refuses
-  every tool except `desktop_status` until you resume in the Console or tray.
-  If another program already owns the hotkeys, or they are turned off,
-  registration fails: the Console and the startup output then say that the
-  hotkey is not active, and only the Console and tray buttons work. Apps
-  launched from the allow-list and opened URLs are not closed.
+- **Emergency stop:** Ctrl+Alt+F12 or Ctrl+Alt+Pause, or the button in the
+  status pill, the Console or the tray. It ends the action that is under way,
+  kills the shell sessions and tracked processes started by the AI (programs
+  outside the allow-list, scripts and interpreters), denies requests that are
+  waiting for approval, ends every "allow similar" grant and refuses every tool
+  except `desktop_status` until you resume. If another program already owns the
+  hotkeys, or they are turned off, registration fails: the Console and the
+  startup output then say that the hotkey is not active, and only the buttons
+  work. Apps launched from the allow-list and opened URLs are not closed.
 - **Human takeover:** the Pause AI button in the Console or tray, or the model
   asking for a person, refuses every action until you resume. It ends the same
   sessions, programs, waiting requests and grants as an emergency stop.
 - **Human yield:** physical mouse or keyboard input during an AI input action
-  pauses the AI until you resume it. Physical input between AI actions blocks
-  the AI's click, type, hotkey, scroll and drag tools for 1.5 seconds. Input
-  injected by other software is not detected.
-- **Amber border:** shown on the primary monitor only, and only while an input
-  action is being executed.
-- `--no-guards` turns off the hotkeys, human yield and the border.
+  ends the action and pauses the AI. The pause ends by itself after 10 seconds
+  without input (`control_guard.resume_after_idle_sec`; 0 turns that off), and
+  the status pill counts them down; with the pill turned off, only you can end
+  the pause. If you interrupt again within 30 seconds after control went back to
+  the AI by itself, only you can end that pause. Takeover and emergency stop
+  never end by themselves. Right after your input, the AI's click, move, type,
+  hotkey, scroll and drag actions wait until you have been idle for 1.5 seconds.
+  Input injected by other software does not count unless
+  `control_guard.count_remote_input` is on, and never as a sign that a person is
+  at the PC.
+- **Look only:** `control_guard.look_only` refuses input, window changes,
+  program starts and clipboard writes. It does not cover the shell, file,
+  document, browser and Chrome extension tools.
+- **Live overlay:** a drawn pointer, lit screen edges and a status pill show
+  what the AI does on the desktop and who is in control. The pill has Resume
+  and Stop while you are in control, also in stdio mode, where there is no
+  Console and no tray. A click on Resume is ignored while the server sends
+  input and for 1.5 seconds after it, unless physical input followed, and no
+  tool may click it. The overlay only draws: it is not a check. It gets the
+  names of controls and programs, shortcuts, and messages of the model, never
+  typed text, clipboard text or anything about a password field, and it stores
+  nothing. It is left out of the server's screenshots, and out of screen
+  recordings unless `control_guard.overlay.show_in_recordings` is on.
+- **Taking a call back:** a client can end a call that runs or waits
+  (`notifications/cancelled`), and so does closing the app that started a stdio
+  server or ending an HTTP session. Keys and buttons are let go. What was done
+  is not undone.
+- The input hooks that notice a person see every key press and mouse movement
+  of the PC while they are installed. They note the time and the kind of an
+  event, not the key. They are installed when the AI begins to work with the
+  desktop and removed after a minute without such an action.
+- `--no-guards` turns off the hotkeys, human yield and the overlay.
 
 ### Redaction and sensitive windows
 
 - Windows of password managers and Windows credential, UAC and sign-in
   prompts, windows with sensitive titles and the server's own windows are
   masked in screenshots before they are sent to the model, at the places they
-  had before and after the capture. The AI cannot click, type, send hotkeys,
-  scroll or drag in them, observe them directly, or focus, move, resize or
-  close them, their child windows or the dialogs they own with
-  `window_control`. Refusals name the program, not the window title;
-  `target_window` finds such windows by program name only, and `wait` never
-  matches them.
+  had before and after the capture. A place that lies under another window is
+  left as it is only when nothing can shine through that window for certain:
+  ordinary windows with a title bar and browser windows count, terminals,
+  transparent windows and windows that have just opened do not. The AI cannot
+  click, type, send hotkeys, scroll or drag in them, move the pointer over
+  them, observe them directly, look for controls (`find`) or text (`read`) in
+  them, or focus, move, resize or close them, their child windows or the
+  dialogs they own with `window_control`. Refusals name the program, not the
+  window title; `target_window` finds such windows by program name only, and
+  `wait` never matches them.
 - Password fields found through UI Automation are masked in full observations
   and reported without their value. Clicking a password field is denied.
-  Typing into one is denied when the call targets it by element or position,
-  and, on the host desktop, when the call names no target and the field has
-  the keyboard focus (if UI Automation cannot say which control has the focus,
-  because it does not answer in time, returns an error or cannot read the
-  password flag, the call is refused; if it answers that nothing has the
-  focus, the text is typed).
+  Typing into one is denied when the call targets it by element, name or
+  position, also through its label, and, on the host desktop, when the call
+  names no target and the field has the keyboard focus (if UI Automation cannot
+  say which control has the focus, because it does not answer in time, returns
+  an error or cannot read the password flag, the call is refused; if it answers
+  that nothing has the focus, the text is typed).
 - The screenshot returned after each action masks sensitive windows, and
   password fields under one condition. It asks UI Automation once for the
   password fields of the captured window and waits at most about 400 ms. A
@@ -355,6 +386,16 @@ sends input and for 1.5 seconds after it, unless physical input followed. See
 - Programs are recognized by executable name: a password manager running in a
   browser tab is `chrome.exe` or `msedge.exe` to the policy and is protected
   only if its window title matches a sensitive-title pattern.
+- `read` returns the text of a window or control, also what is scrolled out of
+  sight, and `find` the names and field contents of controls that fit. Both
+  refuse the windows above, never return the content of a password field, and
+  compare with scrubbed text, so that a hidden secret cannot be guessed.
+- Files can be put on the clipboard (`paths`) to be pasted into another
+  program. Each is checked like a file that is read, and a folder is copied
+  only when everything in it may be read. Nothing asks before it.
+- Batches that are kept as recipes are plain text files in the `recipes` folder
+  of the data folder. Steps that contain what looks like a secret are not kept.
+  Every step is rated again when a recipe runs.
 - Text sent to the model (UI Automation text, file contents, shell output,
   clipboard, web pages, browser tab titles and addresses) is scrubbed with
   regular expressions for private keys, common API key formats, payment card
@@ -375,8 +416,8 @@ sends input and for 1.5 seconds after it, unless physical input followed. See
   result are wrapped in `<UNTRUSTED_DESKTOP_OBSERVATION>` tags, and anything
   inside that reads as one of these tags is neutralized. This is a marker for
   the model, not an enforcement mechanism. Error messages are scrubbed but not
-  wrapped, and file contents, shell output, process lists and folder listings
-  are not wrapped.
+  wrapped (the names of controls that come with `AMBIGUOUS` are), and file
+  contents, shell output, process lists and folder listings are not wrapped.
 
 ### The Chrome extension
 
@@ -475,7 +516,7 @@ processes have the same rights and access as the server.
 
 ## Known limitations
 
-This list describes version 2.1.1 and the code on the `main` branch. An
+This list describes version 2.2.0 and the code on the `main` branch. An
 item is removed when its fix is merged, and the fix is recorded in
 [CHANGELOG.md](CHANGELOG.md).
 
@@ -552,9 +593,10 @@ item is removed when its fix is merged, and the fix is recorded in
   that scrolled is masked where it is now; while one password query is stuck
   on a hung window, other windows without remembered fields are returned with
   password fields unmasked.
-- The typing probe at a point (x, y) still treats an error as "no control
-  there"; Chromium pages with a coarse accessibility tree can hide a password
-  field from the probes.
+- Chromium pages with a coarse accessibility tree can hide a password field
+  from the probes that look for it before typing.
+- Input of the person in a window that runs as administrator is not seen by the
+  input hooks. The pause goes on while such a window is in front and used.
 - A `policy.yaml` that already exists in the data folder is not rewritten. On
   load the server adds back only the shipped entries of `blocked_processes`,
   `deny_text_patterns`, `protected_path_prefixes`,
@@ -586,6 +628,9 @@ item is removed when its fix is merged, and the fix is recorded in
 - Live thumbnails (Task View, Alt+Tab, taskbar previews) can show protected
   windows unmasked in screenshots; the URL of a sensitive tab is still listed;
   a terminal that ignores application titles is not protected.
+- Whether a window hides what is behind it is decided by the kind of window. A
+  kind of see-through window with a title bar that the rules do not know would
+  count as cover for a sensitive window behind it.
 - Error messages are scrubbed but not wrapped; file, document and shell
   results are not marked as untrusted content.
 - `browser_navigate`: Chrome resolves the name again itself, so a name that
@@ -662,7 +707,7 @@ item is removed when its fix is merged, and the fix is recorded in
 **Guest agent and start at sign-in**
 
 - The guest agent speaks plain HTTP, applies only the built-in default policy,
-  and has no emergency stop or human-yield guards of its own.
+  and has no emergency stop, human-yield guards or overlay of its own.
 - Start at sign-in registers the `--config` file of the running instance but
   no other command-line option (`--strict-approvals`, `--tunnel`, `--port`,
   `--full-tools`). An option you need at sign-in belongs in `config.json`. One
@@ -676,7 +721,8 @@ item is removed when its fix is merged, and the fix is recorded in
 - Release binaries are not code-signed.
 - The minimum Windows version is unknown. The program does not check it;
   development happens on Windows 11 and Windows 10 is untested.
-- No performance has been measured in a way that could be published.
+- Performance was measured for single steps on one PC only; the figures are in
+  [CHANGELOG.md](CHANGELOG.md). There are none for whole tasks.
 - The `browser_*` tools need a Chrome started with a remote-debugging port, and
   Chrome 136 and later accept that port only with a separate profile folder.
   That combination is untested.

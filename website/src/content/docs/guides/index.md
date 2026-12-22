@@ -1,6 +1,6 @@
 ---
 title: "How-to guides"
-description: Task-focused guides for DeskUse on remote access, strict approvals, policy changes, Office documents, Chrome, autostart and building from source.
+description: Task-focused guides for DeskUse on remote access, strict approvals, policy changes, recipes, Office documents, Chrome, autostart and building.
 sidebar:
   label: Overview
   order: 0
@@ -22,6 +22,7 @@ How-to guides are task-focused: each one starts from a working installation and 
 
 ## Work with apps and files
 
+- [Recipes](./recipes.md): keep steps that worked under a name and run them again with other values.
 - [Office documents](./office-documents.md): read Excel, Word, PDF and CSV files, and create new `.xlsx` and `.docx` files.
 - [Chrome extension](./chrome-extension.md): let the AI work in tabs of your own signed-in Chrome, in the background, without moving your mouse.
 - [Chrome](./chrome-cdp.md): use the tabs of a Chrome that you started with a remote-debugging port.

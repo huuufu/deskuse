@@ -5,13 +5,13 @@ sidebar:
   order: 40
 ---
 
-DeskUse 2.1.1 has real gaps: approval prompts are off by default, the isolation modes are limited, the binaries are not code-signed, and no AI client has been tested end to end; this page lists what is not implemented, what works only under conditions, what behaves differently from its description, the security limits, and what is untested.
+DeskUse 2.2.0 has real gaps: approval prompts are off by default, the isolation modes are limited, the binaries are not code-signed, and no AI client has been tested end to end; this page lists what is not implemented, what works only under conditions, what behaves differently from its description, the security limits, and what is untested.
 
-This list describes version 2.1.1 (published on 2026-12-15). Each item links to the page with the details. If you hit a gap that is not listed here, please [report it](./support.md).
+This list describes version 2.2.0. Each item links to the page with the details. If you hit a gap that is not listed here, please [report it](./support.md).
 
 ## Not implemented
 
-**Isolation modes.** Only `host` is complete. `vdesktop` is the host driver under another label: it acts on your normal desktop and creates no separate desktop. `sandbox` and `hyperv` send GUI actions to a guest agent that you must install, start and make reachable yourself; nothing creates or configures a VM or Windows Sandbox, and only GUI actions go there. Shell, file, document and browser actions always run on the PC where the server runs. With approval prompts off, the model can also switch the isolation mode itself with `switch_mode`; a switch to `sandbox` or `hyperv` is refused unless you configured a guest agent. See [isolation modes](../concepts/isolation-modes.md) and [run it in a VM](../guides/run-in-a-vm.md).
+**Isolation modes.** Only `host` is complete. `vdesktop` is the host driver under another label: it acts on your normal desktop and creates no separate desktop. `sandbox` and `hyperv` send GUI actions to a guest agent that you must install, start and make reachable yourself; nothing creates or configures a VM or Windows Sandbox, and only GUI actions go there. `read`, `zoom`, `point` and files on the clipboard do not work in them, the [live overlay](../concepts/human-control.md#the-live-overlay) does not show what happens there, and a guest agent of DeskUse 2.1.1 or older refuses `move`, `modifiers`, `hold_ms`, `repeat` and `via` until it is updated. Shell, file, document and browser actions always run on the PC where the server runs. With approval prompts off, the model can also switch the isolation mode itself with `switch_mode`; a switch to `sandbox` or `hyperv` is refused unless you configured a guest agent. See [isolation modes](../concepts/isolation-modes.md) and [run it in a VM](../guides/run-in-a-vm.md).
 
 **Per-client permissions.** OAuth scopes are advertised and stored but never checked, so any valid access token can call every action. See [remote authentication](../concepts/remote-auth.md#what-is-not-guaranteed).
 
@@ -31,21 +31,37 @@ This list describes version 2.1.1 (published on 2026-12-15). Each item links to 
 
 ## Works only under conditions
 
-**An unlocked desktop.** Screen capture fails on a locked screen, in a disconnected remote session and in a session without a desktop. See [troubleshooting](./troubleshooting.md#bitbltgetdibits-captured-0-scanlines-screen-locked-or-non-interactive-session).
+**An unlocked desktop.** Screen capture and input fail on a locked screen, in a remote session whose window is closed or minimized, and in a session without a desktop. See [troubleshooting](./troubleshooting.md#windows-gave-no-picture-of-the-screen-).
 
-**UI Automation.** Only the foreground window, or the target window, is read: up to 120 elements, 14 levels deep, within 2.5 seconds. Apps that expose little through UI Automation give OCR text lines, which are positions of text, not controls. See [how it sees the screen](../concepts/observation.md#3-the-ui-automation-tree).
+**Programs that run as administrator.** While such a window is in front, Windows drops all mouse and keyboard input from programs without administrator rights. The action fails with `INPUT_BLOCKED`; looking still works. See [`INPUT_BLOCKED`](./troubleshooting.md#input_blocked-).
+
+**UI Automation.** An observation reads only the foreground window, or the target window, with what floats above it: up to 120 elements within 2.5 seconds. `find` looks at up to 3,000 controls of one window. Programs that only paint pixels, such as games and some custom-drawn apps, have no controls. Their text needs OCR, which gives positions of text and works only while the window is in front. See [how it sees the screen](../concepts/observation.md#3-the-ui-automation-tree).
+
+**Finding a control by name.** `find` needs a name. A button that shows only an icon and tells UI Automation nothing cannot be named; the model has to use a number or a position. Names are compared as they are written on the screen, so the model has to use the language of the program. When several controls fit equally well, nothing is clicked and the model has to say which one. See [naming a control](../concepts/observation.md#naming-a-control-instead).
+
+**Text that only pixels show.** `read` asks a program for its text in several ways. When only the pixels are left, it returns what is visible, not what is scrolled out of sight, and it can misread characters. See [reading text](../concepts/observation.md#reading-text-and-enlarging-details).
+
+**Waiting for the screen to come to rest.** A video or an animation in the program that is worked with never comes to rest. The server recognizes that and goes on after at most 0.9 seconds, so the picture may show a state in between; the answer then says `still_changing`. A program that shows its result later, without looking busy, can be missed too: the model should [wait](../concepts/observation.md#the-screenshot-after-each-action) for what it expects.
+
+**Waiting until something is gone.** A text counts as gone only when the whole window could be looked at. If the program does not answer, or its window is behind others and shows its text only in the picture, the wait ends with `TIMEOUT`.
+
+**Recipes.** A recipe repeats steps; it does not understand them. It finds its controls by name, so a changed label or another language of the program breaks it. Steps with numbers, coordinates or window handles cannot be kept. See [recipes](../guides/recipes.md#limits).
 
 **OCR languages.** Windows OCR recognizes only the languages installed for your Windows user. Scanned PDFs are not read: PDF reading is text extraction only. See [offline OCR](../concepts/observation.md#4-offline-ocr).
 
 **Your signed-in Chrome.** The Chrome actions through the debugging port (`browser_*`) need a Chrome you start yourself with a remote-debugging port, and since Chrome 136 the port works only with a separate `--user-data-dir` profile, not your everyday one. So with them "use my logged-in Chrome" means a second profile that you sign in to for the AI. Clicking and form filling go through the normal screen actions, not the debugging port. See [Chrome through the debugging port](../guides/chrome-cdp.md). The Chrome extension (`chrome_*`, new in 2.1.0, off by default) works in your everyday Chrome instead, in tabs of a "DeskUse" tab group, and has limits of its own: see [Chrome extension](../guides/chrome-extension.md#limits).
 
-**The emergency-stop hotkey.** <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> works only if Windows lets the server register it. If another program or another copy of DeskUse owns it, registration fails. In HTTP mode the console says so and the console and tray buttons are the only stop; a stdio copy only logs it. There are no hotkeys with `--no-guards`. See [emergency stop](../concepts/human-control.md#emergency-stop).
+**The emergency-stop hotkey.** <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> works only if Windows lets the server register it. If another program or another copy of DeskUse owns it, registration fails. In HTTP mode the console says so, and its button and the one in the tray stop the AI instead; a stdio copy only logs it. In both modes you can also touch the mouse while the AI clicks or types, and then press **Stop** in the status pill. There are no hotkeys with `--no-guards`. See [emergency stop](../concepts/human-control.md#emergency-stop).
 
-**Human yield.** Using the mouse or keyboard pauses the AI only while it is clicking, typing, pressing keys, scrolling or dragging. Between actions it blocks input actions for 1.5 seconds. Observing, shell, file and browser actions are not interrupted, and after a yield the AI stays paused until a person presses resume. See [human yield](../concepts/human-control.md#human-yield).
+**The pause by your input.** Using the mouse or keyboard interrupts the AI only while it is clicking, typing, pressing keys, scrolling, dragging or moving the pointer. Looking, shell, file and browser actions are not interrupted. By default the AI goes on by itself after 10 seconds without input from you; set `control_guard.resume_after_idle_sec` to `0` to end a pause only with **Resume**. Input that remote-control software or an input aid sends does not count unless you turn on `control_guard.count_remote_input`, and then every program that sends input interrupts the AI. See [human yield](../concepts/human-control.md#human-yield).
 
-**The amber border.** It is drawn on the primary monitor only, and only while an input action runs. See [amber border](../concepts/human-control.md#amber-border).
+**The live overlay.** It shows actions on the desktop, not shell, file, document or `browser_*` actions, so a task can be running while nothing is drawn. While the AI works, the status pill has no **Stop** button; it names the hotkey. A message from the AI in the pill is written by the model. See [the live overlay](../concepts/human-control.md#the-live-overlay).
 
-**stdio mode.** There is no console and no tray, so approval prompts cannot be answered (with `--strict-approvals` every high-risk action fails after 60 seconds) and there is no resume: after a stop or a yield, the client has to restart the server. See [limits of stdio mode](../clients/index.md#limits-of-stdio-mode).
+**Look only.** `control_guard.look_only` covers the desktop. Shell, file, document and browser actions still run. See [look only](../concepts/human-control.md#look-only).
+
+**Taking a call back.** The client has to send `notifications/cancelled`. What was already clicked, typed or written is not undone. See [taking a call back](../concepts/human-control.md#taking-a-call-back).
+
+**stdio mode.** There is no console and no tray. Approval prompts cannot be answered (with `--strict-approvals` every high-risk action fails after 60 seconds), and the status pill is the only place to resume: with `--no-guards` or with the pill turned off, the client has to restart the server after a stop or a takeover. See [limits of stdio mode](../clients/index.md#limits-of-stdio-mode).
 
 **The native approval dialog.** It appears only in HTTP mode with strict approvals, and it can only allow once or deny; the 10-minute permission is granted in the console only. See [how you answer](../guides/strict-approvals.md#how-you-answer).
 
@@ -71,17 +87,21 @@ The full defaults are in the [security model](../concepts/security-model.md). Th
 
 **Approvals are off by default.** High-risk (L3) actions run without asking until you start the server with `--strict-approvals` or set `"autonomous_mode": false`. See [strict approvals](../guides/strict-approvals.md).
 
+**A pause ends by itself.** After your input has paused the AI, control goes back to it once you have been idle for 10 seconds, and a high-risk action can follow without a question. Take over with **Pause AI**, or press **Stop**, when the AI should wait for you. See [staying in control](../concepts/human-control.md).
+
 **File and document writes never ask.** `fs_write`, `fs_edit`, `doc_excel_write` and `doc_word_write` are either allowed (L2) or denied (L4) by the policy. They never show a prompt, even with `--strict-approvals`, and neither does a shell command that matches no high-risk pattern, such as running a script, `Copy-Item`, `Invoke-WebRequest` or `git push`. See [what still runs without asking](../guides/strict-approvals.md#what-still-runs-without-asking).
 
 **The screenshot after each action can miss a password field.** Full observations black out password fields. The screenshot attached after a click, typing or other input action masks them too, from one UI Automation query that it waits for at most about 0.4 seconds. A window that answers more slowly is masked with the fields found in its previous answer, so a login form that appears right after an action can still show unmasked in that one screenshot. A field that scrolled is masked where it is now, and while one password query is stuck on a hung window, other windows without remembered fields are returned with their password fields unmasked. See [the screenshot after each action](../concepts/observation.md#the-screenshot-after-each-action).
+
+**Terminals never count as cover.** A sensitive window that lies under another window is not blacked out, because nothing of it shows. Terminals can be set to let shine through what is behind them, so a password manager behind a terminal leaves a black area over that terminal; so does one behind a transparent window or a window without a title bar. Move or close the password manager if the AI has to work there. See [sensitive windows](../concepts/observation.md#2-sensitive-windows).
 
 **No personal-data detection in pixels.** Only password-manager and other sensitive windows and password fields are masked. Anything else visible on screen goes to the AI client as an image. Text is scrubbed only for a few secret formats. See [what leaves your PC](../concepts/privacy.md).
 
 **Deny rules match text.** The always-denied list checks command text, program names and window titles. A command the patterns do not know, a script the AI writes and then runs, and anything a started program does are not stopped. Inside `cmd /c …` or `powershell -Command …` the pattern rules and the delete rules still apply, but the rules for shadow copies, backups, `bcdedit /set` and Defender settings read only the first command of each segment, so `cmd /c vssadmin delete shadows /all` runs as an ordinary L2 command. Some pipeline or alias forms of a delete command, and `Remove-Item -Recurse` on a system folder without `-Force`, passed to `powershell -Command` as one quoted string (`powershell -Command "Remove-Item -Recurse C:\Users"`), are rated high risk (L3) instead of denied. See [always denied is a pattern filter](../concepts/security-model.md#always-denied-is-a-pattern-filter-not-a-sandbox).
 
-**Password fields and shortcuts.** Clicking a password field is denied, and so is typing into one that the call targets or that has the keyboard focus. Keyboard shortcuts and a paste into a focused password field are not checked. The probe at a point (x, y) still treats an error as "no control there", and Chromium pages with a coarse accessibility tree can hide a password field from the probes. See [what protects sensitive things](../concepts/security-model.md#what-protects-sensitive-things).
+**Password fields and shortcuts.** Clicking a password field is denied, and so is typing into one that the call targets or that has the keyboard focus. Keyboard shortcuts and a paste into a focused password field are not checked. Chromium pages with a coarse accessibility tree can hide a password field from the probes. See [what protects sensitive things](../concepts/security-model.md#what-protects-sensitive-things).
 
-**Untrusted-content marker.** Screen and web text, including the Chrome tab list, is wrapped in `<UNTRUSTED_DESKTOP_OBSERVATION>` tags. That is a hint to the model, not enforcement; error messages are scrubbed but not wrapped, file, document and shell results are not marked as untrusted content, and only the optional Gemini skill explains the tag to the model. See [content marked as untrusted](../concepts/privacy.md#content-marked-as-untrusted).
+**Untrusted-content marker.** Screen and web text, including the Chrome tab list, is wrapped in `<UNTRUSTED_DESKTOP_OBSERVATION>` tags. That is a hint to the model, not enforcement; error messages are scrubbed but not wrapped (the list of controls that comes with `AMBIGUOUS` is), file, document and shell results are not marked as untrusted content, and only the optional Gemini skill explains the tag to the model. See [content marked as untrusted](../concepts/privacy.md#content-marked-as-untrusted).
 
 **Secrets in plain text.** `config.json` and `oauth\store.json` hold all secrets and tokens unencrypted. Any program running as your Windows user can read them, call `/mcp` on loopback with the local bearer token, and use the console's maintenance functions. See [threat model](../concepts/threat-model.md).
 
@@ -117,7 +137,7 @@ The full defaults are in the [security model](../concepts/security-model.md). Th
 
 **Several monitors with different scaling.** Mixed-DPI setups have not been tested. See [DPI and multiple monitors](../concepts/observation.md#dpi-and-multiple-monitors).
 
-**Performance.** No measured figures exist for observations or actions, so this documentation gives none. The `benchmark` command prints timings for your own PC. See [`benchmark`](../reference/cli.md#benchmark).
+**Performance.** Single steps were measured on one PC; the figures are in the [changelog](https://github.com/huuufu/deskuse/blob/main/CHANGELOG.md). There are none for other PCs, for Remote Desktop sessions or for whole tasks, whose time depends mostly on the model. The `benchmark` command prints timings for your own PC. See [`benchmark`](../reference/cli.md#benchmark).
 
 **Other untested paths.** The Chrome actions with Chrome 136 or later and a separate profile; the `sandbox` and `hyperv` modes against a real VM; whether an installed Tailscale client's Funnel or a Cloudflare tunnel adds the forwarding headers that keep the console unreachable through the tunnel; and running behind your own reverse proxy. See [Chrome through the debugging port](../guides/chrome-cdp.md), [isolation modes](../concepts/isolation-modes.md), [what gets exposed](../guides/remote-access.md#what-gets-exposed) and [your own reverse proxy](../guides/cloudflare-tunnel.md#your-own-reverse-proxy).
 
@@ -125,6 +145,6 @@ The full defaults are in the [security model](../concepts/security-model.md). Th
 
 **Unsigned binaries.** `deskuse.exe` and `deskuse-tsfunnel.exe` are not code-signed, so SmartScreen warns and Smart App Control may block them. Verify downloads with `SHA256SUMS` and the build attestation. See ["Windows protected your PC"](./smartscreen.md).
 
-**Three releases so far.** 2.0.0 was published on 2026-12-07, 2.1.0 on 2026-12-14 and 2.1.1 on 2026-12-15, so there is hardly any update history yet. There is one release zip for every interface language, `DeskUse-v<version>-win64-universal.zip`; download it from the latest release and check it against `SHA256SUMS`. See [verify the download](../start/install.md#verify-the-download).
+**A short release history.** The first release, 2.0.0, was published on 2026-12-07, 2.1.0 on 2026-12-14 and 2.1.1 on 2026-12-15, so there is hardly any update history yet. There is one release zip for every interface language, `DeskUse-v<version>-win64-universal.zip`; download it from the latest release and check it against `SHA256SUMS`. See [verify the download](../start/install.md#verify-the-download).
 
 Related: [Troubleshooting](./troubleshooting.md) · [FAQ](./faq.md) · [Security model](../concepts/security-model.md) · [Help overview](./index.md)

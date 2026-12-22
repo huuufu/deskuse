@@ -1,6 +1,6 @@
 ---
 title: "How it sees the screen: UI Automation, Set-of-Mark and OCR"
-description: "How DeskUse turns a Windows screen into a screenshot with numbered elements using UI Automation, with offline Windows OCR as a fallback."
+description: "How DeskUse reads a Windows screen: numbered screenshots, controls found by name, text and enlarged details, and what it hides before anything is sent."
 sidebar:
   label: How it sees the screen
   order: 30
@@ -8,20 +8,24 @@ sidebar:
 
 When the AI calls `observe`, DeskUse captures the screen or one window, reads the window's controls through Windows UI Automation, adds offline Windows OCR text when UI Automation finds too few controls, blacks out sensitive areas, draws a numbered mark on every element (Set-of-Mark), and returns the image together with a list of the numbered elements.
 
-The AI can then say "click element 7" instead of guessing pixel coordinates, and the server checks that element 7 is still there before it acts. This page follows one observation step by step. The code is in `crates/winuse-win32/src/` (`observe.rs` runs the pipeline) and the `desktop_observe` branch of `crates/winuse-mcp/src/tools.rs`.
+The AI can then say "click element 7" instead of guessing pixel coordinates, and the server checks that element 7 is still there before it acts. This page follows one observation step by step. The code is in `crates/winuse-win32/src/` (`observe.rs` runs the pipeline) and `crates/winuse-mcp/src/tools/` (the actions).
+
+The AI does not need such an observation before every step. When it knows what a control says, it can [name it](#naming-a-control-instead) in the action itself, and every action returns a [new screenshot](#the-screenshot-after-each-action).
 
 ## The pipeline at a glance
 
 | Step | What happens | Code |
 | --- | --- | --- |
-| 1. Capture | Pixels of one monitor or one window are copied. | `capture.rs` |
-| 2. Find sensitive windows | Password managers, credential prompts and the server's own windows are located. | `observe.rs`, policy in `winuse-security` |
-| 3. UI Automation | The foreground or target window's controls are read. | `uia.rs` |
+| 1. Capture | Pixels of one monitor or one window are copied. | `capture.rs`, `duplication.rs` |
+| 2. Find sensitive windows | Password managers, credential prompts and the server's own windows are located, and what can be seen of them. | `hidden.rs`, policy in `winuse-security` |
+| 3. UI Automation | The controls of the foreground or target window, and of what floats above it, are read. | `uia.rs`, `uia/collect.rs` |
 | 4. OCR (sometimes) | Text lines are recognized when there are too few controls. | `ocr.rs` |
 | 5. Masking and redaction | Sensitive windows and password fields are blacked out; known secret formats are removed from text. | `observe.rs`, `winuse-security/src/pii.rs` |
 | 6. Resize | The image is scaled so its longest edge is at most 1280 pixels. | `capture.rs` |
 | 7. Numbered marks | A box and a number are drawn on each element. | `som.rs` |
 | 8. Encode | The image is encoded as JPEG (default) or PNG. | `capture.rs` |
+
+The search for controls, the search for password fields and the scaling of the image run at the same time.
 
 ## 1. Capture
 
@@ -29,56 +33,65 @@ What is captured depends on whether the observation is tied to one window.
 
 | Situation | Method |
 | --- | --- |
-| No window given (the usual case) | The whole monitor `monitor_index` (default `0`, the first monitor in Windows' list) is copied with GDI `BitBlt`. A negative index captures the whole virtual screen across all monitors. An index that does not exist falls back to the first monitor. |
+| No window given (the usual case) | The whole monitor `monitor_index` (default `0`, the first monitor in Windows' list) is copied. A negative index captures the whole virtual screen across all monitors. An index that does not exist falls back to the first monitor. |
 | A window given with `hwnd`, or pinned with `window_control` `lock_target`, and it is visible and not covered | The window's rectangle, extended to cover popups and dropdowns of the same program, is copied from the screen. |
 | That window is covered by another window | The window is rendered off-screen with `PrintWindow` (`PW_RENDERFULLCONTENT`), so the other window does not appear. |
 | That window is minimized or hidden | `PrintWindow`, then a screen copy as the last resort. |
 
 `target_window` on `observe` brings the named window to the front, but the capture is still the monitor. Use `hwnd` or `lock_target` to capture only one window.
 
-Capture needs an unlocked, interactive desktop. On a locked screen, a disconnected remote session or a session without a desktop, the call fails with `BitBlt/GetDIBits captured 0 scanlines (screen locked or non-interactive session)`.
+The pixels come from the Desktop Duplication API of Windows, which also tells the server what has changed on the screen. Where Windows does not offer it (a rotated screen or some graphics drivers), and in the first moments while the connection is opened, the screen is copied with GDI instead. DeskUse's own [overlay](./human-control.md#the-live-overlay) is never in the picture.
+
+Capture needs an unlocked, interactive desktop. On a locked screen, while the window of the Remote Desktop client is minimized, or in a session without a desktop, the call fails with `Windows gave no picture of the screen (…)`. The `status` action says whether the desktop can be used, and if not why (`desktop`).
 
 ## 2. Sensitive windows
 
-The server lists all top-level windows and asks the policy which are sensitive: blocked programs such as password managers, windows whose titles match the policy's sensitive-title list, and the server's own windows (every title that contains `DeskUse · `). It does this before the capture, again after it, and once more after the UI Automation walk, and every rectangle from these readings is blacked out in the raw capture before OCR runs, so a window that moved in between is covered at both places. Any element that belongs to one of these windows is dropped. Live thumbnails of such windows that Windows draws elsewhere (Task View, Alt+Tab, taskbar previews) are not masked. What counts as sensitive is set in the policy file; see [privacy](./privacy.md) and the [policy reference](../reference/policy.md).
+The server lists the windows on the screen and asks the policy which are sensitive: blocked programs such as password managers, windows whose titles match the policy's sensitive-title list, and the server's own windows (every title that contains `DeskUse · `). For blocked programs that includes menus, tool windows and windows without a title. It does this before the capture, again after it, and once more after the search for controls, and every place from these readings is blacked out, so a window that moved in between is covered at both places. Any element that belongs to one of these windows is dropped.
 
-An explicit `observe` of a sensitive or protected window (by `hwnd`) is refused with `POLICY_DENIED`.
+**Only what can be seen is blacked out.** A sensitive window that lies completely under another window needs no black box, and one that is partly covered is hidden where it shows. A window counts as cover only when nothing can shine through it for certain:
+
+- ordinary windows with a title bar, and the windows of browsers and of programs built on them;
+- never a terminal, a transparent window, a window with a special shape, or a window that opened or came to the front less than 0.3 seconds ago while the screen still moves;
+- an edge of 14 pixels of every window that is not maximized does not count, because of round corners and shadows.
+
+When in doubt, the place is blacked out. Live thumbnails of sensitive windows that Windows draws elsewhere (Task View, Alt+Tab, taskbar previews) are not masked. What counts as sensitive is set in the policy file; see [privacy](./privacy.md) and the [policy reference](../reference/policy.md).
+
+An explicit `observe` of a sensitive or protected window (by `hwnd`) is refused with `POLICY_DENIED`, and so are `find` and `read` in it.
 
 ## 3. The UI Automation tree
 
-UI Automation is the Windows accessibility interface that describes buttons, fields and menus. One background thread keeps a UI Automation client ready and does all the reading.
+UI Automation is the Windows accessibility interface that describes buttons, fields and menus. One background thread keeps a UI Automation client ready and does the reading.
 
-- **Which window.** The walk starts at the given window, or, when none is given, at the **foreground window**. It does not read the whole desktop, the taskbar or windows behind the foreground one.
-- **How.** Depth-first through the Control View, in the order UI Automation reports children.
+- **Which window.** The given window, or, when none is given, the **foreground window**, together with the menus, lists and dialogs that float above it. The rest of the desktop, the taskbar and windows behind the foreground one are not read.
+- **How.** The program is asked one question: all controls that are on the screen and can be used. The answer arrives in one piece. A program that does not answer it within 1.2 seconds is walked control by control instead, depth-first through the Control View.
 - **Limits** (from the `capture` settings, plus fixed caps in the code):
 
   | Limit | Value |
   | --- | --- |
-  | Depth | 14 levels (`uia_max_depth`) |
-  | Elements kept | 120 (`som_max_elements`, shared with OCR) |
+  | Elements kept | 120 (`som_max_elements`, shared with OCR). When there are more, controls that can be used go before plain text. |
   | Time | 2.5 seconds (`uia_timeout_sec`); partial results are kept when the time runs out, and if the reading thread does not answer at all the observation has no UI Automation elements |
-  | Nodes visited | 1,400 (fixed) |
-  | Children read per node | 120 (fixed) |
+  | Depth | 14 levels (`uia_max_depth`), only for the walk |
+  | Nodes visited | 1,400 (fixed), only for the walk |
+  | Children read per node | 120 (fixed), only for the walk |
 
-- **What is kept.** An element is kept when it is one of these control types: Button, CheckBox, ComboBox, DataItem, Document, Edit, Hyperlink (reported as `Link`), ListItem, MenuItem, RadioButton, Slider, SplitButton, TabItem, TreeItem; or a Text element that has a name. It must also be at least 6 × 6 pixels, overlap the captured area, cover less than 90 % of it, and have a name, an automation ID or a supported action pattern.
-- **Skipped.** Elements marked off-screen and everything below them.
-- **Values.** For non-password elements with a value pattern, values up to 200 bytes are read. Password fields are never read; their rectangles are recorded for masking.
-- **Patterns.** The element lists which actions UI Automation offers: `Invoke`, `Toggle`, `Select`, `Value`, `Scroll`. The server uses them later to click or type without moving your mouse (see [how it works](./how-it-works.md)).
+- **What is kept.** An element is kept when it is one of these control types: Button, CheckBox, ComboBox, DataItem, Document, Edit, Hyperlink (reported as `Link`), ListItem, MenuItem, RadioButton, Slider, Spinner, SplitButton, TabItem, TreeItem; or a Text element that has a name. It must also be at least 6 × 6 pixels, overlap the captured area, cover less than 90 % of it, and have a name, an automation ID or a supported action pattern.
+- **Skipped.** Controls that are not on the screen, for example entries of a list that are scrolled out of sight. An action that [names](#naming-a-control-instead) such a control brings it into view.
+- **Values.** For non-password elements with a value, values of up to 200 characters are read. Password fields are never read; their rectangles are recorded for masking.
 
 Apps that expose little through UI Automation (games, some canvas-based or custom-drawn apps) return few elements. That is when OCR helps.
 
 ## 4. Offline OCR
 
-DeskUse uses the OCR engine built into Windows (`Windows.Media.Ocr`). It runs inside the server process, offline, on the full-resolution capture (after sensitive windows are blacked out).
+DeskUse uses the OCR engine built into Windows (`Windows.Media.Ocr`). It runs inside the server process, offline, on the full-resolution capture (after sensitive windows are blacked out). When it runs as the fallback, it reads the window in question, not the whole screen.
 
 - **When.** If `include_ocr` is `true` it always runs; if `false` it never runs. If the AI leaves it out, OCR runs automatically when UI Automation found fewer than 8 elements (`ocr_min_uia_elements`) and `enable_ocr_fallback` is on (the default). The parameter description shown to the model states this rule.
-- **Output.** One element per recognized line of text, with type `OcrText` and `src: "ocr"`, added after the UI Automation elements until the 120-element budget is used up. OCR lines are text positions, not controls: clicking one clicks the middle of the text.
+- **Output.** One element per piece of text, with type `OcrText` and `src: "ocr"`, added after the UI Automation elements until the 120-element budget is used up. Text at one height with wide gaps, such as a menu bar or a row of a table, is divided at the gaps. OCR lines are text positions, not controls: clicking one clicks the middle of the text.
 - **Languages.** The engine is created from the languages of your Windows user profile. Text in a language that has no OCR support installed for your user is not recognized. Add the language (with its OCR component) in Windows settings if you need it.
 - **Failure.** If OCR is not available, the observation simply has no OCR elements; no error is returned. `deskuse.exe doctor` reports `winrt_ocr_available`.
 
 ## 5. Masking and text redaction
 
-- **Image.** The rectangles of sensitive windows and of password fields are filled with a dark color and a thin red border before the image is scaled. The number of masked areas is returned as `redacted_regions`.
+- **Image.** Sensitive windows and password fields are filled with a dark color and a thin red border before anything is drawn on the image or sent. Sensitive windows are also blacked out before OCR runs, and text that OCR finds in a password field is dropped. The number of masked areas is returned as `redacted_regions`.
 - **Text.** Element names and values are scrubbed with the policy's redaction rules (for example private keys, API keys and card numbers). Matches are replaced with `[REDACTED:<RULE>]`. Password fields appear as `[PASSWORD_FIELD]` with no value.
 - **Not covered.** The pixels of ordinary windows are not scanned. A card number, a postal or e-mail address, or an API key that is merely visible on screen goes to the AI client in the image. See [privacy](./privacy.md).
 
@@ -123,21 +136,67 @@ What the AI client does with the image is up to the client. Some clients may not
 
 ## Using an element number later
 
-An `element_id` is accepted only while its observation is at most 60 seconds old and the screen still matches: the server checks the window at that point, probes the live UI Automation element, and refuses with `STALE_ELEMENT` if the element's name changed or it became a password field. The server keeps the last 24 observations in memory. See the [error codes](../reference/error-codes.md).
+An `element_id` is accepted only while its observation is at most 60 seconds old and the screen still matches. The server looks at the control that is at that place now, and at its window:
+
+- When something lies over the middle of the control, another place on it is used.
+- When the control has moved, for example because the page was scrolled, it is looked up again in its window. It is used only when exactly one control has the same type, name and ID, and the answer then says so in `note`.
+- Otherwise the call ends with `STALE_ELEMENT`, also when the control has become a password field.
+
+The server keeps the last 24 observations in memory. See the [error codes](../reference/error-codes.md).
+
+## Naming a control instead
+
+An action can name its target by what it says, without an observation before it:
+
+```json
+{ "action": "click", "find": "Save", "target_window": "Notepad" }
+```
+
+The server looks into the named window, or into the one in front, and clicks the control that fits. This works for `click`, `move`, `type`, `scroll`, `wait`, `read`, `zoom` and `point`, and for both ends of a `drag` (`start_find`, `end_find`). The answer says in `hit` which control was used.
+
+- **How names are compared.** Capitals, "..." at the end, the letter for the Alt key ("(S)", "&") and a shortcut behind the name do not matter. The exact name comes first, then the automation ID, then a whole word, then a part of a word, then what a field contains. Controls that can be used go before plain text, enabled ones before disabled ones, and for typing, fields before their labels. `exact: true` accepts only the whole name.
+- **Twins.** `role` limits the search to one kind of control (`button`, `link`, `field`, `checkbox`, `radio`, `combobox`, `tab`, `menuitem`, `item`, `slider`, `text`). `near` picks the one closest to another text, for example "Delete" near "Invoice 42". `nth` picks by number.
+- **Several fit equally well.** The call ends with `AMBIGUOUS` and lists them with their numbers. Nothing is clicked. When nothing fits, the error is `ELEMENT_NOT_FOUND`.
+- **Out of sight.** A control that its program knows but does not show, for example further down in a list, is scrolled into view first. `scroll` with `find` turns the wheel until it comes up.
+- **Only in the pixels.** When no control says the words, the window is read with OCR and the words themselves are hit.
+
+The checks for sensitive windows, password fields and the policy are the same as for a numbered element. The action `find` lists what fits and touches nothing.
+
+## Reading text and enlarging details
+
+| Action | What it returns | Limits |
+| --- | --- | --- |
+| `read` | The text of a window, of one control, or with `selection` of what is selected, also what is scrolled out of sight | 8,000 characters per call by default, at most 40,000. `offset` goes on from there, and a negative one counts from the end. A terminal is read from its end. |
+| `zoom` | A part of the screen in full resolution, enlarged up to three times | The image stays within `max_image_edge`. Coordinates in it can be used in the next call. |
+
+`read` asks the program in several ways and says in `method` which one worked: the document that UI Automation offers (`ui_automation`), the text that the main control tells Windows (`window_text`), what all controls say, row by row (`controls`), or the pixels (`ocr`). Only the last one needs the window in front, and it returns only what is visible.
+
+Both hide what an observation hides. A sensitive window is refused, and while a sensitive dialog of a window is open, the text of that window as a whole is refused too. Both work on the desktop of this PC only, not in a guest.
 
 ## The screenshot after each action
 
-GUI actions (`click`, `type`, `hotkey`, `scroll`, `drag`, `focus_window`, `batch`, and the `window_control` actions `focus`, `maximize`, `restore` and `move_resize`) wait `wait_after_ms` (default 180 ms) and then attach a new screenshot with its own `observation_id`. `launch_app`, `wait` and the `window_control` actions `minimize` and `close` attach one only with `return_screenshot: true`. This screenshot is lighter than `observe`:
+An action with the mouse, the keyboard or a window waits until the screen has come to rest, and then attaches a new screenshot with its own `observation_id`. The actions are `click`, `move`, `type`, `hotkey`, `scroll`, `drag`, `focus_window`, `launch_app`, `batch`, and the `window_control` actions `focus`, `maximize`, `restore` and `move_resize`. A `wait` for a control, a window or a change also returns one. The other `window_control` actions and a `wait` of a fixed time attach one only with `return_screenshot: true`; `return_screenshot: false` turns it off everywhere.
+
+**When the screen is at rest.** The server watches the changes that Windows reports:
+
+- Without any change, it goes on after about 0.15 seconds. After a change, it waits for a short time without another one.
+- Only the program that is worked with counts, with the windows that opened or came to the front since. A progress indicator or a clock in another window does not.
+- A blinking text cursor and the overlay do not count. While the program is busy, it gets up to 1.5 seconds.
+- A video or an animation never comes to rest. It is recognized after about 0.4 seconds, and no wait goes beyond 0.9 seconds while the screen keeps changing. The answer then says `still_changing`.
+
+`wait_after_ms` waits for exactly that time instead (at most 3,000). Where changes cannot be watched, for example in a guest, the wait is a fixed 0.18 seconds.
+
+**What the answer says.** `screen` tells whether anything changed (`changed`), where (`area`, in pixels of the picture), and how long the server waited. `hit` names the type and the name of the control that was used, and says when it is disabled.
+
+**What it shows.** This screenshot is lighter than `observe`:
 
 - It captures the monitor that contains the target or foreground window, or the pinned window if `lock_target` is set.
-- It masks sensitive windows, read before and after the capture (both places of a window that moved). It also masks the password fields of the foreground window (or of the pinned window), found with one UI Automation query that runs on a thread of its own instead of a walk of the tree. The screenshot waits at most 400 ms for the answer; this is a design limit, not a measured time. **Password masking has gaps:**
-  - When the query does not answer in time, the screenshot masks the password fields last seen in the same window within the last 60 seconds (by an `observe`, an earlier screenshot or a query that finished late). The server remembers one window at a time. With nothing remembered, the frame has no password masks, so a login form that first appears right after an action can reach the model unmasked in that frame.
+- It has no OCR and no numbered marks. The element numbers from the last `observe` stay valid (within 60 seconds).
+- It masks sensitive windows like an observation. It also masks the password fields of the foreground window (or of the pinned window), found with one UI Automation query that runs on a thread of its own. The screenshot waits at most 400 ms for the answer; this is a design limit, not a measured time. **Password masking has gaps:**
+  - When the query does not answer in time, the screenshot masks the password fields last seen in the same window within the last 60 seconds (by an `observe`, an earlier screenshot or a query that finished late). The server remembers four windows. With nothing remembered, the frame has no password masks, so a login form that first appears right after an action can reach the model unmasked in that frame.
   - A window whose previous query took longer than 300 ms is not waited for: its screenshot masks what that previous query found, while a new query runs in the background.
   - Only one query runs at a time, on one thread. A window that does not answer UI Automation holds that thread; until it answers, the screenshots of every window get no live answer and mask only remembered fields, so other windows without remembered fields are returned with their password fields unmasked.
   - The password fields are located after the capture, so a field that scrolled in between is masked where it is now, not where the picture shows it.
-- It has no OCR and no numbered marks. The element numbers from the last `observe` stay valid (within 60 seconds).
-
-`return_screenshot: false` turns it off.
 
 ## DPI and multiple monitors
 
@@ -146,7 +205,7 @@ GUI actions (`click`, `type`, `hotkey`, `scroll`, `drag`, `focus_window`, `batch
 - A target point must lie on a real monitor; points in gaps between monitors of different sizes are refused.
 - `observe` uses `monitor_index` (default 0). The screenshot after an action follows the monitor that contains the target window.
 - `doctor` lists every monitor with its rectangle, DPI, scale factor and whether it is primary.
-- Mixed-DPI setups with several monitors have not been tested. The amber border that shows while the AI acts appears on the primary monitor only.
+- Mixed-DPI setups with several monitors have not been tested. The edges of all monitors are lit while the AI works, and the status pill is on the monitor where it acts.
 
 ## Settings
 
@@ -160,7 +219,7 @@ The `capture` section of `config.json` controls observation. Defaults:
 | `som_max_elements` | `120` | Maximum elements per observation |
 | `enable_ocr_fallback` | `true` | Automatic OCR when few elements are found |
 | `ocr_min_uia_elements` | `8` | Threshold for the automatic OCR |
-| `uia_max_depth` | `14` | UI Automation depth limit |
+| `uia_max_depth` | `14` | Depth limit when a program has to be walked control by control |
 | `uia_timeout_sec` | `2.5` | UI Automation time budget |
 
 Larger images and more elements make results bigger; some clients limit the size of a tool result. Full details are in the [configuration reference](../reference/config.md).
@@ -168,8 +227,8 @@ Larger images and more elements make results bigger; some clients limit the size
 ## Limits
 
 - Needs an unlocked, interactive desktop session.
-- UI Automation reads the foreground or target window only, up to 120 elements.
-- Apps without UI Automation support give OCR text lines, not controls.
+- An observation lists the controls of the foreground or target window only, up to 120. `find` looks at up to 3,000 controls of a window.
+- Programs that only paint pixels have no controls for UI Automation. Their text needs OCR, which gives positions of text, and only while the window is in front.
 - OCR recognizes only languages installed for your Windows user.
 - Pixels are not scanned for personal data.
 - The screenshot after an action masks password fields only when UI Automation answers in time or the fields were seen in that window shortly before.

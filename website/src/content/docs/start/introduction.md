@@ -22,14 +22,15 @@ This is what people call computer use on Windows: the model works with real appl
 
 | Capability | What it does | Limit |
 |---|---|---|
-| See the screen | A screenshot with a number on every button and field, read from Windows UI Automation. The model can say "click 7", and the server checks that element 7 is still there before it acts. | UI Automation reads only the foreground or target window, up to 120 elements. Numbers are valid for 60 seconds. |
+| See the screen | A screenshot with a number on every button and field, read from Windows UI Automation. The model can say "click 7", and the server checks that element 7 is still there before it acts. | An observation lists only the foreground or target window, up to 120 elements. Numbers are valid for 60 seconds. |
+| Find things by name | The model names a control ("click Save", "type into Your name") and needs no screenshot first. It can wait until something appears, read the text of a window and enlarge a small part of the screen. | A control without a name needs a number or a position. When several fit, the model has to say which one. |
 | Read text other tools miss | When an app exposes few UI elements, the OCR built into Windows reads the text on screen, offline. | Only languages installed for your Windows user are recognized. OCR gives text lines, not controls. |
-| Use the mouse and keyboard | Click, type, press shortcuts, scroll and drag. It tries UI Automation first, so many clicks and much typing do not move your pointer. | Coordinate clicks, right and double clicks, shortcuts and drags always use real input, so you share the mouse and keyboard with the AI. |
+| Use the mouse and keyboard | Click, type, press shortcuts, scroll, drag and arrange windows, one by one or up to 50 steps in one call. It tries UI Automation first, so many clicks and much typing do not move your pointer. | Coordinate clicks, right and double clicks, shortcuts and drags always use real input, so you share the mouse and keyboard with the AI. |
 | Run commands and work with files | PowerShell and cmd sessions; read, write, edit, list and search files. | Commands and file changes run with the rights of your Windows account. There is no sandbox. |
 | Work with documents | Reads Excel, Word, PDF and CSV files without Office installed, and creates new `.xlsx` and `.docx` files. | It does not edit existing documents. PDF reading is text extraction only. |
 | Read and navigate Chrome tabs | Lists tabs, opens a URL and reads page text in a Chrome you started yourself with a remote-debugging port. | The server never starts Chrome with that port for you. It cannot click or fill forms through Chrome's debugging port. |
 
-By default your client sees all of this as one tool, `deskuse`. Starting the server with `--full-tools` lists 35 tools instead: `deskuse` plus 34 fine-grained ones. The [tool reference](../reference/tools.md) has every action.
+By default your client sees all of this as one tool, `deskuse`. Starting the server with `--full-tools` lists 41 tools instead: `deskuse` plus 40 fine-grained ones. The [tool reference](../reference/tools.md) has every action.
 
 The screen has to be unlocked: on a locked or non-interactive desktop, screen capture fails.
 
@@ -52,7 +53,7 @@ By default, approval prompts are off: actions the policy rates as high risk, suc
 
 Some actions are always denied, such as formatting a disk or writing under `C:\Windows` with the file tools. These rules match text patterns; they are not a sandbox. The full defaults are in the [security model](../concepts/security-model.md).
 
-You stay able to stop it. <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> is an emergency-stop hotkey, and using your mouse or keyboard while the AI is acting pauses it. Both have limits; see [Staying in control](../concepts/human-control.md).
+You see what it does, and you can stop it. While the AI works, a second pointer, lit screen edges and a pill at the top of the screen show what is happening. <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> is an emergency-stop hotkey, and using your mouse or keyboard while the AI is acting makes it let go. All of this has limits; see [Staying in control](../concepts/human-control.md).
 
 ## What it is not
 

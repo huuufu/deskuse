@@ -15,12 +15,12 @@ To install DeskUse, download the Windows zip from the project's GitHub releases,
 | Windows | Developed on Windows 11. The program does not check the Windows version, and Windows 10 has not been tested. |
 | Administrator rights | Not needed, also not for autostart (it uses your user's registry key). Running it as a normal user is safer: everything the AI runs gets the same rights as the server. |
 | Runtimes | None. No Python, Node.js or .NET. Shell actions use the PowerShell and cmd that come with Windows. |
-| Desktop session | Screen capture needs an unlocked, interactive desktop. On a locked screen it fails with `BitBlt/GetDIBits captured 0 scanlines (screen locked or non-interactive session)`. |
+| Desktop session | Screen capture needs an unlocked, interactive desktop. On a locked screen it fails with `Windows gave no picture of the screen (…)`. |
 | Optional | A Tailscale account for the built-in public HTTPS address; `cloudflared` for Cloudflare tunnels; Chrome started with a remote-debugging port for the Chrome tools. |
 
 ## What is in the zip
 
-There is one release zip for every interface language, named `DeskUse-v<version>-win64-universal.zip`. For version 2.1.1 it holds these files. If the Releases page is empty, no release has been published yet; the list comes from the release build script and workflow.
+There is one release zip for every interface language, named `DeskUse-v<version>-win64-universal.zip`. For version 2.2.0 it holds these files. If the Releases page is empty, no release has been published yet; the list comes from the release build script and workflow.
 
 | File | Role |
 |---|---|
@@ -76,7 +76,7 @@ DeskUse keeps the program and its data in two different places.
 | Folder | What is in it | Who writes it |
 |---|---|---|
 | Program folder, for example `C:\Tools\deskuse` | The files from the zip | You. The server does not write here. |
-| Data folder, `%LOCALAPPDATA%\DeskUse` by default | `config.json` (settings and secrets, in plain text), `policy.yaml` (the active policy), `oauth\store.json` (remote clients and their tokens, in plain text), `tsnet_state\` (the bundled Tailscale node's login), plus `exports\`, `logs\` and `sandbox_share\` | The server, on first start |
+| Data folder, `%LOCALAPPDATA%\DeskUse` by default | `config.json` (settings and secrets, in plain text), `policy.yaml` (the active policy), `oauth\store.json` (remote clients and their tokens, in plain text), `tsnet_state\` (the bundled Tailscale node's login), plus `exports\`, `logs\` and `sandbox_share\`; later also `recipes\` | The server, on first start |
 
 - Do not unzip the program into the data folder. The server protects that folder from the AI, and it holds secrets.
 - Treat the data folder as secret. Do not sync it to cloud storage or attach it to issues.
