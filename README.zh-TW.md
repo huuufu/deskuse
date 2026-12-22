@@ -6,8 +6,8 @@
 </h1>
 
 <p align="center">
-  <b>讓 Gemini、Claude、ChatGPT 或任何 MCP 用戶端操作你的 Windows 電腦——支援網頁、手機與本機。</b><br>
-  Google 官方 Gemini Computer Use 僅支援 Mac。DeskUse 以單一原生 Rust <code>.exe</code>（免安裝 Python 或 Node.js），讓 Gemini 網頁/手機版、claude.ai、ChatGPT，以及 Claude Code、Cursor、Codex 安全操控 Windows。
+  <b>讓 Gemini、Claude、ChatGPT 或任何 MCP 用戶端操作你的 Windows 電腦，並在螢幕上看到它在做什麼。</b><br>
+  Google 官方 Gemini Computer Use 僅支援 Mac。DeskUse 把 Windows 上的 Computer Use（讓 AI 操作電腦）帶到 Gemini 應用程式（網頁與手機）、claude.ai、ChatGPT、Claude Code、Cursor 和 Codex。單一原生 Rust <code>.exe</code>，免安裝 Python 或 Node.js。
 </p>
 
 <p align="center">
@@ -31,8 +31,8 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/demo.gif" width="830" alt="Windows 11 實機錄影：DeskUse 完成 OAuth 2.1 PKCE 配對、UIA + Set-of-Mark 辨識、輸入與無游標存檔、原生核准對話框攔截高風險 Delete File 按鈕，以及緊急停止。">
-  <br><sub><b>Windows 11 實機錄影：</b>OAuth 2.1 PKCE 配對 &rarr; UIA + Set-of-Mark <code>observe</code> &rarr; 輸入與無游標 UIA <code>click</code> 存檔 &rarr; 原生核准對話框攔截高風險 <code>Delete File</code> &rarr; 緊急停止。</sub>
+  <img src="assets/readme/demo.gif" width="830" alt="DeskUse 在 Windows 11 上的螢幕錄影。各步驟說明於下方。">
+  <br><sub><b>Windows 11 實機錄影，版本 2.0.0（非模擬畫面）：</b>OAuth 2.1 PKCE 配對 &rarr; UIA + Set-of-Mark <code>observe</code> &rarr; <code>type</code> 與無游標 UIA <code>click</code> &rarr; 原生 Windows 核准對話框攔截高風險 <code>Delete File</code> &rarr; 緊急停止。</sub>
 </p>
 
 <p align="center">
@@ -47,9 +47,15 @@
 
 ## 這是什麼？
 
-DeskUse 是開源的**用於 Computer Use（讓 AI 操作電腦）的 Windows MCP 伺服器**。透過 MCP（AI 應用程式呼叫工具所用的協定），AI 用戶端可以看見你的螢幕（一張每個按鈕和欄位都標上編號的螢幕截圖）、點選和輸入、執行 shell 指令、處理檔案，以及讀取 Excel、Word 和 PDF 文件。它是原生程式，不必安裝 Python 或 Node.js。
+DeskUse 是開源的 **Windows Computer Use MCP 伺服器**：雲端 AI 應用程式（**Gemini 應用程式**、**claude.ai**、**ChatGPT**）透過 HTTPS 連線，本機的程式設計代理（**Claude Code**、**Cursor**、**Codex**、**VS Code**）透過 stdio 連線。
 
-同一台電腦上的程式設計代理（例如 Claude Code、Cursor 和 Codex）會透過 stdio 啟動它：不需要帳戶、不需要通道，也不開放連接埠。雲端應用程式（例如 Gemini 應用程式和 claude.ai）則透過 HTTPS 搭配 OAuth 2.1 連線到它。主控台（Console）、系統匣、對話方塊和[說明文件][docs]提供英文、簡體中文和日文，Chrome 擴充功能則提供本 README 所列的八種語言；模型讀取的內容只有英文。
+- **用名稱指定控制項，不必在螢幕截圖裡尋找。** AI 只要送出 `click` 並帶上 `find: "Save"`。如果有好幾個控制項同樣符合，它拿到的是一份清單，而不是用猜的。
+- **畫面靜止後才回傳圖片。** 操作在畫面不再變化之後回傳螢幕截圖，並說明點到了什麼、什麼改變了。
+- **AI 在做什麼，你看得見。** 它有自己的指標，帶著一圈柔光和「Controlling the pointer」字樣。目標會以外框標示，狀態條說明目前正在做什麼。
+- **碰一下滑鼠就能接手。** AI 點選或輸入時，你的輸入會讓它暫停，狀態條隨即出現 Resume（恢復）和 Stop（停止）按鈕。
+- **補上 Windows 的缺口（2026-12）：** Claude／ChatGPT 桌面版內建的 Computer Use 會占用前景游標；Claude Code CLI 沒有 GUI Computer Use；Windows-MCP 需要 Python 3.14+ 和 `uv`。
+- **單一原生 Rust `.exe`：** 免安裝 Python 或 Node.js。隨附的 `deskuse-tsfunnel.exe` 會加上一個 `*.ts.net` HTTPS 位址，採用 OAuth 2.1 和 6 位數配對碼。
+- **多語言介面：** 英文、簡體中文和日文，Chrome 擴充功能提供八種語言。模型讀取的內容只有英文。
 
 ## 快速開始
 
@@ -58,9 +64,9 @@ DeskUse 是開源的**用於 Computer Use（讓 AI 操作電腦）的 Windows MC
 
 以下步驟針對同一台電腦上的 Claude Code：不需要通道，也不需要帳戶。本專案在 Windows 11 上開發；Windows 10 未經測試。
 
-**1. 下載並解壓縮**。從 [Releases 頁面][releases]取得 Windows 版 zip，[驗證總和檢查碼][docs-verify]，再解壓縮到資料夾，例如 `C:\Tools\deskuse`。如果 Releases 頁面是空的，表示第一個發行版本還沒推出：請改為[從原始碼建置](#從原始碼建置)。
+**1. 下載並解壓縮**。從 [Releases 頁面][releases]取得 Windows 版 zip，[驗證總和檢查碼][docs-verify]，再解壓縮到資料夾，例如 `C:\Tools\deskuse`；也可以[從原始碼建置](#從原始碼建置)。
 
-<a href="https://huuufu.github.io/deskuse/help/smartscreen/"><img alt="Binaries: not code-signed yet" src="https://img.shields.io/badge/binaries-not%20code--signed%20yet-yellow"></a> 執行檔尚未經過程式碼簽署，因此第一次執行時，Windows SmartScreen 會發出警告：[會發生什麼事][docs-smartscreen]。
+<a href="https://huuufu.github.io/deskuse/help/smartscreen/"><img alt="Binaries: not code-signed yet" src="https://img.shields.io/badge/binaries-not%20code--signed%20yet-yellow"></a> 因此第一次執行時，Windows SmartScreen 會發出警告：[會發生什麼事][docs-smartscreen]。
 
 **2. 檢查你的電腦**。`doctor` 會輸出一份 JSON 報告，不會變更任何東西；`winrt_ocr_available` 應該是 `true`。
 
@@ -69,7 +75,7 @@ cd C:\Tools\deskuse
 .\deskuse.exe doctor
 ```
 
-**3. 加入 Claude Code**。在命令提示字元（`cmd`）中，把這四行原封不動地貼上；如果你用的是其他資料夾，請把路徑換成你自己的資料夾：
+**3. 加入 Claude Code**。在命令提示字元（`cmd`，不是 PowerShell）中貼上這四行，路徑換成你自己的資料夾：
 
 ```cmd
 claude mcp add --transport stdio ^
@@ -78,27 +84,25 @@ claude mcp add --transport stdio ^
  serve --stdio
 ```
 
-之所以用命令提示字元，是因為只有在那裡 `^` 才能延續到下一行，而且 `--` 會原樣傳遞下去；`--` 之後的所有內容，就是 Claude Code 要執行的命令。
+**4. 確認設定**。`claude mcp get deskuse` 必須顯示引數 `serve --stdio`，而在 Claude Code 中執行 `/mcp` 時，應該會列出 `deskuse` 並顯示為已連線（依據它的文件，尚無實際執行紀錄）。
 
-**4. 確認設定**。`claude mcp get deskuse` 必須顯示引數 `serve --stdio`，而在 Claude Code 中執行 `/mcp` 時，應該會列出 `deskuse` 並顯示為已連線（這是依 Claude Code 的文件預期的結果；還沒有人記錄過這次執行）。
+**5. 先試一個安全的任務**。`List my open windows and describe the screen. Do not click anything.` 然後試個小任務：`Open Notepad and type "Hello from my AI client".`
 
-**5. 先試一個安全的任務**。請它執行 `List my open windows and describe the screen. Do not click anything.` 然後試個小任務：`Open Notepad and type "Hello from my AI client".`
-
-**Ctrl+Alt+F12** 可停止一切。以這種方式（stdio）啟動時，伺服器不會開放網路連接埠、不會啟動通道，也沒有主控台：沒有核准提示，停止之後要從用戶端重新啟動它。[stdio 模式的限制][docs-stdio-limits] · [完整步驟][docs-quickstart]
+**Ctrl+Alt+F12** 可停止一切；按狀態條上的 Resume 讓 AI 繼續。以這種方式（stdio）啟動時，伺服器不會開放網路連接埠，也沒有主控台、系統匣圖示和核准提示。[stdio 模式的限制][docs-stdio-limits] · [完整步驟][docs-quickstart]
 
 **改從雲端應用程式連線**（Gemini 應用程式、claude.ai、ChatGPT 桌面版）：伺服器單獨執行，隨附的輔助程式會讓你的電腦取得公開的 `*.ts.net` 位址（需要 Tailscale 帳戶），而每個新的用戶端，都要用只顯示在你電腦上的 6 位數配對碼來核准。請先閱讀[遠端存取][docs-remote]；若使用 Gemini 應用程式，也請參閱[目前誰能使用][docs-gemini-who]。
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/consent-dark.png">
-    <img src="assets/readme/consent-light.png" width="830" alt="授權頁面的螢幕截圖，標題為：Let this client control this PC?（要讓這個用戶端控制這台電腦嗎？）。左側：提出要求的是誰，用戶端名稱標示為未經驗證，以及它要返回的位址；你允許的事項（看見螢幕、使用滑鼠和鍵盤、執行 shell 指令及變更檔案）；以及一則警告：除非這台電腦以嚴格核准模式執行，否則核准提示為關閉。右側：配對碼欄位、一則只有在這個連線是你自己發起時才繼續的警告，以及 Allow connection 和 Deny 按鈕。">
+    <img src="assets/readme/consent-light.png" width="830" alt="授權頁面的螢幕截圖，標題為：Let this client control this PC?（要讓這個用戶端控制這台電腦嗎？）。左側是提出要求的對象、你允許的事項，以及一則警告：除非這台電腦以嚴格核准模式執行，否則核准提示為關閉。右側是配對碼欄位，以及 Allow connection 和 Deny 按鈕。">
   </picture>
   <br><sub>遠端用戶端在你的瀏覽器中開啟的授權頁面。真實頁面，示範資料：用戶端名稱和它的位址都是預留位置。</sub>
 </p>
 
 ## 連接你的 AI 用戶端
 
-每一列都是**推導而來，未經測試**：依據廠商的文件（2026-12-03 查核）和伺服器的原始碼整理而成，沒有記錄下來的端對端執行。[回報你的結果][docs-report]。
+伺服器本身（stdio、搭配 OAuth 和配對的 HTTP、`observe`、`type`、`click`、`--strict-approvals`、緊急停止）已於 **2026-12-07 在 Windows 11 Build 26200 上完成端到端實機驗證**。各用戶端的設定片段**依廠商文件整理**（2026-12-07 查核），尚待實際執行的回報。[回報你的結果][docs-report]。
 
 | 用戶端及其指南 | 本機（stdio） | 遠端（HTTPS + OAuth） |
 |---|---|---|
@@ -131,19 +135,21 @@ claude mcp add --transport stdio ^
 
 | 類別 | AI 可以要求的事 | 須知 |
 |---|---|---|
-| **看** | 附編號元素的螢幕截圖；視窗清單 | UI Automation（Windows 的 UI 自動化介面）會讀取前景視窗或目標視窗，最多 120 個元素。應用程式提供的元素很少時，Windows OCR 會補上文字行，離線進行，支援你已安裝的語言。桌面必須處於解除鎖定狀態。 |
-| **動作** | 點選、輸入、快速鍵、捲動、拖曳、視窗、剪貼簿、啟動應用程式 | 會先嘗試 UI Automation，因此許多操作不會移動你的滑鼠指標。 |
+| **看** | 附編號元素的螢幕截圖（`observe`）、依控制項上的文字尋找控制項（`find`）、讀取視窗文字（`read`）、放大一小塊區域（`zoom`）、視窗清單 | 螢幕截圖最多為前景視窗或目標視窗的 120 個元素編號；`find` 不受這個數量限制。應用程式提供的控制項很少時，Windows OCR 可離線補充，支援你已安裝的語言。桌面必須處於解除鎖定狀態。 |
+| **動作** | 對控制項點選、輸入、捲動、拖曳或停放指標，控制項可用其上的文字、編號或座標指定；快速鍵、視窗、剪貼簿（文字和檔案）、啟動應用程式 | `role`、`near`（「Invoice 42」旁邊的「Delete」）和 `nth` 用來區分相似的控制項。會先嘗試 UI Automation，因此許多操作不會移動你的滑鼠指標。 |
+| **等待與重複** | 等某個控制項、某個視窗、下載完成或畫面靜止；一次 `batch` 最多執行 50 個步驟；把這些步驟存成配方（recipe） | 時限內沒有等到，以 `TIMEOUT` 結束。配方不接受元素編號和螢幕截圖座標，也不接受看起來像機密資料的文字。 |
+| **指給你看、請你接手** | 指出螢幕上的位置（`point`）、在狀態條顯示一行訊息（`notify`）、遇到密碼或 CAPTCHA 時交給你（`request_human`） | `point` 不會點選任何東西。`request_human` 之後，只有你交還控制權，AI 才會繼續。 |
 | **Shell** | PowerShell、`pwsh` 和 `cmd` 工作階段 | 以你的 Windows 帳戶權限執行。 |
 | **檔案** | 列出、讀取、寫入、編輯、搜尋 | 檔案工具會拒絕寫入 `C:\Windows`、`C:\Program Files` 和另外四個系統資料夾底下的位置；這條規則不涵蓋 shell 指令。 |
 | **文件** | 讀取 Excel、Word、PDF 文字和 CSV；寫入 `.xlsx` 和 `.docx` | 不需要 Office。寫入時若已有同名檔案，會直接取代，不會詢問；不能就地編輯，也不能讀取掃描的 PDF。 |
 | **瀏覽器** | 在 Chrome 中列出分頁、開啟網址、讀取頁面文字 | 只適用於你以偵錯連接埠啟動的 Chrome，而 Chrome 136 以後的版本只會為獨立的設定檔開啟該連接埠：不是你平常使用的 Chrome（要用平常的 Chrome，請看下一列）。未經測試。[指南][docs-chrome]。 |
 | **你的 Chrome** | 在你平常使用、已登入的 Chrome 中，於背景開啟、讀取、點選、輸入、填寫表單並擷取螢幕截圖 | 需要 DeskUse 擴充功能（2.1.0 或更新版本）：在你執行 `deskuse.exe chrome-install` 並在 Chrome 中載入擴充功能（「開發人員模式」、「載入未封裝項目」）之前，預設為關閉。只在「DeskUse」分頁群組的分頁中運作；網路銀行、支付和加密貨幣交易所網站以及密碼欄位一律拒絕；執行 JavaScript 預設關閉，需自行開啟。已在一台電腦上以 Chrome 158 測試。[指南][docs-chrome-ext]。 |
 
-預設情況下，用戶端只會看到一個工具 `deskuse`，所以只要允許一次，就等於允許所有操作，包括 shell 指令。加上 `--full-tools` 時，伺服器會列出 35 個工具：`deskuse` 加上 34 個細分的工具（[參考][docs-tools]）。一個 `batch`（批次步驟）預設會以一張螢幕截圖和前景視窗的標題作結，即使其中沒有任何步驟動到螢幕也一樣。
+預設情況下，用戶端只會看到一個工具 `deskuse`，所以只要允許一次，就等於允許所有操作，包括 shell 指令。加上 `--full-tools` 時，伺服器會列出 41 個工具：`deskuse` 加上 40 個細分的工具（[參考][docs-tools]）。一個 `batch`（批次步驟）預設會以一張螢幕截圖和前景視窗的標題作結，即使其中沒有任何步驟動到螢幕也一樣。
 
 ## 安全性
 
-會移動你滑鼠的工具，應該自己把它會做什麼說清楚。以下是預設行為（[完整表格][docs-defaults]）。
+以下是預設行為（[完整表格][docs-defaults]）。
 
 | AI 做的事 | 預設 | 使用 `--strict-approvals` |
 |---|---|---|
@@ -155,7 +161,7 @@ claude mcp add --transport stdio ^
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-approval-dark.png">
-    <img src="assets/readme/console-approval-light.png" width="830" alt="主控台在某個操作等待核准時的螢幕截圖。Control status：AI in control，附 Pause AI 和 Emergency stop 按鈕。下方是一張標題為 Waiting for your approval 的卡片：操作內容（關閉視窗）、工具、程式、規則和視窗、模型提供的理由、到操作被拒絕為止的倒數，以及 Allow once、Allow similar for 10 min 和 Deny 按鈕。接著是三張狀態卡片：Reachable from、AI client，以及 Approval prompts: On。">
+    <img src="assets/readme/console-approval-light.png" width="830" alt="主控台在某個操作等待核准時的螢幕截圖。標題為 Waiting for your approval 的卡片顯示操作內容（關閉視窗）、程式、規則、模型提供的理由、到操作被拒絕為止的倒數，以及 Allow once、Allow similar for 10 min 和 Deny 按鈕。">
   </picture>
   <br><sub>在主控台中等待核准的高風險操作，只有使用 <code>--strict-approvals</code> 時才會出現。真實頁面，示範資料：要求內容、用戶端和視窗都是預留位置。</sub>
 </p>
@@ -167,12 +173,19 @@ claude mcp add --transport stdio ^
 - **「拒絕」是模式比對過濾器，不是沙箱**。路徑是照字面判讀：`Remove-Item C:\projects\build -Recurse -Force` 會被拒絕，同一個指令改用 `.\build` 則不會。系統資料夾規則只適用於檔案工具，而且有些規則不會檢查 `cmd /c …` 或 `powershell -Command …` 的內部。
 - **密碼欄位**：對擁有焦點的密碼欄位使用快速鍵或貼上，不會被檢查。
 - **通道預設為 `auto`**。如果不是透過 stdio，而是單獨啟動（即使只是按兩下執行），程式可能把你電腦上一個受 OAuth 保護的端點公開到網際網路上；`--tunnel none` 會讓它只在本機使用。
-- **只支援三種語言**。風險關鍵字和敏感視窗標題只有英文、日文和簡體中文，身分證號碼的遮蔽也只涵蓋兩種格式（日本的個人編號 My Number、中國大陸的居民身分證號碼）。在其他語言的 Windows 上，大多數以該語言標示的按鈕都不符合任何風險關鍵字，所以嚴格核准模式在點選這些按鈕之前不會詢問。
+- **遠端控制軟體**：它送出的輸入不會讓 AI 暫停，除非開啟 `control_guard.count_remote_input`。
+- **只支援三種語言**。風險關鍵字和敏感視窗標題只有英文、日文和簡體中文；身分證號碼的遮蔽涵蓋兩種格式（日本的個人編號 My Number、中國大陸的居民身分證號碼）。在其他語言的 Windows 上，大多數按鈕都不符合任何風險關鍵字，所以嚴格核准模式在點選這些按鈕之前不會詢問。
 - **螢幕上看得到的任何內容，都會以圖片形式傳送給 AI 用戶端**。密碼管理工具的視窗會被塗黑；沒有任何機制會掃描圖片中的個人資料。
 - **Chrome 擴充功能會以你的身分行事**。安裝之後，每一個已連線的 AI 用戶端（包括遠端的）都能在 DeskUse 分頁中，使用你的 Chrome 設定檔已登入的網站。預設情況下，在那裡點選「Pay」或「Send」會和在桌面上一樣，不經詢問直接執行。[它會拒絕什麼][docs-chrome-ext]。
 - **提示注入（prompt injection）**。螢幕上、網頁上和檔案中的文字，都可能試圖對模型下指令。伺服器會把螢幕和網頁文字標示為不可信內容提供給用戶端，但檔案內容和 shell 輸出不會標示：這是一種緩解措施，不是保證。
 
-**停止它**：按 **Ctrl+Alt+F12**，或使用主控台或系統匣中的 Emergency stop（緊急停止）。所有動作都會停止，直到你在那裡恢復為止（透過 stdio 時，請從用戶端重新啟動伺服器）。如果快速鍵已被其他程式占用，只有按鈕有效。**接手操作**：在 AI 傳送輸入時使用你的滑鼠或鍵盤，它就會暫停，直到你恢復為止。
+**你會看到什麼**：AI 在桌面上操作時，DeskUse 會畫出它的指標、目標外框、螢幕邊緣的光和狀態條。只有狀態條上的按鈕接收點選。AI 的螢幕截圖裡不包含這些疊加顯示的內容。Shell、檔案、文件和瀏覽器操作不會顯示。
+
+**接手操作**：AI 點選、輸入、捲動或拖曳時，你使用滑鼠或鍵盤，它就會暫停。你連續十秒沒有任何輸入（狀態條會倒數），控制權就交還給它（`config.json` 中的 `control_guard.resume_after_idle_sec`；設為 0 可關閉此功能）。如果在接下來的 30 秒內再次打斷它，它會一直等到你按下 Resume。
+
+**停止它**：按 **Ctrl+Alt+F12**，或使用主控台或系統匣中的 Emergency stop（緊急停止）。所有動作都會停止，直到你在主控台、系統匣或狀態條按下 Resume；AI 嘗試繼續時，狀態條會重新出現。如果快速鍵已被其他程式占用，只有按鈕有效；透過 stdio 時，可用的是狀態條上的 Stop，它要在你的輸入讓 AI 暫停之後才會出現。
+
+**只看不動**：設定 `control_guard.look_only: true` 後，AI 能看到桌面，但輸入、視窗變更、啟動應用程式和寫入剪貼簿都會被拒絕。Shell、檔案、文件和瀏覽器工具仍可使用。
 
 在依賴它之前，請先閱讀：[安全模型][docs-security] · [已知限制][docs-limits] · [SECURITY.md](SECURITY.md) · [威脅模型][docs-threat] · [保持掌控][docs-control] · [哪些資料會離開你的電腦][docs-privacy] · [嚴格核准模式][docs-strict]
 
@@ -181,22 +194,24 @@ claude mcp add --transport stdio ^
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/how-it-works-dark.png">
-    <img src="assets/readme/how-it-works-light.png" width="830" alt="圖解。AI 用戶端透過 stdio，或透過 HTTPS 搭配 OAuth，連線到 DeskUse。在內部，工具呼叫先通過安全檢查與原則，再送往桌面（觀測與操作），或送往 shell、檔案、文件和瀏覽器。結果傳回用戶端。主控台、系統匣和停止快速鍵則留在使用者手上。">
+    <img src="assets/readme/how-it-works-light.png" width="830" alt="圖解。AI 用戶端透過 stdio，或透過 HTTPS 搭配 OAuth，連線到 DeskUse。工具呼叫先通過安全檢查與原則，再送往桌面，或送往 shell、檔案、文件和瀏覽器。結果傳回用戶端。主控台、系統匣和停止快速鍵則留在使用者手上。">
   </picture>
 </p>
 
 1. **你的 AI 用戶端呼叫 `deskuse`**：透過 stdio，或透過 HTTPS 搭配 OAuth 權杖。
 2. **伺服器先檢查**：緊急停止、你最近的輸入、目標視窗、元素、原則。
-3. **要看畫面時**，它會擷取螢幕、塗黑敏感視窗、讀取 UI Automation 樹狀結構、必要時加上 OCR 文字，並為每個元素標上編號。
+3. **要找控制項時**，它先依文字查詢 UI Automation，再用 Windows OCR 在像素中尋找。**要看畫面時**，它會擷取螢幕、塗黑敏感視窗、讀取控制項、必要時加上 OCR 文字，並為每個元素標上編號。
 4. **要動作時**，它會先嘗試 UI Automation 操作，再來是傳送訊息給控制項，最後才是真實的滑鼠和鍵盤輸入。
-5. **最後回報**結果，並附上一張新的螢幕截圖。更多：[運作方式][docs-how]。
+5. **畫面靜止後回報**：結果、點到了什麼、什麼改變了，以及一張新的螢幕截圖。更多：[運作方式][docs-how]。
+
+在實測用的那台電腦上，一次觀測耗時 35 到 45 ms（2.1.1 為 115 到 135 ms）；畫面靜止後，取得操作後的圖片耗時 21 到 25 ms（2.1.1 為 63 ms）。
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-dark.png">
-    <img src="assets/readme/console-light.png" width="830" alt="主控台的螢幕截圖。Control status：Ready，附 Pause AI 和 Emergency stop 按鈕，以及快速鍵 Ctrl+Alt+F12。三張狀態卡片：Reachable from：The internet；AI client：Active；Approval prompts：Off，並附註說明高風險操作會不經詢問直接執行。下方：Connect an AI client，有一個預留位置的 MCP 位址、一組配對碼，以及 Remote app、Gemini app 和 Agent on this PC 分頁；Latest observation，顯示一張示範用的範例圖片；以及 Activity，列出工具呼叫及其結果。">
+    <img src="assets/readme/console-light.png" width="830" alt="主控台的螢幕截圖。Control status：Ready，附 Pause AI 和 Emergency stop 按鈕。狀態卡片顯示誰能連到伺服器、AI 用戶端，以及核准提示已關閉。下方是：Connect an AI client，有一個 MCP 位址和配對碼；Latest observation；以及 Activity，列出工具呼叫。">
   </picture>
-  <br><sub>位於 <code>http://127.0.0.1:18765/ui</code> 的主控台，在伺服器單獨執行（而非透過 stdio）時才會顯示。真實頁面，示範資料：位址、配對碼、觀測圖片以及每一筆紀錄和耗時都是預留位置，不是實測值。</sub>
+  <br><sub>位於 <code>http://127.0.0.1:18765/ui</code> 的主控台，在伺服器單獨執行（而非透過 stdio）時才會顯示。真實頁面，示範資料：位址、配對碼、圖片、紀錄項目和耗時都是預留位置，不是實測值。</sub>
 </p>
 
 ## 與其他專案比較
@@ -208,21 +223,24 @@ claude mcp add --transport stdio ^
 | 需要安裝的執行環境 | 無：一個原生 `.exe`；內建通道使用另一個隨附的 `.exe` | Python 3.14+ 和 `uv` |
 | 內建公開 HTTPS 位址 | 是，透過隨附的 Tailscale Funnel 附屬程式（sidecar）；需要 Tailscale 帳戶 | 未發現 |
 | 有風險的操作前先詢問 | **預設關閉**；`--strict-approvals` 會針對一份高風險操作清單開啟提示（僅限 HTTP 模式） | 每段 AI 控制期間開始前有同意倒數；倒數無人回應時就會開始控制 |
-| 遙測 | 原始碼中未發現它自己的遙測（2026-12-03）；隨附的 Tailscale 輔助程式只要在執行，就會上傳 Tailscale 的用戶端記錄檔 | 匿名使用資料，預設開啟，可選擇停用 |
-| 過往紀錄 | 新專案，尚無發行紀錄 | 自 2025-06 起發行 21 個版本；列於 Claude 的連接器目錄 |
+| 遙測 | 原始碼中未發現它自己的遙測（2026-12-03）；隨附的 Tailscale 輔助程式會上傳 Tailscale 的用戶端記錄檔 | 匿名使用資料，預設開啟，可選擇停用 |
+| 過往紀錄 | 新專案，首次發行於 2026-12-07 | 自 2025-06 起發行 21 個版本；列於 Claude 的連接器目錄 |
 
-其他專案較強的地方：Windows-MCP 是已站穩腳步的 Windows 伺服器，使用者多得多，所以如果你想要久經考驗的選擇，而且有 Python，可以從它開始。[Desktop Commander][c-dc] 可以編輯既有的 Excel 和 Word 檔案。[clawdcursor][c-clawdcursor] 和 [agent-desktop][c-agent-desktop] 也能在 macOS 和 Linux 上執行。這四個專案都能透過套件管理工具、registry 或目錄安裝；DeskUse 則要手動下載未簽署的執行檔。[Claude Desktop 和 ChatGPT 桌面版應用程式內建][docs-builtin]的 Computer Use 是原廠自家的功能，不需要設定。
+其他專案較強的地方：Windows-MCP 是已站穩腳步的 Windows 伺服器，使用者多得多；如果你想要久經考驗的選擇，而且有 Python，可以從它開始。[Desktop Commander][c-dc] 可以編輯既有的 Excel 和 Word 檔案。[clawdcursor][c-clawdcursor] 和 [agent-desktop][c-agent-desktop] 也能在 macOS 和 Linux 上執行。這四個專案都能透過套件管理工具、registry 或目錄安裝。[Claude Desktop 和 ChatGPT 桌面版應用程式內建][docs-builtin]的 Computer Use 是原廠自家的功能，不需要設定。
 
 ## 常見問題
 
 **Gemini 可以控制我的 Windows 電腦嗎？**
-遠端模式正是為此而設計，但有兩個條件。Google 只讓部分帳戶在 Gemini 應用程式中新增自訂應用程式：位於美國、年滿 18 歲、使用個人 Google 帳戶、已開啟記錄功能（History）並以英文使用 Gemini 的使用者。此外，這個流程還沒有經過端對端測試。Google 自家在 Gemini 應用程式中的「Computer Use」只支援 Mac。
+可以，透過遠端模式：你的電腦會取得一個受 OAuth 2.1 和配對碼保護的 `*.ts.net/mcp` 位址，在 Gemini 網頁版的 **Settings → Connectors → + Custom** 中新增它（之後網頁和手機都能使用）。Google 說明頁列出的條件是美國、18 歲以上、個人帳戶、開啟 History、英文；截至 2026 年 12 月，部分美國以外的個人帳戶也看得到自訂連接器介面，請以你自己的 Gemini 設定選單為準。透過 Gemini 應用程式本身的完整流程還沒有經過端對端測試。
+
+**我可以看著 AI 操作，同時自己也用電腦嗎？**
+看得到：它的指標和狀態條會顯示它在桌面上做什麼。你和它共用一組滑鼠和鍵盤：它操作時，你的輸入會讓它暫停；在兩次操作之間，下一次操作要等你停手滿 1.5 秒，大約四秒仍等不到就失敗。[保持掌控][docs-control]。
+
+**AI 每次點選之前都需要螢幕截圖嗎？**
+不需要。它可以直接說出控制項的名稱，操作後會拿到一張新的螢幕截圖。沒有名稱的圖示仍然要先截圖。
 
 **會傳送遙測資料嗎？哪些資料會離開我的電腦？**
-DeskUse 本身沒有遙測、當機回報或更新檢查（原始碼稽核，2026-12-03）。隨附的 Tailscale 輔助程式（任何不帶 `--stdio` 或 `--tunnel none` 的啟動方式都可能啟動它）會連線到 Tailscale，並上傳 Tailscale 自己的用戶端記錄檔。AI 觀測到的一切，都會傳送到你所連接的 AI 用戶端。[哪些資料會離開你的電腦][docs-privacy]。
-
-**這是 Google 的產品嗎？**
-不是。DeskUse 是獨立的開源專案，與 Google 沒有任何關聯。
+DeskUse 本身沒有遙測、當機回報或更新檢查（原始碼稽核，2026-12-03）。隨附的 Tailscale 輔助程式（任何不帶 `--stdio` 或 `--tunnel none` 的啟動方式都可能啟動它）會上傳 Tailscale 自己的用戶端記錄檔。AI 觀測到的一切，都會傳送到你所連接的 AI 用戶端。[哪些資料會離開你的電腦][docs-privacy]。
 
 更多：[常見問題][docs-faq] · [疑難排解][docs-troubleshooting]
 
@@ -236,13 +254,13 @@ cd deskuse
 cargo build --release --locked -p winuse-cli
 ```
 
-建置結果是 `target\release\deskuse.exe`；在[快速開始](#快速開始)中，凡是出現 `C:\Tools\deskuse` 的地方，請改用那個 `target\release` 資料夾的完整路徑。`scripts\build-release.ps1` 會打包出一個和發行版本類似的 zip，但不含授權檔案；授權檔案只有發行工作流程會加入。詳細說明：[從原始碼建置][docs-build]和 [CONTRIBUTING.md](CONTRIBUTING.md)。
+建置結果是 `target\release\deskuse.exe`；在[快速開始](#快速開始)中使用它的完整路徑。`scripts\build-release.ps1` 會打包出一個和發行版本類似的 zip，但不含授權檔案；授權檔案只有發行工作流程會加入。詳細說明：[從原始碼建置][docs-build]和 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 已知不足
 
 完整清單請見[已知限制][docs-limits]和 [SECURITY.md](SECURITY.md#known-limitations)。最重要的幾項：
 
-- **尚未具備**：安裝程式、在 winget、Scoop 或 MCP Registry 上架（[檔案已準備好](packaging/README.md)，尚未提交）、擴充功能在 Chrome 線上應用程式商店上架、已知的最低 Windows 版本，以及任何效能測量。
+- **尚未具備**：安裝程式、在 winget、Scoop 或 MCP Registry 上架（[檔案已準備好](packaging/README.md)，尚未提交）、擴充功能在 Chrome 線上應用程式商店上架、已知的最低 Windows 版本，以及來自不只一台電腦的效能數據。
 - **遠端存取**：不強制執行 OAuth 範圍（scope），所以已配對的用戶端可以使用所有操作；權杖以未加密方式儲存；沒有可列出或撤銷已配對用戶端的畫面。
 - **隔離**：只有 `host` 模式是完整的，而且 shell 和檔案操作一律在主機上執行。若需要真正的隔離邊界，請[在虛擬機器中執行][docs-vm]，或使用另一個 Windows 帳戶。
 
@@ -253,6 +271,10 @@ cargo build --release --locked -p winuse-cli
 - **參與貢獻**：[CONTRIBUTING.md](CONTRIBUTING.md) 和[行為準則](CODE_OF_CONDUCT.md)。用戶端相容性回報和介面翻譯最有幫助。
 - **回報安全漏洞**：請依照 [SECURITY.md](SECURITY.md) 的說明私下回報，不要開公開的 issue。
 - **取得協助**：[SUPPORT.md](SUPPORT.md)、[說明文件][docs] 和 [Discussions][discussions]。
+
+## 社群
+
+<a href="https://linux.do"><img src="https://linux.do/logo-128.svg" alt="LINUX DO" height="24" align="absmiddle"></a> 本專案認可並支持 [LINUX DO](https://linux.do) 社群。
 
 ## 授權與聲明
 

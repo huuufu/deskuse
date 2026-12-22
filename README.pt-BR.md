@@ -6,8 +6,8 @@
 </h1>
 
 <p align="center">
-  <b>Controle seu PC Windows pelo Gemini, Claude, ChatGPT ou qualquer cliente MCP — web, celular ou local.</b><br>
-  O Computer Use oficial do Gemini só existe para Mac. O DeskUse leva Computer Use no Windows para o Gemini (web e celular), claude.ai, ChatGPT, Claude Code, Cursor e Codex em um único <code>.exe</code> nativo em Rust — sem Python nem Node.js.
+  <b>Controle seu PC Windows pelo Gemini, Claude, ChatGPT ou qualquer cliente MCP e veja na sua tela o que ele faz.</b><br>
+  O Computer Use oficial do Gemini só existe para Mac. O DeskUse leva Computer Use no Windows para o app Gemini (web e celular), claude.ai, ChatGPT, Claude Code, Cursor e Codex. Um único <code>.exe</code> nativo em Rust, sem Python nem Node.js.
 </p>
 
 <p align="center">
@@ -31,8 +31,8 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/demo.gif" width="830" alt="Gravação real no Windows 11 do DeskUse: pareamento OAuth 2.1 PKCE, observação UIA Set-of-Mark, digitação e salvamento sem mover o cursor, diálogo nativo do Windows bloqueando Delete File e parada de emergência.">
-  <br><sub><b>Gravação real no Windows 11:</b> pareamento OAuth 2.1 PKCE &rarr; <code>observe</code> UIA + Set-of-Mark &rarr; digitação e <code>click</code> UIA &rarr; diálogo nativo bloqueando <code>Delete File</code> &rarr; parada de emergência.</sub>
+  <img src="assets/readme/demo.gif" width="830" alt="Gravação de tela do DeskUse no Windows 11. Os passos estão descritos abaixo.">
+  <br><sub><b>Gravação real no Windows 11 da versão 2.0.0 (não é uma montagem):</b> pareamento OAuth 2.1 PKCE &rarr; <code>observe</code> UIA + Set-of-Mark &rarr; <code>type</code> e <code>click</code> UIA sem mover o cursor &rarr; <code>Delete File</code>, de alto risco, bloqueado pelo diálogo de aprovação nativo do Windows &rarr; parada de emergência.</sub>
 </p>
 
 <p align="center">
@@ -47,9 +47,15 @@
 
 ## O que é?
 
-O DeskUse é um **servidor MCP de código aberto para Windows, feito para computer use** (deixar uma IA operar o computador). Por meio do MCP, o protocolo que os apps de IA usam para chamar ferramentas, um cliente de IA vê a sua tela como uma captura com um número em cada botão e campo, clica e digita, executa comandos de shell, trabalha com arquivos e lê documentos Excel, Word e PDF. É um programa nativo, sem Python nem Node.js para instalar.
+O DeskUse é um **servidor MCP de Computer Use para Windows**, de código aberto: para apps de IA hospedados (**app Gemini**, **claude.ai**, **ChatGPT**) via HTTPS e para agentes de programação locais (**Claude Code**, **Cursor**, **Codex**, **VS Code**) via stdio.
 
-Agentes de programação no mesmo PC, como Claude Code, Cursor e Codex, o iniciam via stdio: sem conta, sem túnel, sem porta aberta. Apps hospedados, como o app Gemini e o claude.ai, acessam o servidor via HTTPS com OAuth 2.1. O Console, a bandeja, as caixas de diálogo e a [documentação][docs] estão disponíveis em inglês, chinês simplificado e japonês, e a extensão do Chrome nos oito idiomas deste README; o que o modelo lê é apenas em inglês.
+- **Ele nomeia o controle em vez de procurá-lo em uma captura de tela.** A IA diz `click` com `find: "Save"`. Quando vários controles se encaixam igualmente bem, ela recebe uma lista, não um palpite.
+- **A imagem chega quando a tela está parada.** Uma ação devolve uma captura depois que a tela para de mudar e informa o que foi atingido e o que mudou.
+- **Você vê o que a IA faz.** Ela tem um ponteiro próprio, com uma luz suave e as palavras "Controlling the pointer". Uma moldura marca o alvo, e um indicador de status diz o que está acontecendo.
+- **Você assume o controle ao tocar no mouse.** A sua entrada pausa a IA enquanto ela clica ou digita, e o indicador passa a mostrar Resume (retomar) e Stop (parar).
+- **Preenche a lacuna no Windows (dez. 2026):** o computer use embutido nos apps de desktop do Claude e do ChatGPT toma o cursor em primeiro plano; a CLI do Claude Code não tem computer use com interface gráfica; o Windows-MCP exige Python 3.14+ e `uv`.
+- **Um único `.exe` nativo em Rust:** sem Python nem Node.js. O `deskuse-tsfunnel.exe` incluído no pacote acrescenta um endereço HTTPS `*.ts.net` com OAuth 2.1 e um código de pareamento de 6 dígitos.
+- **Interface em vários idiomas:** inglês, chinês simplificado e japonês; a extensão do Chrome, em oito idiomas. O que o modelo lê é apenas em inglês.
 
 ## Início rápido
 
@@ -58,9 +64,9 @@ Agentes de programação no mesmo PC, como Claude Code, Cursor e Codex, o inicia
 
 Para o Claude Code no mesmo PC: sem túnel, sem conta. Desenvolvido no Windows 11; o Windows 10 não foi testado.
 
-**1. Baixe e descompacte.** Baixe o zip para Windows na [página de Releases][releases], [confira o checksum][docs-verify] e descompacte em uma pasta como `C:\Tools\deskuse`. Se a página de Releases estiver vazia, a primeira release ainda não saiu: nesse caso, [compile a partir do código-fonte](#compilar-a-partir-do-código-fonte).
+**1. Baixe e descompacte.** Baixe o zip para Windows na [página de Releases][releases], [confira o checksum][docs-verify] e descompacte em uma pasta como `C:\Tools\deskuse`, ou [compile a partir do código-fonte](#compilar-a-partir-do-código-fonte).
 
-<a href="https://huuufu.github.io/deskuse/help/smartscreen/"><img alt="Binaries: not code-signed yet" src="https://img.shields.io/badge/binaries-not%20code--signed%20yet-yellow"></a> Os binários ainda não têm assinatura de código, então o Windows SmartScreen exibe um aviso na primeira execução: [o que esperar][docs-smartscreen].
+<a href="https://huuufu.github.io/deskuse/help/smartscreen/"><img alt="Binaries: not code-signed yet" src="https://img.shields.io/badge/binaries-not%20code--signed%20yet-yellow"></a> Por isso, o Windows SmartScreen exibe um aviso na primeira execução: [o que esperar][docs-smartscreen].
 
 **2. Verifique o seu PC.** O `doctor` exibe um relatório em JSON e não altera nada; `winrt_ocr_available` deve ser `true`.
 
@@ -69,7 +75,7 @@ cd C:\Tools\deskuse
 .\deskuse.exe doctor
 ```
 
-**3. Adicione ao Claude Code.** No Prompt de Comando (`cmd`), cole as quatro linhas exatamente como estão, trocando no caminho a pasta pela sua, se você usou outra:
+**3. Adicione ao Claude Code.** No Prompt de Comando (`cmd`, não no PowerShell), cole as quatro linhas, com a sua própria pasta no caminho:
 
 ```cmd
 claude mcp add --transport stdio ^
@@ -78,27 +84,25 @@ claude mcp add --transport stdio ^
  serve --stdio
 ```
 
-Por que o Prompt de Comando: só nele o `^` continua uma linha e o `--` é repassado sem alteração; tudo o que vem depois de `--` é o que o Claude Code executa.
+**4. Confira.** `claude mcp get deskuse` precisa mostrar os argumentos `serve --stdio`, e o `/mcp` no Claude Code deve listar `deskuse` como conectado (segundo a documentação dele; ainda não há execução registrada).
 
-**4. Confira.** `claude mcp get deskuse` precisa mostrar os argumentos `serve --stdio`, e o `/mcp` no Claude Code deve listar `deskuse` como conectado (é o esperado segundo a documentação do Claude Code; ninguém registrou essa execução ainda).
+**5. Comece com uma tarefa segura.** `List my open windows and describe the screen. Do not click anything.` Depois, algo pequeno: `Open Notepad and type "Hello from my AI client".`
 
-**5. Comece com uma tarefa segura.** Peça `List my open windows and describe the screen. Do not click anything.` Depois, algo pequeno: `Open Notepad and type "Hello from my AI client".`
-
-**Ctrl+Alt+F12** interrompe tudo. Iniciado desta forma (stdio), o servidor não abre nenhuma porta de rede, não inicia túnel e não tem Console: não há solicitações de aprovação e, depois de uma parada, você o reinicia pelo seu cliente. [Limites do modo stdio][docs-stdio-limits] · [passo a passo completo][docs-quickstart]
+**Ctrl+Alt+F12** interrompe tudo; Resume no indicador de status deixa a IA continuar. Iniciado desta forma (stdio), o servidor não abre nenhuma porta de rede e não tem Console, ícone na bandeja nem solicitações de aprovação. [Limites do modo stdio][docs-stdio-limits] · [passo a passo completo][docs-quickstart]
 
 **Se preferir usar um app hospedado** (o app Gemini, o claude.ai, o ChatGPT para desktop): o servidor é iniciado de forma independente, o programa auxiliar incluído no pacote dá ao seu PC um endereço público `*.ts.net` (requer conta do Tailscale), e um código de pareamento de 6 dígitos, exibido apenas no seu PC, aprova cada novo cliente. Leia antes [acesso remoto][docs-remote] e, no caso do app Gemini, [quem pode usar isso hoje][docs-gemini-who].
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/consent-dark.png">
-    <img src="assets/readme/consent-light.png" width="830" alt="Captura de tela da página de consentimento, com o título: Let this client control this PC? À esquerda: quem está pedindo, com o nome do cliente marcado como não verificado e o endereço para onde ele volta; o que você permite (ver a tela, usar o mouse e o teclado, executar comandos de shell e alterar arquivos); e um aviso de que as solicitações de aprovação ficam desativadas, a menos que este PC esteja no modo de aprovações estritas. À direita: o campo do código de pareamento, um aviso para só continuar se foi você quem iniciou esta conexão, e os botões Allow connection e Deny.">
+    <img src="assets/readme/consent-light.png" width="830" alt="Captura de tela da página de consentimento, com o título: Let this client control this PC? À esquerda: quem está pedindo, o que você permite e um aviso de que as solicitações de aprovação ficam desativadas, a menos que este PC esteja no modo de aprovações estritas. À direita: o campo do código de pareamento e os botões Allow connection e Deny.">
   </picture>
   <br><sub>A página de consentimento que um cliente remoto abre no seu navegador. Página real, dados de demonstração: o nome do cliente e o endereço dele são fictícios.</sub>
 </p>
 
 ## Conecte seu cliente de IA
 
-Todas as linhas são **derivadas e não testadas**: montadas a partir da documentação do fornecedor (consultada em 2026-12-03) e do código-fonte do servidor, sem nenhuma execução de ponta a ponta registrada. [Informe a sua][docs-report].
+O servidor em si (stdio, HTTP com OAuth e pareamento, `observe`, `type`, `click`, `--strict-approvals`, parada de emergência) foi **verificado de ponta a ponta no Windows 11 Build 26200 (2026-12-07)**. Os snippets de cada cliente **vêm da documentação dos fornecedores** (consultada em 2026-12-07) e aguardam relatos de execução. [Informe o seu][docs-report].
 
 | Cliente e guia | Local (stdio) | Remoto (HTTPS + OAuth) |
 |---|---|---|
@@ -131,19 +135,21 @@ A maioria dos clientes locais aceita este bloco no arquivo de configuração MCP
 
 | Área | O que a IA pode pedir | Bom saber |
 |---|---|---|
-| **Ver** | Uma captura de tela com os elementos numerados; a lista de janelas | O UI Automation (a API de acessibilidade do Windows) lê a janela em primeiro plano ou a janela de destino, até 120 elementos. Quando um app expõe poucos, o OCR do Windows acrescenta linhas de texto, offline, nos idiomas instalados. A área de trabalho precisa estar desbloqueada. |
-| **Agir** | Clicar, digitar, atalhos de teclado, rolar, arrastar, janelas, área de transferência, abrir apps | Tenta primeiro o UI Automation, então muitas ações não movem o seu ponteiro. |
+| **Ver** | Uma captura de tela com os elementos numerados (`observe`), um controle pelo que está escrito nele (`find`), o texto de uma janela (`read`), uma pequena parte ampliada (`zoom`), a lista de janelas | Uma captura numera até 120 elementos da janela em primeiro plano ou da janela de destino; `find` procura além deles. O OCR do Windows ajuda quando um app expõe poucos controles, offline, nos idiomas instalados. A área de trabalho precisa estar desbloqueada. |
+| **Agir** | Clicar, digitar, rolar, arrastar ou pousar o ponteiro em um controle indicado pelo que está escrito nele, pelo número ou pela posição; atalhos de teclado, janelas, área de transferência (texto e arquivos), abrir apps | `role`, `near` ("Delete" perto de "Invoice 42") e `nth` distinguem controles parecidos. O UI Automation é tentado primeiro, então muitas ações não movem o seu ponteiro. |
+| **Esperar e repetir** | Esperar um controle, uma janela, um download concluído ou uma tela parada; executar até 50 passos em um `batch`; guardá-los como receita | O que não acontece a tempo termina com `TIMEOUT`. Uma receita não aceita números de elementos nem coordenadas de captura, nem texto que pareça um segredo. |
+| **Mostrar e pedir a você** | Apontar algo (`point`), mostrar uma linha no indicador de status (`notify`), passar o controle a você para uma senha ou um CAPTCHA (`request_human`) | `point` não clica em nada. Depois de `request_human`, a IA só continua quando você devolve o controle. |
 | **Shell** | Sessões de PowerShell, `pwsh` e `cmd` | Com as permissões da sua conta do Windows. |
 | **Arquivos** | Listar, ler, gravar, editar, pesquisar | As ferramentas de arquivo recusam gravações em `C:\Windows`, `C:\Program Files` e outras quatro pastas do sistema; essa regra não vale para comandos de shell. |
 | **Documentos** | Ler Excel, Word, texto de PDF e CSV; gravar `.xlsx` e `.docx` | Não precisa do Office. A gravação substitui sem perguntar um arquivo existente com o mesmo nome; não edita arquivos existentes nem lê PDFs digitalizados. |
 | **Navegador** | Listar abas, abrir um endereço, ler o texto de páginas no Chrome | Só em um Chrome que você inicia com uma porta de depuração, que o Chrome 136 e posteriores só abrem para um perfil separado: não é o seu Chrome do dia a dia (para isso, veja a próxima linha). Não testado. [Guia][docs-chrome]. |
 | **Seu Chrome** | Abrir, ler, clicar, digitar, preencher formulários e fazer capturas de tela no seu Chrome do dia a dia, já com login feito, em segundo plano | Exige a extensão do DeskUse (2.1.0 ou posterior): fica desativada até você executar `deskuse.exe chrome-install` e carregar a extensão no Chrome (Modo do desenvolvedor, "Carregar sem compactação"). Só funciona em abas do grupo de abas "DeskUse"; sites de bancos, pagamentos e corretoras de criptomoedas e campos de senha são recusados; a execução de JavaScript fica desativada, a menos que você a ative. Testado em um PC com o Chrome 158. [Guia][docs-chrome-ext]. |
 
-Por padrão, o cliente vê uma única ferramenta, `deskuse`, então permiti-la uma vez permite todas as ações, inclusive comandos de shell. Com `--full-tools`, o servidor lista 35 ferramentas: `deskuse` mais 34 ferramentas específicas ([referência][docs-tools]). Um `batch` de passos termina, por padrão, com uma captura de tela e o título da janela em primeiro plano, mesmo quando nenhum passo mexe na tela.
+Por padrão, o cliente vê uma única ferramenta, `deskuse`, então permiti-la uma vez permite todas as ações, inclusive comandos de shell. Com `--full-tools`, o servidor lista 41 ferramentas: `deskuse` mais 40 ferramentas específicas ([referência][docs-tools]). Um `batch` de passos termina, por padrão, com uma captura de tela e o título da janela em primeiro plano, mesmo quando nenhum passo mexe na tela.
 
 ## Segurança
 
-Uma ferramenta que move o seu mouse precisa dizer com exatidão o que vai fazer sem pedir permissão. Este é o comportamento padrão ([tabela completa][docs-defaults]).
+Este é o comportamento padrão ([tabela completa][docs-defaults]).
 
 | O que a IA faz | Por padrão | Com `--strict-approvals` |
 |---|---|---|
@@ -155,7 +161,7 @@ Uma ferramenta que move o seu mouse precisa dizer com exatidão o que vai fazer 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-approval-dark.png">
-    <img src="assets/readme/console-approval-light.png" width="830" alt="Captura de tela do Console enquanto uma ação aguarda aprovação. Control status: AI in control, com os botões Pause AI e Emergency stop. Abaixo, um cartão com o título Waiting for your approval: a ação (fechar uma janela), a ferramenta, o programa, a regra e a janela, o motivo dado pelo modelo, uma contagem regressiva até a ação ser bloqueada e os botões Allow once, Allow similar for 10 min e Deny. Em seguida, três cartões de status: Reachable from, AI client e Approval prompts: On.">
+    <img src="assets/readme/console-approval-light.png" width="830" alt="Captura de tela do Console enquanto uma ação aguarda aprovação. Um cartão com o título Waiting for your approval mostra a ação (fechar uma janela), o programa, a regra, o motivo dado pelo modelo, uma contagem regressiva até a ação ser bloqueada e os botões Allow once, Allow similar for 10 min e Deny.">
   </picture>
   <br><sub>Uma ação de alto risco aguardando no Console, o que só acontece com <code>--strict-approvals</code>. Página real, dados de demonstração: a solicitação, o cliente e a janela são fictícios.</sub>
 </p>
@@ -167,12 +173,19 @@ Uma ferramenta que move o seu mouse precisa dizer com exatidão o que vai fazer 
 - **"Bloqueado" é um filtro de padrões, não uma sandbox.** Os caminhos são lidos exatamente como foram escritos: `Remove-Item C:\projects\build -Recurse -Force` é bloqueado, mas o mesmo comando com `.\build` não é. A regra das pastas do sistema vale apenas para as ferramentas de arquivo, e algumas regras não olham dentro de `cmd /c …` ou `powershell -Command …`.
 - **Campos de senha:** atalhos de teclado e colar em um campo de senha com foco não são verificados.
 - **O modo de túnel padrão é `auto`.** Quando é iniciado de forma independente, e não via stdio, mesmo com um clique duplo, o programa pode colocar na internet um endpoint do seu PC protegido por OAuth; `--tunnel none` o mantém local.
-- **Só três idiomas.** As palavras-chave de risco e os títulos de janelas sensíveis existem em inglês, japonês e chinês simplificado, e o mascaramento de documentos de identidade nacionais cobre dois formatos (o My Number japonês e o documento de identidade de residente da China continental). Em um Windows em outro idioma, a maioria dos botões com rótulo nesse idioma não corresponde a nenhuma palavra-chave de risco, então as aprovações estritas não perguntam antes de eles serem clicados.
+- **Software de controle remoto:** a entrada que ele envia não pausa a IA, a menos que você ative `control_guard.count_remote_input`.
+- **Só três idiomas.** As palavras-chave de risco e os títulos de janelas sensíveis existem em inglês, japonês e chinês simplificado; documentos de identidade nacionais são mascarados em dois formatos (o My Number japonês e o documento de identidade de residente da China continental). Em um Windows em outro idioma, a maioria dos botões não corresponde a nenhuma palavra-chave de risco, então as aprovações estritas não perguntam antes de eles serem clicados.
 - **Tudo o que está visível na sua tela é enviado ao cliente de IA como imagem.** As janelas de gerenciadores de senhas são cobertas de preto; nada analisa a imagem em busca de dados pessoais.
 - **A extensão do Chrome age como você.** Depois de instalada, todo cliente de IA conectado, inclusive os remotos, pode usar os sites em que o seu perfil do Chrome está logado, nas abas do DeskUse. Por padrão, um clique em "Pagar" ou "Enviar" ali é executado sem perguntar, como na área de trabalho. [O que ela recusa][docs-chrome-ext].
 - **Injeção de prompt.** Textos na tela, em páginas web e em arquivos podem tentar dar instruções ao modelo. O servidor marca o texto da tela e da web, mas não o conteúdo de arquivos nem a saída do shell, como conteúdo não confiável para o cliente: é uma mitigação, não uma garantia.
 
-**Para parar:** pressione **Ctrl+Alt+F12** ou use Emergency stop (parada de emergência) no Console ou na bandeja. Tudo fica parado até você retomar por lá (via stdio, reinicie o servidor pelo seu cliente). Se outro programa já estiver usando o atalho, só os botões funcionam. **Para assumir o controle:** use o mouse ou o teclado enquanto a IA envia entradas, e ela pausa até você retomar.
+**O que você vê:** enquanto a IA trabalha na área de trabalho, o DeskUse desenha o ponteiro dela, uma moldura em volta do alvo, uma luz nas bordas da tela e o indicador de status. Só os botões do indicador recebem cliques. As capturas da IA não contêm essa sobreposição. Ações de shell, arquivos, documentos e navegador não são mostradas.
+
+**Para assumir o controle:** use o mouse ou o teclado enquanto a IA clica, digita, rola ou arrasta, e ela pausa. Depois de dez segundos sem entrada sua, contados regressivamente no indicador, o controle volta para ela (`control_guard.resume_after_idle_sec` no `config.json`; 0 desativa). Se você a interromper de novo nos 30 segundos seguintes, ela espera até você pressionar Resume.
+
+**Para parar:** pressione **Ctrl+Alt+F12** ou use Emergency stop (parada de emergência) no Console ou na bandeja. Tudo fica parado até você pressionar Resume no Console, na bandeja ou no indicador de status, que reaparece quando a IA tenta continuar. Se outro programa já estiver usando o atalho, só os botões funcionam; via stdio, o botão é o Stop do indicador, depois que a sua entrada tiver pausado a IA.
+
+**Só olhar:** com `control_guard.look_only: true`, a IA vê a área de trabalho, mas entradas, mudanças em janelas, abertura de apps e gravações na área de transferência são recusadas. As ferramentas de shell, arquivos, documentos e navegador continuam funcionando.
 
 Leia antes de confiar nele: [modelo de segurança][docs-security] · [limitações conhecidas][docs-limits] · [SECURITY.md](SECURITY.md) · [modelo de ameaças][docs-threat] · [como manter o controle][docs-control] · [o que sai do seu PC][docs-privacy] · [aprovações estritas][docs-strict]
 
@@ -181,22 +194,24 @@ Leia antes de confiar nele: [modelo de segurança][docs-security] · [limitaçõ
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/how-it-works-dark.png">
-    <img src="assets/readme/how-it-works-light.png" width="830" alt="Diagrama. Um cliente de IA se conecta ao DeskUse via stdio ou via HTTPS com OAuth. Lá dentro, uma chamada de ferramenta passa pelas verificações de segurança e pela política e depois vai para a área de trabalho (observar e agir) ou para shell, arquivos, documentos e navegador. Os resultados voltam para o cliente. O Console, a bandeja e o atalho de parada ficam com a pessoa.">
+    <img src="assets/readme/how-it-works-light.png" width="830" alt="Diagrama. Um cliente de IA chega ao DeskUse via stdio ou via HTTPS com OAuth. Uma chamada de ferramenta passa pelas verificações de segurança e pela política e vai para a área de trabalho ou para shell, arquivos, documentos e navegador. O resultado volta para o cliente. O Console, a bandeja e o atalho de parada ficam com a pessoa.">
   </picture>
 </p>
 
 1. **O seu cliente de IA chama `deskuse`,** via stdio ou via HTTPS com um token OAuth.
 2. **O servidor verifica antes:** parada de emergência, se você usou o mouse ou o teclado há pouco, a janela de destino, o elemento, a política.
-3. **Para ver,** ele captura a tela, cobre de preto as janelas sensíveis, lê a árvore do UI Automation, acrescenta texto de OCR se necessário e numera cada elemento.
+3. **Para encontrar um controle,** ele pergunta ao UI Automation pelas palavras e depois as procura nos pixels com o OCR do Windows. **Para ver,** ele captura a tela, cobre de preto as janelas sensíveis, lê os controles, acrescenta texto de OCR se necessário e numera cada elemento.
 4. **Para agir,** ele tenta uma ação do UI Automation, depois uma mensagem ao controle e, por último, entrada real de mouse e teclado.
-5. **Ele devolve** o resultado com uma captura de tela nova. Mais: [como funciona][docs-how].
+5. **Ele responde** quando a tela está parada: o resultado, o que foi atingido, o que mudou e uma captura de tela nova. Mais: [como funciona][docs-how].
+
+No PC em que foi medido, uma observação leva de 35 a 45 ms (de 115 a 135 na 2.1.1), e a imagem depois de uma ação, de 21 a 25 ms quando a tela já está parada (63 na 2.1.1).
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-dark.png">
-    <img src="assets/readme/console-light.png" width="830" alt="Captura de tela do Console. Control status: Ready, com os botões Pause AI e Emergency stop e o atalho Ctrl+Alt+F12. Três cartões de status: Reachable from: The internet; AI client: Active; Approval prompts: Off, com a observação de que ações de alto risco rodam sem perguntar. Abaixo: Connect an AI client, com um endereço MCP fictício, um código de pareamento e as abas Remote app, Gemini app e Agent on this PC; Latest observation, mostrando uma imagem de exemplo; e Activity, uma lista de chamadas de ferramentas com os resultados.">
+    <img src="assets/readme/console-light.png" width="830" alt="Captura de tela do Console. Control status: Ready, com os botões Pause AI e Emergency stop. Os cartões de status mostram quem consegue acessar o servidor, o cliente de IA e que as solicitações de aprovação estão desativadas. Abaixo: Connect an AI client, com um endereço MCP e um código de pareamento; Latest observation; e Activity, uma lista de chamadas de ferramentas.">
   </picture>
-  <br><sub>O Console em <code>http://127.0.0.1:18765/ui</code>, exibido quando o servidor é iniciado de forma independente, e não via stdio. Página real, dados de demonstração: o endereço, o código de pareamento, a imagem da observação e todas as entradas de log e durações são fictícios, não medições.</sub>
+  <br><sub>O Console em <code>http://127.0.0.1:18765/ui</code>, exibido quando o servidor é iniciado de forma independente, e não via stdio. Página real, dados de demonstração: o endereço, o código de pareamento, a imagem, as entradas de log e as durações são fictícios, não medições.</sub>
 </p>
 
 ## Comparação
@@ -208,21 +223,24 @@ Leia antes de confiar nele: [modelo de segurança][docs-security] · [limitaçõ
 | Runtime a instalar | Nenhum: um `.exe` nativo; o túnel embutido usa um segundo `.exe` incluído no pacote | Python 3.14+ e `uv` |
 | Endereço HTTPS público embutido | Sim, por meio de um sidecar do Tailscale Funnel incluído no pacote; requer conta do Tailscale | Não encontrado |
 | Pergunta antes de ações arriscadas | **Desativado por padrão**; `--strict-approvals` ativa solicitações para uma lista de ações de alto risco (só no modo HTTP) | Uma contagem regressiva de consentimento antes de cada período de controle pela IA; se ninguém responder, o controle começa |
-| Telemetria | Nenhuma própria encontrada no código-fonte (2026-12-03); o programa auxiliar do Tailscale incluído no pacote, sempre que roda, envia os logs do cliente Tailscale | Dados de uso anônimos, ativados por padrão, com opção de desativar |
-| Histórico | Projeto novo, sem histórico de releases | 21 releases desde 2025-06; listado no diretório de conectores do Claude |
+| Telemetria | Nenhuma própria encontrada no código-fonte (2026-12-03); o programa auxiliar do Tailscale incluído no pacote envia os logs do cliente Tailscale | Dados de uso anônimos, ativados por padrão, com opção de desativar |
+| Histórico | Projeto novo, primeira release em 2026-12-07 | 21 releases desde 2025-06; listado no diretório de conectores do Claude |
 
-Onde os outros são mais fortes: o Windows-MCP é o servidor para Windows já consolidado, com uma base de usuários muito maior; se você quer a opção comprovada e tem Python, comece por ele. O [Desktop Commander][c-dc] edita arquivos Excel e Word existentes. O [clawdcursor][c-clawdcursor] e o [agent-desktop][c-agent-desktop] também rodam em macOS e Linux. Esses quatro projetos são todos instalados por um gerenciador de pacotes, um registro ou um diretório; o DeskUse é baixado manualmente, como um binário sem assinatura. O computer use [embutido no Claude Desktop e no app do ChatGPT para desktop][docs-builtin] é do próprio fornecedor e não exige configuração.
+Onde os outros são mais fortes: o Windows-MCP é o servidor para Windows já consolidado, com uma base de usuários muito maior; se você quer a opção comprovada e tem Python, comece por ele. O [Desktop Commander][c-dc] edita arquivos Excel e Word existentes. O [clawdcursor][c-clawdcursor] e o [agent-desktop][c-agent-desktop] também rodam em macOS e Linux. Os quatro são instalados por um gerenciador de pacotes, um registro ou um diretório. O computer use [embutido no Claude Desktop e no app do ChatGPT para desktop][docs-builtin] é do próprio fornecedor e não exige configuração.
 
 ## Perguntas frequentes
 
 **O Gemini pode controlar meu PC com Windows?**
-É para isso que o modo remoto foi feito, com duas condições. O Google só permite que algumas contas adicionem apps personalizados no app Gemini: usuários com 18 anos ou mais nos EUA, com uma Conta do Google pessoal, o histórico ativado e o Gemini em inglês. Além disso, o fluxo ainda não foi testado de ponta a ponta. O "computer use" do próprio Google no app Gemini é só para Mac.
+Sim, pelo modo remoto: o seu PC ganha um endereço `*.ts.net/mcp`, protegido por OAuth 2.1 e um código de pareamento, e você o adiciona em **Settings → Connectors → + Custom** no Gemini web (depois dá para usar na web e no celular). A página de ajuda do Google lista EUA / 18+ / conta pessoal / histórico ativado / inglês; em dez. 2026, algumas contas pessoais fora dos EUA também veem a interface de conectores personalizados, então confira o menu de configurações do seu Gemini. O fluxo com o próprio app Gemini ainda não foi testado de ponta a ponta.
+
+**Posso ver o que a IA faz e usar o PC enquanto isso?**
+Ver, sim: o ponteiro dela e o indicador de status mostram o que ela faz na área de trabalho. Vocês dividem um mouse e um teclado: a sua entrada a pausa enquanto ela age e, entre duas ações, a próxima espera até você ficar 1,5 segundo sem tocar em nada, ou falha depois de cerca de quatro. [Como manter o controle][docs-control].
+
+**A IA precisa de uma captura de tela antes de cada clique?**
+Não. Ela pode nomear o controle e recebe uma captura nova. Um ícone sem nome ainda precisa de uma antes.
 
 **Ele envia telemetria? O que sai do meu PC?**
-O DeskUse não tem telemetria, relatórios de falhas nem verificação de atualizações próprios (auditoria do código-fonte, 2026-12-03). O programa auxiliar do Tailscale incluído no pacote, que qualquer inicialização sem `--stdio` nem `--tunnel none` pode abrir, conecta-se ao Tailscale e envia os logs do próprio cliente Tailscale. Tudo o que a IA observa vai para o cliente de IA que você conectou. [O que sai do seu PC][docs-privacy].
-
-**Este é um produto do Google?**
-Não. O DeskUse é um projeto independente de código aberto e não é afiliado ao Google.
+Não há telemetria, relatório de falhas nem verificação de atualizações próprios (auditoria do código-fonte, 2026-12-03). O programa auxiliar do Tailscale incluído no pacote, que qualquer inicialização sem `--stdio` nem `--tunnel none` pode abrir, envia os logs do próprio cliente Tailscale. Tudo o que a IA observa vai para o cliente de IA que você conectou. [O que sai do seu PC][docs-privacy].
 
 Mais: [FAQ][docs-faq] · [solução de problemas][docs-troubleshooting]
 
@@ -236,13 +254,13 @@ cd deskuse
 cargo build --release --locked -p winuse-cli
 ```
 
-O resultado é `target\release\deskuse.exe`; no [início rápido](#início-rápido), use o caminho completo dessa pasta `target\release` onde aparecer `C:\Tools\deskuse`. `scripts\build-release.ps1` empacota um zip igual ao da release, mas sem os arquivos de licença, que só o workflow de release adiciona. Detalhes: [compilar a partir do código-fonte][docs-build] e [CONTRIBUTING.md](CONTRIBUTING.md).
+O resultado é `target\release\deskuse.exe`; use o caminho completo dele no [início rápido](#início-rápido). `scripts\build-release.ps1` empacota um zip igual ao da release, mas sem os arquivos de licença, que só o workflow de release adiciona. Detalhes: [compilar a partir do código-fonte][docs-build] e [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Limitações conhecidas
 
 A lista completa está em [limitações conhecidas][docs-limits] e no [SECURITY.md](SECURITY.md#known-limitations). As lacunas que mais importam:
 
-- **O que ainda falta:** um instalador, presença no winget, no Scoop ou no MCP Registry ([arquivos preparados](packaging/README.md), nada enviado), uma listagem da extensão na Chrome Web Store, uma versão mínima conhecida do Windows e qualquer medição de desempenho.
+- **O que ainda falta:** um instalador, presença no winget, no Scoop ou no MCP Registry ([arquivos preparados](packaging/README.md), nada enviado), uma listagem da extensão na Chrome Web Store, uma versão mínima conhecida do Windows e números de desempenho de mais de um PC.
 - **Acesso remoto:** os escopos do OAuth não são aplicados, então um cliente pareado pode usar todas as ações; os tokens ficam gravados sem criptografia; não existe uma tela para listar ou revogar clientes pareados.
 - **Isolamento:** só o modo `host` está completo, e as ações de shell e de arquivo sempre rodam no host. Para ter um isolamento de verdade, [rode-o em uma VM][docs-vm] ou em uma conta separada do Windows.
 
@@ -253,6 +271,10 @@ Mudanças: [CHANGELOG.md](CHANGELOG.md).
 - **Contribuir:** [CONTRIBUTING.md](CONTRIBUTING.md) e o [Código de Conduta](CODE_OF_CONDUCT.md). Relatos de compatibilidade com clientes e traduções da interface são o que mais ajuda.
 - **Relatar uma vulnerabilidade:** de forma privada, como descrito no [SECURITY.md](SECURITY.md), e não em uma issue pública.
 - **Obter ajuda:** [SUPPORT.md](SUPPORT.md), a [documentação][docs] e as [Discussions][discussions].
+
+## Comunidade
+
+<a href="https://linux.do"><img src="https://linux.do/logo-128.svg" alt="LINUX DO" height="24" align="absmiddle"></a> Este projeto reconhece e apoia a comunidade [LINUX DO](https://linux.do).
 
 ## Licença e avisos
 

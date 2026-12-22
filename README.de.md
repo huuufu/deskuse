@@ -6,8 +6,8 @@
 </h1>
 
 <p align="center">
-  <b>Lass Gemini, Claude, ChatGPT oder jeden MCP-Client deinen Windows-PC bedienen – Web, Mobil &amp; Lokal.</b><br>
-  Googles offizielles Gemini Computer Use gibt es nur für Mac. DeskUse bringt Windows Computer Use als einzelne native Rust-<code>.exe</code> (ohne Python oder Node.js) zu Gemini (Web &amp; Mobil), claude.ai, ChatGPT, Claude Code, Cursor und Codex.
+  <b>Lass Gemini, Claude, ChatGPT oder jeden MCP-Client deinen Windows-PC bedienen und sieh auf deinem Bildschirm, was er tut.</b><br>
+  Googles offizielles Gemini Computer Use gibt es nur für Mac. DeskUse bringt Windows Computer Use zur Gemini-App (Web &amp; Mobil), zu claude.ai, ChatGPT, Claude Code, Cursor und Codex. Eine einzelne native Rust-<code>.exe</code>, ohne Python oder Node.js.
 </p>
 
 <p align="center">
@@ -31,8 +31,8 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/demo.gif" width="830" alt="Echte Windows-11-Aufzeichnung von DeskUse: OAuth 2.1 PKCE-Kopplung, UIA Set-of-Mark-Beobachtung, Eingabe und Speichern ohne Mausübernahme, nativer Windows-Freigabedialog blockiert Delete File, und Not-Aus.">
-  <br><sub><b>Echte Windows-11-Aufzeichnung:</b> OAuth 2.1 PKCE-Kopplung &rarr; UIA + Set-of-Mark <code>observe</code> &rarr; Eingabe &amp; UIA-<code>click</code> &rarr; nativer Freigabedialog blockiert <code>Delete File</code> &rarr; Not-Aus.</sub>
+  <img src="assets/readme/demo.gif" width="830" alt="Bildschirmaufnahme von DeskUse unter Windows 11. Die Schritte sind darunter beschrieben.">
+  <br><sub><b>Echte Windows-11-Aufzeichnung von Version 2.0.0 (kein Mockup):</b> OAuth 2.1 PKCE-Kopplung &rarr; UIA + Set-of-Mark <code>observe</code> &rarr; <code>type</code> und UIA-<code>click</code> ohne Mausbewegung &rarr; risikoreiches <code>Delete File</code> vom nativen Windows-Freigabedialog blockiert &rarr; Not-Stopp.</sub>
 </p>
 
 <p align="center">
@@ -47,9 +47,15 @@
 
 ## Was ist das?
 
-DeskUse ist ein Open-Source-**MCP-Server für Computer Use unter Windows**. Über MCP – das Protokoll, mit dem KI-Apps Tools aufrufen – sieht ein KI-Client deinen Bildschirm als Screenshot mit einer Nummer auf jeder Schaltfläche und jedem Feld, klickt und tippt, führt Shell-Befehle aus, arbeitet mit Dateien und liest Excel-, Word- und PDF-Dokumente. Der Server ist ein natives Programm; Python oder Node.js musst du nicht installieren.
+DeskUse ist ein Open-Source-**MCP-Server für Computer Use unter Windows**: für gehostete KI-Apps (**Gemini-App**, **claude.ai**, **ChatGPT**) über HTTPS und für lokale Coding-Agenten (**Claude Code**, **Cursor**, **Codex**, **VS Code**) über stdio.
 
-Coding-Agenten auf demselben PC, etwa Claude Code, Cursor und Codex, starten ihn über stdio: kein Konto, kein Tunnel, kein offener Port. Gehostete Apps wie die Gemini-App und claude.ai erreichen ihn über HTTPS mit OAuth 2.1. Die Konsole (in der Oberfläche „Console“), das Tray-Symbol, die Dialoge und die [Dokumentation][docs] gibt es auf Englisch, vereinfachtem Chinesisch und Japanisch, die Chrome-Erweiterung in den acht Sprachen dieses READMEs; was das Modell liest, ist nur Englisch.
+- **Die KI benennt ein Steuerelement, statt es in einem Screenshot zu suchen.** Sie sendet `click` mit `find: "Save"`. Passen mehrere Steuerelemente gleich gut, bekommt sie eine Liste und rät nicht.
+- **Das Bild kommt, wenn der Bildschirm ruht.** Eine Aktion liefert einen Screenshot, sobald sich der Bildschirm nicht mehr ändert, mit der Angabe, was getroffen wurde und was sich geändert hat.
+- **Du siehst, was die KI tut.** Sie hat einen eigenen Zeiger mit sanftem Licht und den Worten „Controlling the pointer“. Ein Rahmen markiert ihr Ziel, und eine Statusanzeige sagt, was gerade passiert.
+- **Du übernimmst, indem du die Maus anfasst.** Deine Eingabe pausiert die KI, während sie klickt oder tippt, und die Statusanzeige bietet dann „Resume“ (fortsetzen) und „Stop“ an.
+- **Schließt die Windows-Lücke (Dez. 2026):** Das in die Desktop-Apps von Claude und ChatGPT eingebaute Computer Use übernimmt den Mauszeiger im Vordergrund; die CLI von Claude Code hat kein GUI-Computer-Use; Windows-MCP verlangt Python 3.14+ und `uv`.
+- **Eine einzelne native Rust-`.exe`:** ohne Python oder Node.js. Die mitgelieferte `deskuse-tsfunnel.exe` fügt eine `*.ts.net`-HTTPS-Adresse mit OAuth 2.1 und 6-stelligem Kopplungscode hinzu.
+- **Mehrsprachige Oberfläche:** Englisch, vereinfachtes Chinesisch und Japanisch, die Chrome-Erweiterung in acht Sprachen. Was das Modell liest, ist nur Englisch.
 
 ## Schnellstart
 
@@ -58,9 +64,9 @@ Coding-Agenten auf demselben PC, etwa Claude Code, Cursor und Codex, starten ihn
 
 Für Claude Code auf demselben PC: kein Tunnel, kein Konto. Entwickelt unter Windows 11; Windows 10 ist ungetestet.
 
-**1. Herunterladen und entpacken.** Lade die Windows-ZIP-Datei von der [Releases-Seite][releases] herunter, [überprüfe ihre Prüfsumme][docs-verify] und entpacke sie in einen Ordner wie `C:\Tools\deskuse`. Ist die Releases-Seite leer, ist das erste Release noch nicht erschienen; [baue das Programm dann aus dem Quellcode](#aus-dem-quellcode-bauen).
+**1. Herunterladen und entpacken.** Lade die Windows-ZIP-Datei von der [Releases-Seite][releases] herunter, [überprüfe ihre Prüfsumme][docs-verify] und entpacke sie in einen Ordner wie `C:\Tools\deskuse`, oder [baue das Programm aus dem Quellcode](#aus-dem-quellcode-bauen).
 
-<a href="https://huuufu.github.io/deskuse/help/smartscreen/"><img alt="Binaries: not code-signed yet" src="https://img.shields.io/badge/binaries-not%20code--signed%20yet-yellow"></a> Die Binärdateien sind noch nicht codesigniert, daher warnt Windows SmartScreen beim ersten Start: [was dich erwartet][docs-smartscreen].
+<a href="https://huuufu.github.io/deskuse/help/smartscreen/"><img alt="Binaries: not code-signed yet" src="https://img.shields.io/badge/binaries-not%20code--signed%20yet-yellow"></a> Deshalb warnt Windows SmartScreen beim ersten Start: [was dich erwartet][docs-smartscreen].
 
 **2. PC prüfen.** `doctor` gibt einen JSON-Bericht aus und ändert nichts; `winrt_ocr_available` sollte `true` sein.
 
@@ -69,7 +75,7 @@ cd C:\Tools\deskuse
 .\deskuse.exe doctor
 ```
 
-**3. In Claude Code eintragen.** Füge in der Eingabeaufforderung (`cmd`) alle vier Zeilen so ein, wie sie sind – mit deinem eigenen Ordner im Pfad, falls du einen anderen verwendet hast:
+**3. In Claude Code eintragen.** Füge in der Eingabeaufforderung (`cmd`, nicht PowerShell) alle vier Zeilen ein, mit deinem eigenen Ordner im Pfad:
 
 ```cmd
 claude mcp add --transport stdio ^
@@ -78,27 +84,25 @@ claude mcp add --transport stdio ^
  serve --stdio
 ```
 
-Warum die Eingabeaufforderung: Nur dort setzt `^` eine Zeile fort, und `--` wird unverändert weitergereicht; alles nach `--` führt Claude Code aus.
+**4. Prüfen.** `claude mcp get deskuse` muss die Argumente `serve --stdio` anzeigen, und `/mcp` in Claude Code sollte `deskuse` als verbunden auflisten (laut dessen Dokumentation; noch kein protokollierter Durchlauf).
 
-**4. Prüfen.** `claude mcp get deskuse` muss die Argumente `serve --stdio` anzeigen, und `/mcp` in Claude Code sollte `deskuse` als verbunden auflisten (erwartet laut der Dokumentation von Claude Code; diesen Durchlauf hat noch niemand protokolliert).
+**5. Eine harmlose erste Aufgabe ausprobieren.** `List my open windows and describe the screen. Do not click anything.` Danach etwas Kleines: `Open Notepad and type "Hello from my AI client".`
 
-**5. Eine harmlose erste Aufgabe ausprobieren.** Gib ein: `List my open windows and describe the screen. Do not click anything.` Danach etwas Kleines: `Open Notepad and type "Hello from my AI client".`
-
-**Strg+Alt+F12** stoppt alles. So gestartet (stdio) öffnet der Server keinen Netzwerkport, startet keinen Tunnel und hat keine Konsole: keine Freigabeabfragen, und nach einem Stopp startest du ihn aus deinem Client neu. [Grenzen des stdio-Modus][docs-stdio-limits] · [ausführliche Anleitung][docs-quickstart]
+**Strg+Alt+F12** stoppt alles; „Resume“ in der Statusanzeige lässt die KI weitermachen. So gestartet (stdio) öffnet der Server keinen Netzwerkport und hat keine Konsole, kein Tray-Symbol und keine Freigabeabfragen. [Grenzen des stdio-Modus][docs-stdio-limits] · [ausführliche Anleitung][docs-quickstart]
 
 **Stattdessen aus einer gehosteten App** (die Gemini-App, claude.ai, ChatGPT Desktop): Der Server läuft eigenständig, der mitgelieferte Helfer gibt deinem PC eine öffentliche `*.ts.net`-Adresse (Tailscale-Konto nötig), und ein 6-stelliger Kopplungscode, der nur auf deinem PC angezeigt wird, bestätigt jeden neuen Client. Lies vorher [Fernzugriff][docs-remote] und, für die Gemini-App, [wer das derzeit nutzen kann][docs-gemini-who].
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/consent-dark.png">
-    <img src="assets/readme/consent-light.png" width="830" alt="Screenshot der Zustimmungsseite mit der Überschrift „Let this client control this PC?“. Links: wer anfragt, mit dem als nicht verifiziert gekennzeichneten Namen des Clients und der Adresse, zu der er zurückkehrt; was du erlaubst (den Bildschirm sehen, Maus und Tastatur benutzen, Shell-Befehle ausführen und Dateien ändern); und ein Hinweis, dass Freigabeabfragen ausgeschaltet sind, sofern dieser PC nicht im Modus mit strikten Freigaben läuft. Rechts: das Feld für den Kopplungscode, eine Warnung, nur fortzufahren, wenn du diese Verbindung selbst gestartet hast, und die Schaltflächen „Allow connection“ und „Deny“.">
+    <img src="assets/readme/consent-light.png" width="830" alt="Screenshot der Zustimmungsseite mit der Überschrift „Let this client control this PC?“. Links: wer anfragt, was du erlaubst und ein Hinweis, dass Freigabeabfragen ausgeschaltet sind, sofern dieser PC nicht im Modus mit strikten Freigaben läuft. Rechts: das Feld für den Kopplungscode und die Schaltflächen „Allow connection“ und „Deny“.">
   </picture>
   <br><sub>Die Zustimmungsseite, die ein Remote-Client in deinem Browser öffnet. Echte Seite, gestellte Daten: Der Name des Clients und seine Adresse sind Platzhalter.</sub>
 </p>
 
 ## KI-Client verbinden
 
-Jede Zeile ist **abgeleitet und ungetestet**: erstellt aus der Dokumentation des Herstellers (Stand 2026-12-03) und dem Quellcode des Servers, ohne protokollierten End-to-End-Durchlauf. [Melde dein Ergebnis][docs-report].
+Der Server selbst (stdio, HTTP mit OAuth und Kopplung, `observe`, `type`, `click`, `--strict-approvals`, Not-Stopp) wurde **unter Windows 11 Build 26200 End-to-End verifiziert (2026-12-07)**. Die Client-Snippets sind **aus der Dokumentation der Hersteller abgeleitet** (Stand 2026-12-07) und warten auf Berichte aus echten Durchläufen. [Melde dein Ergebnis][docs-report].
 
 | Client und Anleitung | Lokal (stdio) | Remote (HTTPS + OAuth) |
 |---|---|---|
@@ -131,19 +135,21 @@ Bei den meisten lokalen Clients gehört dieser Block in die MCP-Konfigurationsda
 
 | Bereich | Was die KI anfordern kann | Gut zu wissen |
 |---|---|---|
-| **Sehen** | Einen Screenshot mit nummerierten Elementen; die Liste der Fenster | UI Automation liest das Fenster im Vordergrund oder das Zielfenster, bis zu 120 Elemente. Stellt eine App nur wenige bereit, ergänzt die Windows-OCR Textzeilen – offline, in deinen installierten Sprachen. Setzt einen entsperrten Desktop voraus. |
-| **Handeln** | Klicken, Tippen, Tastenkombinationen, Scrollen, Ziehen, Fenster, Zwischenablage, Apps starten | Versucht es zuerst über UI Automation, daher bewegen viele Aktionen deinen Mauszeiger nicht. |
+| **Sehen** | Einen Screenshot mit nummerierten Elementen (`observe`), ein Steuerelement anhand seiner Beschriftung (`find`), den Text eines Fensters (`read`), einen kleinen Ausschnitt vergrößert (`zoom`), die Liste der Fenster | Ein Screenshot nummeriert bis zu 120 Elemente des Fensters im Vordergrund oder des Zielfensters; `find` sucht darüber hinaus. Die Windows-OCR hilft, wenn eine App wenige Steuerelemente bereitstellt, offline, in deinen installierten Sprachen. Setzt einen entsperrten Desktop voraus. |
+| **Handeln** | Klicken, Tippen, Scrollen, Ziehen oder den Zeiger ruhen lassen, auf einem Steuerelement, das per Beschriftung, Nummer oder Position angegeben ist; Tastenkombinationen, Fenster, Zwischenablage (Text und Dateien), Apps starten | `role`, `near` („Delete“ neben „Invoice 42“) und `nth` unterscheiden ähnliche Steuerelemente. UI Automation wird zuerst versucht, daher bewegen viele Aktionen deinen Mauszeiger nicht. |
+| **Warten und wiederholen** | Auf ein Steuerelement, ein Fenster, einen fertigen Download oder einen ruhenden Bildschirm warten; bis zu 50 Schritte in einem `batch` ausführen; sie als Rezept behalten | Was nicht rechtzeitig eintritt, endet mit `TIMEOUT`. Ein Rezept nimmt keine Elementnummern oder Screenshot-Koordinaten an und keinen Text, der wie ein Geheimnis aussieht. |
+| **Dir zeigen und dich fragen** | Auf etwas zeigen (`point`), eine Zeile in der Statusanzeige einblenden (`notify`), für ein Passwort oder ein CAPTCHA an dich übergeben (`request_human`) | `point` klickt nichts an. Nach `request_human` macht die KI erst weiter, wenn du die Kontrolle zurückgibst. |
 | **Shell** | Sitzungen in PowerShell, `pwsh` und `cmd` | Mit den Rechten deines Windows-Kontos. |
 | **Dateien** | Auflisten, Lesen, Schreiben, Bearbeiten, Suchen | Die Datei-Tools verweigern Schreibzugriffe unter `C:\Windows`, `C:\Program Files` und vier weiteren Systemordnern; Shell-Befehle fallen nicht unter diese Regel. |
 | **Dokumente** | Excel, Word, PDF-Text und CSV lesen; `.xlsx` und `.docx` schreiben | Kein Office nötig. Beim Schreiben wird eine vorhandene Datei gleichen Namens ohne Rückfrage ersetzt; keine Bearbeitung vorhandener Dateien, keine gescannten PDFs. |
 | **Browser** | In Chrome Tabs auflisten, eine Adresse öffnen, Seitentext lesen | Nur ein Chrome, das du mit einem Debugging-Port startest; Chrome 136 und neuer öffnen diesen Port nur für ein separates Profil – also nicht dein alltägliches Chrome (dafür siehe die nächste Zeile). Ungetestet. [Anleitung][docs-chrome]. |
 | **Dein Chrome** | In deinem alltäglichen, angemeldeten Chrome im Hintergrund öffnen, lesen, klicken, tippen, Formulare ausfüllen und Screenshots machen | Braucht die DeskUse-Erweiterung (ab 2.1.0): aus, bis du `deskuse.exe chrome-install` ausführst und die Erweiterung in Chrome lädst (Entwicklermodus, „Entpackte Erweiterung laden“). Funktioniert nur in Tabs der Tabgruppe „DeskUse“; Banking-, Zahlungs- und Krypto-Börsen-Seiten sowie Passwortfelder werden abgelehnt; JavaScript ausführen bleibt aus, bis du es einschaltest. Auf einem PC mit Chrome 158 getestet. [Anleitung][docs-chrome-ext]. |
 
-Standardmäßig sieht der Client ein einziges Tool, `deskuse`; es einmal zuzulassen heißt also, jede Aktion zuzulassen, Shell-Befehle eingeschlossen. Mit `--full-tools` listet der Server 35 Tools auf: `deskuse` plus 34 feingranulare ([Referenz][docs-tools]). Ein `batch` aus mehreren Schritten endet standardmäßig mit einem Screenshot und dem Titel des Fensters im Vordergrund, auch wenn kein Schritt den Bildschirm betrifft.
+Standardmäßig sieht der Client ein einziges Tool, `deskuse`; es einmal zuzulassen heißt also, jede Aktion zuzulassen, Shell-Befehle eingeschlossen. Mit `--full-tools` listet der Server 41 Tools auf: `deskuse` plus 40 feingranulare ([Referenz][docs-tools]). Ein `batch` aus mehreren Schritten endet standardmäßig mit einem Screenshot und dem Titel des Fensters im Vordergrund, auch wenn kein Schritt den Bildschirm betrifft.
 
 ## Sicherheit
 
-Ein Tool, das deine Maus bewegt, sollte genau sagen, was es selbstständig tut. Das sind die Standardeinstellungen ([vollständige Tabelle][docs-defaults]).
+Das sind die Standardeinstellungen ([vollständige Tabelle][docs-defaults]).
 
 | Was die KI tut | Standardmäßig | Mit `--strict-approvals` |
 |---|---|---|
@@ -155,7 +161,7 @@ Ein Tool, das deine Maus bewegt, sollte genau sagen, was es selbstständig tut. 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-approval-dark.png">
-    <img src="assets/readme/console-approval-light.png" width="830" alt="Screenshot der Konsole, während eine Aktion auf Freigabe wartet. Steuerungsstatus („Control status“): „AI in control“, mit den Schaltflächen „Pause AI“ und „Emergency stop“. Darunter eine Karte mit dem Titel „Waiting for your approval“: die Aktion (ein Fenster schließen), Tool, Programm, Regel und Fenster, die vom Modell angegebene Begründung, ein Countdown, bis die Aktion abgelehnt wird, und die Schaltflächen „Allow once“, „Allow similar for 10 min“ und „Deny“. Darauf folgen drei Statuskarten: „Reachable from“, „AI client“ und „Approval prompts: On“.">
+    <img src="assets/readme/console-approval-light.png" width="830" alt="Screenshot der Konsole, während eine Aktion auf Freigabe wartet. Eine Karte mit dem Titel „Waiting for your approval“ zeigt die Aktion (ein Fenster schließen), das Programm, die Regel, die vom Modell angegebene Begründung, einen Countdown, bis die Aktion abgelehnt wird, und die Schaltflächen „Allow once“, „Allow similar for 10 min“ und „Deny“.">
   </picture>
   <br><sub>Eine Hochrisikoaktion wartet in der Konsole; das kommt nur mit <code>--strict-approvals</code> vor. Echte Seite, gestellte Daten: Anfrage, Client und Fenster sind Platzhalter.</sub>
 </p>
@@ -167,12 +173,19 @@ Ein Tool, das deine Maus bewegt, sollte genau sagen, was es selbstständig tut. 
 - **„Abgelehnt“ ist ein Musterfilter, keine Sandbox.** Pfade werden so gelesen, wie sie geschrieben sind: `Remove-Item C:\projects\build -Recurse -Force` wird abgelehnt, derselbe Befehl mit `.\build` nicht. Die Systemordner-Regel gilt nur für die Datei-Tools, und manche Regeln schauen nicht in `cmd /c …` oder `powershell -Command …` hinein.
 - **Passwortfelder:** Tastenkombinationen und Einfügen in ein fokussiertes Passwortfeld werden nicht geprüft.
 - **Der Standard-Tunnelmodus ist `auto`.** Wird das Programm eigenständig statt über stdio gestartet, auch per Doppelklick, kann es einen OAuth-geschützten Endpunkt für deinen PC ins Internet stellen; mit `--tunnel none` bleibt es lokal.
-- **Nur drei Sprachen.** Risiko-Schlüsselwörter und Titel sensibler Fenster gibt es auf Englisch, Japanisch und vereinfachtem Chinesisch, und die Ersetzung nationaler ID-Nummern deckt zwei Formate ab (japanische My Number, festlandchinesische Personalausweisnummer). Unter einem Windows in einer anderen Sprache passen die meisten Schaltflächen, die in dieser Sprache beschriftet sind, auf kein Risiko-Schlüsselwort; strikte Freigaben fragen also nicht nach, bevor sie angeklickt werden.
+- **Fernsteuerungssoftware:** Die Eingaben, die sie sendet, pausieren die KI nicht, außer du schaltest `control_guard.count_remote_input` ein.
+- **Nur drei Sprachen.** Risiko-Schlüsselwörter und Titel sensibler Fenster gibt es auf Englisch, Japanisch und vereinfachtem Chinesisch; nationale ID-Nummern werden in zwei Formaten ersetzt (japanische My Number, festlandchinesische Personalausweisnummer). Unter einem Windows in einer anderen Sprache passen die meisten Schaltflächen auf kein Risiko-Schlüsselwort; strikte Freigaben fragen also nicht nach, bevor sie angeklickt werden.
 - **Alles, was auf deinem Bildschirm sichtbar ist, geht als Bild an den KI-Client.** Fenster von Passwortmanagern werden geschwärzt; nichts durchsucht das Bild nach personenbezogenen Daten.
 - **Die Chrome-Erweiterung handelt als du.** Nach der Installation kann jeder verbundene KI-Client, auch Remote-Clients, in den DeskUse-Tabs die Websites nutzen, bei denen dein Chrome-Profil angemeldet ist. Standardmäßig läuft dort ein Klick auf „Pay“ oder „Send“ ohne Rückfrage, wie auf dem Desktop. [Was abgelehnt wird][docs-chrome-ext].
 - **Prompt Injection.** Text auf dem Bildschirm, auf Webseiten und in Dateien kann versuchen, dem Modell Anweisungen zu geben. Der Server kennzeichnet Bildschirm- und Webtext für den Client als nicht vertrauenswürdigen Inhalt, Dateiinhalte und Shell-Ausgaben dagegen nicht: eine Risikominderung, keine Garantie.
 
-**Stoppen:** Drücke **Strg+Alt+F12** oder nutze „Emergency stop“ (Not-Stopp) in der Konsole oder im Tray-Menü. Alles hält an, bis du dort fortsetzt (über stdio startest du den Server aus deinem Client neu). Belegt ein anderes Programm die Tastenkombination, funktionieren nur die Schaltflächen. **Übernehmen:** Benutzt du Maus oder Tastatur, während die KI Eingaben sendet, pausiert sie, bis du fortsetzt.
+**Was du siehst:** Während die KI auf dem Desktop arbeitet, zeichnet DeskUse ihren Zeiger, einen Rahmen um ihr Ziel, ein Leuchten an den Bildschirmrändern und die Statusanzeige. Nur die Schaltflächen der Statusanzeige nehmen Klicks an. Die Screenshots der KI enthalten diese Einblendung nicht. Shell-, Datei-, Dokument- und Browser-Aktionen werden nicht angezeigt.
+
+**Übernehmen:** Benutzt du Maus oder Tastatur, während die KI klickt, tippt, scrollt oder zieht, pausiert sie. Nach zehn Sekunden ohne deine Eingabe, die die Statusanzeige herunterzählt, geht die Kontrolle an sie zurück (`control_guard.resume_after_idle_sec` in `config.json`; 0 schaltet das ab). Unterbrichst du sie innerhalb der nächsten 30 Sekunden erneut, wartet sie, bis du „Resume“ drückst.
+
+**Stoppen:** Drücke **Strg+Alt+F12** oder nutze „Emergency stop“ (Not-Stopp) in der Konsole oder im Tray-Menü. Alles hält an, bis du in der Konsole, im Tray-Menü oder in der Statusanzeige „Resume“ drückst; die Statusanzeige erscheint wieder, wenn die KI weitermachen will. Belegt ein anderes Programm die Tastenkombination, funktionieren nur die Schaltflächen; über stdio ist das „Stop“ in der Statusanzeige, nachdem deine Eingabe die KI pausiert hat.
+
+**Nur ansehen:** Mit `control_guard.look_only: true` sieht die KI den Desktop, aber Eingaben, Fensteränderungen, App-Starts und Schreibzugriffe auf die Zwischenablage werden abgelehnt. Die Shell-, Datei-, Dokument- und Browser-Tools funktionieren weiterhin.
 
 Lies das, bevor du dich darauf verlässt: [Sicherheitsmodell][docs-security] · [bekannte Einschränkungen][docs-limits] · [SECURITY.md](SECURITY.md) · [Bedrohungsmodell][docs-threat] · [die Kontrolle behalten][docs-control] · [was deinen PC verlässt][docs-privacy] · [strikte Freigaben][docs-strict]
 
@@ -181,22 +194,24 @@ Lies das, bevor du dich darauf verlässt: [Sicherheitsmodell][docs-security] · 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/how-it-works-dark.png">
-    <img src="assets/readme/how-it-works-light.png" width="830" alt="Diagramm. Ein KI-Client verbindet sich über stdio oder über HTTPS mit OAuth mit DeskUse. Darin durchläuft ein Tool-Aufruf Sicherheitsprüfungen und die Richtlinie und geht dann entweder an den Desktop (beobachten und handeln) oder an Shell, Dateien, Dokumente und Browser. Die Ergebnisse gehen an den Client zurück. Konsole, Tray-Symbol und Stopp-Tastenkombination bleiben beim Menschen.">
+    <img src="assets/readme/how-it-works-light.png" width="830" alt="Diagramm. Ein KI-Client erreicht DeskUse über stdio oder HTTPS mit OAuth. Ein Tool-Aufruf durchläuft Sicherheitsprüfungen und die Richtlinie und geht dann an den Desktop oder an Shell, Dateien, Dokumente und Browser. Das Ergebnis geht an den Client zurück. Konsole, Tray-Symbol und Stopp-Tastenkombination bleiben beim Menschen.">
   </picture>
 </p>
 
 1. **Dein KI-Client ruft `deskuse` auf**, über stdio oder über HTTPS mit einem OAuth-Token.
 2. **Der Server prüft zuerst:** Not-Stopp, deine letzten Eingaben, das Zielfenster, das Element, die Richtlinie.
-3. **Zum Sehen** nimmt er den Bildschirm auf, schwärzt sensible Fenster, liest den UI-Automation-Baum, ergänzt bei Bedarf OCR-Text und nummeriert jedes Element.
+3. **Um ein Steuerelement zu finden,** fragt er UI Automation nach den Wörtern und sucht sie dann mit der Windows-OCR in den Pixeln. **Zum Sehen** nimmt er den Bildschirm auf, schwärzt sensible Fenster, liest die Steuerelemente, ergänzt bei Bedarf OCR-Text und nummeriert jedes Element.
 4. **Zum Handeln** versucht er eine UI-Automation-Aktion, dann eine Nachricht an das Steuerelement, dann echte Maus- und Tastatureingaben.
-5. **Er meldet** das Ergebnis mit einem neuen Screenshot zurück. Mehr: [Funktionsweise][docs-how].
+5. **Er meldet sich zurück,** wenn der Bildschirm ruht: mit dem Ergebnis, was getroffen wurde, was sich geändert hat und einem neuen Screenshot. Mehr: [Funktionsweise][docs-how].
+
+Auf dem PC, auf dem gemessen wurde, dauert eine Beobachtung 35 bis 45 ms (115 bis 135 in 2.1.1) und das Bild nach einer Aktion 21 bis 25 ms, sobald der Bildschirm ruht (63 in 2.1.1).
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-dark.png">
-    <img src="assets/readme/console-light.png" width="830" alt="Screenshot der Konsole. Steuerungsstatus („Control status“): „Ready“, mit den Schaltflächen „Pause AI“ und „Emergency stop“ und der Tastenkombination „Ctrl+Alt+F12“. Drei Statuskarten: „Reachable from“: „The internet“; „AI client“: „Active“; „Approval prompts“: „Off“, mit dem Hinweis, dass Hochrisikoaktionen ohne Rückfrage ausgeführt werden. Darunter: „Connect an AI client“ mit einer Platzhalter-MCP-Adresse, einem Kopplungscode und den Tabs „Remote app“, „Gemini app“ und „Agent on this PC“; „Latest observation“ mit einem gestellten Beispielbild; und „Activity“, eine Liste von Tool-Aufrufen mit ihren Ergebnissen.">
+    <img src="assets/readme/console-light.png" width="830" alt="Screenshot der Konsole. Steuerungsstatus („Control status“): „Ready“, mit den Schaltflächen „Pause AI“ und „Emergency stop“. Statuskarten zeigen, wer den Server erreichen kann, den KI-Client und dass Freigabeabfragen aus sind. Darunter: „Connect an AI client“ mit einer MCP-Adresse und einem Kopplungscode, „Latest observation“ und „Activity“, eine Liste von Tool-Aufrufen.">
   </picture>
-  <br><sub>Die Konsole unter <code>http://127.0.0.1:18765/ui</code>, angezeigt, wenn der Server eigenständig läuft, nicht über stdio. Echte Seite, gestellte Daten: Adresse, Kopplungscode, Beobachtungsbild sowie alle Protokolleinträge und Dauern sind Platzhalter, keine Messwerte.</sub>
+  <br><sub>Die Konsole unter <code>http://127.0.0.1:18765/ui</code>, angezeigt, wenn der Server eigenständig läuft, nicht über stdio. Echte Seite, gestellte Daten: Adresse, Kopplungscode, Bild, Protokolleinträge und Dauern sind Platzhalter, keine Messwerte.</sub>
 </p>
 
 ## Vergleich
@@ -208,21 +223,24 @@ Zuletzt geprüft am 2026-12-03: unsere Spalte aus dem Quellcode, die andere aus 
 | Zu installierende Laufzeitumgebung | Keine: eine native `.exe`; der integrierte Tunnel nutzt eine zweite mitgelieferte `.exe` | Python 3.14+ und `uv` |
 | Öffentliche HTTPS-Adresse integriert | Ja, über einen mitgelieferten Tailscale-Funnel-Sidecar; ein Tailscale-Konto ist nötig | Nicht gefunden |
 | Rückfrage vor riskanten Aktionen | **Standardmäßig aus**; `--strict-approvals` schaltet Abfragen für eine Liste von Hochrisikoaktionen ein (nur im HTTP-Modus) | Ein Zustimmungs-Countdown vor jeder Phase mit KI-Steuerung; ein unbeantworteter Countdown startet die Steuerung |
-| Telemetrie | Im Quellcode keine eigene gefunden (2026-12-03); der mitgelieferte Tailscale-Helfer lädt, wann immer er läuft, die Client-Logs von Tailscale hoch | Anonyme Nutzungsdaten, standardmäßig an, Opt-out |
-| Historie | Neues Projekt, keine Release-Historie | 21 Releases seit 2025-06; im Connector-Verzeichnis von Claude gelistet |
+| Telemetrie | Im Quellcode keine eigene gefunden (2026-12-03); der mitgelieferte Tailscale-Helfer lädt die Client-Logs von Tailscale hoch | Anonyme Nutzungsdaten, standardmäßig an, Opt-out |
+| Historie | Neues Projekt, erstes Release am 2026-12-07 | 21 Releases seit 2025-06; im Connector-Verzeichnis von Claude gelistet |
 
-Wo die anderen stärker sind: Windows-MCP ist der etablierte Windows-Server mit einer viel größeren Nutzerbasis; wenn du die bewährte Wahl willst und Python hast, fang dort an. [Desktop Commander][c-dc] bearbeitet bestehende Excel- und Word-Dateien. [clawdcursor][c-clawdcursor] und [agent-desktop][c-agent-desktop] laufen auch unter macOS und Linux. Diese vier Projekte werden alle über einen Paketmanager, eine Registry oder ein Verzeichnis installiert; DeskUse wird von Hand als nicht signierte Binärdatei heruntergeladen. Das in [Claude Desktop und die ChatGPT-Desktop-App integrierte Computer Use][docs-builtin] stammt vom Hersteller selbst und braucht keine Einrichtung.
+Wo die anderen stärker sind: Windows-MCP ist der etablierte Windows-Server mit einer viel größeren Nutzerbasis; wenn du die bewährte Wahl willst und Python hast, fang dort an. [Desktop Commander][c-dc] bearbeitet bestehende Excel- und Word-Dateien. [clawdcursor][c-clawdcursor] und [agent-desktop][c-agent-desktop] laufen auch unter macOS und Linux. Alle vier werden über einen Paketmanager, eine Registry oder ein Verzeichnis installiert. Das in [Claude Desktop und die ChatGPT-Desktop-App integrierte Computer Use][docs-builtin] stammt vom Hersteller selbst und braucht keine Einrichtung.
 
 ## FAQ
 
 **Kann Gemini meinen Windows-PC steuern?**
-Genau dafür ist der Remote-Modus gebaut, allerdings unter zwei Bedingungen. Google erlaubt nur einigen Konten, in der Gemini-App benutzerdefinierte Apps hinzuzufügen: Nutzern ab 18 Jahren in den USA mit einem privaten Google-Konto, eingeschaltetem Verlauf („History“) und Gemini auf Englisch. Und der Ablauf wurde noch nicht End-to-End getestet. Googles eigenes „Computer Use“ in der Gemini-App gibt es nur für den Mac.
+Ja, über den Remote-Modus: Dein PC bekommt eine `*.ts.net/mcp`-Adresse, geschützt durch OAuth 2.1 und einen Kopplungscode, und du fügst sie in Gemini im Web unter **Settings → Connectors → + Custom** hinzu (danach im Web und mobil nutzbar). Googles Hilfeseite nennt USA / ab 18 / privates Konto / Verlauf („History“) eingeschaltet / Englisch; Stand Dez. 2026 sehen auch einige private Konten außerhalb der USA die Oberfläche für benutzerdefinierte Connectors, prüfe also dein eigenes Gemini-Einstellungsmenü. Der Weg über die Gemini-App selbst wurde noch nicht End-to-End getestet.
+
+**Kann ich zusehen, was die KI tut, und meinen PC währenddessen benutzen?**
+Zusehen kannst du: Ihr Zeiger und die Statusanzeige zeigen, was sie auf dem Desktop tut. Ihr teilt euch eine Maus und eine Tastatur: Deine Eingabe pausiert sie, während sie handelt, und zwischen zwei Aktionen wartet die nächste, bis du 1,5 Sekunden lang nichts angefasst hast, oder schlägt nach etwa vier Sekunden fehl. [Die Kontrolle behalten][docs-control].
+
+**Braucht die KI vor jedem Klick einen Screenshot?**
+Nein. Sie kann das Steuerelement benennen und bekommt einen neuen Screenshot zurück. Ein Symbol ohne Namen braucht weiterhin erst einen.
 
 **Sendet es Telemetrie? Was verlässt meinen PC?**
-DeskUse hat keine eigene Telemetrie, keine eigenen Absturzberichte und keine eigene Update-Prüfung (Quellcode-Audit, 2026-12-03). Der mitgelieferte Tailscale-Helfer, der bei jedem Start ohne `--stdio` oder `--tunnel none` gestartet werden kann, verbindet sich mit Tailscale und lädt die eigenen Client-Logs von Tailscale hoch. Alles, was die KI beobachtet, geht an den KI-Client, den du verbunden hast. [Was deinen PC verlässt][docs-privacy].
-
-**Ist das ein Google-Produkt?**
-Nein. DeskUse ist ein unabhängiges Open-Source-Projekt und steht in keiner Verbindung zu Google.
+Keine eigene Telemetrie, keine Absturzberichte und keine Update-Prüfung (Quellcode-Audit, 2026-12-03). Der mitgelieferte Tailscale-Helfer, der bei jedem Start ohne `--stdio` oder `--tunnel none` gestartet werden kann, lädt die eigenen Client-Logs von Tailscale hoch. Alles, was die KI beobachtet, geht an den KI-Client, den du verbunden hast. [Was deinen PC verlässt][docs-privacy].
 
 Mehr: [FAQ][docs-faq] · [Fehlerbehebung][docs-troubleshooting]
 
@@ -236,13 +254,13 @@ cd deskuse
 cargo build --release --locked -p winuse-cli
 ```
 
-Das Ergebnis ist `target\release\deskuse.exe`; verwende im [Schnellstart](#schnellstart) überall dort, wo `C:\Tools\deskuse` steht, den vollständigen Pfad dieses `target\release`-Ordners. `scripts\build-release.ps1` packt eine ZIP-Datei wie die des Releases, aber ohne die Lizenzdateien, die nur der Release-Workflow hinzufügt. Details: [Aus dem Quellcode bauen][docs-build] und [CONTRIBUTING.md](CONTRIBUTING.md).
+Das Ergebnis ist `target\release\deskuse.exe`; verwende im [Schnellstart](#schnellstart) seinen vollständigen Pfad. `scripts\build-release.ps1` packt eine ZIP-Datei wie die des Releases, aber ohne die Lizenzdateien, die nur der Release-Workflow hinzufügt. Details: [Aus dem Quellcode bauen][docs-build] und [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Bekannte Lücken
 
 Die vollständige Liste steht unter [Bekannte Einschränkungen][docs-limits] und in [SECURITY.md](SECURITY.md#known-limitations). Die wichtigsten Lücken:
 
-- **Noch nicht vorhanden:** ein Installer, ein Eintrag in winget, Scoop oder der MCP Registry ([Dateien vorbereitet](packaging/README.md), nichts eingereicht), ein Eintrag der Erweiterung im Chrome Web Store, eine bekannte Mindestversion von Windows und jegliche Performance-Messung.
+- **Noch nicht vorhanden:** ein Installer, ein Eintrag in winget, Scoop oder der MCP Registry ([Dateien vorbereitet](packaging/README.md), nichts eingereicht), ein Eintrag der Erweiterung im Chrome Web Store, eine bekannte Mindestversion von Windows und Performance-Werte von mehr als einem PC.
 - **Fernzugriff:** OAuth-Scopes werden nicht durchgesetzt, ein gekoppelter Client kann also jede Aktion nutzen; Tokens werden unverschlüsselt gespeichert; keine Ansicht listet gekoppelte Clients auf oder widerruft sie.
 - **Isolation:** Nur der Modus `host` ist vollständig, und Shell- und Dateiaktionen laufen immer auf dem Host. Für eine echte Grenze [betreibe es in einer VM][docs-vm] oder unter einem separaten Windows-Konto.
 
@@ -253,6 +271,10 @@ Die vollständige Liste steht unter [Bekannte Einschränkungen][docs-limits] und
 - **Mitwirken:** [CONTRIBUTING.md](CONTRIBUTING.md) und der [Verhaltenskodex](CODE_OF_CONDUCT.md). Berichte zur Client-Kompatibilität und Übersetzungen der Oberfläche helfen am meisten.
 - **Sicherheitslücke melden:** vertraulich, wie in [SECURITY.md](SECURITY.md) beschrieben, nicht in einem öffentlichen Issue.
 - **Hilfe bekommen:** [SUPPORT.md](SUPPORT.md), die [Dokumentation][docs] und [Discussions][discussions].
+
+## Community
+
+<a href="https://linux.do"><img src="https://linux.do/logo-128.svg" alt="LINUX DO" height="24" align="absmiddle"></a> Dieses Projekt erkennt die Community [LINUX DO](https://linux.do) an und unterstützt sie.
 
 ## Lizenz und Hinweise
 
