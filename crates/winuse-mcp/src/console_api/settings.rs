@@ -10,16 +10,15 @@
 //! not know, stay as they are.
 
 use std::collections::BTreeMap;
-use std::fmt;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use parking_lot::Mutex;
-use serde::de::{MapAccess, Visitor};
-use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::value::RawValue;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use winuse_common::{replace_config_file, AppConfig, ControlGuardConfig, Locale, Word, LANG_AUTO};
+use winuse_common::{
+    json_with, replace_config_file, AppConfig, ControlGuardConfig, Locale, Word, LANG_AUTO,
+};
 
 struct Field {
     key: &'static str,
@@ -590,7 +589,7 @@ impl SettingsStore {
     fn write_file(&self, mut text: String, changes: &[(&'static Field, Value)]) -> Result<()> {
         for (field, value) in changes {
             let path: Vec<&str> = field.key.split('.').collect();
-            text = set_in(&text, &path, value)?;
+            text = json_with(&text, &path, value)?;
         }
         // Never a file the next start would trip over.
         decode(&text)?;
@@ -603,57 +602,6 @@ fn decode(text: &str) -> Result<Value> {
     Ok(serde_json::to_value(serde_json::from_str::<AppConfig>(
         text,
     )?)?)
-}
-
-/// The members of a JSON object with the text of their values, in the order of the file.
-struct Members<'a>(Vec<(String, &'a RawValue)>);
-
-impl<'de: 'a, 'a> Deserialize<'de> for Members<'a> {
-    fn deserialize<D: Deserializer<'de>>(json: D) -> Result<Self, D::Error> {
-        struct Reader;
-        impl<'de> Visitor<'de> for Reader {
-            type Value = Vec<(String, &'de RawValue)>;
-            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str("an object")
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-                let mut members = Vec::new();
-                while let Some(member) = map.next_entry()? {
-                    members.push(member);
-                }
-                Ok(members)
-            }
-        }
-        json.deserialize_map(Reader).map(Self)
-    }
-}
-
-/// `text`, a JSON object, with `value` at `path` and every other character as it was: the
-/// order, the layout, and members that this version does not know.
-fn set_in(text: &str, path: &[&str], value: &Value) -> serde_json::Result<String> {
-    let [name, below @ ..] = path else {
-        return serde_json::to_string_pretty(value);
-    };
-    let members: Members = serde_json::from_str(text)?;
-    let old = members.0.iter().rev().find(|(known, _)| known == name);
-    let Some(old) = old.map(|(_, raw)| raw.get()) else {
-        // A new first member, laid out like the one that was the first.
-        let (start, rest) = text.split_at(text.find('{').map_or(0, |at| at + 1));
-        let space = &rest[..rest.len() - rest.trim_start().len()];
-        let new = set_in("{}", below, value)?;
-        let comma = if members.0.is_empty() { "" } else { "," };
-        return Ok(format!("{start}{space}\"{name}\": {new}{comma}{rest}"));
-    };
-    let at = old.as_ptr() as usize - text.as_ptr() as usize;
-    let new = if below.is_empty() {
-        // A list has several lines, which begin where its own line begins.
-        let line = text[..at].rsplit('\n').next().unwrap_or_default();
-        let indent = &line[..line.len() - line.trim_start().len()];
-        serde_json::to_string_pretty(value)?.replace('\n', &format!("\n{indent}"))
-    } else {
-        set_in(old, below, value)?
-    };
-    Ok([&text[..at], &new, &text[at + old.len()..]].concat())
 }
 
 fn guards_of(config: &Value) -> ControlGuardConfig {
@@ -820,7 +768,7 @@ mod tests {
 "#;
         let set = |text: &str, key: &str, value: Value| {
             let path: Vec<&str> = key.split('.').collect();
-            set_in(text, &path, &value).unwrap()
+            json_with(text, &path, &value).unwrap()
         };
         assert_eq!(
             set(file, "system_tools.enable_shell", json!(false)),
@@ -842,14 +790,17 @@ mod tests {
         );
         assert_eq!(
             set(file, "capture.jpeg_quality", json!(60)),
-            file.replace("\"capture\": {}", "\"capture\": {\"jpeg_quality\": 60}")
+            file.replace(
+                "\"capture\": {}",
+                "\"capture\": {\n    \"jpeg_quality\": 60\n  }"
+            )
         );
         let overlay = "control_guard.overlay.pointer";
         assert_eq!(
-            set("{}", overlay, json!(true)),
-            r#"{"control_guard": {"overlay": {"pointer": true}}}"#
+            serde_json::from_str::<Value>(&set("{}", overlay, json!(true))).unwrap(),
+            json!({"control_guard": {"overlay": {"pointer": true}}})
         );
-        assert!(set_in("[]", &["language"], &json!("ja")).is_err());
+        assert!(json_with("[]", &["language"], &json!("ja")).is_err());
     }
 
     #[test]
