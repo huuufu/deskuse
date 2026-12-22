@@ -103,7 +103,9 @@ pub fn type_into(
     }
     let enter = ["enter".to_string()];
     if text.is_empty() && into == Into::Everything {
-        post_keys(runtime, field, &["delete".to_string()], 1)?;
+        if !is_empty(field) {
+            post_keys(runtime, field, &["delete".to_string()], 1)?;
+        }
     } else if has_lines(field) && (text.contains('\n') || text.len() > LONG) {
         put_text_in(runtime, field, &text)?;
     } else {
@@ -184,6 +186,12 @@ fn is_read_only(field: isize) -> bool {
     }
     style_of(field) & ES_READONLY as u32 != 0
         || class.contains("richedit") && is(ask(field, EM_GETOPTIONS, 0, 0), ES_READONLY as u32)
+}
+
+/// Whether there is nothing in a field. The key that takes out what is selected can mean a whole
+/// row of a table then.
+pub fn is_empty(field: isize) -> bool {
+    text_of_control(field, 1).is_some_and(|text| text.is_empty())
 }
 
 /// Whether a field has room for more than one line.

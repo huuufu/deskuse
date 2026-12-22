@@ -7,11 +7,12 @@ use std::time::{Duration, Instant};
 
 use winuse_common::{ElementNode, Rect, RuntimeState, WinUseError, WinUseResult};
 use winuse_win32::{
-    child_at, ensure_cursor_in_a_field, ensure_takes, field_kind, focus_window, has_lines, is_wpf,
-    move_slider, page_at, place_cursor, post_text, put_text_in, send_hotkey, send_key_up,
-    send_mouse_click, send_unicode_text, uia_element_at_point_checked, uia_focused_element_checked,
-    uia_for_text, uia_set_value, wait_for_cursor, window_from_point, ClickStyle, ControlAt,
-    FieldKind, Fill, FocusProbe, ForText, Hands, Into, Moment, MomentField, UiaActionError,
+    child_at, ensure_cursor_in_a_field, ensure_takes, field_kind, focus_window, has_lines,
+    is_empty, is_windows_forms, is_wpf, move_slider, page_at, place_cursor, post_text, put_text_in,
+    send_hotkey, send_key_up, send_mouse_click, send_unicode_text, uia_element_at_point_checked,
+    uia_focused_element_checked, uia_for_text, uia_set_value, wait_for_cursor, window_from_point,
+    ClickStyle, ControlAt, FieldKind, Fill, FocusProbe, ForText, Hands, Into, Moment, MomentField,
+    UiaActionError,
 };
 
 use crate::{ActionOutcome, TypeInput};
@@ -61,10 +62,10 @@ pub(crate) fn type_text(
         return Ok(done("uia_value"));
     }
     let cursor = field.click(rt, give_back)?;
-    field.choose_what_goes(rt, input, cursor)?;
+    let own = field.choose_what_goes(rt, input, cursor)?;
     let is_long = |more_than: usize| input.prefer_cursorless && input.text.len() > more_than;
     let lines = input.text.contains('\n');
-    match (field.page, field.own) {
+    match (field.page, own) {
         (Some(page), _) if is_long(LONG_FOR_A_PAGE) => {
             post_text(rt, page, &input.text)?;
         }
@@ -132,7 +133,8 @@ impl Hands for ByHand<'_> {
 /// Where the cursor went after the click.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Cursor {
-    InText,
+    /// In a field, with its window when it is one of the fields of Windows.
+    InText(Option<isize>),
     /// On a cell that has to be opened first, or a key replaces what is in it.
     OnCell,
 }
@@ -146,6 +148,7 @@ struct Field<'a> {
     page: Option<isize>,
     /// Its own window, when it is one of the fields of Windows.
     own: Option<isize>,
+    in_windows_forms: bool,
 }
 
 impl<'a> Field<'a> {
@@ -162,7 +165,8 @@ impl<'a> Field<'a> {
             point,
             window: own,
             page: page_at(window, point),
-            own: Some(own).filter(|&own| field_kind(own) != FieldKind::Other),
+            own: field_of_windows(own),
+            in_windows_forms: is_windows_forms(own),
         }
     }
 
@@ -242,10 +246,10 @@ impl<'a> Field<'a> {
         if let Some(page) = self.page {
             let meant = self.element.map(|el| (el.name.as_str(), el.rect));
             ensure_cursor_in_a_field(page, meant)?;
-            return Ok(Cursor::InText);
+            return Ok(Cursor::InText(None));
         }
         match self.own {
-            Some(own) if wait_for_cursor(own, CURSOR_COMES_WITHIN) => Ok(Cursor::InText),
+            Some(own) if wait_for_cursor(own, CURSOR_COMES_WITHIN) => Ok(Cursor::InText(Some(own))),
             Some(_) => Err(not_in_a_field()),
             None => self.wait_for_focus(rt, before.and_then(Result::ok).flatten()),
         }
@@ -283,12 +287,12 @@ impl<'a> Field<'a> {
             )),
             Ok(Some(now)) => match self.cursor_in(&now, before) {
                 Some(cursor) => Ok(Some(cursor)),
-                None if is_over && tells_nothing(&now) => Ok(Some(Cursor::InText)),
+                None if is_over && tells_nothing(&now) => Ok(Some(Cursor::InText(None))),
                 None if is_over => Err(not_in_a_field()),
                 None => Ok(None),
             },
             // Nothing has the focus as far as UI Automation knows.
-            Ok(None) => Ok(is_over.then_some(Cursor::InText)),
+            Ok(None) => Ok(is_over.then_some(Cursor::InText(None))),
             Err(why) if is_over => Err(WinUseError::StaleElement(format!(
                 "Could not check which control has the keyboard focus after the click ({why}); nothing was typed. Call observe again."
             ))),
@@ -309,50 +313,66 @@ impl<'a> Field<'a> {
         let has_come = before.is_none_or(|before| {
             (before.rect, &before.control_type) != (now.rect, &now.control_type)
         });
+        let in_text = Cursor::InText(field_of_windows(now.native_hwnd));
         match (is_it, is_field) {
-            (true, true) => Some(Cursor::InText),
+            (true, true) if self.is_closed(now) => Some(Cursor::OnCell),
+            (true, true) => Some(in_text),
             // A table that has the focus while one of its cells is meant.
             (true, false) if self.element.is_some_and(is_cell) => Some(Cursor::OnCell),
-            (true, false) => tells_nothing(now).then_some(Cursor::InText),
+            (true, false) => tells_nothing(now).then_some(in_text),
             // A label passes the focus on, and "Search" can open a field.
-            (false, true) if has_come && passes_on => Some(Cursor::InText),
+            (false, true) if has_come && passes_on => Some(in_text),
             _ => None,
         }
     }
 
-    /// Select what the text replaces, or put the cursor behind what is there.
+    /// In Windows Forms the cell of a table is told as a field, also while keys still go to the
+    /// table. When it is open, a small window over it has the focus.
+    fn is_closed(&self, focused: &ElementNode) -> bool {
+        self.in_windows_forms && focused.native_hwnd == 0
+    }
+
+    /// Select what the text replaces, or put the cursor behind what is there. Returns the window
+    /// of the field when it is one of the fields of Windows.
     fn choose_what_goes(
         &self,
         rt: &Arc<RuntimeState>,
         input: &TypeInput,
         cursor: Cursor,
-    ) -> WinUseResult<()> {
-        if cursor == Cursor::OnCell && !self.opens_cell(rt)? {
+    ) -> WinUseResult<Option<isize>> {
+        let cursor = match cursor {
+            Cursor::OnCell => self.open_cell(rt)?,
+            in_text => in_text,
+        };
+        let Cursor::InText(own) = cursor else {
             // The first key replaces what is in it.
             return match input.clear_first && !input.text.is_empty() {
-                true => Ok(()),
+                true => Ok(None),
                 false => Err(WinUseError::NotSupported(
                     "Text cannot be added to this cell. Give the whole new content with 'clear_first'. Nothing was typed."
                         .into(),
                 )),
             };
+        };
+        if let Some(own) = own.filter(|_| self.own.is_none()) {
+            ensure_takes(own, &input.text)?;
         }
         let place_was_chosen = self.element.is_none_or(|el| el.source == "ocr");
-        match (self.own, input.clear_first) {
+        match (own, input.clear_first) {
             (Some(own), true) => place_cursor(own, Into::Everything),
             (None, true) => press(rt, &["ctrl", "a"])?,
             (_, false) if place_was_chosen => {}
             (Some(own), false) => place_cursor(own, Into::TheEnd),
             (None, false) => press(rt, &["ctrl", "end"])?,
         }
-        if input.clear_first && input.text.is_empty() {
+        if input.clear_first && input.text.is_empty() && !own.is_some_and(is_empty) {
             press(rt, &["delete"])?;
         }
-        Ok(())
+        Ok(own)
     }
 
-    /// Open a cell for editing. False when it does not.
-    fn opens_cell(&self, rt: &Arc<RuntimeState>) -> WinUseResult<bool> {
+    /// Open a cell for editing. The cursor is still on it when that does not work.
+    fn open_cell(&self, rt: &Arc<RuntimeState>) -> WinUseResult<Cursor> {
         press(rt, &["f2"])?;
         let pressed = Instant::now();
         while pressed.elapsed() < CURSOR_COMES_WITHIN {
@@ -360,14 +380,19 @@ impl<'a> Field<'a> {
                 if now.is_password {
                     return Err(not_in_a_field());
                 }
-                if is_text_kind(&now.control_type) && !tells_nothing(&now) {
-                    return Ok(true);
+                if is_text_kind(&now.control_type) && !self.is_closed(&now) {
+                    return Ok(Cursor::InText(field_of_windows(now.native_hwnd)));
                 }
             }
             std::thread::sleep(Duration::from_millis(15));
         }
-        Ok(false)
+        Ok(Cursor::OnCell)
     }
+}
+
+/// A window, when it is one of the fields of Windows.
+fn field_of_windows(hwnd: isize) -> Option<isize> {
+    Some(hwnd).filter(|&hwnd| hwnd != 0 && field_kind(hwnd) != FieldKind::Other)
 }
 
 fn not_in_a_field() -> WinUseError {
@@ -421,6 +446,7 @@ mod tests {
             window: 0,
             page: None,
             own: None,
+            in_windows_forms: false,
         }
     }
 
@@ -435,11 +461,11 @@ mod tests {
         // The field itself, and one that a label has passed the focus on to.
         assert_eq!(
             field(Some(&name)).cursor_in(&name, Some(&city)),
-            Some(Cursor::InText)
+            Some(Cursor::InText(None))
         );
         assert_eq!(
             field(Some(&label)).cursor_in(&name, Some(&city)),
-            Some(Cursor::InText)
+            Some(Cursor::InText(None))
         );
         // Another field has got it in place of the one that was meant.
         let street = control("Edit", (100, 90, 200, 110));
@@ -453,7 +479,7 @@ mod tests {
         // A program that only has its window to tell of.
         assert_eq!(
             field(None).cursor_in(&window, Some(&window)),
-            Some(Cursor::InText)
+            Some(Cursor::InText(None))
         );
     }
 
@@ -473,8 +499,8 @@ mod tests {
         assert_eq!(code(Ok(Some(secret))), Err("POLICY_DENIED"));
         assert_eq!(code(Err("no answer".into())), Err("STALE_ELEMENT"));
         let plain = control("Edit", (100, 10, 200, 30));
-        assert_eq!(code(Ok(Some(plain))), Ok(Some(Cursor::InText)));
-        assert_eq!(code(Ok(None)), Ok(Some(Cursor::InText)));
+        assert_eq!(code(Ok(Some(plain))), Ok(Some(Cursor::InText(None))));
+        assert_eq!(code(Ok(None)), Ok(Some(Cursor::InText(None))));
         // It is looked for some time, not only once.
         let early = field(Some(&label)).judge(Err("busy".into()), None, false);
         assert_eq!(early.unwrap(), None);
@@ -487,6 +513,22 @@ mod tests {
         assert_eq!(
             field(Some(&cell)).cursor_in(&table, None),
             Some(Cursor::OnCell)
+        );
+        // Windows Forms calls the cell a field. Ctrl+End went to the table and led the text into
+        // its last cell.
+        let in_forms = Field {
+            in_windows_forms: true,
+            ..field(Some(&cell))
+        };
+        assert_eq!(in_forms.cursor_in(&cell, None), Some(Cursor::OnCell));
+        let editor = ElementNode {
+            native_hwnd: 7,
+            ..control("Edit", (103, 43, 197, 57))
+        };
+        assert_eq!(
+            in_forms.cursor_in(&editor, None),
+            Some(Cursor::InText(None)),
+            "it is open"
         );
         let slider = control("Slider", (100, 40, 200, 60));
         assert_eq!(field(Some(&slider)).cursor_in(&table, None), None);

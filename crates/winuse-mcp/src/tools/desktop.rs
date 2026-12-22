@@ -2402,7 +2402,12 @@ fn may_be_the_same(seen: &ElementNode, now: &ElementNode) -> bool {
     // text that is not in its name.
     let columns = seen.value.as_deref().unwrap_or("").to_lowercase();
     let is_word = seen.words.iter().any(|word| word.to_lowercase() == is);
-    was.is_empty()
+    // A cell that somebody writes in has a small field over it, with a name of its own.
+    let is_open_cell = matches!(seen.control_type.as_str(), "Edit" | "DataItem")
+        && (seen.native_hwnd == 0 && now.native_hwnd != 0 && is_text_field(now))
+        && now.rect.intersection(seen.rect) == Some(now.rect);
+    is_open_cell
+        || was.is_empty()
         || is.is_empty()
         || is.contains(&was)
         || was.contains(&is)
@@ -2580,6 +2585,20 @@ mod tests {
         // What is typed into a field does not make another control the same.
         let field = control("Name", "Edit", Some("Miller"));
         assert!(!may_be_the_same(&field, &cell("Miller")));
+        let stock = ElementNode {
+            name: "Part row 2".into(),
+            control_type: "Edit".into(),
+            rect: Rect::new(100, 40, 200, 60),
+            ..Default::default()
+        };
+        let editor = |left: i32| ElementNode {
+            name: "Editing control".into(),
+            native_hwnd: 7,
+            rect: Rect::new(left, 43, left + 90, 57),
+            ..stock.clone()
+        };
+        assert!(may_be_the_same(&stock, &editor(103)), "the cell is open");
+        assert!(!may_be_the_same(&stock, &editor(150)), "of the next one");
     }
 
     /// DeskUse's own secrets cannot be read. Their folder could be put on the clipboard and
