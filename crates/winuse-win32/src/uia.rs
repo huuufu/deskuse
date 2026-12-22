@@ -94,18 +94,19 @@ use windows::Win32::System::Com::{
 #[cfg(windows)]
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, CUIAutomation8, ExpandCollapseState_Collapsed, ExpandCollapseState_Expanded,
-    ExpandCollapseState_PartiallyExpanded, IUIAutomation, IUIAutomation2, IUIAutomationElement,
-    IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
+    ExpandCollapseState_PartiallyExpanded, IUIAutomation, IUIAutomation2, IUIAutomationCondition,
+    IUIAutomationElement, IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
     IUIAutomationLegacyIAccessiblePattern, IUIAutomationScrollPattern,
     IUIAutomationSelectionItemPattern, IUIAutomationTextPattern, IUIAutomationTogglePattern,
-    IUIAutomationValuePattern, TreeScope_Descendants, TreeScope_Subtree,
+    IUIAutomationValuePattern, TreeScope_Children, TreeScope_Descendants, TreeScope_Subtree,
     UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_DataItemControlTypeId,
     UIA_ExpandCollapsePatternId, UIA_InvokePatternId, UIA_IsOffscreenPropertyId,
     UIA_IsPasswordPropertyId, UIA_IsTextPatternAvailablePropertyId, UIA_LegacyIAccessiblePatternId,
-    UIA_ListItemControlTypeId, UIA_MenuBarControlTypeId, UIA_MenuItemControlTypeId,
-    UIA_ScrollHorizontallyScrollablePropertyId, UIA_ScrollPatternId, UIA_ScrollPatternNoScroll,
-    UIA_ScrollVerticallyScrollablePropertyId, UIA_SelectionItemPatternId, UIA_TextPatternId,
-    UIA_TogglePatternId, UIA_TreeItemControlTypeId, UIA_ValuePatternId, UIA_E_TIMEOUT,
+    UIA_ListItemControlTypeId, UIA_MenuBarControlTypeId, UIA_MenuControlTypeId,
+    UIA_MenuItemControlTypeId, UIA_ScrollHorizontallyScrollablePropertyId, UIA_ScrollPatternId,
+    UIA_ScrollPatternNoScroll, UIA_ScrollVerticallyScrollablePropertyId,
+    UIA_SelectionItemPatternId, UIA_TextPatternId, UIA_TogglePatternId, UIA_ToolBarControlTypeId,
+    UIA_TreeItemControlTypeId, UIA_ValuePatternId, UIA_CONTROLTYPE_ID, UIA_E_TIMEOUT,
     UIA_PATTERN_ID,
 };
 #[cfg(windows)]
@@ -1126,8 +1127,8 @@ unsafe fn find_control(
     uia: &IUIAutomation,
     control: ControlAt,
 ) -> Result<IUIAutomationElement, String> {
-    if let Some((x, y)) = control.at {
-        if let Ok(el) = uia.ElementFromPoint(POINT { x, y }) {
+    if let Some(point) = control.at {
+        if let Ok(el) = control_at(uia, point) {
             return Ok(el);
         }
     }
@@ -1135,6 +1136,63 @@ unsafe fn find_control(
         .map_err(|e| format!("UI Automation failed (0x{:08X})", e.code().0))?
         .ok_or_else(|| "UIA element could not be re-located".into())
 }
+
+/// The control at a point of the screen. Windows Forms names a whole tool bar, menu bar or open
+/// menu when it is asked for what is at a point of it, although it knows each of its parts.
+#[cfg(windows)]
+unsafe fn control_at(
+    uia: &IUIAutomation,
+    (x, y): (i32, i32),
+) -> windows::core::Result<IUIAutomationElement> {
+    let whole = uia.ElementFromPoint(POINT { x, y })?;
+    let kind = whole.CurrentControlType()?;
+    if !HAS_PARTS.contains(&kind) {
+        return Ok(whole);
+    }
+    let part = |root: &IUIAutomationElement, scope, which: &IUIAutomationCondition, width: i32| {
+        let places = uia.CreateCacheRequest()?;
+        places.AddProperty(UIA_BoundingRectanglePropertyId)?;
+        let parts = root.FindAllBuildCache(scope, which, &places)?;
+        for n in 0..parts.Length()? {
+            let part = parts.GetElement(n)?;
+            let at = part.CachedBoundingRectangle()?;
+            let at = Rect::new(at.left, at.top, at.right, at.bottom);
+            if at.contains(x, y) && at.width() >= width {
+                return Ok(Some(part));
+            }
+        }
+        windows::core::Result::Ok(None)
+    };
+    let any = uia.ControlViewCondition()?;
+    if let Some(part) = part(&whole, TreeScope_Children, &any, 0)? {
+        return Ok(part);
+    }
+    // Before .NET Framework 4.8 the window of an open menu says nothing of its entries. The main
+    // window does, which is still in front. An entry is as wide as its menu.
+    let front = crate::dpi::foreground_window();
+    let menu = whole.CurrentNativeWindowHandle()?.0 as isize;
+    if kind != UIA_MenuControlTypeId
+        || menu == 0
+        || crate::dpi::pid_of(menu) != crate::dpi::pid_of(front)
+    {
+        return Ok(whole);
+    }
+    let entries = VARIANT::from(UIA_MenuItemControlTypeId.0);
+    let entries = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &entries)?;
+    let main = uia.ElementFromHandle(HWND(front as *mut std::ffi::c_void))?;
+    let at = whole.CurrentBoundingRectangle()?;
+    let width = (at.right - at.left) * 3 / 4;
+    let entry = part(&main, TreeScope_Subtree, &entries, width)?;
+    Ok(entry.unwrap_or(whole))
+}
+
+/// Controls that are asked for their parts, see [`control_at`].
+#[cfg(windows)]
+const HAS_PARTS: [UIA_CONTROLTYPE_ID; 3] = [
+    UIA_MenuBarControlTypeId,
+    UIA_MenuControlTypeId,
+    UIA_ToolBarControlTypeId,
+];
 
 /// A control by its place in its own window, whatever lies over that. Of several that fill the
 /// same place it is the innermost.
@@ -1502,7 +1560,14 @@ unsafe fn element_at_point_impl(
     let Some(questions) = questions else {
         return Err(ProbeError::Failed("UI Automation is not ready".into()));
     };
-    let found = uia.ElementFromPointBuildCache(POINT { x, y }, &questions.details);
+    let mut found = uia.ElementFromPointBuildCache(POINT { x, y }, &questions.details);
+    let kind = found.as_ref().map(|el| el.CachedControlType());
+    if kind.is_ok_and(|kind| kind.is_ok_and(|kind| HAS_PARTS.contains(&kind))) {
+        let part = control_at(uia, (x, y));
+        found = part
+            .and_then(|part| part.BuildUpdatedCache(&questions.details))
+            .or(found);
+    }
     match found {
         Ok(el) => match collect::describe(&el, None) {
             Some(node) => Ok(Some(ElementNode {
@@ -1533,7 +1598,7 @@ unsafe fn read_text_impl(uia: &IUIAutomation, source: TextOf, max_chars: usize) 
     let failed = |e: windows::core::Error| format!("UI Automation failed (0x{:08X})", e.code().0);
     let el = match source {
         TextOf::Window(hwnd) => uia.ElementFromHandle(HWND(hwnd as *mut std::ffi::c_void)),
-        TextOf::Point(x, y) => uia.ElementFromPoint(POINT { x, y }),
+        TextOf::Point(x, y) => control_at(uia, (x, y)),
         TextOf::Selection(_) => uia.GetFocusedElement(),
         TextOf::Control(control) => return text_in(uia, &find_control(uia, control)?, max_chars),
     }

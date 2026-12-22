@@ -399,6 +399,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The list of actions shows what a program was started with, not only its name.
   A key that cannot be pressed is no longer quoted in the log.
 - Stopping and resuming between two steps of a batch ends the batch.
+- In programs made with Windows Forms, the entries of an open menu and the buttons
+  of a tool bar can be clicked by their name and by their number. Asked what is at
+  such a place, the program names the whole bar, and the click was refused because
+  the control seemed to be another one. With strict approvals, a click at a point
+  there is rated by the name of the entry or the button now.
 - `INPUT_BLOCKED` while a program that runs as administrator is in front: Windows
   drops all input then, and every action reported success.
 - Password fields that a search for controls had not reached stayed visible in
