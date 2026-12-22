@@ -1186,16 +1186,26 @@ impl ToolRegistry {
         out
     }
 
+    /// The tabs of `list` as the model gets to know them. DeskUse's own pages are not named.
+    fn chrome_tabs_for_model(&self, list: &Value) -> Vec<Value> {
+        let named = |t: &&Value| {
+            !is_protected_control_tab_url(
+                t["url"].as_str().unwrap_or(""),
+                Some(self.cfg.server.port),
+            ) && !is_protected_control_window_title(t["title"].as_str().unwrap_or(""))
+        };
+        let list = list.as_array().map(Vec::as_slice).unwrap_or_default();
+        list.iter()
+            .filter(named)
+            .map(|t| self.chrome_tab_for_model(t))
+            .collect()
+    }
+
     /// The tabs a page has opened that no answer has named yet: what the extension put into
     /// `res`, for the model.
     fn chrome_opened_tabs(&self, res: &Value) -> Option<Value> {
-        let opened = res["opened_tabs"].as_array().filter(|a| !a.is_empty())?;
-        Some(
-            opened
-                .iter()
-                .map(|t| self.chrome_tab_for_model(t))
-                .collect(),
-        )
+        let opened = self.chrome_tabs_for_model(&res["opened_tabs"]);
+        (!opened.is_empty()).then(|| json!(opened))
     }
 
     /// Add them to the answer of a call that has no other place for them.
@@ -1272,18 +1282,9 @@ impl ToolRegistry {
             .chrome_call("tabs_list", json!({}), CALL_TIMEOUT)
             .await?;
         check_bridge_protocol(&res)?;
-        let tabs: Vec<Value> = res["tabs"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default()
+        let tabs: Vec<Value> = self
+            .chrome_tabs_for_model(&res["tabs"])
             .into_iter()
-            .filter(|t| {
-                !is_protected_control_tab_url(
-                    t["url"].as_str().unwrap_or(""),
-                    Some(self.cfg.server.port),
-                ) && !is_protected_control_window_title(t["title"].as_str().unwrap_or(""))
-            })
-            .map(|t| self.chrome_tab_for_model(&t))
             .filter(|t| {
                 filter.as_ref().is_none_or(|f| {
                     f.matches(&[
@@ -2314,7 +2315,12 @@ impl ToolRegistry {
             res["messages"] = json!(kept);
             res["total"] = json!(total);
         }
-        if let Some(opened) = self.chrome_opened_tabs(&res) {
+        // The answer goes to the model as it is, but for these.
+        let opened = self.chrome_opened_tabs(&res);
+        if let Some(fields) = res.as_object_mut() {
+            fields.remove("opened_tabs");
+        }
+        if let Some(opened) = opened {
             res["opened_tabs"] = opened;
             res["opened_note"] = json!(OPENED_TABS_NOTE);
         }
@@ -3272,6 +3278,53 @@ mod tests {
                 [json!([{ "tab_id": 2, "url": "https://example.com/new", "title": "New" }])],
                 "{tool}: {res}"
             );
+        }
+    }
+
+    /// DeskUse's own pages are named to the AI neither in the list of tabs nor as a tab that a
+    /// page has opened.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn the_tabs_of_deskuse_itself_are_never_named() {
+        let (reg, _) = chrome_registry(|_| {});
+        let console = json!({
+            "tab_id": 2,
+            "url": format!("http://127.0.0.1:{}/ui/?token=abc", cfg_port()),
+            "title": "Console",
+        });
+        for others in [
+            vec![],
+            vec![with(
+                fake_tab("https://example.com/new"),
+                json!({ "tab_id": 3 }),
+            )],
+        ] {
+            let tabs: Vec<Value> = std::iter::once(console.clone())
+                .chain(others.clone())
+                .collect();
+            let _extension = FakeExtension::start(&reg, move |method, _| {
+                let named = if method == "tabs_list" {
+                    json!({ "tabs": tabs })
+                } else {
+                    json!({ "opened_tabs": tabs, "tab_url": "https://example.com/" })
+                };
+                Ok(with(fake_tab("https://example.com/"), named))
+            })
+            .await;
+            for tool in ["chrome_tabs", "chrome_read_page", "chrome_console"] {
+                let res = reg.call(tool, json!({ "tab_id": 1 })).await;
+                assert_ne!(res["isError"], true, "{tool}: {res}");
+                let text = res["content"].to_string();
+                assert!(!text.contains("token=abc"), "{tool}: {text}");
+                assert_eq!(
+                    text.contains("https://example.com/new"),
+                    !others.is_empty(),
+                    "{tool}: {text}"
+                );
+                if others.is_empty() && tool != "chrome_tabs" {
+                    assert!(!text.contains(OPENED_TABS_NOTE), "{tool}: {text}");
+                }
+            }
         }
     }
 

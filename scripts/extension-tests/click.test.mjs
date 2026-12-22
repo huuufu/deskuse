@@ -95,6 +95,17 @@ describe('input', needsBrowser, () => {
     assert.deepEqual(names(await browser.call('find', { ...pin(), query: 'Plain' })), []);
   });
 
+  test('a tab the person has taken out of the group is not named', async () => {
+    const known = new Set((await browser.call('tabs_list')).tabs.map((t) => t.tab_id));
+    await click('late');
+    const own = await until(async () => (await browser.call('tabs_list')).tabs.find((t) => !known.has(t.tab_id) && t.url.endsWith('/next?late')), 'the late tab');
+    await browser.inWorker((id) => chrome.tabs.ungroup(id), own.tab_id);
+    assert.equal((await browser.call('read_page', pin())).opened_tabs, undefined);
+    // Nor later: nothing keeps it in mind.
+    await browser.inWorker(async (id) => { await chrome.tabs.group({ tabIds: id, groupId: [...(await groupIds())][0] }); }, own.tab_id);
+    assert.equal((await browser.call('read_page', pin())).opened_tabs, undefined);
+  });
+
   test('a tab that DeskUse opens itself is not taken for the page\'s', async () => {
     await click('plain');
     await browser.call('tab_create', { url: `${browser.origin}/next?own` });

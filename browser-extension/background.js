@@ -587,7 +587,9 @@ async function takeOpenedTabs(tabId) {
   if (!list) return [];
   openedTabs.delete(tabId);
   const tabs = await Promise.all(list.map(async (o) => ((await o.joined) ? chrome.tabs.get(o.tabId).catch(() => null) : null)));
-  return tabs.filter(Boolean).map(summary);
+  // The person may have taken one back since: what it shows now is no business of DeskUse's.
+  const ids = await groupIds();
+  return tabs.filter((tab) => tab && ids.has(tab.groupId)).map(summary);
 }
 
 // ---------------------------------------------------------------------------------------
