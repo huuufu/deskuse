@@ -58,6 +58,14 @@ fn innermost(controls: &[ElementNode], (x, y): (i32, i32)) -> Option<&ElementNod
         .min_by_key(|el| (!el.is_interactive, el.rect.area()))
 }
 
+/// The window that an action on a control goes to: the one that the control is in. Something
+/// else that floats above it, a tool window for example, is in nobody's way in the background.
+/// For a mere point it is what the picture shows there.
+fn surface_of(hwnd: isize, control: Option<&ElementNode>, point: (i32, i32)) -> isize {
+    let told_by = control.map(|el| el.told_by).filter(|&window| window != 0);
+    told_by.unwrap_or_else(|| surface_at(hwnd, point))
+}
+
 fn stays(before: Rect, now: Rect) -> bool {
     let off = [
         before.left - now.left,
@@ -189,9 +197,14 @@ impl ToolRegistry {
                     Some(o) => o.image_to_screen_f64(x, y),
                     None => (x.round() as i32, y.round() as i32),
                 };
-                let all = self.controls_of(&window, None).await.all;
+                // What the picture shows there, and not what lies under it. That can be something
+                // that tells no control.
+                let surface = surface_at(window.hwnd, point);
+                let mut all = self.controls_of(&window, None).await.all;
+                all.retain(|el| el.told_by == surface);
                 aimed.live = innermost(&all, point).cloned();
-                if aimed.live.is_none() && !window.rect.contains(point.0, point.1) {
+                let is_inside = surface != window.hwnd || window.rect.contains(point.0, point.1);
+                if aimed.live.is_none() && !is_inside {
                     return Err(WinUseError::InvalidParams(format!(
                         "({x}, {y}) is not in this window. x and y count in the last picture; take one of the window with observe and 'background' first."
                     )));
@@ -337,7 +350,7 @@ impl ToolRegistry {
         });
         self.act_behind(hwnd, move |runtime| {
             let go_on = || runtime.ensure_may_go_on().is_ok();
-            let surface = surface_at(hwnd, point);
+            let surface = surface_of(hwnd, control.as_ref(), point);
             if is_held_by_a_dialog(surface) {
                 return Err(held_by_a_dialog());
             }
@@ -422,7 +435,7 @@ impl ToolRegistry {
                     return done("bg_text");
                 }
             }
-            let surface = point.map_or(hwnd, |point| surface_at(hwnd, point));
+            let surface = point.map_or(hwnd, |point| surface_of(hwnd, control.as_ref(), point));
             if is_held_by_a_dialog(surface) {
                 return Err(held_by_a_dialog());
             }
@@ -537,7 +550,7 @@ impl ToolRegistry {
         });
         self.act_behind(hwnd, move |runtime| {
             let what = format!("Scrolled {direction} x{amount} in the background");
-            let surface = surface_at(hwnd, point);
+            let surface = surface_of(hwnd, control.as_ref(), point);
             if is_held_by_a_dialog(surface) {
                 return Err(held_by_a_dialog());
             }

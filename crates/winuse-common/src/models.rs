@@ -144,6 +144,10 @@ pub struct ElementNode {
     /// Background `PostMessage` MUST ONLY target a non-zero child `native_hwnd`, never a top-level root `hwnd`.
     #[serde(default)]
     pub native_hwnd: isize,
+    /// The top-level window that has told it: the one that was asked, or one that floats above
+    /// that, such as an open menu. 0 when that is not known.
+    #[serde(skip)]
+    pub told_by: isize,
     pub runtime_id: Vec<i32>,
 }
 

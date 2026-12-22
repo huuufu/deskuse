@@ -197,8 +197,13 @@ impl ControlAt {
 
     /// The same in a window that stays behind others.
     pub fn behind(control: &ElementNode) -> Self {
+        // An entry of an open menu is known to the window of the menu.
+        let window = match control.told_by {
+            0 => control.hwnd,
+            told_by => told_by,
+        };
         Self {
-            hwnd: control.hwnd,
+            hwnd: window,
             rect: control.rect,
             at: None,
             #[cfg(windows)]

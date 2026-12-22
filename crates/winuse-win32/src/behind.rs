@@ -29,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GUITHREADINFO, GWL_EXSTYLE, GWL_STYLE, HWND_TOP, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOSIZE, SW_SHOWNOACTIVATE, WM_CHAR, WM_GETTEXTLENGTH, WM_KEYDOWN, WM_KEYUP,
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_SYSKEYDOWN, WM_SYSKEYUP, WS_EX_TOPMOST,
+    WM_SYSKEYDOWN, WM_SYSKEYUP, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
 };
 use winuse_common::{Rect, RuntimeState, WinUseError, WinUseResult};
 
@@ -116,8 +116,15 @@ fn both(x: i32, y: i32) -> LPARAM {
 /// Which window of a program is at `point`: something that floats above `hwnd`, a dialog or a
 /// list, or that window itself.
 pub fn surface_at(hwnd: isize, (x, y): (i32, i32)) -> isize {
+    // A click goes through some of them, as through a frame that is drawn around something.
+    let takes_clicks = |popup: isize| {
+        // SAFETY: a plain call; a window that is gone has no style.
+        let style = unsafe { GetWindowLongW(window(popup), GWL_EXSTYLE) } as u32;
+        style & WS_EX_TRANSPARENT.0 == 0
+    };
     let over = floating_popups(hwnd);
-    let there = over.iter().find(|(_, rect)| rect.contains(x, y));
+    let mut there = over.iter().filter(|(_, rect)| rect.contains(x, y));
+    let there = there.find(|(popup, _)| takes_clicks(*popup));
     there.map_or(hwnd, |(popup, _)| *popup)
 }
 

@@ -1392,6 +1392,19 @@ pub fn focus_window(hwnd_val: isize) -> bool {
     }
 }
 
+/// Whether a window has a title bar: a dialog or a tool window has one, a menu has none.
+#[cfg(windows)]
+pub fn has_title_bar(hwnd: isize) -> bool {
+    // SAFETY: a plain call; a window that is gone has no style.
+    let style = unsafe { GetWindowLongW(HWND(hwnd as *mut std::ffi::c_void), GWL_STYLE) };
+    style as u32 & WS_CAPTION.0 == WS_CAPTION.0
+}
+
+#[cfg(not(windows))]
+pub fn has_title_bar(_hwnd: isize) -> bool {
+    false
+}
+
 /// Bring a window to the front and wait until it is there and its program has taken note, at
 /// most for `limit`. Returns at once when it is in front already.
 #[cfg(windows)]

@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use winuse_common::{ElementNode, Rect};
 
 use super::{UiaCollectRequest, UiaCollectResponse};
-use crate::dpi::{read_window_class, read_window_rect};
+use crate::dpi::{has_title_bar, read_window_class, read_window_rect};
 
 /// How long the big question may take before the walk takes over.
 const BULK_LIMIT: Duration = Duration::from_millis(1_200);
@@ -291,7 +291,7 @@ pub(super) unsafe fn collect(
             complete = false;
             break;
         }
-        found.before = found.elements.len();
+        (found.asked, found.before) = (hwnd, found.elements.len());
         // Whatever ran before may have left a much longer limit behind.
         if let Some(questions) = questions {
             questions.limit_until(deadline);
@@ -317,7 +317,12 @@ pub(super) unsafe fn collect(
             if let Some(questions) = questions {
                 questions.limit_until(deadline);
             }
-            complete &= walk(uia, root, hwnd, req, deadline, cancel, &mut found);
+            complete &= walk(uia, root.clone(), hwnd, req, deadline, cancel, &mut found);
+        }
+        let told_nothing = answered && found.elements.len() == found.before;
+        if hwnd != main && told_nothing && has_nothing_in_it(uia, &root, hwnd) {
+            let place = read_window_rect(HWND(hwnd as *mut std::ffi::c_void));
+            found.silent.push((hwnd, place));
         }
     }
     UiaCollectResponse {
@@ -328,10 +333,23 @@ pub(super) unsafe fn collect(
     }
 }
 
+/// Whether something that floats above a window says nothing at all about itself: the menus of
+/// Windows Forms before .NET Framework 4.8. Their entries are told by the main window.
+unsafe fn has_nothing_in_it(uia: &IUIAutomation, root: &IUIAutomationElement, hwnd: isize) -> bool {
+    let first = uia
+        .ControlViewWalker()
+        .and_then(|walker| walker.GetFirstChildElement(root));
+    first.is_err() && !has_title_bar(hwnd)
+}
+
 #[derive(Default)]
 struct Found {
     elements: Vec<ElementNode>,
     password_rects: Vec<Rect>,
+    /// The window that is asked now.
+    asked: isize,
+    /// Those before it that have nothing in them, with their places.
+    silent: Vec<(isize, Rect)>,
     /// So many of the elements were told by the windows before this one.
     before: usize,
 }
@@ -359,7 +377,16 @@ impl Found {
             .iter()
             .any(|e| e.rect == r && e.control_type == node.control_type && e.name == node.name);
         if useful && !background && !told && r.width() >= SMALLEST && r.height() >= SMALLEST {
-            self.elements.push(node);
+            // An entry is as wide as its menu. A button of the tool bar under it is not.
+            let (x, y) = r.center();
+            let is_entry = node.control_type == "MenuItem";
+            let menu = self.silent.iter().find(|(_, menu)| {
+                is_entry && menu.contains(x, y) && r.width() * 4 >= menu.width() * 3
+            });
+            self.elements.push(ElementNode {
+                told_by: menu.map_or(self.asked, |(menu, _)| *menu),
+                ..node
+            });
         }
     }
 }
@@ -559,6 +586,7 @@ pub(super) unsafe fn describe(
         patterns,
         hwnd: window_of(native_hwnd, window, rect),
         native_hwnd,
+        told_by: 0,
         runtime_id: Vec::new(),
     })
 }
@@ -694,6 +722,7 @@ unsafe fn describe_live(el: &IUIAutomationElement, window: Option<isize>) -> Opt
         patterns,
         hwnd: window_of(native_hwnd, window, rect),
         native_hwnd,
+        told_by: 0,
         runtime_id: Vec::new(),
     })
 }
@@ -742,12 +771,27 @@ mod tests {
         // Two that are alike in one window are two.
         found.add(yes.clone(), screen);
         found.add(yes.clone(), screen);
-        found.before = found.elements.len();
+        (found.asked, found.before) = (7, found.elements.len());
         found.add(yes.clone(), screen);
         found.add(node("Yes", "Text", yes.rect), screen);
         found.add(node("Ask me", "Button", yes.rect), screen);
         let names: Vec<_> = found.elements.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["Yes", "Yes", "Yes", "Ask me"]);
+        let told_by: Vec<_> = found.elements.iter().map(|e| e.told_by).collect();
+        assert_eq!(told_by, [0, 0, 7, 7]);
+        // An entry belongs to the menu that says nothing itself, and nothing else does.
+        found.silent.push((9, Rect::new(498, 480, 584, 700)));
+        let mode = Rect::new(500, 540, 530, 560);
+        for (kind, at, by) in [
+            ("MenuItem", yes.rect, 9),
+            ("CheckBox", yes.rect, 7),
+            ("MenuItem", mode, 7),
+        ] {
+            found.add(node("Later", kind, at), screen);
+            assert_eq!(found.elements.last().unwrap().told_by, by, "{kind}");
+        }
+        found.add(node("Edit", "MenuItem", Rect::new(40, 20, 80, 40)), screen);
+        assert_eq!(found.elements.last().unwrap().told_by, 7);
     }
 
     #[test]
