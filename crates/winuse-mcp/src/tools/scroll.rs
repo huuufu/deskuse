@@ -305,7 +305,10 @@ impl ToolRegistry {
             if let Some(el) = first(self.look_for(window, wanted).await?) {
                 return Ok((el, "it was in view already".into()));
             }
-            if self.bring_into_view(window, wanted).await? {
+            if self
+                .bring_into_view(window, wanted, find::IN_ALL_ROWS)
+                .await?
+            {
                 if let Some(el) = first(self.look_for(window, wanted).await?) {
                     return Ok((el, "scrolled right to it".into()));
                 }

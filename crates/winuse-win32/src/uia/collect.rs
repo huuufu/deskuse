@@ -18,13 +18,20 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use winuse_common::{ElementNode, Rect};
 
+use super::lists::{List, Rows};
+use super::parts::{find_all, remember_slow, Care, Part};
 use super::{Only, UiaCollectRequest, UiaCollectResponse};
-use crate::dpi::{has_title_bar, read_window_class, read_window_rect};
+use crate::dpi::{has_title_bar, is_window_answering, read_window_class, read_window_rect};
 
 /// How long the big question may take before the walk takes over.
 const BULK_LIMIT: Duration = Duration::from_millis(1_200);
-/// A window that needed longer is not asked again for this long.
-const REMEMBER_SLOW: Duration = Duration::from_secs(60);
+/// How long one part of a window that is taken apart may take.
+const PART_LIMIT: Duration = Duration::from_millis(600);
+/// The same for one that did not answer in time before: a few of its controls are better than
+/// none.
+const SLOW_LIMIT: Duration = Duration::from_millis(300);
+/// The same for the rows of one list. A table needs 10 ms for each one that shows.
+const LIST_LIMIT: Duration = Duration::from_millis(900);
 /// Browsers and programs built on them prepare the tree of a page when somebody asks for the
 /// first time. So often, and so long each time, they are asked again until the page is there.
 pub(super) const BROWSER_TRIES: u32 = 6;
@@ -34,7 +41,7 @@ const SHORTEST_MS: u32 = 50;
 /// Longest text of a control that is passed on.
 const VALUE_MAX_CHARS: usize = 200;
 /// Controls smaller than this cannot be hit.
-const SMALLEST: i32 = 6;
+pub(super) const SMALLEST: i32 = 6;
 
 /// Control types a person can click, type into or choose, and their names for the model.
 const INTERACTIVE: [(UIA_CONTROLTYPE_ID, &str); 15] = [
@@ -101,6 +108,8 @@ pub(super) struct Questions {
     busy: Cell<bool>,
     /// Everything that is needed about a control.
     pub details: IUIAutomationCacheRequest,
+    /// The same, with the controls themselves.
+    pub with_controls: IUIAutomationCacheRequest,
     /// On the screen, and either usable, a text, or a password field.
     wanted: IUIAutomationCondition,
     /// The entries of menus, whatever they say about being on the screen.
@@ -138,6 +147,8 @@ impl Questions {
         details.SetAutomationElementMode(AutomationElementMode_None)?;
         let control_view = uia.ControlViewCondition()?;
         details.SetTreeFilter(&control_view)?;
+        let with_controls = details.Clone()?;
+        with_controls.SetAutomationElementMode(AutomationElementMode_Full)?;
 
         let is = |property, value: VARIANT| uia.CreatePropertyCondition(property, &value);
         let mut kinds = vec![
@@ -168,6 +179,7 @@ impl Questions {
             limits: uia.cast().ok(),
             busy: Cell::new(false),
             details,
+            with_controls,
             wanted_in_menus: uia.CreateOrCondition(&wanted, &entry)?,
             entries: entry,
             wanted,
@@ -231,7 +243,7 @@ impl Questions {
     /// The next answer may take what is left until `deadline`, and no more than one question
     /// may. Of a program that is busy with a dialog many windows do not answer, and each of
     /// them costs the shorter time.
-    fn limit_until(&self, deadline: Instant) {
+    fn limit_until(&self, deadline: Instant, most: Duration) {
         if let Some(limits) = self.limits.as_ref().filter(|_| self.busy.get()) {
             // SAFETY: as above.
             unsafe {
@@ -241,22 +253,13 @@ impl Questions {
             return;
         }
         let left = deadline.saturating_duration_since(Instant::now());
-        self.limit(left.min(BULK_LIMIT).max(Duration::from_millis(100)));
+        self.limit(left.min(most).max(Duration::from_millis(100)));
     }
 }
 
 thread_local! {
-    /// Windows that did not answer the big question in time.
-    static SLOW: RefCell<Vec<(isize, Instant)>> = const { RefCell::new(Vec::new()) };
     /// Browser windows that were asked before.
     static ASKED: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
-}
-
-fn is_slow(hwnd: isize) -> bool {
-    SLOW.with_borrow_mut(|slow| {
-        slow.retain(|(_, since)| since.elapsed() < REMEMBER_SLOW);
-        slow.iter().any(|(h, _)| *h == hwnd)
-    })
 }
 
 pub(super) fn is_new_browser_window(hwnd: isize) -> bool {
@@ -302,14 +305,21 @@ pub(super) unsafe fn collect(
     // What floats above the window (an open menu, a list of suggestions) comes first: it is
     // what the next action is about.
     for hwnd in req.popups.iter().copied().chain([main]) {
-        if cancel.load(Ordering::Acquire) || Instant::now() >= deadline {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if cancel.load(Ordering::Acquire) || left.is_zero() {
             complete = false;
             break;
+        }
+        // A question to a program in the middle of something waits there, and is answered when
+        // nobody wants to know any more.
+        if hwnd != 0 && !is_window_answering(hwnd, left.min(BULK_LIMIT)) {
+            complete = false;
+            continue;
         }
         (found.asked, found.before) = (hwnd, found.elements.len());
         // Whatever ran before may have left a much longer limit behind.
         if let Some(questions) = questions {
-            questions.limit_until(deadline);
+            questions.limit_until(deadline, BULK_LIMIT);
         }
         let root = if hwnd == 0 {
             uia.GetRootElement()
@@ -320,21 +330,15 @@ pub(super) unsafe fn collect(
             complete = false;
             continue;
         };
-        let answered = match questions {
-            Some(questions) if hwnd != 0 && !is_slow(hwnd) => {
-                ask(uia, questions, &root, hwnd, req, deadline, &mut found)
-            }
-            _ => false,
+        let look = questions.filter(|_| hwnd != 0);
+        let look = look.map(|questions| Look::at(uia, questions, req, hwnd, deadline, cancel));
+        let told_all = match look {
+            Some(Ok(look)) => look.look_into(&root, &mut found),
+            Some(Err(_)) => false,
+            None => walk(uia, root.clone(), hwnd, req, deadline, cancel, &mut found),
         };
-        if !answered && busy {
-            complete = false;
-        } else if !answered {
-            if let Some(questions) = questions {
-                questions.limit_until(deadline);
-            }
-            complete &= walk(uia, root.clone(), hwnd, req, deadline, cancel, &mut found);
-        }
-        let told_nothing = answered && found.elements.len() == found.before;
+        complete &= told_all;
+        let told_nothing = told_all && found.elements.len() == found.before;
         if hwnd != main && told_nothing && has_nothing_in_it(uia, &root, hwnd) {
             let place = read_window_rect(HWND(hwnd as *mut std::ffi::c_void));
             found.silent.push((hwnd, place));
@@ -370,6 +374,12 @@ struct Found {
 }
 
 impl Found {
+    fn add_all(&mut self, nodes: impl IntoIterator<Item = ElementNode>, capture: Rect) {
+        for node in nodes {
+            self.add(node, capture);
+        }
+    }
+
     /// Keep a control if it is worth showing.
     fn add(&mut self, node: ElementNode, capture: Rect) {
         let r = node.rect;
@@ -406,83 +416,205 @@ impl Found {
     }
 }
 
-/// Ask the big question. False when there was no answer; the walk has to do it then.
-unsafe fn ask(
-    uia: &IUIAutomation,
-    questions: &Questions,
-    root: &IUIAutomationElement,
+/// One look into one window.
+struct Look<'a> {
+    uia: &'a IUIAutomation,
+    questions: &'a Questions,
+    req: &'a UiaCollectRequest,
     hwnd: isize,
-    req: &UiaCollectRequest,
+    question: IUIAutomationCondition,
+    /// Where menus are open above it. Windows Forms puts their entries under the menu bar, and
+    /// only the first of them says that it is on the screen. Where the menu is tells it better.
+    menus: Vec<Rect>,
     deadline: Instant,
-    found: &mut Found,
-) -> bool {
-    // Windows Forms puts the entries of an open menu under the menu bar, and only the first of
-    // them says that it is on the screen. Where the menu is tells it better.
-    let menus: Vec<Rect> = req
-        .popups
-        .iter()
-        .filter(|&&popup| popup != hwnd)
-        .map(|&popup| read_window_rect(HWND(popup as *mut std::ffi::c_void)))
-        .collect();
-    let question = match menus.is_empty() {
-        true => &questions.wanted,
-        false => &questions.wanted_in_menus,
-    };
-    let question = match &req.only {
-        None => Ok(question.clone()),
-        Some(Only::Named(text)) => Questions::only(uia, question, text),
-        Some(Only::Entries) => Ok(questions.entries.clone()),
-    };
-    let Ok(question) = question else {
-        return false;
-    };
-    // What floats above a window, the list of a field for example, comes from a browser that has
-    // been asked before, or its window is asked next.
-    let is_main = !req.popups.contains(&hwnd);
-    let mut tries = match is_main && is_new_browser_window(hwnd) {
-        true => BROWSER_TRIES,
-        false => 0,
-    };
-    loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        questions.limit_until(deadline);
-        let answer = root
-            .FindAllBuildCache(TreeScope_Subtree, &question, &questions.details)
-            .and_then(|all| all.Length().map(|n| (all, n)));
-        let (all, count) = match answer {
-            Ok(answer) => answer,
-            Err(e) => {
-                tracing::debug!("UI Automation bulk query failed ({e}); walking the tree");
-                if !questions.busy.get() {
-                    SLOW.with_borrow_mut(|slow| slow.push((hwnd, Instant::now())));
-                }
-                return false;
-            }
-        };
-        let nodes: Vec<ElementNode> = (0..count)
-            .filter_map(|n| {
-                let el = all.GetElement(n).ok()?;
-                let node = describe(&el, req.hwnd)?;
-                let (x, y) = node.rect.center();
-                let seen = el.CachedIsOffscreen().is_ok_and(|off| !off.as_bool())
-                    || menus.iter().any(|menu| menu.contains(x, y));
-                seen.then_some(node)
-            })
+    cancel: &'a AtomicBool,
+}
+
+impl<'a> Look<'a> {
+    unsafe fn at(
+        uia: &'a IUIAutomation,
+        questions: &'a Questions,
+        req: &'a UiaCollectRequest,
+        hwnd: isize,
+        deadline: Instant,
+        cancel: &'a AtomicBool,
+    ) -> windows::core::Result<Self> {
+        let menus: Vec<Rect> = req
+            .popups
+            .iter()
+            .filter(|&&popup| popup != hwnd)
+            .map(|&popup| read_window_rect(HWND(popup as *mut std::ffi::c_void)))
             .collect();
-        // One control with the right name is an answer.
-        let ready = match req.only {
-            Some(_) => !nodes.is_empty(),
-            None => shows_a_page(&nodes),
+        let question = match menus.is_empty() {
+            true => &questions.wanted,
+            false => &questions.wanted_in_menus,
         };
-        if !ready && tries > 0 && left > BROWSER_NEEDS * 4 {
-            tries -= 1;
-            std::thread::sleep(BROWSER_NEEDS);
-            continue;
+        let question = match &req.only {
+            None => question.clone(),
+            Some(Only::Named(text)) => Questions::only(uia, question, text)?,
+            Some(Only::Entries) => questions.entries.clone(),
+        };
+        Ok(Self {
+            uia,
+            questions,
+            req,
+            hwnd,
+            question,
+            menus,
+            deadline,
+            cancel,
+        })
+    }
+
+    fn time_is_up(&self) -> bool {
+        self.cancel.load(Ordering::Acquire) || Instant::now() >= self.deadline
+    }
+
+    /// Find what the window has in it. False when something may be missing.
+    unsafe fn look_into(&self, root: &IUIAutomationElement, found: &mut Found) -> bool {
+        // When it does not answer as a whole, its parts are asked. That tells which of them it
+        // is that takes long, and the next look goes around that one at once.
+        self.ask_parts(root, found)
+            .or_else(|| self.ask_parts(root, found))
+            .unwrap_or(false)
+    }
+
+    /// The same for each part of it. `None` when it was asked as a whole and did not answer.
+    unsafe fn ask_parts(&self, root: &IUIAutomationElement, found: &mut Found) -> Option<bool> {
+        self.questions.limit_until(self.deadline, BULK_LIMIT);
+        let care = Care::about(self.hwnd);
+        let Ok(parts) = care.parts(self.uia, self.questions, root, self.hwnd) else {
+            return Some(false);
+        };
+        // What took too long before comes last, and gets little time when there is more to see.
+        let (slow, others): (Vec<Part>, Vec<Part>) = parts
+            .into_iter()
+            .partition(|part| matches!(part, Part::Slow(_)));
+        let little = match others.is_empty() {
+            true => BULK_LIMIT * 4,
+            false => SLOW_LIMIT,
+        };
+        let mut all = true;
+        for part in others.into_iter().chain(slow) {
+            if self.time_is_up() {
+                return Some(false);
+            }
+            let told = match part {
+                Part::Itself(control) => {
+                    let node = self.described(&control);
+                    found.add_all(node, self.req.capture_rect);
+                    true
+                }
+                Part::Whole(control, window) => match self.ask(&control, window) {
+                    Some(nodes) => {
+                        found.add_all(nodes, self.req.capture_rect);
+                        true
+                    }
+                    None if window == self.hwnd => return None,
+                    None => false,
+                },
+                Part::List(list) => self.ask_list(list, found),
+                Part::Slow(control) => {
+                    !self.questions.busy.get() && {
+                        let Self { req, hwnd, .. } = *self;
+                        let deadline = self.deadline.min(Instant::now() + little);
+                        self.questions.limit_until(deadline, BULK_LIMIT);
+                        walk(self.uia, control, hwnd, req, deadline, self.cancel, found)
+                    }
+                }
+            };
+            all &= told;
+            // While it is still occupied with one question it answers no other.
+            if !told && !is_window_answering(self.hwnd, Duration::from_millis(50)) {
+                return Some(false);
+            }
         }
-        for node in nodes {
-            found.add(node, req.capture_rect);
+        Some(all)
+    }
+
+    /// The rows of a list, one by one.
+    unsafe fn ask_list(&self, list: List, found: &mut Found) -> bool {
+        if self.req.only == Some(Only::Entries) {
+            return true;
         }
-        return true;
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        match list.rows_on_screen(left.min(LIST_LIMIT)) {
+            Rows::These { rows, all } => {
+                found.add_all(rows, self.req.capture_rect);
+                all
+            }
+            Rows::NotTold => false,
+        }
+    }
+
+    /// A control as an answer describes it, when it can be seen.
+    unsafe fn seen(&self, control: &IUIAutomationElement) -> Option<ElementNode> {
+        let node = describe(control, self.req.hwnd)?;
+        let (x, y) = node.rect.center();
+        let is_seen = control.CachedIsOffscreen().is_ok_and(|off| !off.as_bool())
+            || self.menus.iter().any(|menu| menu.contains(x, y));
+        is_seen.then_some(node)
+    }
+
+    /// The same for one that was not asked with the question, but fits it.
+    unsafe fn described(&self, control: &IUIAutomationElement) -> Option<ElementNode> {
+        self.seen(control).filter(|node| match self.req.only {
+            Some(Only::Entries) => node.control_type == "MenuItem",
+            _ => node.is_interactive || node.is_password || node.control_type == "Text",
+        })
+    }
+
+    /// Ask a control, whose window is `window`, for everything in it. `None` when there was no
+    /// answer.
+    unsafe fn ask(
+        &self,
+        control: &IUIAutomationElement,
+        window: isize,
+    ) -> Option<Vec<ElementNode>> {
+        let is_whole_window = window == self.hwnd;
+        // What floats above a window, the list of a field for example, comes from a browser that
+        // has been asked before, or its window is asked next.
+        let is_main = !self.req.popups.contains(&self.hwnd);
+        let mut tries = match is_whole_window && is_main && is_new_browser_window(window) {
+            true => BROWSER_TRIES,
+            false => 0,
+        };
+        loop {
+            let left = self.deadline.saturating_duration_since(Instant::now());
+            let most = match is_whole_window {
+                true => BULK_LIMIT,
+                false => PART_LIMIT,
+            };
+            self.questions.limit_until(self.deadline, most);
+            let details = &self.questions.details;
+            let answer = control
+                .FindAllBuildCache(TreeScope_Subtree, &self.question, details)
+                .and_then(|all| all.Length().map(|n| (all, n)));
+            let (all, count) = match answer {
+                Ok(answer) => answer,
+                Err(e) => {
+                    tracing::debug!("a window has not told what is in it ({e})");
+                    if !self.questions.busy.get() {
+                        remember_slow(window);
+                    }
+                    return None;
+                }
+            };
+            let nodes: Vec<ElementNode> = (0..count)
+                .filter_map(|n| self.seen(&all.GetElement(n).ok()?))
+                .collect();
+            // One control with the right name is an answer.
+            let ready = match self.req.only {
+                Some(_) => !nodes.is_empty(),
+                None => shows_a_page(&nodes),
+            };
+            if !ready && tries > 0 && left > BROWSER_NEEDS * 4 {
+                tries -= 1;
+                std::thread::sleep(BROWSER_NEEDS);
+                continue;
+            }
+            return Some(nodes);
+        }
     }
 }
 
@@ -497,8 +629,19 @@ fn shows_a_page(nodes: &[ElementNode]) -> bool {
     })
 }
 
+/// What was brought into view.
+#[derive(Debug, PartialEq)]
+pub(super) enum Revealed {
+    /// This control. It is described as it was before.
+    This(Box<ElementNode>),
+    /// It is one of the rows that were known already, and has yet to be shown.
+    Row(usize),
+    /// There is none, or it cannot be brought into view.
+    Nothing,
+}
+
 /// Bring a control into view that is scrolled out of sight. `pick` chooses one of those whose
-/// name contains `text`. `Ok(None)` when there is none, or it cannot be brought into view.
+/// name contains `text`, or of `rows`.
 ///
 /// # Safety
 /// On the thread that made `uia`.
@@ -507,29 +650,29 @@ pub(super) unsafe fn reveal(
     questions: &Questions,
     hwnd: isize,
     text: &str,
+    rows: Vec<ElementNode>,
     pick: &dyn Fn(&[ElementNode]) -> Option<usize>,
-) -> windows::core::Result<Option<ElementNode>> {
+) -> windows::core::Result<Revealed> {
     questions.limit(BULK_LIMIT);
-    let root = uia.ElementFromHandle(HWND(hwnd as *mut std::ffi::c_void))?;
     let question = Questions::only(uia, &questions.out_of_sight, text)?;
     // This time the controls themselves are needed, not only what is known about them.
-    let details = questions.details.Clone()?;
-    details.SetAutomationElementMode(AutomationElementMode_Full)?;
-    let all = root.FindAllBuildCache(TreeScope_Subtree, &question, &details)?;
+    let details = &questions.with_controls;
+    let mut nodes = rows;
+    let rows = nodes.len();
     let mut controls = Vec::new();
-    let mut nodes = Vec::new();
-    for n in 0..all.Length()? {
-        let control = all.GetElement(n)?;
+    for control in find_all(uia, questions, hwnd, &question, details)? {
         if let Some(node) = describe(&control, Some(hwnd)) {
             controls.push(control);
             nodes.push(node);
         }
     }
-    let Some(chosen) = pick(&nodes).filter(|&n| n < nodes.len()) else {
-        return Ok(None);
+    let chosen = match pick(&nodes).filter(|&n| n < nodes.len()) {
+        None => return Ok(Revealed::Nothing),
+        Some(row) if row < rows => return Ok(Revealed::Row(row)),
+        Some(chosen) => chosen,
     };
     let walker = uia.ControlViewWalker()?;
-    let mut control = controls.swap_remove(chosen);
+    let mut control = controls.swap_remove(chosen - rows);
     // A text inside of a list entry cannot be scrolled to, the entry can.
     for _ in 0..4 {
         let scrolled = control
@@ -537,14 +680,20 @@ pub(super) unsafe fn reveal(
             .and_then(|p| p.cast::<IUIAutomationScrollItemPattern>())
             .and_then(|p| p.ScrollIntoView());
         if scrolled.is_ok() {
-            return Ok(Some(nodes.swap_remove(chosen)));
+            return Ok(Revealed::This(Box::new(nodes.swap_remove(chosen))));
         }
         match walker.GetParentElement(&control) {
             Ok(parent) => control = parent,
             Err(_) => break,
         }
     }
-    Ok(None)
+    Ok(Revealed::Nothing)
+}
+
+/// What is in a control, as an answer shows it.
+pub(super) fn cut(value: &str) -> Option<String> {
+    let fits = !value.is_empty() && value.chars().count() <= VALUE_MAX_CHARS;
+    fits.then(|| value.to_string())
 }
 
 /// A control as an answer describes it. Nothing is asked again. `None` when the answer lacks
@@ -617,11 +766,10 @@ pub(super) unsafe fn describe(
     })
 }
 
-/// What a control says as its value, when that is not too long to be shown.
+/// What a control says as its value, as an answer shows it.
 pub(super) unsafe fn value_of(el: &IUIAutomationElement) -> Option<String> {
     let value = el.GetCachedPropertyValue(UIA_ValueValuePropertyId).ok()?;
-    let value = BSTR::try_from(&value).ok()?;
-    (!value.is_empty() && value.len() <= VALUE_MAX_CHARS).then(|| value.to_string())
+    cut(&BSTR::try_from(&value).ok()?.to_string())
 }
 
 /// The top-level window a control belongs to: by its own handle, by what the caller knows, or
@@ -740,8 +888,7 @@ pub(super) unsafe fn describe_live(
         .then(|| el.GetCurrentPropertyValue(UIA_ValueValuePropertyId).ok())
         .flatten()
         .and_then(|v| BSTR::try_from(&v).ok())
-        .filter(|v| !v.is_empty() && v.len() <= VALUE_MAX_CHARS)
-        .map(|v| v.to_string());
+        .and_then(|v| cut(&v.to_string()));
     Some(ElementNode {
         element_id: 0,
         name: text(el.CurrentName()),

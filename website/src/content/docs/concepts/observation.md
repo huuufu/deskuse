@@ -65,7 +65,8 @@ An explicit `observe` of a sensitive or protected window (by `hwnd`) is refused 
 UI Automation is the Windows accessibility interface that describes buttons, fields and menus. One background thread keeps a UI Automation client ready and does the reading.
 
 - **Which window.** The given window, or, when none is given, the **foreground window**, together with the menus, lists and dialogs that float above it. The rest of the desktop, the taskbar and windows behind the foreground one are not read.
-- **How.** The program is asked one question: all controls that are on the screen and can be used. The answer arrives in one piece. A program that does not answer it within 1.2 seconds is walked control by control instead, depth-first through the Control View.
+- **How.** The program is asked one question: all controls that are on the screen and can be used. The answer arrives in one piece. When a window does not answer within 1.2 seconds, the windows inside of it are asked one after the other, and the one that takes so long comes last, briefly, for the next minute or longer. A window with nothing inside is walked control by control instead, depth-first through the Control View.
+- **Lists, trees and tables** of Windows and Windows Forms can have many thousand rows, and UI Automation would go through all of them while the program does nothing else. So only the rows that can be seen are asked about, one by one. A row of a list with columns is one element: `name` is what stands in the first column, `value` the others, for example `Size: 10 KB, Kind: Text`.
 - **Limits** (from the `capture` settings, plus fixed caps in the code):
 
   | Limit | Value |

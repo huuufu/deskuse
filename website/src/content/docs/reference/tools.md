@@ -550,7 +550,7 @@ Each entry of `elements` holds what is needed to choose and use the control:
 | `type` | The kind of control, for example `Button`, `Edit` or `OcrText` (text read from pixels). |
 | `name` | What it says. A password field is called `[PASSWORD_FIELD]`. |
 | `aid` | The automation ID; only when there is no name. |
-| `value` | Its content, when it has any that differs from the name. Never for a password field. |
+| `value` | Its content, when it has any that differs from the name. For a row of a list with columns, what stands in the other columns. Never for a password field. |
 | `enabled` | `false` for a disabled control. Otherwise missing. |
 | `bbox` | Its place in the picture: left, top, right, bottom, in pixels. |
 | `src` | Where it comes from, when that is not UI Automation: `ocr`. |

@@ -581,14 +581,7 @@ impl ToolRegistry {
             {
                 return Ok(());
             }
-            let cached_name = target_el.name.trim().to_lowercase();
-            let live_name = live.name.trim().to_lowercase();
-            if !cached_name.is_empty()
-                && !live_name.is_empty()
-                && cached_name != live_name
-                && !live_name.contains(&cached_name)
-                && !cached_name.contains(&live_name)
-            {
+            if !may_be_the_same(target_el, live) {
                 // No names here: the live control's name is text from the screen that the
                 // model has not been shown through an observation.
                 return Err(WinUseError::StaleElement(format!(
@@ -2397,6 +2390,22 @@ pub(super) fn with_activation_rating(
         .fold(decision, PolicyDecision::stricter)
 }
 
+/// Whether a control can still be the one that was seen, as far as the names tell. One without a
+/// name can.
+fn may_be_the_same(seen: &ElementNode, now: &ElementNode) -> bool {
+    let (was, is) = (
+        seen.name.trim().to_lowercase(),
+        now.name.trim().to_lowercase(),
+    );
+    // The middle of a row can lie on another column, which the row has as its value.
+    let columns = seen.value.as_deref().unwrap_or("").to_lowercase();
+    was.is_empty()
+        || is.is_empty()
+        || is.contains(&was)
+        || was.contains(&is)
+        || (seen.control_type == "ListItem" && columns.contains(&is))
+}
+
 /// Ask UI Automation what is at a point of the screen.
 pub(super) async fn probe_point((x, y): (i32, i32)) -> PointProbe {
     tokio::task::spawn_blocking(move || uia_element_at_point_checked(x, y))
@@ -2543,6 +2552,26 @@ mod tests {
             click_summary(&held, Some(&seen), None, false, None),
             "click left x2 with ctrl+shift on 'Continue'"
         );
+    }
+
+    /// A row was refused as another control, because its middle lay on the column "Client".
+    #[test]
+    fn a_row_is_known_by_its_other_columns_too() {
+        let control = |name: &str, kind: &str, value: Option<&str>| ElementNode {
+            name: name.into(),
+            control_type: kind.into(),
+            value: value.map(str::to_string),
+            ..ElementNode::default()
+        };
+        let row = control("Order 101", "ListItem", Some("Client: Miller, Sum: 37"));
+        let cell = |name: &str| control(name, "Text", None);
+        for name in ["Order 101", "order 101 (new)", "Miller", "37", ""] {
+            assert!(may_be_the_same(&row, &cell(name)), "{name}");
+        }
+        assert!(!may_be_the_same(&row, &cell("Order 102")));
+        // What is typed into a field does not make another control the same.
+        let field = control("Name", "Edit", Some("Miller"));
+        assert!(!may_be_the_same(&field, &cell("Miller")));
     }
 
     /// DeskUse's own secrets cannot be read. Their folder could be put on the clipboard and

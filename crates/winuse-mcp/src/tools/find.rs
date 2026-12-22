@@ -15,6 +15,13 @@ const LISTED_MAX: usize = 20;
 /// Most controls of a window that are looked at.
 const LOOKED_AT_MAX: usize = 3_000;
 
+/// Longest search through the rows of lists for one that is out of sight. A list can have some
+/// ten thousand of them.
+pub(super) const IN_ALL_ROWS: Duration = Duration::from_secs(3);
+/// The first search while the last action may still have effects. What is looked for may just as
+/// well come up by itself, so only the next ones take longer.
+const IN_SOME_ROWS: Duration = Duration::from_millis(250);
+
 /// Controls that text is typed into.
 const FIELDS: [&str; 4] = ["Edit", "ComboBox", "Document", "Spinner"];
 
@@ -693,15 +700,20 @@ impl ToolRegistry {
     ) -> WinUseResult<(WindowInfo, ElementNode)> {
         let until = self.last_effects_until();
         let mut watching = false;
+        let mut search = IN_SOME_ROWS;
         loop {
             let looked = Instant::now();
+            let is_last = looked >= until;
+            if is_last {
+                search = IN_ALL_ROWS;
+            }
             // The window in front may be another one by now: a dialog has opened.
             let mut window = None;
             let found = match self.window_to_search(asked) {
                 Ok(there) => {
                     let there = window.insert(there);
                     let mut fits = self.look_for(there, wanted).await?;
-                    if to_use && fits.none() && self.bring_into_view(there, wanted).await? {
+                    if to_use && fits.none() && self.bring_into_view(there, wanted, search).await? {
                         fits = self.look_for(there, wanted).await?;
                     }
                     self.the_one(there, wanted, fits)
@@ -714,7 +726,7 @@ impl ToolRegistry {
                 Err(WinUseError::ElementNotFound(_) | WinUseError::FocusFailed(_)) => true,
                 Err(_) => false,
             };
-            if !not_yet || !self.is_host_desktop() || Instant::now() >= until {
+            if !not_yet || !self.is_host_desktop() || is_last {
                 return match found {
                     Ok(el) => Ok((window.unwrap_or_default(), el)),
                     Err(why) => Err(self.or_in_a_menu(why, window.as_ref(), wanted)),
@@ -723,6 +735,7 @@ impl ToolRegistry {
             if !std::mem::replace(&mut watching, true) {
                 self.before_action().await;
             }
+            search = (search * 2).min(IN_ALL_ROWS);
             self.next_look_at(window.as_ref(), looked, until).await?;
         }
     }
@@ -760,11 +773,12 @@ impl ToolRegistry {
     }
 
     /// Scroll a control into view that its program knows but does not show. False when there
-    /// is none.
+    /// is none. The rows of lists are looked through for no longer than `search`.
     pub(super) async fn bring_into_view(
         &self,
         window: &WindowInfo,
         wanted: &Wanted,
+        search: Duration,
     ) -> WinUseResult<bool> {
         if !self.is_host_desktop() || self.runtime.ensure_may_touch().is_err() {
             return Ok(false);
@@ -774,7 +788,7 @@ impl ToolRegistry {
         let (hwnd, text, wanted) = (window.hwnd, wanted.text.clone(), wanted.clone());
         let floating = self.floating_above(window);
         let revealed = tokio::task::spawn_blocking(move || {
-            uia_scroll_into_view(hwnd, &text, move |hidden| {
+            uia_scroll_into_view(hwnd, &text, search, move |hidden| {
                 let mut fits = wanted.fits(hidden).all.into_iter();
                 let best = fits.find(|el| !floating.hides(el))?;
                 hidden.iter().position(|el| *el == best)

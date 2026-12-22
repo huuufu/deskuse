@@ -10,6 +10,10 @@ mod collect;
 #[cfg(windows)]
 mod fields;
 #[cfg(windows)]
+mod lists;
+#[cfg(windows)]
+mod parts;
+#[cfg(windows)]
 mod views;
 pub use collect::{IS_CLOSED, IS_OPEN};
 #[cfg(windows)]
@@ -331,14 +335,15 @@ enum UiaCommand {
     Reveal {
         hwnd: isize,
         text: String,
+        rows: Vec<ElementNode>,
         pick: Pick,
         cancel: Arc<AtomicBool>,
-        reply: mpsc::Sender<Result<Option<ElementNode>, String>>,
+        reply: mpsc::Sender<Result<collect::Revealed, String>>,
     },
 }
 
 /// Chooses one of several controls by its position in the list.
-type Pick = Box<dyn Fn(&[ElementNode]) -> Option<usize> + Send>;
+type Pick = Arc<dyn Fn(&[ElementNode]) -> Option<usize> + Send + Sync>;
 
 /// What to look for in the parts of a window that scroll.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -643,12 +648,22 @@ const REVEAL_LIMIT: Duration = Duration::from_millis(1_500);
 
 /// Bring a control of window `hwnd` into view that is scrolled out of sight. `pick` chooses
 /// one of those whose name contains `text`. Returns the control as it was before, `None`
-/// when there is none or its program cannot scroll to it.
+/// when there is none or its program cannot scroll to it. The rows of lists are looked through
+/// for no longer than `search`.
 pub fn uia_scroll_into_view(
     hwnd: isize,
     text: &str,
-    pick: impl Fn(&[ElementNode]) -> Option<usize> + Send + 'static,
+    search: Duration,
+    pick: impl Fn(&[ElementNode]) -> Option<usize> + Send + Sync + 'static,
 ) -> Result<Option<ElementNode>, String> {
+    use collect::Revealed;
+    let pick: Pick = Arc::new(pick);
+    // The lists of Windows are asked in their own way, and scroll by themselves.
+    let until = Instant::now() + search;
+    let (which, rows): (Vec<_>, Vec<_>) = lists::List::all_in(hwnd)
+        .into_iter()
+        .flat_map(|list| list.rows_that_say(text, until.saturating_duration_since(Instant::now())))
+        .unzip();
     let cancel = Arc::new(AtomicBool::new(false));
     let (reply_tx, reply_rx) = mpsc::channel();
     worker()
@@ -656,15 +671,24 @@ pub fn uia_scroll_into_view(
         .send(UiaCommand::Reveal {
             hwnd,
             text: text.to_string(),
-            pick: Box::new(pick),
+            rows: rows.clone(),
+            pick: Arc::clone(&pick),
             cancel: Arc::clone(&cancel),
             reply: reply_tx,
         })
         .map_err(|_| "UIA worker channel closed".to_string())?;
-    reply_rx.recv_timeout(REVEAL_LIMIT).unwrap_or_else(|_| {
+    let revealed = reply_rx.recv_timeout(REVEAL_LIMIT).unwrap_or_else(|_| {
         cancel.store(true, Ordering::Release);
         Err("the program did not answer in time".to_string())
-    })
+    });
+    let row = match revealed {
+        Ok(Revealed::This(control)) => return Ok(Some(*control)),
+        Ok(Revealed::Nothing) => return Ok(None),
+        Ok(Revealed::Row(row)) => row,
+        Err(why) => pick(&rows).ok_or(why)?,
+    };
+    let shown = which.get(row).is_some_and(|which| which.show());
+    Ok(rows.into_iter().nth(row).filter(|_| shown))
 }
 
 /// The text of a control: `Ok(None)` when it has none that UI Automation knows of.
@@ -745,7 +769,7 @@ fn ask_to_read<T>(
 /// can be seen in them, or `quest.limit` is over.
 pub fn uia_look_through(
     quest: Quest,
-    pick: impl Fn(&[ElementNode]) -> Option<usize> + Send + 'static,
+    pick: impl Fn(&[ElementNode]) -> Option<usize> + Send + Sync + 'static,
     carry_on: &dyn Fn() -> bool,
 ) -> Result<Passage, String> {
     let limit = quest.limit + Duration::from_secs(3);
@@ -755,7 +779,7 @@ pub fn uia_look_through(
         .tx
         .send(UiaCommand::LookThrough {
             quest,
-            pick: Box::new(pick),
+            pick: Arc::new(pick),
             cancel: Arc::clone(&cancel),
             reply: reply_tx,
         })
@@ -1237,7 +1261,9 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                 } => {
                     let started = Instant::now();
                     limit(PASSWORD_QUERY_STUCK_AFTER);
-                    let rects = password_rects_impl(uia, hwnd, capture_rect);
+                    let rects = questions.as_ref().and_then(|questions| {
+                        password_rects_impl(uia, questions, hwnd, capture_rect)
+                    });
                     let answer = rects.clone().map(|rects| PasswordFieldAnswer {
                         hwnd,
                         rects,
@@ -1264,7 +1290,7 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                         continue;
                     }
                     limit(READ_LIMIT);
-                    let _ = reply.send(read_text_impl(uia, source, max_chars));
+                    let _ = reply.send(read_text_impl(uia, questions.as_ref(), source, max_chars));
                 }
                 UiaCommand::ReadWindow {
                     hwnd,
@@ -1280,11 +1306,18 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                         true => PROBE_LIMIT,
                         false => READ_LIMIT,
                     });
-                    let _ = reply.send(read_window_impl(uia, hwnd, max_chars, &cancel));
+                    let _ = reply.send(read_window_impl(
+                        uia,
+                        questions.as_ref(),
+                        hwnd,
+                        max_chars,
+                        &cancel,
+                    ));
                 }
                 UiaCommand::Reveal {
                     hwnd,
                     text,
+                    rows,
                     pick,
                     cancel,
                     reply,
@@ -1293,8 +1326,10 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                         continue;
                     }
                     let revealed = match questions.as_ref() {
-                        Some(questions) => collect::reveal(uia, questions, hwnd, &text, &pick)
-                            .map_err(|e| format!("UI Automation failed (0x{:08X})", e.code().0)),
+                        Some(questions) => {
+                            collect::reveal(uia, questions, hwnd, &text, rows, &*pick)
+                                .map_err(|e| format!("UI Automation failed (0x{:08X})", e.code().0))
+                        }
                         None => Err("IUIAutomation unavailable".to_string()),
                     };
                     let _ = reply.send(revealed);
@@ -2031,12 +2066,20 @@ unsafe fn is_secret(el: &IUIAutomationElement) -> bool {
 }
 
 #[cfg(windows)]
-unsafe fn read_text_impl(uia: &IUIAutomation, source: TextOf, max_chars: usize) -> TextAnswer {
+unsafe fn read_text_impl(
+    uia: &IUIAutomation,
+    questions: Option<&collect::Questions>,
+    source: TextOf,
+    max_chars: usize,
+) -> TextAnswer {
     let failed = |e: windows::core::Error| format!("UI Automation failed (0x{:08X})", e.code().0);
     let el = match source {
         TextOf::Point(x, y) => control_at(uia, (x, y)),
         TextOf::Selection(_) => uia.GetFocusedElement(),
-        TextOf::Control(control) => return text_in(uia, &find_control(uia, control)?, max_chars),
+        TextOf::Control(control) => {
+            let el = find_control(uia, control)?;
+            return text_in(uia, questions, &el, max_chars);
+        }
     }
     .map_err(failed)?;
     if is_secret(&el) {
@@ -2050,12 +2093,17 @@ unsafe fn read_text_impl(uia: &IUIAutomation, source: TextOf, max_chars: usize) 
         }
         return Ok(selected);
     }
-    text_in(uia, &el, max_chars)
+    text_in(uia, questions, &el, max_chars)
 }
 
 /// What a control contains, or the text inside of it that it is only a frame around.
 #[cfg(windows)]
-unsafe fn text_in(uia: &IUIAutomation, el: &IUIAutomationElement, max_chars: usize) -> TextAnswer {
+unsafe fn text_in(
+    uia: &IUIAutomation,
+    questions: Option<&collect::Questions>,
+    el: &IUIAutomationElement,
+    max_chars: usize,
+) -> TextAnswer {
     let failed = |e: windows::core::Error| format!("UI Automation failed (0x{:08X})", e.code().0);
     if is_secret(el) {
         return Err("this is a password field, or it cannot be told whether it is one".into());
@@ -2065,7 +2113,7 @@ unsafe fn text_in(uia: &IUIAutomation, el: &IUIAutomationElement, max_chars: usi
     }
     let at = el.CurrentBoundingRectangle().map_err(failed)?;
     let whole = Rect::new(at.left, at.top, at.right, at.bottom);
-    let (parts, controls) = texts_in(uia, el, whole).map_err(failed)?;
+    let (parts, controls) = texts_in(uia, questions, el, whole).map_err(failed)?;
     let main = documents(&parts, whole, false);
     Ok(first_text(&main, &controls, max_chars))
 }
@@ -2074,6 +2122,7 @@ unsafe fn text_in(uia: &IUIAutomation, el: &IUIAutomationElement, max_chars: usi
 #[cfg(windows)]
 unsafe fn read_window_impl(
     uia: &IUIAutomation,
+    questions: Option<&collect::Questions>,
     hwnd: isize,
     max_chars: usize,
     cancel: &AtomicBool,
@@ -2093,7 +2142,7 @@ unsafe fn read_window_impl(
     let at = root.CurrentBoundingRectangle().map_err(failed)?;
     let whole = Rect::new(at.left, at.top, at.right, at.bottom);
     let (parts, controls) = loop {
-        let (parts, controls) = texts_in(uia, &root, whole).map_err(failed)?;
+        let (parts, controls) = texts_in(uia, questions, &root, whole).map_err(failed)?;
         let main = documents(&parts, whole, is_browser);
         if let Some(text) = first_text(&main, &controls, max_chars) {
             return Ok(WindowText {
@@ -2241,10 +2290,11 @@ unsafe fn first_text(
 }
 
 /// The controls inside of another one that have a text of their own, or a place for one, and
-/// can be seen. The largest come first.
+/// can be seen, but not those in the rows of a list. The largest come first.
 #[cfg(windows)]
 unsafe fn texts_in(
     uia: &IUIAutomation,
+    questions: Option<&collect::Questions>,
     el: &IUIAutomationElement,
     whole: Rect,
 ) -> windows::core::Result<(Vec<TextPart>, Vec<IUIAutomationElement>)> {
@@ -2269,10 +2319,17 @@ unsafe fn texts_in(
     ] {
         known.AddProperty(property)?;
     }
-    let all = el.FindAllBuildCache(TreeScope_Descendants, &question, &known)?;
+    let own = el.CurrentNativeWindowHandle().map_or(0, |h| h.0 as isize);
+    let all = match questions.filter(|_| own != 0) {
+        Some(questions) => parts::find_all(uia, questions, own, &question, &known)?,
+        None => {
+            let all = el.FindAllBuildCache(TreeScope_Descendants, &question, &known)?;
+            let all = (0..all.Length()?).map(|n| all.GetElement(n));
+            all.collect::<windows::core::Result<_>>()?
+        }
+    };
     let mut found = Vec::new();
-    for n in 0..all.Length()? {
-        let control = all.GetElement(n)?;
+    for control in all {
         let at = control.CachedBoundingRectangle()?;
         let at = Rect::new(at.left, at.top, at.right, at.bottom);
         let Some(rect) = at.intersection(whole) else {
@@ -2409,44 +2466,30 @@ fn focus_probe_answer(
 
 /// Most password fields reported for one window; a login form has one or two.
 #[cfg(windows)]
-const MAX_PASSWORD_RECTS: i32 = 64;
+const MAX_PASSWORD_RECTS: usize = 64;
 
 /// `None` when UI Automation could not answer (the window is gone, the provider failed):
 /// that is "unknown", never "no password fields". The search itself cannot be interrupted.
 #[cfg(windows)]
 unsafe fn password_rects_impl(
     uia: &IUIAutomation,
+    questions: &collect::Questions,
     hwnd: isize,
     capture_rect: Rect,
 ) -> Option<Vec<Rect>> {
-    let root = uia
-        .ElementFromHandle(HWND(hwnd as *mut std::ffi::c_void))
-        .ok()?;
     let condition = uia
         .CreatePropertyCondition(UIA_IsPasswordPropertyId, &VARIANT::from(true))
         .ok()?;
-    let found = root.FindAll(TreeScope_Subtree, &condition).ok()?;
-    let count = found.Length().ok()?.min(MAX_PASSWORD_RECTS);
-    let mut rects = Vec::new();
-    for i in 0..count {
-        let Ok(el) = found.GetElement(i) else {
-            continue;
-        };
-        if el
-            .CurrentIsOffscreen()
-            .map(|b| b.as_bool())
-            .unwrap_or(false)
-        {
-            continue;
-        }
-        if let Ok(br) = el.CurrentBoundingRectangle() {
-            let rect = Rect::new(br.left, br.top, br.right, br.bottom);
-            if rect.is_valid() && rect.intersects(&capture_rect) {
-                rects.push(rect);
-            }
-        }
-    }
-    Some(rects)
+    // Without the rows of long lists: going through them would hold up the program, and there
+    // are no fields in them. One that is open for editing is a window of its own.
+    let found = parts::find_all(uia, questions, hwnd, &condition, &questions.details).ok()?;
+    let rects = found.iter().take(MAX_PASSWORD_RECTS).filter_map(|el| {
+        let hidden = el.CachedIsOffscreen().is_ok_and(|off| off.as_bool());
+        let at = el.CachedBoundingRectangle().ok()?;
+        let rect = Rect::new(at.left, at.top, at.right, at.bottom);
+        (!hidden && rect.is_valid() && rect.intersects(&capture_rect)).then_some(rect)
+    });
+    Some(rects.collect())
 }
 
 #[cfg(test)]

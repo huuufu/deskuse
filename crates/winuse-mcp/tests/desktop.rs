@@ -541,12 +541,12 @@ async fn quietly_something_out_of_sight_is_scrolled_into_view() {
     let find = json!({"action": "find", "find": "entry 90", "exact": true});
     assert_eq!(tools.ok(find.clone()).await["found"], 0);
     let hwnd = tools.form.hwnd;
-    let revealed = uia_scroll_into_view(hwnd, "Entry 90", |hidden| {
+    let revealed = uia_scroll_into_view(hwnd, "Entry 90", Duration::from_secs(1), |hidden| {
         hidden.iter().position(|el| el.name == "Entry 90")
     });
     assert_eq!(revealed.unwrap().unwrap().name, "Entry 90");
     assert_eq!(tools.ok(find).await["found"], 1);
-    let missing = uia_scroll_into_view(hwnd, "Entry 900", |_| Some(0));
+    let missing = uia_scroll_into_view(hwnd, "Entry 900", Duration::from_secs(1), |_| Some(0));
     assert_eq!(missing.unwrap(), None);
 }
 

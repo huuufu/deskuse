@@ -183,7 +183,11 @@ impl ToolRegistry {
                 Err(why) => {
                     // It may be further down in a long list.
                     let hidden = Wanted::entry(text);
-                    if over || !self.bring_into_view(&window, &hidden).await? {
+                    if over
+                        || !self
+                            .bring_into_view(&window, &hidden, find::IN_ALL_ROWS)
+                            .await?
+                    {
                         self.close_list(&quiet, &window, list).await;
                         return Err(why.with_screen_text(names_of(&entries)));
                     }

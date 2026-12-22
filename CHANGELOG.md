@@ -360,6 +360,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A window with a long list, tree or table is seen as quickly as any other, with
+  20,000 rows as well. UI Automation goes through every row, and until it was
+  through, the program did not answer the person, and its buttons were "not
+  there". Now only the rows that can be seen are asked about. A row that is out
+  of sight is found by its name among all of them, and the list scrolls to it.
+- A row of a list with columns is one element: the first column is its name, the
+  others are its value. A click on it by name also hits lists in which only the
+  name can be clicked.
+- An entry of a classic tree that was out of sight ended UI Automation for the
+  whole window, until its program was closed.
 - A command that had ended was looked after until DeskUse itself ended when its
   console took a moment longer: the handle was kept, and an emergency stop
   counted it as one more command that it had stopped.
