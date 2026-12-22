@@ -274,18 +274,53 @@ mod tests {
         assert_eq!(id, EXTENSION_ID);
     }
 
+    /// What `chrome-install` writes is the folder in the repository, file by file: a script that
+    /// is added there and forgotten here would be missing on every PC.
     #[test]
-    fn every_file_the_manifest_names_is_embedded() {
-        let names: Vec<&str> = EXTENSION_FILES.iter().map(|(n, _)| *n).collect();
-        for needed in [
-            "background.js",
-            "dom.js",
-            "popup.html",
-            "popup.js",
-            "icons/icon128.png",
-        ] {
-            assert!(names.contains(&needed), "{needed} is not embedded");
+    fn every_file_of_the_extension_is_embedded() {
+        fn files(dir: &std::path::Path, base: &std::path::Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).expect("the folder exists") {
+                let path = entry.expect("entry").path();
+                if path.is_dir() {
+                    files(&path, base, found);
+                } else {
+                    let rel = path.strip_prefix(base).expect("below the folder");
+                    found.push(rel.to_string_lossy().replace('\\', "/"));
+                }
+            }
         }
+        let folder =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../browser-extension");
+        let mut found = Vec::new();
+        files(&folder, &folder, &mut found);
+        found.sort();
+        let mut embedded: Vec<String> = EXTENSION_FILES
+            .iter()
+            .map(|(name, _)| name.to_string())
+            .collect();
+        embedded.sort();
+        assert_eq!(embedded, found);
+    }
+
+    /// The two scripts of the extension know each other by a number: background.js sends dom.js
+    /// again to a page that holds another version of it.
+    #[test]
+    fn the_extension_scripts_agree_on_their_version() {
+        let number = |file: &str, before: &str| -> u32 {
+            let bytes = EXTENSION_FILES
+                .iter()
+                .find(|(name, _)| *name == file)
+                .expect("embedded")
+                .1;
+            let text = std::str::from_utf8(bytes).expect("UTF-8");
+            let rest = text.split_once(before).expect(before).1;
+            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            digits.parse().expect("a number")
+        };
+        assert_eq!(
+            number("background.js", "const DOM_VERSION = "),
+            number("dom.js", "const VERSION = ")
+        );
     }
 
     #[test]
