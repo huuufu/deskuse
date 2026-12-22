@@ -110,7 +110,9 @@ document.addEventListener('click', (e) => {
   const node = e.target.closest('button') || e.target;
   // A click that comes from a key has no place.
   const again = e.detail ? Math.hypot(e.clientX - press.x, e.clientY - press.y) < SAME_PLACE_PX : node === press.node;
-  if (again && Date.now() < press.until && !node.matches(HOLDS_BACK)) {
+  // While the answer is awaited, too: the first press is the one that it settles.
+  const waits = node.getAttribute('aria-busy') === 'true';
+  if ((waits || (again && Date.now() < press.until)) && !node.matches(HOLDS_BACK)) {
     e.preventDefault();
     e.stopPropagation();
     return;

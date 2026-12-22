@@ -1056,7 +1056,13 @@ mod tests {
         // It hears of a click before anything else does.
         let end = guard.split("\n}").nth(1).unwrap();
         assert!(end.starts_with(", true);"), "{end}");
-        assert!(guard.contains("Date.now() < press.until && !node.matches(HOLDS_BACK)"));
+        let taken = guard.find("press = {").unwrap();
+        let stops =
+            "if ((waits || (again && Date.now() < press.until)) && !node.matches(HOLDS_BACK))";
+        assert!(
+            guard.find(stops).unwrap() < taken,
+            "a press that waits stays the last one"
+        );
         // What holds the AI back always works at once.
         for button in ["#btnPause", "#btnStop", "[data-decision=\"deny\"]"] {
             let line = core.lines().find(|l| l.starts_with("const HOLDS_BACK = "));
@@ -1077,6 +1083,10 @@ mod tests {
             .iter()
             .map(|(_, s)| s.matches("method: 'POST'").count());
         assert_eq!(requests.sum::<usize>(), 2);
+        // A command that is chosen with Enter closes the list, and what had the focus before
+        // must not get a second Enter.
+        let palette = function_of(console_js("palette.js"), "runPalette");
+        assert!(palette.find("close();").unwrap() < palette.find("settle(press);").unwrap());
         // The focus does not go to the button that undoes it either.
         assert!(function_of(console_js("connect.js"), "clientRow").contains("dataset.focus"));
         assert!(function_of(console_js("live.js"), "syncList").contains("[data-focus]"));

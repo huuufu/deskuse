@@ -96,10 +96,12 @@ function markPalette(n, scroll) {
     $('paletteInput').removeAttribute('aria-activedescendant');
   }
 }
-function runPalette(n) {
+function runPalette(n, byKey) {
   const item = paletteItems[n];
   if (!item) return;
   $('paletteDlg').close();
+  // The focus is where it was before, and a second Enter would press that.
+  if (byKey) { press = { node: document.activeElement, x: 0, y: 0, at: Date.now(), until: 0 }; settle(press); }
   item.run();
 }
 function paletteKeys(e) {
@@ -107,7 +109,7 @@ function paletteKeys(e) {
   const last = paletteItems.length - 1;
   if (e.key === 'ArrowDown') { e.preventDefault(); markPalette(paletteAt >= last ? 0 : paletteAt + 1, true); }
   else if (e.key === 'ArrowUp') { e.preventDefault(); markPalette(paletteAt <= 0 ? last : paletteAt - 1, true); }
-  else if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) runPalette(paletteAt); }
+  else if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) runPalette(paletteAt, true); }
 }
 
 // "single" keys can be switched off, and "stop" works only when Windows gave it to DeskUse.
