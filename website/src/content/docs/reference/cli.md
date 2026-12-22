@@ -8,7 +8,7 @@ sidebar:
 
 `deskuse.exe` takes two optional global options, `--config <path>` and `--lang <tag>`, and one command; with no command it runs `serve --open-ui`.
 
-This page documents version 2.1.1. The flags were checked against the clap definitions in `crates/winuse-cli/src/main.rs` and against the `--help` output of a release build.
+This page documents version 2.2.0. The flags were checked against their definitions in `crates/winuse-cli/src/main.rs`.
 
 ## Synopsis
 
@@ -44,7 +44,7 @@ C:\Tools\deskuse\deskuse.exe serve --stdio
 | `--config` | path to a `config.json` | `%LOCALAPPDATA%\DeskUse\config.json`, or `%DESKUSE_DATA_DIR%\config.json` when that variable is set | Use this configuration file. Accepted before or after the command. |
 | `--lang` | a language tag such as `en`, `ja`, `zh-CN`, or `auto` | `auto` (see [UI language](#ui-language)) | UI language for this run only; not saved. Accepted before or after the command. To save a language, use [`config --language`](#config). |
 | `-h`, `--help` | | | Print help. |
-| `-V`, `--version` | | | Print the version (`deskuse 2.1.1` at this commit). |
+| `-V`, `--version` | | | Print the version (`deskuse 2.2.0`). |
 
 What `--config` changes besides the file location:
 
@@ -86,22 +86,22 @@ Starts the MCP server. Without `--stdio` it serves Streamable HTTP with OAuth on
 
 | Flag | Value | Default | Effect |
 | --- | --- | --- | --- |
-| `--stdio` | | off | stdio mode: newline-delimited JSON-RPC on stdin and stdout, logs on stderr. No HTTP server, OAuth, tunnel, tray, console, native approval dialog or single-instance check. The emergency-stop hotkeys and human-yield hooks still run unless `--no-guards` is given. The server exits when stdin closes. |
+| `--stdio` | | off | stdio mode: newline-delimited JSON-RPC on stdin and stdout, logs on stderr. No HTTP server, OAuth, tunnel, tray, console, native approval dialog or single-instance check. The emergency-stop hotkeys, human yield and the live overlay still run unless `--no-guards` is given; the status pill has the buttons to resume and stop. The server exits when stdin closes. An action that is still running then is ended if the app that started the server has ended, else carried out. |
 | `--host` | host or IP | `server.host` (`127.0.0.1`) | Bind address for this run only. A non-loopback address makes the MCP and OAuth endpoints reachable from the network; the console still accepts only loopback clients. |
 | `--port` | 0 to 65535 | `server.port` (`18765`) | Bind port for this run only. |
 | `--tunnel` | `auto`, `tsnet`, `tailscale`, `quick`, `named`, `none` | `tunnel.mode` (`auto`) | Tunnel mode for this run only. `none` also turns tunneling off. How each mode works: [remote access](../guides/remote-access.md), [Cloudflare tunnel](../guides/cloudflare-tunnel.md). |
-| `--no-guards` | | off | Do not start the guard thread: no emergency-stop hotkeys (Ctrl+Alt+F12, Ctrl+Alt+Pause), no human-yield hooks, no amber border. See [human control](../concepts/human-control.md). |
+| `--no-guards` | | off | Do not start the desktop guards: no emergency-stop hotkeys (Ctrl+Alt+F12, Ctrl+Alt+Pause), no human yield, no live overlay (pointer, status pill, lit screen edges). `control_guard.look_only` still applies. See [human control](../concepts/human-control.md). |
 | `--no-native-dialog` | | off | Do not show approval prompts as a Windows dialog; answer them in the console only. Has an effect only with strict approvals. |
 | `--no-tray` | | off | No tray icon. |
 | `--no-auto-open-login` | | off | Do not open the Tailscale sign-in or Funnel-enable page in the browser automatically (sets `tunnel.auto_open_login_url` to `false` for this run). |
 | `--open-ui` | | off (on when no command is given) | Open the local console in the default browser at start, signed in through a one-time link. |
 | `--silent` | | off | Open no browser window at all (overrides `--open-ui`), do not open the sign-in page, and if another instance is already running, exit without a message. The autostart entry uses it. |
-| `--full-tools` | | off | List all 35 tools instead of the single `deskuse` tool (sets `compact_tool_mode` to `false` for this run). See [tool reference](./tools.md#one-tool-or-35). |
+| `--full-tools` | | off | List all 41 tools instead of the single `deskuse` tool (sets `compact_tool_mode` to `false` for this run). See [tool reference](./tools.md#one-tool-or-41). |
 | `--strict-approvals` | | off | Ask before high-risk (L3) actions for this run (sets `autonomous_mode` to `false`). Approvals are off by default. See [strict approvals](../guides/strict-approvals.md). |
 
 Flag overrides apply to this run only and are not saved to `config.json`.
 
-With `--full-tools` the list has 35 tools: `deskuse` plus 34 fine-grained tools.
+With `--full-tools` the list has 41 tools: `deskuse` plus 40 fine-grained tools.
 
 **At start (HTTP mode):**
 
@@ -217,7 +217,7 @@ Output lines:
 
 | Line | Measures |
 | --- | --- |
-| `Run #N: WxH \| elements=… \| screenshot=…ms \| uia=…ms \| ocr=…ms \| som+resize=…ms \| jpeg=…ms \| TOTAL=…ms (… KB)` | One observation: image size, element count, capture, UI Automation walk, OCR, masking plus scaling plus text redaction plus drawing the marks, image encoding, the whole call, and the encoded size. |
+| `Run #N: WxH \| elements=… \| screenshot=…ms \| uia=…ms \| ocr=…ms \| som+resize=…ms \| jpeg=…ms \| TOTAL=…ms (… KB)` | One observation: image size, element count, capture, UI Automation walk, OCR, masking, scaling, text redaction and drawing the marks, image encoding, the whole call, and the encoded size. |
 | `Run #N: capture unavailable in current desktop session (…)` | The capture failed, for example on a locked screen. |
 | `FS Search benchmark: scanned … files -> … matches in …ms (wall …ms)` | One case-sensitive search for `WinUse` in `*.rs` files under the current folder, stopped at 100 matches. Depends entirely on where you run it. |
 | `Average desktop_observe total: …ms (…)` | Mean of the successful runs; printed only if at least one run succeeded. |
@@ -240,7 +240,7 @@ C:\Tools\deskuse\deskuse.exe build-skill --output-dir C:\Tools\deskuse
 
 ### `tools`
 
-Prints `Total tools: N` and one line per tool (`name - description`) for the loaded configuration: 1 tool by default, 35 when `config.json` has `"compact_tool_mode": false`. It has no `--full-tools` flag. It reads the configuration without creating it. No flags.
+Prints `Total tools: N` and one line per tool (`name - description`) for the loaded configuration: 1 tool by default, 41 when `config.json` has `"compact_tool_mode": false`. It has no `--full-tools` flag. It reads the configuration without creating it. No flags.
 
 ```powershell
 C:\Tools\deskuse\deskuse.exe tools

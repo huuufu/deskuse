@@ -1,27 +1,29 @@
 ---
 title: "Tool reference: deskuse actions and the full tool list"
-description: "Every action of the unified deskuse tool and all 35 tools shown with --full-tools: parameters, defaults, policy level and result format."
+description: "Every action of the unified deskuse tool and all 41 tools shown with --full-tools: parameters, defaults, policy level, answers and errors."
 sidebar:
   label: Tools
   order: 10
 ---
 
-By default DeskUse offers your AI client one MCP tool, `deskuse`, whose `action` parameter selects one of 36 operations; started with `--full-tools`, it lists 35 tools: `deskuse` plus 34 fine-grained tools.
+By default DeskUse offers your AI client one MCP tool, `deskuse`, whose `action` parameter selects one of 42 operations; started with `--full-tools`, it lists 41 tools: `deskuse` plus 40 fine-grained tools.
 
-This page documents version 2.1.1 and was checked against its source code. It describes each tool in its own words; the exact descriptions the server sends to the model are printed by [`deskuse tools`](./cli.md#tools). What each policy level means, and when a level asks for approval, is on the [policy reference](./policy.md). Error codes are explained on [Error codes](./error-codes.md).
+This page documents version 2.2.0 and was checked against its source code. It describes each tool in its own words; the exact descriptions the server sends to the model are printed by [`deskuse tools`](./cli.md#tools). What each policy level means, and when a level asks for approval, is on the [policy reference](./policy.md). Error codes are explained on [Error codes](./error-codes.md).
 
-## One tool or 35
+<a id="one-tool-or-35"></a>
+
+## One tool or 41
 
 | Mode | How you select it | `tools/list` returns |
 | --- | --- | --- |
 | Compact (default) | `"compact_tool_mode": true` in `config.json` (the default) | 1 tool: `deskuse` |
-| Full | `deskuse serve --full-tools` for one run, or `"compact_tool_mode": false` | 35 tools: `deskuse`, 14 `desktop_*`, 5 shell and process, 5 `fs_*`, 6 `doc_*`, 4 `browser_*` |
+| Full | `deskuse serve --full-tools` for one run, or `"compact_tool_mode": false` | 41 tools: `deskuse`, 20 `desktop_*`, 5 shell and process, 5 `fs_*`, 6 `doc_*`, 4 `browser_*` |
 
 - **The list is the same for every client and transport.** The server builds one tool list at startup from the configuration. stdio and HTTP clients, and every remote client, see the same list for the same `config.json`.
-- **Compact mode hides names; it does not disable them.** In compact mode the 34 fine-grained names are absent from `tools/list`, but a `tools/call` that names one of them (for example `desktop_click`) is still dispatched and runs. Only the list differs between the modes.
-- **The `deskuse` definition is identical in both modes.** In full mode `deskuse` is listed first, followed by the 34 fine-grained tools.
+- **Compact mode hides names; it does not disable them.** In compact mode the 40 fine-grained names are absent from `tools/list`, but a `tools/call` that names one of them (for example `desktop_click`) is still dispatched and runs. Only the list differs between the modes.
+- **The `deskuse` definition is identical in both modes.** In full mode `deskuse` is listed first, followed by the 40 fine-grained tools.
 - **Two operations exist only inside `deskuse`:** `focus_window` and `batch`. There are no standalone tools with those names.
-- **Group switches.** Four keys under `system_tools` in `config.json` remove a group from the full list and from the `action` values that `deskuse` advertises: `enable_shell` (5 tools), `enable_filesystem` (5), `enable_documents` (6), `enable_browser` (4). All are `true` by default. A call into a disabled group fails with `POLICY_DENIED: tool group '<group>' is disabled in config.json`. Exception: `sys_list_processes` has no such check and still runs when called by name with `enable_shell` set to `false`.
+- **Group switches.** Four keys under `system_tools` in `config.json` remove a group from the full list and from the `action` values that `deskuse` advertises: `enable_shell` (5 tools), `enable_filesystem` (5), `enable_documents` (6), `enable_browser` (4). All are `true` by default. A call into a disabled group fails with `POLICY_DENIED: tool group '<group>' is disabled in config.json`. `enable_filesystem` also covers `wait` with `path` and `clipboard` with `paths`. Exception: `sys_list_processes` has no such check and still runs when called by name with `enable_shell` set to `false`.
 - **Chrome extension.** A fifth key, `enable_chrome_extension`, is `false` until [`deskuse chrome-install`](./cli.md#chrome-install-chrome-uninstall-chrome-status) sets it. It adds the `chrome_*` actions to `deskuse` and, in full mode, 17 `chrome_*` tools. `chrome_javascript` is an 18th that exists only with `system_tools.chrome_allow_javascript`, and `chrome_upload` is dropped when `enable_filesystem` is off. This page does not describe them; see the [Chrome extension guide](../guides/chrome-extension.md).
 - The `tools` command prints the list for the loaded configuration; it has no `--full-tools` flag (see [`tools`](./cli.md#tools)).
 - The server offers no MCP resources or prompts: `resources/list` and `prompts/list` return empty lists. The `initialize` result still advertises the `resources` and `prompts` capabilities (with `listChanged: false`), so a client may show empty sections for them.
@@ -33,18 +35,24 @@ Policy level: L0 read-only, L1 low risk, L2 medium risk, L3 high risk (asks only
 | Tool | `deskuse` action | Purpose | Policy level |
 | --- | --- | --- | --- |
 | [`deskuse`](#deskuse) | n/a | Runs any action below | per action |
-| [`desktop_status`](#desktop_status) | `status` | Engine state, monitors, recent actions | L0 |
+| [`desktop_status`](#desktop_status) | `status` | Engine state, monitors, recipes, recent actions | L0 |
 | [`desktop_list_windows`](#desktop_list_windows) | `list_windows` | List visible top-level windows | L0 |
 | [`desktop_observe`](#desktop_observe) | `observe` | Screenshot with numbered elements | L0 |
-| [`desktop_click`](#desktop_click) | `click` | Click an element or a point | L1 to L4 |
+| [`desktop_find`](#desktop_find) | `find` | List the controls that say something | L0 |
+| [`desktop_read`](#desktop_read) | `read` | Read the text of a window, a control or a selection | L0 |
+| [`desktop_zoom`](#desktop_zoom) | `zoom` | Enlarge a part of the screen | L0 |
+| [`desktop_click`](#desktop_click) | `click` | Click a control or a point | L1 to L4 |
+| [`desktop_move`](#desktop_move) | `move` | Rest the pointer on something without clicking | L1 (L4 for sensitive windows) |
 | [`desktop_type`](#desktop_type) | `type` | Type text | L1 to L4 |
 | [`desktop_hotkey`](#desktop_hotkey) | `hotkey` | Press a key combination | L1 to L4 |
-| [`desktop_scroll`](#desktop_scroll) | `scroll` | Scroll an element or a point | L1 (L4 for sensitive windows) |
-| [`desktop_drag`](#desktop_drag) | `drag` | Drag between two points | L2 to L4 |
-| [`desktop_window_control`](#desktop_window_control) | `window_control` | Focus, minimize, close, move, lock a window | L1; `close` L3; sensitive windows L4 |
-| [`desktop_launch_app`](#desktop_launch_app) | `launch_app` | Start an app or open a URL | L1 to L4 |
-| [`desktop_clipboard`](#desktop_clipboard) | `clipboard` | Read or write clipboard text | read L0; write L1 or L4 |
-| [`desktop_wait`](#desktop_wait) | `wait` | Wait, or wait for a window title | L0 |
+| [`desktop_scroll`](#desktop_scroll) | `scroll` | Scroll by an amount, or until something is in view | L1 (L4 for sensitive windows) |
+| [`desktop_drag`](#desktop_drag) | `drag` | Drag between two controls or points | L2 to L4 |
+| [`desktop_window_control`](#desktop_window_control) | `window_control` | Focus, minimize, close, move, arrange, lock a window | L1; `close` L3; sensitive windows L4 |
+| [`desktop_launch_app`](#desktop_launch_app) | `launch_app` | Start an app or open a URL, and wait for its window | L1 to L4 |
+| [`desktop_clipboard`](#desktop_clipboard) | `clipboard` | Read the clipboard, or put text or files there | read L0; write L1 or L4 |
+| [`desktop_wait`](#desktop_wait) | `wait` | Wait for a control, a window, a file, a change, or a time | L0 (L4 for protected files) |
+| [`desktop_point`](#desktop_point) | `point` | Show the person where something is | L0 |
+| [`desktop_notify`](#desktop_notify) | `notify` | Show the person one line in the status pill | L0 |
 | [`desktop_switch_mode`](#desktop_switch_mode) | `switch_mode` | Change the isolation mode | L3; `sandbox` and `hyperv` denied unless configured |
 | [`desktop_request_human`](#desktop_request_human) | `request_human` | Hand control to the person | L0 |
 | [`shell_start`](#shell_start) | `shell_start` | Run a PowerShell or cmd command | L2 to L4 |
@@ -85,23 +93,28 @@ Runs one operation, selected by `action`, with the parameters of the tool that i
 | --- | --- | --- | --- | --- |
 | `action` | string | yes | | The operation; see the action table below. |
 | `params` | object | no | | Optional container for the other arguments (not in the schema; accepted by the server). |
-| `steps` | array of objects | no | | Only for `action: "batch"`; see [`batch`](#batch). |
-| `window_action` | string: `focus`, `minimize`, `maximize`, `restore`, `close`, `move_resize`, `lock_target`, `unlock_target` | for `window_control` | | Passed to `desktop_window_control` as its `action`. |
-| `clipboard_action` | string: `read`, `write` | no | `write` if `text` is given, else `read` | Passed to `desktop_clipboard` as its `action`. |
+| `steps`, `save_as`, `recipe`, `values` | | no | | Only for `action: "batch"`; see [`batch`](#batch). |
+| `window_action` | string; the operations of [`desktop_window_control`](#desktop_window_control) | for `window_control` | | Passed to `desktop_window_control` as its `action`. |
+| `clipboard_action` | string: `read`, `write` | no | `write` if `text` or `paths` is given, else `read` | Passed to `desktop_clipboard` as its `action`. |
 | all other parameters | | | | As documented for the routed tool. |
 
-The `deskuse` schema advertises defaults for some shared parameters (`button` `left`, `clicks` 1, `prefer_cursorless` true, `clear_first` false, `press_enter` false, `direction` `down`, `amount` 4, `duration_ms` 280, `monitor_index` 0, `include_som` true, `draw_grid` false, `wait_after_ms` 180, `ms` 800, `shell` `powershell`, `interactive` false, `recent_limit` 12) and the ranges `clicks` 1 to 3, `amount` 1 to 20, `duration_ms` 60 to 3000 and `recent_limit` 1 to 50. They match the routed tools.
+The `deskuse` schema advertises these defaults for shared parameters. They match the routed tools.
+
+| Advertised | Values |
+| --- | --- |
+| Defaults | `exact` false, `button` `left`, `clicks` 1, `prefer_cursorless` true, `clear_first` false, `press_enter` false, `repeat` 1, `direction` `down`, `amount` 4, `duration_ms` 280, `monitor_index` 0, `include_som` true, `draw_grid` false, `gone` false, `selection` false, `shell` `powershell`, `interactive` false, `recent_limit` 12 |
+| Ranges | `nth` 1 or more, `clicks` 1 to 3, `hold_ms` 0 to 10000, `repeat` 1 to 50, `amount` 1 to 20, `duration_ms` 60 to 3000, `seconds` 1 to 30, `recent_limit` 1 to 50 |
 
 Example (`tools/call` parameters):
 
 ```json
-{ "name": "deskuse", "arguments": { "action": "observe", "target_window": "Notepad" } }
+{ "name": "deskuse", "arguments": { "action": "click", "find": "Save", "target_window": "Notepad" } }
 ```
 
 The same call with the arguments in `params`:
 
 ```json
-{ "name": "deskuse", "arguments": { "action": "observe", "params": { "target_window": "Notepad" } } }
+{ "name": "deskuse", "arguments": { "action": "click", "params": { "find": "Save", "target_window": "Notepad" } } }
 ```
 
 #### Actions and accepted aliases
@@ -112,8 +125,10 @@ The schema's `action` list contains only the names in the first column (the shel
 | --- | --- | --- |
 | `observe` | `screenshot`, `screen`, `desktop_observe` | [`desktop_observe`](#desktop_observe) |
 | `list_windows` | `windows`, `desktop_list_windows` | [`desktop_list_windows`](#desktop_list_windows) |
+| `find` | `desktop_find` | [`desktop_find`](#desktop_find) |
 | `focus_window` | `focus` | built-in, see [`focus_window`](#focus_window) |
 | `click` | `desktop_click` | [`desktop_click`](#desktop_click) |
+| `move` | `hover`, `mouse_move`, `desktop_move` | [`desktop_move`](#desktop_move) |
 | `type` | `input`, `type_text`, `desktop_type` | [`desktop_type`](#desktop_type) |
 | `hotkey` | `key`, `keys`, `press`, `desktop_hotkey` | [`desktop_hotkey`](#desktop_hotkey) |
 | `scroll` | `desktop_scroll` | [`desktop_scroll`](#desktop_scroll) |
@@ -121,7 +136,11 @@ The schema's `action` list contains only the names in the first column (the shel
 | `window_control` | `window`, `desktop_window_control` | [`desktop_window_control`](#desktop_window_control) |
 | `launch_app` | `launch`, `open_app`, `desktop_launch_app` | [`desktop_launch_app`](#desktop_launch_app) |
 | `clipboard` | `desktop_clipboard` | [`desktop_clipboard`](#desktop_clipboard) |
-| `wait` | `sleep`, `desktop_wait` | [`desktop_wait`](#desktop_wait) |
+| `wait` | `sleep`, `wait_for`, `desktop_wait` | [`desktop_wait`](#desktop_wait) |
+| `read` | `read_text`, `get_text`, `desktop_read` | [`desktop_read`](#desktop_read) |
+| `zoom` | `desktop_zoom` | [`desktop_zoom`](#desktop_zoom) |
+| `point` | `show`, `desktop_point` | [`desktop_point`](#desktop_point) |
+| `notify` | `say`, `desktop_notify` | [`desktop_notify`](#desktop_notify) |
 | `batch` | | built-in, see [`batch`](#batch) |
 | `status` | `desktop_status` | [`desktop_status`](#desktop_status) |
 | `switch_mode` | `desktop_switch_mode` | [`desktop_switch_mode`](#desktop_switch_mode) |
@@ -138,16 +157,14 @@ The schema's `action` list contains only the names in the first column (the shel
 Brings one window to the foreground and checks that it got there. Available only as a `deskuse` action (alias `focus`).
 
 - **Policy level:** L1. Denied (`POLICY_DENIED`) for sensitive windows and for the server's own windows, console, sign-in page, consent and error pages, approval dialog and, in HTTP mode, the server's terminal.
-- **Screenshot after the action:** yes by default.
-- **Notable errors:** `INVALID_PARAMS` (neither parameter given), `FOCUS_FAILED`, `AMBIGUOUS`, `WINDOW_NOT_FOUND`, `POLICY_DENIED`.
+- **Answer:** `ok`, `method`, `detail`, and a screenshot by default; see [The answer to an action](#the-answer-to-an-action).
+- **Notable errors:** `INVALID_PARAMS` (neither parameter given), `FOCUS_FAILED`, `AMBIGUOUS`, `WINDOW_NOT_FOUND`, `INPUT_BLOCKED`, `LOOK_ONLY`, `POLICY_DENIED`.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `target_window` | string | one of the two | | Title or process-name substring; must match exactly one visible window. Checked first. |
+| `target_window` | string | one of the two | | Title or process name; see [Common parameters](#common-parameters). Checked first. |
 | `hwnd` | integer | one of the two | | Win32 window handle. |
-| `return_screenshot` | boolean | no | `true` | Attach a screenshot after focusing. |
-| `wait_after_ms` | integer | no | `180` | Delay before that screenshot (0 to 3000). |
-| `draw_grid` | boolean | no | `false` | Draw a coordinate grid on that screenshot. |
+| `return_screenshot`, `wait_after_ms`, `draw_grid` | | no | | See [Common parameters](#common-parameters). |
 
 ```json
 { "name": "deskuse", "arguments": { "action": "focus_window", "target_window": "Notepad" } }
@@ -155,65 +172,222 @@ Brings one window to the foreground and checks that it got there. Available only
 
 ### `batch`
 
-Runs 1 to 25 steps in order in one call and returns one screenshot at the end. Available only as a `deskuse` action.
+Runs 1 to 50 steps in order in one call and returns one screenshot at the end. Available only as a `deskuse` action.
 
 - **Policy level:** each step is checked like a single call; the batch itself is logged as L2.
 - **Steps:** each step is an object with its own `action` (any action except `batch`; aliases work) and that action's parameters. Every step is dispatched through `deskuse`, so `window_action` and `clipboard_action` apply inside steps too.
-- **Default target:** a `target_window` or `hwnd` given next to `steps` is copied into every step that has neither.
-- **Screenshots:** steps do not return screenshots; one screenshot is attached after the last step (`return_screenshot` and `wait_after_ms` next to `steps` control it).
-- **Stop checks:** the emergency stop, human takeover and human-yield state are checked before every step.
-- **On failure** the batch stops at the failing step and returns `isError: true` with the step log; see [Batch failures](./error-codes.md#batch-failures). Steps already done are not undone.
-- **Notable errors:** `INVALID_PARAMS` (`steps` missing, empty, longer than 25, or a nested `batch`).
-- **Schema note:** the advertised step schema lists a subset of parameters (it has no `url`, `pattern`, `mode`, `prompt`, `offset`, `length`, `filter` or `limit`, for example). The server passes every key of a step through, but a client that validates arguments against the schema may reject the others.
+- **Default target:** a `target_window` or `hwnd` given next to `steps` is used for every step that has neither. If both are given, `hwnd` is used.
+- **Between steps:** after a step that acts on the screen, DeskUse gives the screen a short moment to react before a step that needs it. No `wait` is needed for that. For something that takes longer, such as a page that loads, add a `wait` step with `find`. A step with its own `wait_after_ms` waits exactly that long.
+- **Screenshots:** steps return no screenshot unless a step asks for one, and a step's picture is not part of the answer. One screenshot is attached after the last step (`return_screenshot` and `wait_after_ms` next to `steps` control it).
+- **When a step fails:** the batch stops there and returns `isError: true` with the step log and a screenshot; see [Batch failures](./error-codes.md#batch-failures). Steps already done are not undone. A step with `on_fail: "continue"` does not stop the batch.
+- **When the person takes control:** the batch always ends, whatever `on_fail` says. This also holds when they stopped the AI and resumed it between two steps.
+- **Notable errors:** `INVALID_PARAMS` (`steps` missing, empty, longer than 50, a step that is not an object, a nested `batch`, an unknown `on_fail`; see also [Recipes](#recipes)). All steps are checked for this before the first one runs.
+- **Schema note:** the advertised step schema lists a subset of parameters. It has no `url`, `pattern`, `mode`, `prompt`, `offset`, `max_chars`, `filter`, `seconds` or `level`, for example. The server passes every key of a step through, but a client that validates arguments against the schema may reject the others.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `steps` | array of objects | yes | | 1 to 25 steps, each with a required `action`. |
+| `steps` | array of objects | yes, or `recipe` | | 1 to 50 steps, each with a required `action`. |
+| `steps[].on_fail` | string: `stop`, `continue` | no | `stop` | What the batch does when this step fails. |
 | `target_window` | string | no | | Default target for steps without `target_window` or `hwnd`. |
 | `hwnd` | integer | no | | Default window handle for steps without `target_window` or `hwnd`. |
+| `save_as` | string, at most 60 characters | no | | Keep the steps under this name once all of them have worked. |
+| `recipe` | string | no | | Run the steps kept under this name instead of `steps`. |
+| `values` | object | no | | What goes into the gaps of the steps, for example `{"month": "March"}`. |
 | `return_screenshot` | boolean | no | `true` | Attach a screenshot after the batch. |
-| `wait_after_ms` | integer | no | `180` | Delay before that screenshot (0 to 3000). |
+| `wait_after_ms` | integer | no | | Take that screenshot after exactly this time (0 to 3000). |
 
-Success result (text item, inside the untrusted-content marker): `ok` true, `completed_steps`, `steps` (per step: `step`, `action`, `ok`, `summary`, and `output` with up to 500 characters of the step's text result).
+The answer (inside the untrusted-content marker) has these fields, and those of [the answer to an action](#the-answer-to-an-action) that go with the screenshot:
+
+| Field | Meaning |
+| --- | --- |
+| `ok` | `true` when every step worked. `false` when a step with `on_fail: "continue"` failed. |
+| `completed_steps` | Number of steps that worked. |
+| `failed_steps` | Number of steps that failed; only when there are any. `isError` stays `false` when the batch reached its end. |
+| `steps` | One entry per step: `step`, `action`, `ok`, `summary`, and `output` with up to 500 characters of the step's text. A failed step has `error_code` and `error` instead, and `screen` with the list of controls when the code is `AMBIGUOUS`. |
+| `saved_as` | Name of the recipe that was kept. |
+| `note` | Why the steps were not kept, when `save_as` was given and a step failed or the file could not be written. |
 
 ```json
-{ "name": "deskuse", "arguments": { "action": "batch", "target_window": "Notepad", "steps": [ { "action": "hotkey", "keys": ["ctrl", "a"] }, { "action": "type", "text": "Hello" }, { "action": "wait", "ms": 300 } ] } }
+{ "name": "deskuse", "arguments": { "action": "batch", "target_window": "Notepad", "steps": [ { "action": "hotkey", "keys": ["ctrl", "h"] }, { "action": "type", "find": "Find", "text": "2025", "clear_first": true }, { "action": "type", "find": "Replace", "role": "field", "text": "2026", "clear_first": true }, { "action": "click", "find": "Replace all" } ] } }
 ```
+
+#### Recipes
+
+A recipe is the list of steps of a batch, kept under a name. A model that has worked out how a task is done can keep the steps with `save_as` and run them again later with `recipe`, in one call.
+
+- **Keeping:** `save_as` keeps the steps after all of them have worked in this call. If one fails, nothing is kept and the answer says so in `note`.
+- **Gaps:** `{{month}}` in any text of a step is a gap that `values` fills in, in the call that keeps the recipe and in every later one. A value is a string, a number or a boolean. If one is missing, nothing runs: `INVALID_PARAMS: 'values' lacks: month`.
+- **What cannot be kept:** whatever holds only for one moment. That is `element_id`, `observation_id`, `hwnd`, `x` and `y` (except those that place a window in `window_control`), the points and numbers of a drag, `via`, `region`, `session_id` and `tab_id`. An `hwnd` next to `steps` is refused too, unless there is a `target_window` as well; the recipe keeps only that one. Name controls with `find` and windows with `target_window`. Text that matches a [redaction rule](./policy.md#redaction-rules) is refused as well; put a gap in its place. All this is checked before the first step runs.
+- **Running:** a recipe runs like any other batch. Every step is checked by the policy again and can ask for approval. The recipe's `target_window` applies unless the call names another one.
+- **Names:** letters and digits in any language, at most 60 characters. Names that differ only in capitals, spaces and signs are the same recipe. Keeping one under a name that exists replaces it.
+- **Listing:** [`status`](#desktop_status) lists the recipes with the number of steps and the values they need. An unknown name fails with `INVALID_PARAMS` and the names there are.
+- **Where:** one JSON file per recipe in `recipes\` in the [data folder](./config.md#data-folder-layout). To delete a recipe, delete its file. There is no action for that.
+
+Keep the steps, with a gap for the month:
+
+```json
+{ "name": "deskuse", "arguments": { "action": "batch", "target_window": "Ledger", "save_as": "Export report", "values": { "month": "March" }, "steps": [ { "action": "click", "find": "Export" }, { "action": "type", "find": "Month", "text": "{{month}}", "clear_first": true }, { "action": "click", "find": "OK", "role": "button" } ] } }
+```
+
+Run them again for another month:
+
+```json
+{ "name": "deskuse", "arguments": { "action": "batch", "recipe": "Export report", "values": { "month": "April" } } }
+```
+
+## Naming a target
+
+`click`, `move`, `type`, `scroll`, `drag`, `read`, `zoom`, `point`, `find` and `wait` can name a control by what it says. No screenshot is needed first.
+
+```json
+{ "name": "deskuse", "arguments": { "action": "click", "find": "Delete", "near": "Invoice 42", "target_window": "Ledger" } }
+```
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `find` | string, at most 200 characters | | What the control says: its name, label or text. |
+| `role` | string | any | Only this kind of control; see [Roles](#roles). |
+| `near` | string | | Text next to the wanted control. Of the controls that fit equally well, the one closest to this text is taken. A control in the same row counts as closer than one above or below. If nothing in the window says this text, nothing fits. |
+| `nth` | integer, 1 or more | | Which one of several, in the order in which `find` and `AMBIGUOUS` list them. |
+| `exact` | boolean | `false` | The whole name or automation ID, not a part of it. |
+
+**Order.** A call can say where it acts in three ways. If it gives more than one, the first of these is used: `element_id`, then `find`, then `x` and `y`. `drag` has the same parameters for each end; see [`desktop_drag`](#desktop_drag).
+
+**Where DeskUse looks.** In the window given by `target_window` or `hwnd`, else in the window pinned with `lock_target`, else in the window in front. Menus, lists and dialogs that float above that window belong to it. Sensitive windows and the server's own windows are refused with `POLICY_DENIED`.
+
+**How names are compared.** Without regard to capitals, extra spaces, full-width letters, an ellipsis or colon at the end, the letter for the <kbd>Alt</kbd> key (`&Save`, `Save(S)`) and a shortcut behind a tab. "save as" therefore finds the menu entry "Save As…".
+
+**Which one is taken.** The best fit, in this order:
+
+1. the exact name;
+2. the exact automation ID;
+3. whole words at the beginning of the name;
+4. whole words elsewhere in the name;
+5. a part of a word;
+6. the content of a field.
+
+If two fit equally well, a control that can be used goes before plain text, and an enabled one before a disabled one. For `type`, a field goes before any other control, so the label next to it is not taken. An entry of a list and the text inside of it count as one.
+
+**When several are equal**, the call fails with [`AMBIGUOUS`](./error-codes.md#ambiguous) and lists them. Repeat it with `nth`, `near`, `role`, or more of the name.
+
+**When no control fits:**
+
+- If the call has no `role`, or the role `text`, the pixels of the window are read with Windows OCR. An action then goes to the words themselves. `find` and `wait` do this only when the window is in front.
+- `click`, `move`, `type`, `scroll` and `drag` then ask the program to scroll a control into view that it knows but does not show. Not every program can do that.
+- If there is still nothing, the call fails with [`ELEMENT_NOT_FOUND`](./error-codes.md#element_not_found). `find` answers with an empty list instead.
+
+A password field is found by its name, never by its content. Clicking it or typing into it is refused with `POLICY_DENIED`.
+
+In a guest mode the controls and the text are looked up in an observation of the guest.
+
+### Roles
+
+| `role` | Kinds of control |
+| --- | --- |
+| `button` | Buttons, also those with a menu |
+| `link` | Links |
+| `field` | Text fields, combo boxes, documents, number fields |
+| `checkbox` | Check boxes, and buttons, because many programs draw a switch as a button |
+| `radio` | Radio buttons |
+| `combobox` | Combo boxes |
+| `tab` | Tabs |
+| `menuitem` | Menu entries |
+| `item` | Entries of lists, tables and trees |
+| `slider` | Sliders |
+| `text` | Plain text, also text read from pixels |
+
+These names are in the schema. Some other common names work too, for example `textbox`, `option`, `row`, `switch` and `dropdown`. An unknown name fails with `INVALID_PARAMS`.
 
 ## Common parameters
 
-These parameters mean the same thing on every tool that accepts them.
+These parameters mean the same thing on every tool that accepts them. Those that name a control are described above.
 
 | Parameter | Type | Meaning |
 | --- | --- | --- |
-| `target_window` | string | Case-insensitive substring of a window title or process name. A sensitive window or one of the server's own windows is matched by its process name only. It must match exactly one visible window (none: `FOCUS_FAILED`; several: `AMBIGUOUS`, with up to six candidates and their `hwnd`). Before input, the server brings that window to the foreground and verifies it (two attempts), otherwise `FOCUS_FAILED`. |
+| `target_window` | string | A window title or process name, or a part of one, without regard to case. An exact match goes before a partial one. A sensitive window or one of the server's own windows is matched by its process name only. It must lead to exactly one visible window (none: `FOCUS_FAILED`; several: `AMBIGUOUS`, with up to six candidates and their `hwnd`). Before input, the server brings that window to the foreground and verifies it (two attempts), otherwise `FOCUS_FAILED`. |
 | `hwnd` | integer | Exact Win32 window handle, from `list_windows` or an observation. Most tools use it only when `target_window` is not given; `window_control` uses `hwnd` first. Unknown handle: `WINDOW_NOT_FOUND`. |
-| `element_id` | integer | Number of an element in an observation (the numbered marks). Valid while the observation is at most 60 seconds old and the live screen still matches; otherwise `STALE_ELEMENT`. Not in the observation: `ELEMENT_NOT_FOUND`. |
-| `observation_id` | string | ID returned by `observe` or by any screenshot attached after an action. The server keeps the 24 most recent observations. Without it, the latest observation is used. Unknown or expired: `STALE_OBSERVATION_ID`. |
-| `x`, `y`, `start_x`, `start_y`, `end_x`, `end_y` | number | Pixel coordinates in the returned screenshot image, mapped to screen coordinates through the observation named by `observation_id` (or the latest one). With no observation at all they are used as screen pixels. A point that is not on any monitor: `INVALID_PARAMS`. |
-| `prefer_cursorless` | boolean | Default `true`. Try UI Automation first (Invoke, Toggle or Select for a single left click on an element; ValuePattern for typing) before moving the real mouse or sending keystrokes. |
-| `return_screenshot` | boolean | Attach a screenshot after the action. Default `true` for click, type, hotkey, scroll, drag, focus and batch; see each tool for the others. |
-| `wait_after_ms` | integer | Delay before that screenshot. Default 180, limited to 0 to 3000. |
-| `reason` | string | Free text recorded in the action log and shown in the approval prompt when strict approvals are on. It does not change the policy decision. |
+| `element_id` | integer | Number of an element in an observation (the numbered marks). Numbers come from `observe` only; screenshots after an action and `zoom` do not change them. They are valid for 60 seconds after the observation, then the call fails with `STALE_ELEMENT`. If the control has moved meanwhile, it is looked up again in its window; if that does not lead to exactly one control, the code is the same. Not in the observation: `ELEMENT_NOT_FOUND`. |
+| `x`, `y` | number | A point in the pixels of a picture: the one named by `observation_id`, else the latest one, whether it came from `observe`, from an action or from `zoom`. With no picture at all they are screen pixels. A point that is not on any monitor: `INVALID_PARAMS`. |
+| `observation_id` | string | The picture that `element_id` or the coordinates refer to. Every screenshot has one. The server keeps the 24 most recent. Unknown or expired: `STALE_OBSERVATION_ID`. |
+| `prefer_cursorless` | boolean | Default `true`. Try UI Automation first (Invoke, Toggle or Select for a plain left click on a control; ValuePattern for typing) before moving the real mouse or sending keystrokes. |
+| `modifiers` | array of strings: `ctrl`, `shift`, `alt`, `win` | Keys held during `click`, `scroll` and `drag`. The call then uses the real mouse. |
+| `return_screenshot` | boolean | Attach a screenshot after the action. Default `true` where a tool does not say otherwise, and `false` for the steps of a batch. |
+| `wait_after_ms` | integer, 0 to 3000 | Take the screenshot after exactly this time instead of when the screen has come to rest. The time is waited also without a screenshot. Larger values are cut to 3000. |
+| `draw_grid` | boolean | Default `false`. Draw a coordinate grid on that screenshot. |
+| `reason` | string | Free text shown in the approval prompt when strict approvals are on. It does not change the policy decision. |
 
-Before any GUI input (`click`, `type`, `hotkey`, `scroll`, `drag`) the server refuses the call with `USER_CONTROL` if you used the physical mouse or keyboard in the last `control_guard.human_yield_cooldown_ms` (1500 ms by default). See [human control](../concepts/human-control.md).
+**Which tools bring a window to the front.** Actions that send input do. `find`, `read`, `zoom`, `point` and `wait` do not, and they do not scroll.
+
+**Waiting for the person.** Before any GUI input (`click`, `move`, `type`, `hotkey`, `scroll`, `drag`) the server looks at when the person last used the mouse or keyboard. If that was less than `control_guard.human_yield_cooldown_ms` ago (1500 ms by default), it waits for the rest of the pause. If they go on for about 4 seconds, the call fails with `USER_CONTROL`. See [human control](../concepts/human-control.md).
+
+**Looking only.** With `control_guard.look_only` in `config.json`, every action on the desktop that changes something fails with [`LOOK_ONLY`](./error-codes.md#look_only).
 
 ## Result format
 
-Every `tools/call` returns a JSON-RPC result, also when the tool fails:
+Every `tools/call` that is answered returns a JSON-RPC result, also when the tool fails:
 
 ```json
 { "content": [ { "type": "text", "text": "..." } ], "isError": false }
 ```
 
-- **Success:** `content` holds the tool's output. JSON output is pretty-printed into a `text` item.
-- **Tool error:** `isError` is `true` and `content` holds one `text` item with pretty-printed JSON `{ "error": "<CODE>", "message": "<CODE>: <detail>", "elapsed_ms": <number> }`. The message is scrubbed like other text results, and any spelling of the untrusted-content marker tags in it is neutralized; it is not wrapped in the marker. Codes: [Error codes](./error-codes.md). A batch failure has a different shape (see [`batch`](#batch)).
-- **Observation:** `desktop_observe` returns an `image` item (base64, JPEG unless `capture.image_format` is `PNG`) followed by a `text` item.
-- **Screenshot after an action:** when attached, the result has an `image` item and a `text` item whose JSON adds `observation_id`, `image_size`, `capture_rect`, `visual_ms` and `foreground_window` (and `refocused_target_window` when the server had to switch focus) to the tool's own fields `ok`, `method` and `detail`. This screenshot has no numbered elements. It masks sensitive windows, and the password fields of the captured window (or of the foreground window): the server asks UI Automation for them and waits at most 400 ms. Without an answer in time it masks the password fields it saw in the same window during the last 60 seconds; if it saw none, the screenshot is sent without password masks.
-- **Untrusted-content marker:** text that comes from the screen or the web is returned inside `<UNTRUSTED_DESKTOP_OBSERVATION>` and `</UNTRUSTED_DESKTOP_OBSERVATION>`: `status`, observations, window lists, clipboard reads, the results of `focus_window`, `click`, `type`, `hotkey`, `scroll`, `drag`, `window_control` (except `lock_target` and `unlock_target`), `launch_app`, `wait` and `batch` (with or without a screenshot), `browser_list_tabs`, `browser_navigate` with `new_tab`, `browser_dom_snapshot` and `browser_scrape`. Inside wrapped text, anything that reads as one of the two tags (any letter case, spacing or separator) has its `<` replaced by `&lt;`. File, document, shell and process results are not wrapped. See [privacy](../concepts/privacy.md).
+- **JSON is compact.** Text items hold JSON without line breaks or indentation. The examples on this page are laid out for reading.
+- **A screenshot is an `image` item** (base64, JPEG unless `capture.image_format` is `PNG`). The `text` item about it follows.
+- **Tool error:** `isError` is `true`, and the first `text` item holds `{"error":"<CODE>","message":"<CODE>: <detail>","elapsed_ms":<number>}`. For `AMBIGUOUS` between controls, a second `text` item lists them, inside the untrusted-content marker, because their names are text from the screen. Codes: [Error codes](./error-codes.md). A failed batch has a different shape; see [Batch failures](./error-codes.md#batch-failures).
+- **Internal error:** if a call runs into a bug, for example in the parser of a damaged PDF, it ends with the JSON-RPC error `-32603` and the server goes on.
+- **A call that is taken back** gets no answer. A client takes a call back with `notifications/cancelled`; Claude Code does that when you press <kbd>Esc</kbd>. See [`CANCELLED`](./error-codes.md#cancelled).
+
+### The answer to an action
+
+`click`, `move`, `type`, `hotkey`, `scroll`, `drag`, `window_control`, `launch_app`, `focus_window` and `batch` answer with a screenshot, unless the call or its default says otherwise, and a `text` item. The next call can use the pixels of this screenshot, so no `observe` is needed in between. The screenshot has no numbered elements; the numbers of the last `observe` stay valid.
+
+```json
+{
+  "ok": true,
+  "method": "uia_invoke",
+  "detail": "Cursorless uia_invoke on element #3 'Save'",
+  "hit": { "type": "Button", "name": "Save" },
+  "foreground_window": { "hwnd": 1573420, "title": "Save As", "process_name": "notepad.exe" },
+  "observation_id": "<observation_id>",
+  "image_size": [1280, 720],
+  "capture_rect": [0, 0, 1920, 1080],
+  "screen": { "changed": true, "area": [412, 180, 868, 540], "waited_ms": 212 }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `ok`, `method`, `detail` | What was done and how: `uia_…` through UI Automation, `bg_…` with a message to the control, `send_input…` with the real mouse or keyboard, `guest_…` through a guest agent. |
+| `hit` | The control that was hit: `type`, `name` (at most 80 characters, never for a password field), and `enabled: false` when it is disabled. Missing when nothing is known about it. |
+| `note` | Something to know, for example that the control had moved and was found at its new place. |
+| `foreground_window` | The window in front now. |
+| `refocused_target_window` | The window that had to be brought to the front first. |
+| `observation_id`, `image_size`, `capture_rect` | The screenshot: its ID, its size in pixels, and the part of the screen it shows (left, top, right, bottom, in screen pixels). |
+| `screen.changed` | Whether anything on the screen looks different after the action. |
+| `screen.area` | The part of the picture that changed: left, top, right, bottom, in pixels of the picture. |
+| `screen.still_changing` | `true` when the picture was taken while something was still changing. Otherwise missing. |
+| `screen.waited_ms` | How long DeskUse waited for the picture. |
+| `locked_window_closed` | `true` when the window pinned with `lock_target` is gone. The lock is cleared and there is no screenshot. |
+
+**When the screenshot is taken.** When the screen has come to rest: about 150 ms after an action that changes nothing visible, later while a menu opens or a page builds up. While the screen keeps changing, DeskUse waits at most about 0.9 seconds. While the program does not answer, or the mouse pointer shows that it is busy, it waits up to 1.5 seconds. For what takes longer, use [`wait`](#desktop_wait).
+
+Only changes that belong to the action count: those of the program that is worked with, of windows that opened or came to the front since, and of the place where the window was. A blinking text cursor does not count. An animation that keeps playing in one place is recognized after a moment and is then left out for the next actions.
+
+`screen` is missing when the changes were not watched: with `wait_after_ms` in the call, without a screenshot, in a guest mode, and where Windows does not report changes. In the last two cases DeskUse waits a fixed 180 ms.
+
+**What the screenshot hides.** Sensitive windows are black where they can be seen. Password fields of the captured window (or of the foreground window) are black too. The server asks UI Automation for them and waits at most 400 ms. Without an answer in time it hides the password fields it saw in the same window during the last 60 seconds; if it saw none, the screenshot is sent without password masks.
+
+### Text from the screen
+
+- **Untrusted-content marker:** text that comes from the screen or the web is returned inside `<UNTRUSTED_DESKTOP_OBSERVATION>` and `</UNTRUSTED_DESKTOP_OBSERVATION>`: `status`, window lists, observations, `find`, `read`, `zoom`, `wait`, clipboard reads, the answers to actions (except `lock_target` and `unlock_target`, clipboard writes, `point`, `notify`, `switch_mode` and `request_human`), the list of controls of `AMBIGUOUS`, `browser_list_tabs`, `browser_navigate` with `new_tab`, `browser_dom_snapshot` and `browser_scrape`. Inside wrapped text, anything that reads as one of the two tags (any letter case, spacing or separator) has its `<` replaced by `&lt;`. File, document, shell and process results are not wrapped. See [privacy](../concepts/privacy.md).
+- **Error messages** are not wrapped. They are scrubbed like other text, and any spelling of the marker tags in them is neutralized.
 - **Redaction:** known secret formats in text results are replaced by `[REDACTED:<RULE>]`; titles of sensitive windows are replaced by `[REDACTED_SENSITIVE_WINDOW]`.
-- **Stopped states:** during an emergency stop, a human takeover or a human-yield pause, every tool except `desktop_status` (action `status`) returns `EMERGENCY_STOPPED`, `HUMAN_TAKEOVER` or `USER_CONTROL`.
-- **Serialization:** GUI tools (`observe`, `click`, `type`, `hotkey`, `scroll`, `drag`, `window_control`, `launch_app`, `clipboard`, `focus_window`, `batch`) and `switch_mode` run one at a time across all clients. In stdio mode the server goes further and answers one request at a time, so a call that waits holds up every later call: see [Limits of stdio mode](../clients/index.md#limits-of-stdio-mode).
+
+### When calls wait or are refused
+
+- **Stopped states:** during an emergency stop or a human takeover, every tool except `desktop_status` (action `status`) returns `EMERGENCY_STOPPED` or `HUMAN_TAKEOVER`.
+- **The person uses the PC:** when their input pauses the AI, the call waits up to 45 seconds for control to come back. `observe`, `list_windows`, `find`, `read`, `zoom` and `wait` are then carried out from the beginning. Any other call ends with [`CONTROL_RETURNED`](./error-codes.md#control_returned). If control does not come back, the call ends with [`USER_CONTROL`](./error-codes.md#user_control).
+- **One at a time:** tools that work with the desktop (all `desktop_*` tools except `desktop_status`, `desktop_list_windows`, `desktop_wait`, `desktop_notify` and `desktop_request_human`; `focus_window`; `batch`) run one at a time across all clients.
+- **stdio:** in stdio mode all tool calls run one after another, in the order in which they came, so a call that waits holds up every later call. Other requests, such as `ping` and `tools/list`, are answered at once. See [Limits of stdio mode](../clients/index.md#limits-of-stdio-mode).
 
 ## Desktop tools
 
@@ -224,7 +398,16 @@ Returns the engine state and recent activity. It is the only tool that works whi
 - **`deskuse` action:** `status`
 - **Policy level:** L0.
 - **Annotations:** `readOnlyHint` true, `destructiveHint` false.
-- **Result:** JSON with `runtime` (`state`, `isolation_mode`, `locked_hwnd`, `public_url`, `tunnel_provider`, `tunnel`, `has_observation`, `latest_observation_ms`, `total_actions`, `user_yield_reason`, `recent_actions`), `isolation`, `monitors`, `tools_count`, `autonomous_mode`, `compact_tool_mode`, `uptime_sec`, inside the untrusted-content marker; `recent_actions` is scrubbed of secrets. The tunnel status `message` is always in English, whatever the UI language. In `isolation.backends`, `sandbox` and `hyperv` are `available: false` unless a guest agent is configured (see [`desktop_switch_mode`](#desktop_switch_mode)).
+- **Result:** JSON with the fields below, inside the untrusted-content marker.
+
+| Field | Meaning |
+| --- | --- |
+| `runtime` | `state`, `isolation_mode`, `locked_hwnd`, `public_url`, `tunnel_provider`, `tunnel`, `has_observation`, `latest_observation_ms`, `total_actions`, `user_yield_reason`, `recent_actions`. `recent_actions` is scrubbed of secrets. The tunnel status `message` is always in English, whatever the UI language. |
+| `desktop` | `usable`, and when it is `false`, `why`: the desktop is locked or shows a UAC prompt, the window of the Remote Desktop client is minimized or closed, or a program with administrator rights is in front. In the last case Windows drops the input of DeskUse, but looking still works. Not present in a guest mode. |
+| `recipes` | The kept [recipes](#recipes), at most 100: `name`, `steps` (how many), and `values` (the names of its gaps). Missing when there are none. |
+| `isolation` | The isolation backends. `sandbox` and `hyperv` are `available: false` unless a guest agent is configured (see [`desktop_switch_mode`](#desktop_switch_mode)). |
+| `monitors` | The monitors with position, work area and scaling. |
+| `tools_count`, `autonomous_mode`, `compact_tool_mode`, `uptime_sec` | Number of listed tools, whether approvals are off, whether only `deskuse` is listed, and how long the server has been running. |
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
@@ -257,11 +440,25 @@ Lists visible top-level windows.
 Captures the screen or one window and returns it with numbered marks on the elements found by UI Automation, with Windows OCR as a fallback. How this works: [observation](../concepts/observation.md).
 
 - **`deskuse` action:** `observe` (aliases `screenshot`, `screen`)
+- **When to use it:** to see what is there. To act on something whose name is known, use `find` in the action itself; every action returns a screenshot of its own.
 - **Policy level:** L0. Denied (`POLICY_DENIED`) when `hwnd` or `target_window` points at a sensitive window or at the server's own windows.
 - **Annotations:** `readOnlyHint` true, `destructiveHint` false.
 - **What is captured:** the window given by `hwnd`; else the window locked with `window_control` `lock_target`; else monitor `monitor_index`. With `target_window`, that window is first brought to the foreground.
-- **Result:** an `image` item, then a text item (inside the untrusted-content marker) with `observation_id`, `mode`, `image_size`, `capture_rect`, `active_window`, `redacted_regions`, `ocr_used`, `visual_hint`, `timing_ms`, `elements_count` and `elements`. Each element has `id`, `type`, `bbox` and `center` (image pixels), and when present `name`, `value` (never for password fields), `aid` (automation ID), `src` (when not from UI Automation, for example OCR) and `patterns`.
-- **Notable errors:** `WINDOW_NOT_FOUND`, `FOCUS_FAILED`, `AMBIGUOUS`, `POLICY_DENIED`, `INTERNAL` (for example `BitBlt/GetDIBits captured 0 scanlines (screen locked or non-interactive session)`).
+- **Result:** an `image` item, then a text item (inside the untrusted-content marker) with `observation_id`, `mode`, `image_size`, `capture_rect`, `active_window`, `redacted_regions`, `ocr_used`, `visual_hint`, `timing_ms`, `elements_count` and `elements`.
+- **Notable errors:** `WINDOW_NOT_FOUND`, `FOCUS_FAILED`, `AMBIGUOUS`, `POLICY_DENIED`, `LOOK_ONLY` (only when `target_window` would have to be brought to the front), `INTERNAL` (for example when the screen is locked).
+
+Each entry of `elements` holds what is needed to choose and use the control:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | The number, for `element_id`. |
+| `type` | The kind of control, for example `Button`, `Edit` or `OcrText` (text read from pixels). |
+| `name` | What it says. A password field is called `[PASSWORD_FIELD]`. |
+| `aid` | The automation ID; only when there is no name. |
+| `value` | Its content, when it has any that differs from the name. Never for a password field. |
+| `enabled` | `false` for a disabled control. Otherwise missing. |
+| `bbox` | Its place in the picture: left, top, right, bottom, in pixels. |
+| `src` | Where it comes from, when that is not UI Automation: `ocr`. |
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
@@ -270,244 +467,465 @@ Captures the screen or one window and returns it with numbered marks on the elem
 | `monitor_index` | integer | no | `0` | Monitor to capture (0-based) when no window is given or locked. |
 | `include_som` | boolean | no | `true` | Draw the numbered marks. |
 | `include_ocr` | boolean | no | automatic | `true` or `false` forces OCR on or off. Omitted: OCR runs when UI Automation finds fewer than `capture.ocr_min_uia_elements` (8) elements and `capture.enable_ocr_fallback` is on; with the fallback off, or `ocr_min_uia_elements` set to 0, it does not run. The description sent to the model states the same rule with the configured numbers. |
-| `draw_grid` | boolean | no | `false` | Draw a coordinate grid on the image. |
+| `draw_grid` | boolean | no | `false` | Draw a coordinate grid on the image. Has an effect only with `include_som`. |
 
 ```json
 { "name": "deskuse", "arguments": { "action": "observe", "target_window": "Notepad", "include_ocr": false } }
 ```
 
+### `desktop_find`
+
+Lists the controls of a window that say something, the best fit first. It touches nothing, does not bring the window to the front and does not scroll. Use it to see what an ambiguous name could mean, or whether something is there at all.
+
+- **`deskuse` action:** `find`
+- **Policy level:** L0. Sensitive windows and the server's own windows are refused with `POLICY_DENIED`.
+- **Annotations:** `readOnlyHint` true, `destructiveHint` false.
+- **Result** (inside the untrusted-content marker): `found` (how many fit), `elements` (the first 20), `window` (`hwnd`, `title`, `process_name`), and `note` when nothing was found or a place is missing.
+- **Each element** has `nth` (to use in the next call), `type`, `name`, `value` when it has content, `enabled: false` when it is disabled, and `bbox` in the pixels of the last picture. A control that the last picture does not show, for example after `zoom` or on another monitor, has no `bbox`; use it with `find` and `nth`.
+- **Nothing found is not an error:** `found` is 0. The control may be scrolled out of sight; [`scroll`](#desktop_scroll) with the same `find` brings it into view.
+- **Text in pixels** is found only while the window is in front.
+- **Notable errors:** `INVALID_PARAMS` (no `find`, an unknown `role`), `FOCUS_FAILED` (no window matches, or none is in front), `AMBIGUOUS` (for `target_window`), `WINDOW_NOT_FOUND`, `POLICY_DENIED`.
+
+| Parameter | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `find` | string | yes | | What the control says; see [Naming a target](#naming-a-target). |
+| `role`, `near`, `exact` | | no | | See [Naming a target](#naming-a-target). |
+| `target_window`, `hwnd` | | no | pinned window, else the one in front | Where to look; see [Common parameters](#common-parameters). |
+
+```json
+{ "name": "deskuse", "arguments": { "action": "find", "find": "Delete", "role": "button", "target_window": "Ledger" } }
+```
+
+```json
+{
+  "found": 2,
+  "elements": [
+    { "nth": 1, "type": "Button", "name": "Delete", "bbox": [860, 212, 918, 236] },
+    { "nth": 2, "type": "Button", "name": "Delete", "bbox": [860, 244, 918, 268] }
+  ],
+  "window": { "hwnd": 1573420, "title": "Ledger", "process_name": "ledger.exe" }
+}
+```
+
+### `desktop_read`
+
+Returns the text of a window (a page, a document, the output of a terminal), of one control, or of what is selected, also what is scrolled out of sight.
+
+- **`deskuse` action:** `read` (aliases `read_text`, `get_text`)
+- **Policy level:** L0. The text is redacted. Sensitive windows and the server's own windows are refused with `POLICY_DENIED`. While a sensitive dialog of a window is open, the text of that window as a whole is refused too; one control of it can still be read with `find`.
+- **Annotations:** `readOnlyHint` true, `destructiveHint` false.
+- **What is read:** with `selection`, what is selected in the control with the keyboard focus; else the control named with `element_id`, `find` or `x` and `y`; else the whole window.
+- **Long texts** come in parts. `next_offset` in the answer is the `offset` for the next part. A terminal is read from its end by default, everything else from the beginning. At most 400,000 characters of a text are taken into account.
+- **Result** (inside the untrusted-content marker): one line of JSON, then the text itself.
+- **Notable errors:** `NOT_SUPPORTED` (the control is a password field, its program does not answer, no text was found, or a guest mode is active), `FOCUS_FAILED` (`selection` of a window that is not in front), `STALE_ELEMENT` (another window covers the control), `ELEMENT_NOT_FOUND`, `AMBIGUOUS`, `POLICY_DENIED`.
+
+| Field of the JSON line | Meaning |
+| --- | --- |
+| `window` | `hwnd`, `title`, `process_name` |
+| `method` | How the text was read; see below. |
+| `chars` | Length of the whole text. |
+| `from` | Where the returned part begins. |
+| `next_offset` | Where the next part begins; only when there is more. |
+| `note` | Says so when nothing is selected. |
+
+DeskUse tries these ways in order. The first one that gives a text is used:
+
+| `method` | Where the text comes from |
+| --- | --- |
+| `ui_automation` | The document or control as the program describes it. |
+| `window_text` | The text that the main control of the window tells Windows. Whole window only. |
+| `controls` | What all controls of the window say, row by row. Whole window only. |
+| `ocr` | The pixels, read with Windows OCR: only what can be seen, and only while the window is in front. Characters can be wrong. |
+
+| Parameter | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `selection` | boolean | no | `false` | Only what is selected. The window has to be in front. |
+| `offset` | integer | no | `0`; for a terminal, `max_chars` before the end | Where to begin, in characters. A negative number counts from the end. |
+| `max_chars` | integer, 100 to 40000 | no | `8000` | Most characters returned. Values outside the range are clamped. |
+| `find`, `role`, `near`, `nth`, `exact`, `element_id`, `x`, `y`, `observation_id` | | no | | One control instead of the window; see [Naming a target](#naming-a-target). |
+| `target_window`, `hwnd` | | no | pinned window, else the one in front | See [Common parameters](#common-parameters). |
+
+The last 2,000 characters of a terminal:
+
+```json
+{ "name": "deskuse", "arguments": { "action": "read", "target_window": "WindowsTerminal", "offset": -2000 } }
+```
+
+### `desktop_zoom`
+
+Returns a part of the screen enlarged, for what is too small to read in a screenshot.
+
+- **`deskuse` action:** `zoom`
+- **Policy level:** L0. The same places are hidden as in a screenshot. Naming a control in a sensitive window is refused with `POLICY_DENIED`.
+- **Annotations:** `readOnlyHint` true, `destructiveHint` false.
+- **Size:** up to three times as large as on the screen, but no edge longer than `capture.max_image_edge` (1280 pixels). A part that is larger than that is made smaller to fit.
+- **Result:** an `image` item, then a text item with `observation_id`, `image_size`, `capture_rect`, `enlarged` (the factor) and `note`.
+- **The next call** can use `x` and `y` in the pixels of this picture. To go back to an earlier picture, pass its `observation_id`. `element_id` still refers to the last `observe`.
+- **Notable errors:** `INVALID_PARAMS` (nothing named, or `region` is not `[left, top, right, bottom]`), `STALE_ELEMENT` (another window covers the control), `ELEMENT_NOT_FOUND`, `AMBIGUOUS`, `NOT_SUPPORTED` (guest mode), `POLICY_DENIED`.
+
+| Parameter | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `region` | array of 4 numbers | one of `region` or a target | | `[left, top, right, bottom]` in the pixels of the last picture, or of the one named by `observation_id`. It goes before any other target. At least 24 by 24 screen pixels are shown, and only the monitor on which its middle lies. |
+| `find`, `role`, `near`, `nth`, `exact`, `element_id` | | see above | | A control, shown with some of its surroundings; see [Naming a target](#naming-a-target). |
+| `x`, `y` | number | see above | | A point. A quarter of the width and height of the monitor around it is shown. |
+| `observation_id` | string | no | latest | The picture that the numbers refer to. |
+| `target_window`, `hwnd` | | no | pinned window, else the one in front | Where `find` looks. |
+
+```json
+{ "name": "deskuse", "arguments": { "action": "zoom", "region": [900, 40, 1280, 200] } }
+```
+
 ### `desktop_click`
 
-Clicks an element by its number, or a point in the screenshot.
+Clicks a control by what it says, by its number, or at a point in the screenshot.
 
 - **`deskuse` action:** `click`
 - **Policy level:** L1; L3 for high-risk processes or element text (for example "Pay", "Delete", "Send"); L4 for sensitive windows, password fields and the rate limit. When both the element in the observation and the element now under the point are known, the stricter decision applies.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
-- **Checks before clicking:** human-yield cooldown; focus on the target; the point lies on a monitor; the window under the point is the expected window (not covered by another one); the element still matches (see `element_id`); the window is not one of the server's own.
-- **Input:** a single left click on an element tries UI Automation Invoke, Toggle or Select first when `prefer_cursorless` is true; coordinate clicks, right, middle and double clicks use real mouse input.
-- **Result:** `ok`, `method`, `detail`, plus a screenshot by default.
-- **Notable errors:** `INVALID_PARAMS`, `ELEMENT_NOT_FOUND`, `STALE_ELEMENT`, `STALE_OBSERVATION_ID`, `FOCUS_FAILED`, `AMBIGUOUS`, `WINDOW_NOT_FOUND`, `POLICY_DENIED`, `USER_CONTROL`, `TIMEOUT`.
+- **Checks before clicking:** the person's hands are off the mouse and keyboard; the target window is in front; the point lies on a monitor; the window under the point is the expected one; the control is still what it was; the window is not one of the server's own.
+- **A covered or moved control:** when something lies over the middle of a control, another place on it is used. A numbered control that has moved is looked up again in its window; the answer says so in `note`.
+- **Input:** a plain left click on a control tries UI Automation Invoke, Toggle or Select first when `prefer_cursorless` is true. Points, right, middle and double clicks, `modifiers` and `hold_ms` use the real mouse. The pointer goes back to where the person had it a moment later (`restore_cursor_after_fallback` in `policy.yaml`).
+- **After an approval** (strict approvals), the target is looked at again. If it is no longer what the person approved, nothing is done and the call fails with `STALE_ELEMENT`.
+- **Answer:** see [The answer to an action](#the-answer-to-an-action).
+- **Notable errors:** `INVALID_PARAMS`, `ELEMENT_NOT_FOUND`, `AMBIGUOUS`, `STALE_ELEMENT`, `STALE_OBSERVATION_ID`, `FOCUS_FAILED`, `WINDOW_NOT_FOUND`, `INPUT_BLOCKED`, `LOOK_ONLY`, `POLICY_DENIED`, `USER_CONTROL`, `CONTROL_RETURNED`, `TIMEOUT`.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `element_id` | integer | one of `element_id` or `x`+`y` | | Element number from an observation. |
-| `x` | number | see above | | Screenshot X coordinate. |
-| `y` | number | see above | | Screenshot Y coordinate. |
-| `observation_id` | string | no | latest | Observation the element or coordinates refer to. |
-| `target_window` | string | no | | Window to focus and verify first. |
-| `hwnd` | integer | no | | Window handle to focus and verify first. |
+| `find`, `role`, `near`, `nth`, `exact` | | one target: `element_id`, `find`, or `x` and `y` | | The control by what it says; see [Naming a target](#naming-a-target). |
+| `element_id` | integer | see above | | Element number from an observation. |
+| `x`, `y` | number | see above | | A point in the picture. |
+| `observation_id` | string | no | latest | Picture the number or point refers to. |
+| `target_window`, `hwnd` | | no | | Window to focus and verify first. |
 | `button` | string: `left`, `right`, `middle` | no | `left` | Mouse button. |
 | `clicks` | integer, 1 to 3 | no | `1` | Number of clicks. |
+| `hold_ms` | integer, 0 to 10000 | no | `0` | Hold the button this long. It is then pressed once, whatever `clicks` says. Larger values are cut to 10000. |
+| `modifiers` | array of strings: `ctrl`, `shift`, `alt`, `win` | no | | Keys held during the click. |
 | `prefer_cursorless` | boolean | no | `true` | Try UI Automation before real input. |
-| `return_screenshot` | boolean | no | `true` | Attach a screenshot after the click. |
-| `wait_after_ms` | integer | no | `180` | Delay before that screenshot. |
-| `reason` | string | no | | Shown in the log and approval prompt. |
+| `return_screenshot`, `wait_after_ms`, `reason` | | no | | See [Common parameters](#common-parameters). |
+
+Add a second file to a selection:
 
 ```json
-{ "name": "deskuse", "arguments": { "action": "click", "element_id": 7, "observation_id": "<observation_id>", "target_window": "Notepad" } }
+{ "name": "deskuse", "arguments": { "action": "click", "find": "report-2026.pdf", "role": "item", "modifiers": ["ctrl"], "target_window": "Downloads" } }
+```
+
+### `desktop_move`
+
+Rests the mouse pointer on something without clicking, for menus and hints that open by themselves.
+
+- **`deskuse` action:** `move` (aliases `hover`, `mouse_move`)
+- **Policy level:** L1. No policy-engine evaluation (so no keyword rules and no rate limit); sensitive windows and the server's own windows are refused with `POLICY_DENIED`.
+- **Annotations:** `readOnlyHint` false, `destructiveHint` false.
+- **The pointer stays there.** It does not go back to where the person had it.
+- **Answer:** see [The answer to an action](#the-answer-to-an-action). The screenshot shows what has opened.
+- **Notable errors:** as for `desktop_click`, and `NOT_SUPPORTED` when the guest agent of a guest mode is of version 2.1.1 or older.
+
+| Parameter | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `find`, `role`, `near`, `nth`, `exact`, `element_id`, `x`, `y`, `observation_id` | | one target | | See [Naming a target](#naming-a-target). |
+| `target_window`, `hwnd` | | no | | Window to focus and verify first. |
+| `return_screenshot`, `wait_after_ms`, `reason` | | no | | See [Common parameters](#common-parameters). |
+
+```json
+{ "name": "deskuse", "arguments": { "action": "move", "find": "Sort by", "role": "menuitem", "target_window": "File Explorer" } }
 ```
 
 ### `desktop_type`
 
-Types Unicode text into an element, at a point, or into the focused control.
+Types Unicode text into a field named by what it says, into an element, at a point, or into the focused control.
 
 - **`deskuse` action:** `type` (aliases `input`, `type_text`)
 - **Policy level:** L1; L3 for example for terminals and administrator windows, or `press_enter` in a messaging app; L4 for text matching a deny pattern, password fields and sensitive windows. With `x` and `y` the click that focuses the point is checked as well. Also L3 when the call would activate a control whose name or automation ID matches a risk keyword: Enter (`press_enter`, or a line break in `text`) in the control typed into, or a target that is not a text field (or, with no target, such a focused control), which the server may click to focus or which a typed space or line break would press (rule `high_risk_element_key`).
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
-- **Where the text goes:** into the element `element_id`; else the server first clicks at `x`, `y`; else into the focused control of the foreground window. Without `target_window` or `hwnd`, typing into a browser window whose title shows an AI chat (Gemini, AI Studio, Claude, ChatGPT) is refused with `FOCUS_FAILED`.
-- **Password fields:** the target is checked before typing. With `element_id` or `x`, `y` that is the control at the target point; without them, on the host desktop, the server asks UI Automation which control has the keyboard focus (it waits at most 400 ms). A password field is denied (`POLICY_DENIED`). If the focused control cannot be determined (the probe times out, UI Automation is unavailable or returns an error, or the control's password flag cannot be read), the call fails with `STALE_ELEMENT` and types nothing; observe again or target the field. If UI Automation answers that no control has the keyboard focus, the text is typed unchecked. Hotkeys and clipboard writes are not checked this way, so Ctrl+V into a focused password field is not stopped.
-- **Result:** `ok`, `method`, `detail`, plus a screenshot by default.
+- **Where the text goes:** into the control named with `element_id` or `find`; else the server first clicks at `x`, `y`; else into the focused control of the foreground window. With `find`, fields go before labels and buttons. Without `target_window` or `hwnd`, typing into a browser window whose title shows an AI chat (Gemini, AI Studio, Claude, ChatGPT) is refused with `FOCUS_FAILED`.
+- **What is in the field already:** `clear_first: true` replaces it. Otherwise the text is added at the end of the field. At a point given with `x` and `y` it goes to where the click put the cursor, and without a target to where the cursor is.
+- **Password fields** are refused with `POLICY_DENIED`, however they are reached: by name, number or point, through a label that passes the focus on to them, or because they have the keyboard focus. Before typing without a target, the server asks UI Automation which control has the keyboard focus and waits at most 400 ms. If it cannot be told whether the control takes a password, the call fails with `STALE_ELEMENT` and types nothing. If UI Automation answers that no control has the focus, the text is typed unchecked. Hotkeys and clipboard writes are not checked this way, so Ctrl+V into a focused password field is not stopped.
+- **When the person interrupts a long text**, typing stops and the message says how much was typed.
+- **Answer:** see [The answer to an action](#the-answer-to-an-action).
 - **Notable errors:** as for `desktop_click`, and `INVALID_PARAMS` when `text` is missing.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `text` | string | yes | | Text to type. |
+| `text` | string | yes | | Text to type. A line break is sent as Enter. |
+| `find`, `role`, `near`, `nth`, `exact` | | no | | The field by what it says; see [Naming a target](#naming-a-target). |
 | `element_id` | integer | no | | Element to type into. |
-| `x` | number | no | | Click here first, then type (needs `y`). |
-| `y` | number | no | | See `x`. |
-| `observation_id` | string | no | latest | Observation the element or coordinates refer to. |
-| `target_window` | string | no | | Window to focus and verify first. |
-| `hwnd` | integer | no | | Window handle to focus and verify first. |
-| `clear_first` | boolean | no | `false` | Clear the field before typing. |
+| `x`, `y` | number | no | | Click here first, then type. |
+| `observation_id` | string | no | latest | Picture the number or point refers to. |
+| `target_window`, `hwnd` | | no | | Window to focus and verify first. |
+| `clear_first` | boolean | no | `false` | Replace what is in the field. |
 | `press_enter` | boolean | no | `false` | Press Enter after typing. |
-| `prefer_cursorless` | boolean | no | `true` | Try UI Automation ValuePattern before keystrokes. |
-| `return_screenshot` | boolean | no | `true` | Attach a screenshot after typing. |
-| `wait_after_ms` | integer | no | `180` | Delay before that screenshot. |
-| `reason` | string | no | | Shown in the log and approval prompt. |
+| `prefer_cursorless` | boolean | no | `true` | Set the text through UI Automation where that is possible, instead of keystrokes. Not used with `press_enter`. |
+| `return_screenshot`, `wait_after_ms`, `reason` | | no | | See [Common parameters](#common-parameters). |
 
 ```json
-{ "name": "deskuse", "arguments": { "action": "type", "text": "Hello from the AI", "target_window": "Notepad" } }
+{ "name": "deskuse", "arguments": { "action": "type", "find": "File name", "text": "minutes.txt", "clear_first": true, "press_enter": true, "target_window": "Notepad" } }
 ```
 
 ### `desktop_hotkey`
 
-Presses a key combination in the foreground window.
+Presses a key combination in the foreground window, once, several times, or for a while.
 
 - **`deskuse` action:** `hotkey` (aliases `key`, `keys`, `press`)
 - **Policy level:** L1; L3 for keys listed as high-risk in the policy and for send keys in messaging apps; L4 for sensitive windows. With strict approvals, on the host desktop, a chord that contains Enter or Space (in any position) is also rated by the control that has the keyboard focus: L3 when its name or automation ID matches a risk keyword (rule `high_risk_element_key`; Space in a text field is not rated), and L3 when the focused control cannot be determined (rule `activation_key_unverified`, no "allow similar").
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
 - **Key names** (case-insensitive): `ctrl`/`control`, `lctrl`, `rctrl`, `shift`, `lshift`, `rshift`, `alt`/`menu`, `lalt`, `ralt`, `win`/`super`/`meta`/`cmd`/`lwin`, `rwin`, `enter`/`return`, `tab`, `space`, `esc`/`escape`, `backspace`/`bs`, `delete`/`del`, `insert`/`ins`, `home`, `end`, `pageup`/`pgup`, `pagedown`/`pgdn`, `up`, `down`, `left`, `right`, `pause`/`break`, `printscreen`/`prtsc`, `apps`/`context`, `f1` to `f12`, single letters and digits, and the punctuation keys `` - = [ ] \ ; ' , . / ` ``.
 - **Input:** always real keystrokes.
-- **Notable errors:** `INVALID_PARAMS` (missing or empty `keys`), `FOCUS_FAILED`, `AMBIGUOUS`, `POLICY_DENIED`, `USER_CONTROL`.
+- **Answer:** see [The answer to an action](#the-answer-to-an-action).
+- **Notable errors:** `INVALID_PARAMS` (missing or empty `keys`, an unknown key), `FOCUS_FAILED`, `AMBIGUOUS`, `INPUT_BLOCKED`, `LOOK_ONLY`, `POLICY_DENIED`, `USER_CONTROL`, `CONTROL_RETURNED`.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `keys` | array of strings (at least 1) | yes | | Keys pressed together, for example `["ctrl", "s"]`. A single string such as `"ctrl+s"` is also accepted, and items containing `+` are split. |
-| `target_window` | string | no | | Window to focus and verify first. |
-| `hwnd` | integer | no | | Window handle to focus and verify first. |
-| `return_screenshot` | boolean | no | `true` | Attach a screenshot after the keys. |
-| `wait_after_ms` | integer | no | `180` | Delay before that screenshot. |
-| `reason` | string | no | | Shown in the log and approval prompt. |
+| `repeat` | integer, 1 to 50 | no | `1` | Press the keys this many times. Values outside the range are clamped. |
+| `hold_ms` | integer, 0 to 10000 | no | `0` | Hold the keys this long. `repeat` is then ignored. |
+| `target_window`, `hwnd` | | no | | Window to focus and verify first. |
+| `return_screenshot`, `wait_after_ms`, `reason` | | no | | See [Common parameters](#common-parameters). |
 
 ```json
-{ "name": "deskuse", "arguments": { "action": "hotkey", "keys": ["ctrl", "s"], "target_window": "Notepad" } }
+{ "name": "deskuse", "arguments": { "action": "hotkey", "keys": ["tab"], "repeat": 3, "target_window": "Notepad" } }
 ```
 
 ### `desktop_scroll`
 
-Scrolls an element with UI Automation, or turns the mouse wheel at a point.
+Scrolls by an amount, or, with `find`, until something is in view.
 
 - **`deskuse` action:** `scroll`
 - **Policy level:** L1. No policy-engine evaluation (so no keyword rules and no rate limit); sensitive windows and the server's own windows are refused with `POLICY_DENIED`.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
-- **Input:** an element is scrolled with the UI Automation ScrollPattern when possible, otherwise with the mouse wheel at its center; with `x`, `y` the wheel is turned at that point; with neither, at the current pointer position. Without a point, the foreground window is checked against the policy.
-- **Notable errors:** `ELEMENT_NOT_FOUND`, `STALE_ELEMENT`, `STALE_OBSERVATION_ID`, `FOCUS_FAILED`, `POLICY_DENIED`, `USER_CONTROL`.
+- **By an amount:** an element is scrolled with the UI Automation ScrollPattern when possible, otherwise with the mouse wheel on it; with `x`, `y` the wheel is turned at that point; with neither, at the current pointer position.
+- **With `find`:** if the program can scroll the control into view itself, it is asked to. Otherwise the wheel is turned in `direction`, `amount` notches at a time, until the control shows, nothing moves any more, or 20 seconds have passed. The wheel turns at `x`, `y` if given, else in the middle of the window. `modifiers` are not used.
+- **Answer:** see [The answer to an action](#the-answer-to-an-action). With `find`, `hit` is the control that was found.
+- **Notable errors:** `ELEMENT_NOT_FOUND` (with `find`: the end was reached, or there is more and the same call goes on from here; the message says which), `STALE_ELEMENT`, `STALE_OBSERVATION_ID`, `FOCUS_FAILED`, `INPUT_BLOCKED`, `LOOK_ONLY`, `POLICY_DENIED`, `USER_CONTROL`, `CONTROL_RETURNED`.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
+| `find`, `role`, `near`, `exact` | | no | | Scroll until this is in view; see [Naming a target](#naming-a-target). |
 | `direction` | string: `up`, `down`, `left`, `right` | no | `down` | Scroll direction. |
-| `amount` | integer, 1 to 20 | no | `4` | Wheel notches (clamped to 1 to 20 for wheel input). |
-| `element_id` | integer | no | | Element to scroll. |
-| `x` | number | no | | Point to scroll at (needs `y`). |
-| `y` | number | no | | See `x`. |
-| `observation_id` | string | no | latest | Observation the element or coordinates refer to. |
-| `target_window` | string | no | | Window to focus and verify first. |
-| `hwnd` | integer | no | | Window handle to focus and verify first. |
-| `return_screenshot` | boolean | no | `true` | Attach a screenshot after scrolling. |
-| `wait_after_ms` | integer | no | `180` | Delay before that screenshot. |
-| `reason` | string | no | | Accepted; not used by this tool. |
+| `amount` | integer, 1 to 20 | no | `4`; with `find`, `5` | Wheel notches. |
+| `element_id` | integer | no | | Element to scroll. It goes before `find`. |
+| `x`, `y` | number | no | | Point to scroll at. |
+| `observation_id` | string | no | latest | Picture the number or point refers to. |
+| `modifiers` | array of strings: `ctrl`, `shift`, `alt`, `win` | no | | Keys held meanwhile, for example `ctrl` to change the zoom of a page. |
+| `target_window`, `hwnd` | | no | | Window to focus and verify first. |
+| `return_screenshot`, `wait_after_ms` | | no | | See [Common parameters](#common-parameters). `reason` is accepted and not used. |
 
 ```json
-{ "name": "deskuse", "arguments": { "action": "scroll", "direction": "down", "amount": 5, "target_window": "Notepad" } }
+{ "name": "deskuse", "arguments": { "action": "scroll", "find": "Privacy settings", "target_window": "Settings" } }
 ```
 
 ### `desktop_drag`
 
-Drags with the mouse from one screenshot point to another.
+Drags with the mouse from one place to another, straight or along a path.
 
 - **`deskuse` action:** `drag`
 - **Policy level:** at least L2; the windows under the start and end points are checked like clicks (L3 or L4 possible).
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
-- **Input:** always real mouse input. Both points must lie on a monitor and over a live window; the start point must be over the expected target window.
-- **Notable errors:** `INVALID_PARAMS`, `STALE_ELEMENT`, `STALE_OBSERVATION_ID`, `FOCUS_FAILED`, `POLICY_DENIED`, `USER_CONTROL`.
+- **Naming the ends:** each end has the parameters of [a target](#naming-a-target), with `start_` or `end_` in front. `near`, `nth`, `role` and `exact` without a prefix mean the start. `start_exact` and `end_exact` work too, but are not in the schema.
+- **Input:** always the real mouse. Both points must lie on a monitor and over a live window. The start must be in the target window; an end given as a point may lie in any window. `end_find` looks in the window that is in front once the start was found.
+- **When the person takes over** in the middle, the button is let go at once.
+- **Answer:** see [The answer to an action](#the-answer-to-an-action). `hit` is the control at the start.
+- **Notable errors:** `INVALID_PARAMS` (an end is missing), `ELEMENT_NOT_FOUND`, `AMBIGUOUS` (the message names the parameters of the end that is meant), `STALE_ELEMENT`, `STALE_OBSERVATION_ID`, `FOCUS_FAILED`, `INPUT_BLOCKED`, `LOOK_ONLY`, `POLICY_DENIED`, `USER_CONTROL`, `CONTROL_RETURNED`.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `start_x` | number | yes | | Start X in the screenshot. |
-| `start_y` | number | yes | | Start Y in the screenshot. |
-| `end_x` | number | yes | | End X in the screenshot. |
-| `end_y` | number | yes | | End Y in the screenshot. |
-| `observation_id` | string | no | latest | Observation the coordinates refer to. |
-| `target_window` | string | no | | Window to focus and verify first. |
-| `hwnd` | integer | no | | Window handle to focus and verify first. |
+| `start_find`, `start_role`, `start_near`, `start_nth` | as `find`, `role`, `near`, `nth` | one target for the start | | The start by what it says. |
+| `start_element_id` | integer | see above | | The start by its number. |
+| `start_x`, `start_y` | number | see above | | The start as a point in the picture. |
+| `end_find`, `end_role`, `end_near`, `end_nth` | as `find`, `role`, `near`, `nth` | one target for the end | | The end by what it says. |
+| `end_element_id` | integer | see above | | The end by its number. |
+| `end_x`, `end_y` | number | see above | | The end as a point in the picture. |
+| `via` | array of `[x, y]`, at most 200 | no | | Points to pass on the way, in the pixels of the same picture. |
+| `observation_id` | string | no | latest | Picture the numbers and points refer to. |
+| `target_window`, `hwnd` | | no | | Window to focus and verify first. |
 | `button` | string: `left`, `right`, `middle` | no | `left` | Mouse button held during the drag. |
+| `modifiers` | array of strings: `ctrl`, `shift`, `alt`, `win` | no | | Keys held during the drag, for example `ctrl` to copy a file. |
 | `duration_ms` | integer, 60 to 3000 | no | `280` | Length of the drag in milliseconds. Values outside the range are clamped to it. |
-| `return_screenshot` | boolean | no | `true` | Attach a screenshot after the drag. |
-| `wait_after_ms` | integer | no | `180` | Delay before that screenshot. |
-| `reason` | string | no | | Shown in the log and approval prompt. |
+| `return_screenshot`, `wait_after_ms`, `reason` | | no | | See [Common parameters](#common-parameters). |
 
 ```json
-{ "name": "deskuse", "arguments": { "action": "drag", "start_x": 120, "start_y": 300, "end_x": 480, "end_y": 300, "target_window": "Paint" } }
+{ "name": "deskuse", "arguments": { "action": "drag", "start_find": "report.pdf", "start_role": "item", "end_find": "Archive", "end_role": "item", "target_window": "Documents" } }
 ```
 
 ### `desktop_window_control`
 
-Focuses, minimizes, maximizes, restores, closes, moves or locks a window.
+Focuses, minimizes, maximizes, restores, closes, moves, arranges or locks a window.
 
 - **`deskuse` action:** `window_control` (alias `window`), with the operation in `window_action`.
 - **Policy level:** L1; `close` is always L3 (it asks first only with strict approvals). The server's own windows and console are refused with `POLICY_DENIED`. On the host desktop, sensitive windows (password managers, credential and sign-in prompts, sensitive titles) are refused too, for every operation including `lock_target`: `window_control '<operation>' on blocked/sensitive window '[REDACTED_SENSITIVE_WINDOW]' (<program>) is forbidden.` These checks look at the window itself, its top-level window and the window that owns it, so a child control or an owned dialog of such a window is refused as well; a handle that cannot be described returns `WINDOW_NOT_FOUND` and nothing is done. `unlock_target` takes no window and always works.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
-- **`lock_target`** makes later observations and after-action screenshots capture that window, and input calls without a target use it; **`unlock_target`** clears the lock (no window needed). Both return at once without a screenshot.
-- **Screenshot after the action:** by default for `focus`, `maximize`, `restore` and `move_resize`; not for `minimize` and `close`.
-- **Notable errors:** `INVALID_PARAMS` (missing operation or window), `WINDOW_NOT_FOUND`, `FOCUS_FAILED`, `AMBIGUOUS`, `POLICY_DENIED`.
+- **Answer:** `ok` and `detail`, and what belongs to a screenshot; see [The answer to an action](#the-answer-to-an-action).
+- **Screenshot after the action:** by default for `focus`, `maximize`, `restore` and `move_resize`. For the others only with `return_screenshot: true`.
+- **Notable errors:** `INVALID_PARAMS` (missing operation or window), `WINDOW_NOT_FOUND` (also when Windows does not carry out the operation, for example because the window hangs, and for an unknown operation), `FOCUS_FAILED`, `AMBIGUOUS`, `LOOK_ONLY`, `POLICY_DENIED`.
+
+| Operation | Effect |
+| --- | --- |
+| `focus`, `minimize`, `maximize`, `restore` | As the names say. |
+| `close` | Asks the window to close, like its X button. The program may ask back, for example about unsaved changes. |
+| `move_resize` | Puts the window at `x`, `y` with `width` and `height`, in screen pixels. What is left out stays as it is. At least 80 by 60 pixels. |
+| `left_half`, `right_half`, `top_half`, `bottom_half` | Fills that half of the monitor the window is on. |
+| `top_left`, `top_right`, `bottom_left`, `bottom_right` | Fills that quarter of the monitor. |
+| `center` | Puts the window in the middle of its monitor. |
+| `next_monitor` | Puts the window in the middle of the next monitor. |
+| `lock_target` | Pins the window: later observations and screenshots after an action show it, and calls without a target use it. |
+| `unlock_target` | Clears the pin. No window is needed. |
+
+Halves and quarters leave the taskbar free. The visible edges of the window are placed, so two windows side by side touch each other. A minimized or maximized window is restored first. A window that is larger than the monitor is made to fit by `center` and `next_monitor`. `lock_target` and `unlock_target` return at once, with `ok` and `locked_hwnd`.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `action` | string: `focus`, `minimize`, `maximize`, `restore`, `close`, `move_resize`, `lock_target`, `unlock_target` | yes | | The operation. In `deskuse` this parameter is `window_action`. |
+| `action` | string | yes | | The operation. In `deskuse` this parameter is `window_action`. |
 | `hwnd` | integer | one of the two, except for `unlock_target` | | Window handle. |
-| `target_window` | string | see above | | Title or process-name substring. |
-| `x` | integer | no | | New left edge, for `move_resize`. |
-| `y` | integer | no | | New top edge, for `move_resize`. |
-| `width` | integer | no | | New width, for `move_resize`. |
-| `height` | integer | no | | New height, for `move_resize`. |
+| `target_window` | string | see above | | Title or process name. |
+| `x`, `y`, `width`, `height` | integer | no | | For `move_resize`, in screen pixels. |
 | `return_screenshot` | boolean | no | see above | Attach a screenshot after the action. |
-| `wait_after_ms` | integer | no | `180` | Delay before that screenshot. |
-| `reason` | string | no | | Shown in the log and approval prompt (`close`). |
+| `wait_after_ms`, `reason` | | no | | See [Common parameters](#common-parameters). |
 
 ```json
-{ "name": "deskuse", "arguments": { "action": "window_control", "window_action": "maximize", "target_window": "Notepad" } }
+{ "name": "deskuse", "arguments": { "action": "window_control", "window_action": "left_half", "target_window": "Notepad", "return_screenshot": true } }
 ```
 
 ### `desktop_launch_app`
 
-Starts an application or opens an `http` or `https` URL.
+Starts an application or opens an `http` or `https` URL, and waits for its window.
 
 - **`deskuse` action:** `launch_app` (aliases `launch`, `open_app`)
 - **Policy level:** L1 for web URLs and allow-listed apps; L3 for loopback URLs, script interpreters and script files, allow-listed apps with risky arguments, and apps not on the allow-list; L4 for deny patterns, the server's own secrets or console URL, blocked processes, and starting this program as a server or guest agent. The allow-list: [policy reference](./policy.md). With strict approvals the prompt shows the arguments whole up to 6,000 characters, a longer list with its first 4,000 and last 1,500 characters; the Windows dialog shows at most 900 characters of it.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
+- **Waiting for the window:** the call returns as soon as the window is there, and after `timeout_ms` at the latest. If no window has opened by then, the call still succeeds and `note` says so.
+- **Which window counts:** one that has opened since and belongs to the program or is in front; an existing one that came to the front; or the one that was in front already, if it belongs to the program, its title now names the opened file, or a browser opened the address in it.
+- **Answer:** `ok`, `method`, `detail`, `window` (`hwnd`, `title`, `process_name`) and a screenshot; see [The answer to an action](#the-answer-to-an-action). In a guest mode the call does not wait, `window` is not reported, and `note` says that no window has opened, whether or not one did.
 - **Process tracking:** scripts, interpreters, apps not on the allow-list and allow-listed apps started with risky arguments are placed in a Job Object and ended by an emergency stop or a human takeover. Allow-listed apps and web URLs are not tracked and stay open.
-- **Notable errors:** `INVALID_PARAMS`, `POLICY_DENIED`, `APPROVAL_DENIED`, `APPROVAL_TIMEOUT`, `EMERGENCY_STOPPED`, `HUMAN_TAKEOVER`.
+- **Notable errors:** `INVALID_PARAMS`, `LOOK_ONLY`, `POLICY_DENIED`, `APPROVAL_DENIED`, `APPROVAL_TIMEOUT`, `EMERGENCY_STOPPED`, `HUMAN_TAKEOVER`.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `target` | string | yes | | App name, executable path, or `http(s)://` URL. |
 | `args` | array of strings | no | | Command-line arguments. |
-| `return_screenshot` | boolean | no | `false` | Attach a screenshot after launching. |
-| `wait_after_ms` | integer | no | `180` | Delay before that screenshot. |
-| `reason` | string | no | | Shown in the log and approval prompt. |
+| `timeout_ms` | integer, 0 to 30000 | no | `5000` | How long to wait for the window. `0` does not wait. Larger values are cut to 30000. |
+| `return_screenshot`, `wait_after_ms`, `reason` | | no | | See [Common parameters](#common-parameters). |
 
 ```json
-{ "name": "deskuse", "arguments": { "action": "launch_app", "target": "notepad.exe", "return_screenshot": true, "wait_after_ms": 800 } }
+{ "name": "deskuse", "arguments": { "action": "launch_app", "target": "notepad.exe" } }
 ```
 
 ### `desktop_clipboard`
 
-Reads or writes clipboard text.
+Reads the clipboard, or puts text or files there.
 
-- **`deskuse` action:** `clipboard`, with the operation in `clipboard_action` (when omitted: `write` if `text` is given, else `read`).
-- **Policy level:** read L0 (text redacted, wrapped in the untrusted-content marker); write L1, or L4 when the text matches a deny pattern or the rate limit is reached.
+- **`deskuse` action:** `clipboard`, with the operation in `clipboard_action` (when omitted: `write` if `text` or `paths` is given, else `read`).
+- **Policy level:** read L0; write L1. L4 when the text matches a deny pattern or the rate limit is reached, and when a file is one that `fs_read` refuses.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
-- **Result:** read returns the clipboard text; write returns `ok` and `chars`.
-- **Notable errors:** `INVALID_PARAMS` (missing or unknown `action` when the tool is called directly, write without `text`), `POLICY_DENIED`.
+- **Reading** returns what is there: the text; `{"files":[…]}` with the full paths of copied files; or a copied picture as an `image` item, scaled down to `capture.max_image_edge`. Text and paths are redacted and wrapped in the untrusted-content marker; a picture is not redacted. When there is none of these: `empty` true and a `note`.
+- **Writing text** returns `ok` and `chars`.
+- **Writing files** with `paths` returns `ok`, `files` (how many) and a `hint`. Paste them with `ctrl+v`; in a chat or a mail they become attachments. A folder is copied only if everything in it may be read. It may hold at most 5,000 files and folders, and no links to other places. This needs `enable_filesystem` and works on the host desktop only.
+- **No screenshot** is returned.
+- **Notable errors:** `INVALID_PARAMS` (missing or unknown `action` when the tool is called directly, write without `text` or `paths`, a path that is not absolute or does not exist), `LOOK_ONLY` (write), `NOT_SUPPORTED` (files in a guest mode), `POLICY_DENIED`, `INTERNAL` (another program keeps the clipboard busy).
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `action` | string: `read`, `write` | yes | | The operation. Missing or any other value: `INVALID_PARAMS`, nothing is read. In `deskuse` this parameter is `clipboard_action`, which may be omitted (see above). |
-| `text` | string | for `write` | | Text to put on the clipboard. |
-| `reason` | string | no | | Shown in the log and approval prompt. |
+| `text` | string | `text` or `paths` for `write` | | Text to put on the clipboard. |
+| `paths` | array of strings, 1 to 50 | see above | | Absolute paths of files or folders. If both are given, `paths` is used. |
+| `reason` | string | no | | Shown in the approval prompt. |
 
 ```json
-{ "name": "deskuse", "arguments": { "action": "clipboard", "clipboard_action": "write", "text": "Meeting at 10:00" } }
+{ "name": "deskuse", "arguments": { "action": "clipboard", "paths": ["C:\\Work\\summary.xlsx"] } }
 ```
 
 ### `desktop_wait`
 
-Waits a fixed time, or until a window whose title contains a given text appears.
+Waits until something has happened: a control is there, a window is open, a file is complete, the screen has changed or is at rest. Or it waits for a fixed time.
 
-- **`deskuse` action:** `wait` (alias `sleep`)
-- **Policy level:** L0. Refused while the AI is stopped.
+- **`deskuse` action:** `wait` (aliases `sleep`, `wait_for`)
+- **Policy level:** L0. The place of a file is checked like a file that is read (L4 for the server's own secrets).
 - **Annotations:** `readOnlyHint` true, `destructiveHint` false.
-- **Result:** fixed wait: `waited_ms`. Window wait: on a match, `matched` true with `hwnd`, `title`, `process_name`, `is_responding` (inside the untrusted-content marker); on timeout, `matched` false and `timeout_ms`. A timeout is not an error.
+- **When it does not happen in time**, the call fails with [`TIMEOUT`](./error-codes.md#timeout), and a batch stops there. Versions up to 2.1.1 answered `matched: false` and counted that as a success.
+- **Notable errors:** `TIMEOUT`, `INVALID_PARAMS`, `POLICY_DENIED`, `FOCUS_FAILED`, `AMBIGUOUS` (for `target_window`), `WINDOW_NOT_FOUND`.
+
+A call waits for one thing. If it names several, the first in this table counts:
+
+| Parameter | Waits until | With `gone: true` |
+| --- | --- | --- |
+| `find` (with `role`, `near`, `exact`) | a control or a text is there; see [Naming a target](#naming-a-target) | it is no longer there, or its window is closed |
+| `wait_for_window_title` | a window with this text in its title is open | no such window is open |
+| `path` | the file is there, its size stays the same and no program writes to it | the file is gone |
+| `until: "change"` | something on the screen looks different | |
+| `until: "rest"` | nothing on the screen has changed for `ms` | |
+| none of these | `ms` have passed | |
+
+- **`gone` with `find`** ends only when the whole window could be looked at. If the program does not answer, or the window is behind others and shows its text only in the picture, the call goes on waiting. It then ends with `TIMEOUT`, and the message says so.
+- **Window titles** are compared after secrets were removed, without regard to the case of ASCII letters. Sensitive windows and the server's own windows never match.
+- **Files:** `path` is absolute. The file name may contain `*`, for example `C:\Users\me\Downloads\report*.pdf`. Then the newest file counts that fits and was changed at the earliest 60 seconds before the call; unfinished downloads (`.crdownload`, `.part` and similar) do not count. This needs `enable_filesystem`.
+- **`until`** looks at the window given with `target_window` or `hwnd`, else at the pinned window, else at the first monitor. Where Windows does not report changes, `change` compares pictures, and `rest` waits for `ms` once.
+- **Answer** (inside the untrusted-content marker): `waited_ms`; `matched` true, except for a fixed time; and what was found: `hit` for a control, `hwnd`, `title`, `process_name` and `is_responding` for a window, `path` and `size` for a file, `window: "closed"` when the window of a control is gone. The rest is as in [The answer to an action](#the-answer-to-an-action).
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `ms` | integer | no | `800` | Time to wait, limited to 50 to 15000. Ignored when `wait_for_window_title` is given. |
-| `wait_for_window_title` | string | no | | Wait until a window title contains this text (case-insensitive for ASCII letters). Checked every 180 ms. Titles are compared after secret scrubbing; sensitive windows and the server's own windows never match. |
-| `timeout_ms` | integer | no | `8000` | Maximum wait for the window, limited to 300 to 30000. |
-| `return_screenshot` | boolean | no | `false` | Attach a screenshot after a fixed wait. |
+| `find`, `role`, `near`, `exact` | | no | | See the table above. |
+| `wait_for_window_title` | string | no | | See the table above. |
+| `path` | string | no | | See the table above. |
+| `until` | string: `change`, `rest` | no | | See the table above. |
+| `gone` | boolean | no | `false` | Wait until it is no longer there. |
+| `ms` | integer | no | `800`; with `until: "rest"`, `600` | The fixed time, limited to 50 to 15000. With `until: "rest"`: how long nothing may change, limited to 100 to 5000. |
+| `timeout_ms` | integer | no | `8000` | Give up after this time, limited to 300 to 30000. |
+| `target_window`, `hwnd` | | no | pinned window; without one, the window in front for `find`, the first monitor for `until` | Where `find` and `until` look. |
+| `return_screenshot` | boolean | no | `true`; `false` for a fixed time and for a file | Attach a screenshot when it has happened. |
+| `wait_after_ms` | integer | no | | See [Common parameters](#common-parameters). |
+
+Wait until a progress window has closed:
 
 ```json
-{ "name": "deskuse", "arguments": { "action": "wait", "wait_for_window_title": "Save As", "timeout_ms": 5000 } }
+{ "name": "deskuse", "arguments": { "action": "wait", "wait_for_window_title": "Copying", "gone": true, "timeout_ms": 30000 } }
+```
+
+Wait until a download is complete:
+
+```json
+{ "name": "deskuse", "arguments": { "action": "wait", "path": "C:\\Users\\me\\Downloads\\report*.pdf", "timeout_ms": 30000 } }
+```
+
+### `desktop_point`
+
+Shows the person at the PC where something is. The drawn pointer of the live overlay goes there and a frame marks it, with a few words if `text` is given.
+
+- **`deskuse` action:** `point` (alias `show`)
+- **Policy level:** L0. A control or a point in a sensitive window, or in one of the server's own windows, is refused with `POLICY_DENIED`.
+- **Annotations:** `readOnlyHint` true, `destructiveHint` false.
+- **Nothing is touched:** no click, no movement of the real pointer, no window comes to the front. It also works with `control_guard.look_only`.
+- **Needs the live overlay.** Without it (`serve --no-guards`, or all its parts turned off) the call fails with `NOT_SUPPORTED`. The pointer and the frame are drawn only while `control_guard.overlay.pointer` is on; the call succeeds without it too.
+- **Result:** `ok` and `shown_sec`. No screenshot.
+- **Notable errors:** `INVALID_PARAMS` (nothing named), `NOT_SUPPORTED` (no overlay, or a guest mode), `STALE_ELEMENT` (another window covers the control), `ELEMENT_NOT_FOUND`, `AMBIGUOUS`, `POLICY_DENIED`.
+
+| Parameter | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `find`, `role`, `near`, `nth`, `exact`, `element_id`, `x`, `y`, `observation_id` | | one target | | See [Naming a target](#naming-a-target). |
+| `text` | string | no | "Look here" in the UI language | What to say about it. At most 48 characters are shown. |
+| `seconds` | integer, 1 to 30 | no | `8` | How long it stays. Values outside the range are clamped. |
+| `target_window`, `hwnd` | | no | pinned window, else the one in front | Where `find` looks. |
+
+```json
+{ "name": "deskuse", "arguments": { "action": "point", "find": "Export", "text": "This button writes the file", "target_window": "Ledger" } }
+```
+
+### `desktop_notify`
+
+Shows the person at the PC one line in the status pill, for example how far a longer task is. The pill marks it as a message of the AI.
+
+- **`deskuse` action:** `notify` (alias `say`)
+- **Policy level:** L0.
+- **Annotations:** `readOnlyHint` false, `destructiveHint` false.
+- **Result:** `ok`. It is `true` also when the pill is turned off (`control_guard.overlay.status`, `serve --no-guards`) and the person sees nothing. Do not rely on it for something the person has to know.
+- **How long:** the line stays for 6 seconds, or until the next action on the desktop begins.
+- **It does not wait for an answer.** To ask the person to do something, use [`request_human`](#desktop_request_human).
+- **Notable errors:** `INVALID_PARAMS` (no text, or an unknown `level`).
+
+| Parameter | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `text` | string | yes | | One line. At most 90 characters are shown. |
+| `level` | string: `info`, `success`, `attention` | no | `info` | How it is marked. |
+
+```json
+{ "name": "deskuse", "arguments": { "action": "notify", "text": "Filling in the form (3 of 8)" } }
 ```
 
 ### `desktop_switch_mode`
@@ -517,6 +935,7 @@ Changes the isolation mode for later GUI calls and clears the cached observation
 - **`deskuse` action:** `switch_mode`
 - **Policy level:** L3 (rule `isolation_mode_switch`): with strict approvals the person is asked every time, with no "allow similar"; with approval prompts off it runs without asking. Asking for the mode that is already active changes nothing (L0). Each switch counts toward the action rate limit and waits for running GUI calls.
 - **Guest modes:** a switch to `sandbox` or `hyperv` is refused in every approval mode unless the person configured a guest agent: `isolation.default_mode` is a guest mode, or `isolation.guest_agent_host` in `config.json` is a plain host name or address that is not a loopback address. With the default `config.json` it is refused: `Switching to '<mode>' is refused: no guest agent has been configured by the person at the PC (isolation.guest_agent_host in config.json still points at this PC itself). The mode stays '<current>'.`
+- **What a guest mode cannot do:** `read`, `zoom`, `point` and files on the clipboard fail with `NOT_SUPPORTED`. So do `move`, `modifiers`, `hold_ms`, `repeat` and `via` while the guest runs DeskUse 2.1.1 or older.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
 - **Result:** a summary of the isolation backends.
 - **Notable errors:** `INVALID_PARAMS` (missing or unknown `mode`), `POLICY_DENIED`, `APPROVAL_DENIED`, `APPROVAL_TIMEOUT`.
@@ -524,7 +943,7 @@ Changes the isolation mode for later GUI calls and clears the cached observation
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `mode` | string: `host`, `vdesktop`, `sandbox`, `hyperv` | yes | | The new mode. |
-| `reason` | string | no | | Shown in the log and approval prompt. |
+| `reason` | string | no | | Shown in the approval prompt. |
 
 ```json
 { "name": "deskuse", "arguments": { "action": "switch_mode", "mode": "host" } }
@@ -532,20 +951,24 @@ Changes the isolation mode for later GUI calls and clears the cached observation
 
 ### `desktop_request_human`
 
-Hands control to the person, for example for a password, a CAPTCHA or a payment.
+Hands control to the person, for example for a password, a CAPTCHA or a payment, and shows on the screen what they are asked to do.
 
 - **`deskuse` action:** `request_human`
 - **Policy level:** L0.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false. The call changes the engine state, so it is not marked read-only.
-- **Effect:** switches the engine to human takeover. With strict approvals this also ends "allow similar" grants and denies approval prompts that are still waiting. Running shell sessions and tracked launched processes are ended. Every later call except `status` returns `HUMAN_TAKEOVER` until the person presses resume in the console or the tray. In stdio mode there is no console or tray, so the server must be restarted.
-- **Result:** `status` `WAITING_FOR_HUMAN`, the `prompt`, and an instruction for the model to tell the person what to do and wait for their reply.
+- **Effect:** switches the engine to human takeover. With strict approvals this also ends "allow similar" grants and denies approval prompts that are still waiting. Running shell sessions and tracked launched processes are ended. Every later call except `status` returns `HUMAN_TAKEOVER` until the person gives control back. A takeover never ends by itself.
+- **What the person sees:** the status pill shows the prompt (at most 90 characters of it) next to its **Resume** button. They can also resume in the console or the tray menu. In stdio mode there is no console and no tray, so the pill is the only way; without it (`control_guard.overlay.status` off, or `--no-guards`) the server must be restarted.
+- **Waiting:** without `timeout_ms` the call returns at once. With it, the call waits until the person gives control back or the time is over.
+- **Result:** `status`, the `prompt`, and an `instruction` for the model. `status` is `RESUMED` when control is back: the model should look at the screen again. It is `WAITING_FOR_HUMAN` otherwise: the model should tell the person what to do and wait for their reply.
+- **Notable errors:** `EMERGENCY_STOPPED` when the person stops the AI meanwhile.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `prompt` | string | no | `Please complete this manual step.` | What the person should do. An empty or blank prompt also gets the default text. |
+| `timeout_ms` | integer, 0 to 600000 | no | `0` | Wait this long for the person to give control back. Larger values are cut to 600000 (10 minutes). An AI client may stop waiting for a tool earlier than that. |
 
 ```json
-{ "name": "deskuse", "arguments": { "action": "request_human", "prompt": "Please sign in to the bank website, then tell me when you are done." } }
+{ "name": "deskuse", "arguments": { "action": "request_human", "prompt": "Please sign in to the bank website, then press Resume.", "timeout_ms": 50000 } }
 ```
 
 ## Shell and process tools
@@ -561,7 +984,7 @@ Runs a PowerShell, PowerShell 7 or cmd command. A command that is still running 
 - **Annotations:** `readOnlyHint` false, `destructiveHint` true.
 - **Working folder:** `cwd`, or the server's current folder. If that folder is inside the server's data folder, the command runs in `%USERPROFILE%` (or the temp folder) instead, and the result contains `relocated_cwd`.
 - **Result:** `session_id`, `running`, `exit_code`, `total_bytes`, `offset`, `returned_bytes`, `output` (first 16384 bytes, redacted), `truncated`. Each session keeps the last 512 KiB of output.
-- **Stops:** an emergency stop or a human takeover ends the session and returns `EMERGENCY_STOPPED` or `HUMAN_TAKEOVER`.
+- **Stops:** an emergency stop or a human takeover ends the session and returns `EMERGENCY_STOPPED` or `HUMAN_TAKEOVER`. A call that the client takes back before it was answered ends its command.
 - **Notable errors:** `INVALID_PARAMS`, `POLICY_DENIED`, `APPROVAL_DENIED`, `APPROVAL_TIMEOUT`, `INTERNAL` (the shell could not be started).
 
 | Parameter | Type | Required | Default | Meaning |
@@ -571,7 +994,7 @@ Runs a PowerShell, PowerShell 7 or cmd command. A command that is still running 
 | `cwd` | string | no | server's folder | Working folder. |
 | `interactive` | boolean | no | `false` | Open stdin for `shell_input`. When `false`, stdin is empty. |
 | `timeout_ms` | integer | no | `system_tools.shell_default_timeout_sec` × 1000 (30000) | How long to wait before returning while the command keeps running (limited to 200 to 120000). |
-| `reason` | string | no | | Shown in the log and approval prompt. |
+| `reason` | string | no | | Shown in the approval prompt. |
 
 ```json
 { "name": "deskuse", "arguments": { "action": "shell_start", "command": "Get-ChildItem $env:USERPROFILE\\Documents", "shell": "powershell" } }
@@ -611,7 +1034,7 @@ Writes text to the stdin of a session started with `interactive: true`.
 | --- | --- | --- | --- | --- |
 | `session_id` | string | yes | | From `shell_start`. |
 | `input` | string | yes | | Text to write. |
-| `reason` | string | no | | Shown in the log and approval prompt (not in the fine-grained schema; read by the server). |
+| `reason` | string | no | | Shown in the approval prompt (not in the fine-grained schema; read by the server). |
 
 ```json
 { "name": "deskuse", "arguments": { "action": "shell_input", "session_id": "<session_id>", "input": "y\n" } }
@@ -716,7 +1139,7 @@ Writes or appends UTF-8 text to a file. A full write replaces the file atomicall
 | `path` | string | yes | | File to write. |
 | `content` | string | yes | | Text to write. |
 | `append` | boolean | no | `false` | Append instead of replacing. |
-| `reason` | string | no | | Shown in the log. |
+| `reason` | string | no | | Accepted. File writes are never asked about, so nobody sees it. |
 
 ```json
 { "name": "deskuse", "arguments": { "action": "fs_write", "path": "C:\\Work\\project\\todo.txt", "content": "Buy milk\n", "append": true } }
@@ -738,7 +1161,7 @@ Replaces an exact piece of text in a file and returns a diff.
 | `old_text` | string | yes | | Exact text to find. |
 | `new_text` | string | yes | | Replacement text. |
 | `replace_all` | boolean | no | `false` | Replace every occurrence. Without it, `old_text` must occur exactly once. |
-| `reason` | string | no | | Shown in the log. |
+| `reason` | string | no | | Accepted. File writes are never asked about, so nobody sees it. |
 
 ```json
 { "name": "deskuse", "arguments": { "action": "fs_edit", "path": "C:\\Work\\project\\config.ini", "old_text": "debug=false", "new_text": "debug=true" } }
@@ -935,7 +1358,7 @@ Opens a URL in an existing tab or in a new tab.
 | `url` | string | yes | | Address to open. |
 | `tab_id` | string | no | | Tab from `browser_list_tabs`. |
 | `new_tab` | boolean | no | `false` | Open a new tab instead. |
-| `reason` | string | no | | Shown in the log and approval prompt. |
+| `reason` | string | no | | Shown in the approval prompt. |
 
 ```json
 { "name": "deskuse", "arguments": { "action": "browser_navigate", "url": "https://example.com/", "new_tab": true } }
@@ -994,8 +1417,8 @@ Each definition carries MCP tool annotations. `idempotentHint` equals `readOnlyH
 
 | `readOnlyHint` | `destructiveHint` | Tools |
 | --- | --- | --- |
-| true | false | `desktop_status`, `desktop_list_windows`, `desktop_observe`, `desktop_wait`, `shell_read`, `sys_list_processes`, `fs_list`, `fs_read`, `fs_search`, `doc_excel_read`, `doc_word_read`, `doc_pdf_read`, `doc_csv_query`, `browser_list_tabs`, `browser_dom_snapshot`, `browser_scrape` |
-| false | false | `desktop_click`, `desktop_type`, `desktop_hotkey`, `desktop_scroll`, `desktop_drag`, `desktop_window_control`, `desktop_launch_app`, `desktop_clipboard`, `desktop_switch_mode`, `desktop_request_human`, `shell_input`, `browser_navigate` |
+| true | false | `desktop_status`, `desktop_list_windows`, `desktop_observe`, `desktop_find`, `desktop_read`, `desktop_zoom`, `desktop_wait`, `desktop_point`, `shell_read`, `sys_list_processes`, `fs_list`, `fs_read`, `fs_search`, `doc_excel_read`, `doc_word_read`, `doc_pdf_read`, `doc_csv_query`, `browser_list_tabs`, `browser_dom_snapshot`, `browser_scrape` |
+| false | false | `desktop_click`, `desktop_move`, `desktop_type`, `desktop_hotkey`, `desktop_scroll`, `desktop_drag`, `desktop_window_control`, `desktop_launch_app`, `desktop_clipboard`, `desktop_notify`, `desktop_switch_mode`, `desktop_request_human`, `shell_input`, `browser_navigate` |
 | false | true | `deskuse`, `shell_start`, `shell_kill`, `fs_write`, `fs_edit`, `doc_excel_write`, `doc_word_write` |
 
 The server removes every `additionalProperties` key from the schemas before sending them, so that clients with strict schema validators accept them.

@@ -1,24 +1,24 @@
 ---
 title: "Error codes"
-description: "What each DeskUse error code means and what to do: USER_CONTROL, POLICY_DENIED, STALE_ELEMENT, FOCUS_FAILED, APPROVAL_TIMEOUT and others."
+description: "What each DeskUse error code means and what to do: USER_CONTROL, CONTROL_RETURNED, LOOK_ONLY, POLICY_DENIED, AMBIGUOUS, TIMEOUT and others."
 sidebar:
   order: 60
 ---
 
-When a tool call fails, the result has `isError: true` and a JSON text with an `error` code such as `USER_CONTROL` or `STALE_ELEMENT`; this page lists all 17 codes, what causes each one and what the model or you should do next.
+When a tool call fails, the result has `isError: true` and a JSON text with an `error` code such as `USER_CONTROL` or `STALE_ELEMENT`; this page lists all 21 codes, what causes each one and what the model or you should do next.
 
-This page documents version 2.1.1 and was checked against its source code (`crates/winuse-common/src/error.rs` and the places that return each code). Protocol, HTTP and OAuth errors are listed at the end.
+This page documents version 2.2.0 and was checked against its source code (`crates/winuse-common/src/error.rs` and the places that return each code). Protocol, HTTP and OAuth errors are listed at the end.
 
 ## Result shape
 
-A failed `tools/call` is still a normal JSON-RPC result. Its single `text` item holds pretty-printed JSON:
+A failed `tools/call` is still a normal JSON-RPC result. Its first `text` item holds compact JSON:
 
 ```json
 {
   "content": [
     {
       "type": "text",
-      "text": "{\n  \"error\": \"FOCUS_FAILED\",\n  \"message\": \"FOCUS_FAILED: No visible window matched target_window='Notepad'. Call list_windows to inspect available windows.\",\n  \"elapsed_ms\": 412.5\n}"
+      "text": "{\"elapsed_ms\":412.5,\"error\":\"FOCUS_FAILED\",\"message\":\"FOCUS_FAILED: No visible window matched target_window='Notepad'. Call list_windows to inspect available windows.\"}"
     }
   ],
   "isError": true
@@ -27,11 +27,13 @@ A failed `tools/call` is still a normal JSON-RPC result. Its single `text` item 
 
 | Field | Meaning |
 | --- | --- |
-| `error` | The code. One of the 17 below. |
+| `error` | The code. One of the 21 below. |
 | `message` | The code, a colon, and a description in English. Titles of sensitive windows in it are replaced like in other output, the whole message is scrubbed of the server's secrets and by the PII rules, and nothing in it can read as an untrusted-content tag. It is not wrapped in the untrusted-content marker, so the title of an ordinary window or a file name can appear in it. |
 | `elapsed_ms` | Time the call took, in milliseconds. |
 
-A failed [`batch`](./tools.md#batch) uses a different shape; see [Batch failures](#batch-failures). The server's MCP instructions tell the model to stop when it receives `USER_CONTROL`, `EMERGENCY_STOPPED`, `POLICY_DENIED` or `FOCUS_FAILED`, and to choose between the candidates on `AMBIGUOUS`.
+When several controls fit a name, the result has a second `text` item: the list of these controls, inside the untrusted-content marker; see [`AMBIGUOUS`](#ambiguous). A client should pass all text items on to the model, not only the first.
+
+A failed [`batch`](./tools.md#batch) uses a different shape; see [Batch failures](#batch-failures). The server's MCP instructions tell the model to stop when it receives `USER_CONTROL`, `EMERGENCY_STOPPED`, `POLICY_DENIED` or `FOCUS_FAILED`, to observe and go on after `CONTROL_RETURNED`, and to choose between the candidates on `AMBIGUOUS`.
 
 ## Tool error codes
 
@@ -39,56 +41,107 @@ A failed [`batch`](./tools.md#batch) uses a different shape; see [Batch failures
 | --- | --- | --- |
 | [`EMERGENCY_STOPPED`](#emergency_stopped) | The emergency stop is on | you |
 | [`HUMAN_TAKEOVER`](#human_takeover) | You (or the model) handed control to a person | you |
-| [`USER_CONTROL`](#user_control) | You used the mouse or keyboard | you, or wait |
+| [`USER_CONTROL`](#user_control) | You are using the mouse or keyboard | you |
+| [`CONTROL_RETURNED`](#control_returned) | You used the PC and have stopped; the action was not finished | model |
+| [`LOOK_ONLY`](#look_only) | The AI may look at the desktop, not touch it | you |
+| [`CANCELLED`](#cancelled) | The client took the call back | nobody |
 | [`POLICY_DENIED`](#policy_denied) | The policy or a built-in guard refused the action | you |
 | [`APPROVAL_DENIED`](#approval_denied) | You answered "deny" to an approval prompt | model |
 | [`APPROVAL_TIMEOUT`](#approval_timeout) | Nobody answered an approval prompt in time | you |
-| [`ELEMENT_NOT_FOUND`](#element_not_found) | No element with that number | model |
+| [`ELEMENT_NOT_FOUND`](#element_not_found) | No control with that number or name | model |
 | [`STALE_ELEMENT`](#stale_element) | The screen changed since the observation | model |
 | [`STALE_OBSERVATION_ID`](#stale_observation_id) | The observation ID is unknown or expired | model |
 | [`WINDOW_NOT_FOUND`](#window_not_found) | The window handle is not valid any more | model |
 | [`FOCUS_FAILED`](#focus_failed) | The target window could not be found or brought to the front | model, sometimes you |
-| [`AMBIGUOUS`](#ambiguous) | Several windows match `target_window` | model |
+| [`INPUT_BLOCKED`](#input_blocked) | Windows does not let mouse and keyboard input through | you |
+| [`AMBIGUOUS`](#ambiguous) | Several windows or controls fit | model |
 | [`INVALID_PARAMS`](#invalid_params) | Missing or wrong arguments | model |
-| [`TIMEOUT`](#timeout) | An operation did not finish in time | model |
-| [`NOT_SUPPORTED`](#not_supported) | The Chrome extension is not connected, or cannot be used as it is | you |
+| [`TIMEOUT`](#timeout) | Something did not happen, or did not finish, in time | model |
+| [`NOT_SUPPORTED`](#not_supported) | This cannot be done here: the mode, the program or the Chrome extension does not allow it | model or you |
 | [`IO_ERROR`](#io_error) | A file operation failed in Windows | model |
-| [`INTERNAL`](#internal) | Anything else, for example the screen could not be captured | depends |
+| [`INTERNAL`](#internal) | Anything else, for example Windows gave no picture of the screen | depends |
 
 ### `EMERGENCY_STOPPED`
 
 **Message:** `EMERGENCY_STOPPED: Global kill switch is active. Reset emergency stop before resuming.`
 
-**Meaning:** the emergency stop is on. It was triggered with Ctrl+Alt+F12 or Ctrl+Alt+Pause, the console button, or the tray menu. Every tool except `desktop_status` (action `status`) returns this code. Running shell sessions and tracked processes started by the AI were ended; a batch stops before its next step. With strict approvals, every "allow similar" grant given before the stop has ended; resuming does not bring it back.
+**Meaning:** the emergency stop is on. It was triggered with Ctrl+Alt+F12 or Ctrl+Alt+Pause, the **Stop** button of the status pill, the console button, or the tray menu. Every tool except `desktop_status` (action `status`) returns this code. Running shell sessions and tracked processes started by the AI were ended; a batch stops before its next step. With strict approvals, every "allow similar" grant given before the stop has ended; resuming does not bring it back.
 
 **Model:** stop and tell the person. Do not retry.
 
-**You:** when you want the AI to continue, press resume in the console or the tray menu. There is no hotkey to resume. In stdio mode there is no console or tray: restart the server, for example by reconnecting it in your AI client. See [human control](../concepts/human-control.md).
+**You:** when you want the AI to continue, press resume in the status pill, the console or the tray menu. There is no hotkey to resume, and an emergency stop never ends by itself. The pill fades after a while; the next refused call shows it again. In stdio mode there is no console and no tray. If the pill is off there too (`control_guard.overlay.status` or `--no-guards`), restart the server, for example by reconnecting it in your AI client. See [human control](../concepts/human-control.md).
 
 ### `HUMAN_TAKEOVER`
 
 **Message:** `HUMAN_TAKEOVER: User manually took over desktop control.`
 
-**Meaning:** the engine is in human takeover. You started it from the console or tray, or the model called [`request_human`](./tools.md#desktop_request_human). Every tool except `status` returns this code; shell sessions and tracked processes were ended. With strict approvals, every "allow similar" grant given before the takeover has ended.
+**Meaning:** the engine is in human takeover. You started it from the console or the tray, or the model called [`request_human`](./tools.md#desktop_request_human). Every tool except `status` returns this code; shell sessions and tracked processes were ended. With strict approvals, every "allow similar" grant given before the takeover has ended.
 
-**Model:** wait for the person to say they are done. Do not retry in a loop.
+**Model:** wait for the person to say they are done. Do not retry in a loop. To wait inside the call, use `request_human` with `timeout_ms`.
 
-**You:** finish the manual step, then press resume in the console or the tray menu. In stdio mode, restart the server.
+**You:** finish the manual step, then press resume in the status pill, the console or the tray menu. A takeover never ends by itself. In stdio mode the pill is the only place to resume; without it, restart the server.
 
 ### `USER_CONTROL`
 
 **Message:** `USER_CONTROL: Physical mouse or keyboard input detected (<reason>); control yielded back to the user.`
 
-**Meaning:** you used the physical mouse or keyboard. Two cases:
+**Meaning:** you are using the physical mouse or keyboard, so the AI does not. Two cases:
 
-| Case | `<reason>` contains | Ends |
+| Case | `<reason>` | Ends |
 | --- | --- | --- |
-| You clicked, pressed a key or moved the mouse (8 px or more) while the AI was sending input | `physical mouse button click`, `physical keyboard press` or `physical mouse movement` | Only when you press resume in the console or tray. Until then every tool except `status` returns `USER_CONTROL`. |
-| You used the mouse or keyboard shortly before a click, type, hotkey, scroll or drag | `physical user input detected <n>ms ago (cooldown 1500ms)` | By itself after `control_guard.human_yield_cooldown_ms` (1500 ms by default). |
+| You clicked, pressed a key, turned the wheel or moved the mouse while the AI was sending input. This pauses the AI. | `physical mouse button click`, `physical keyboard press`, `physical mouse wheel` or `physical mouse movement` | By itself after `control_guard.resume_after_idle_sec` (10 seconds by default) without input, or when you press resume. |
+| You were typing or moving the mouse when an action was about to begin, and went on for about 4 seconds. | `the person is typing or moving the mouse` | By itself, once you pause for `control_guard.human_yield_cooldown_ms` (1500 ms by default). |
 
-**Model:** stop and tell the person. For the cooldown case, a later retry can succeed.
+A call that meets a pause waits up to 45 seconds for control to come back. It ends with `USER_CONTROL` only if that does not happen in time, or not by itself at all:
 
-**You:** press resume when you want the AI to continue. Human yield is off with `serve --no-guards` or `control_guard.enable_human_yield: false`. In stdio mode there is no resume control. See [human control](../concepts/human-control.md).
+- You interrupted the AI again within 30 seconds after control had gone back to it by itself. Then only resume ends the pause.
+- `resume_after_idle_sec` is `0`, or the status pill is turned off (`control_guard.overlay.status`).
+
+If control does come back in time, looking is simply repeated and any other call ends with [`CONTROL_RETURNED`](#control_returned).
+
+When a long text was interrupted, the reason also says how much of it was typed: `…; 128 of 600 characters were typed`. In a batch the reason can be `the person stopped the AI during this batch`.
+
+**Model:** stop, tell the person, and wait for them. Do not retry in a loop.
+
+**You:** press resume in the status pill, the console or the tray menu when you want the AI to continue. Human yield is off with `serve --no-guards` or `control_guard.enable_human_yield: false`. See [human control](../concepts/human-control.md).
+
+### `CONTROL_RETURNED`
+
+**Message:** `CONTROL_RETURNED: The person used the PC (<reason>), so this action was not carried out, or not to its end. They have stopped since, and control is back. The screen may have changed: call observe, then go on with the task.`
+
+**Meaning:** you used the mouse or keyboard, the call waited, and control has gone back to the AI. The action was not carried out, or only in part: a drag was let go, a text was typed up to some point. It is not repeated by itself, because the screen may look different now.
+
+`observe`, `list_windows`, `find`, `read`, `zoom` and `wait` change nothing. They are repeated by the server and do not end with this code.
+
+A batch keeps the code `USER_CONTROL` for the step that was interrupted, and says `"control": "returned"` next to it; see [Batch failures](#batch-failures).
+
+**Model:** call `observe`, look at what was done and what was not, then go on with the task. Do not repeat the action without looking: half of a text may be in the field already.
+
+**You:** nothing to do. To keep control, press **Stop** in the status pill, or pause the AI in the console or the tray menu.
+
+### `LOOK_ONLY`
+
+**Message:** `LOOK_ONLY: The person lets the AI look at the desktop but not touch it: no mouse, no keyboard, no windows, no programs. Nothing was done. …`
+
+**Meaning:** `control_guard.look_only` is `true` in `config.json`. Refused are `click`, `move`, `type`, `hotkey`, `scroll`, `drag`, `window_control` (except `lock_target` and `unlock_target`), `focus_window`, `launch_app` and clipboard writes, and any call that would have to bring a window to the front. `observe`, `find`, `read`, `zoom`, `point`, `notify`, `wait`, `status` and clipboard reads work.
+
+The setting covers the desktop. It does not cover the shell, file, document and browser tools; turn those off with their own [switches](./config.md#system_tools).
+
+**Model:** do not try another way to do the same. Tell the person what you would do, or show them where with [`point`](./tools.md#desktop_point).
+
+**You:** to let the AI act again, set `control_guard.look_only` to `false` and restart the server.
+
+### `CANCELLED`
+
+**Message:** `CANCELLED: The client took this call back; it was ended where it was.`
+
+**Meaning:** the client sent `notifications/cancelled` for this call, ended its session, or the app that started a stdio server was closed. Input that was under way stops, and every key and button that the server held is let go. A waiting approval prompt goes away. A `shell_start` that was not answered yet ends its command. What was done before that stays done.
+
+The client gets no answer to a call that it took back, so a model normally never sees this code. It can appear in the action log, where a call that was taken back is also written as `taken back by the client`.
+
+**Model:** nothing to do for the call itself. Call `observe` before the next action, because the action may have been carried out in part.
+
+**You:** nothing to fix.
 
 ### `POLICY_DENIED`
 
@@ -96,10 +149,14 @@ A failed [`batch`](./tools.md#batch) uses a different shape; see [Batch failures
 
 **Meaning:** the action was refused. It is not retried and was not executed. Causes:
 
-- an always-denied (L4) policy rule: deny patterns in commands or typed text, starting this program as a server or guest agent from the shell or launch tools (``Starting another DeskUse server or guest agent (this program with `serve`, `guest-agent` or no subcommand) from the shell or launch tools is forbidden.``), sensitive windows (password managers, credential prompts; the message names the program, not the title, for example `Clicking a blocked/sensitive window (<program>) is forbidden.`), password fields (clicked, targeted by `type`, or holding the keyboard focus when `type` has no target), protected system paths, the server's own secret files, writes outside `system_tools.allowed_roots`, the action rate limit (`Exceeded action rate limit (300 actions/min).` by default);
+- an always-denied (L4) policy rule: deny patterns in commands or typed text; starting this program as a server or guest agent from the shell or launch tools (``Starting another DeskUse server or guest agent (this program with `serve`, `guest-agent` or no subcommand) from the shell or launch tools is forbidden.``), sensitive windows (password managers, credential prompts; the message names the program, not the title, for example `Clicking a blocked/sensitive window (<program>) is forbidden.`), password fields (clicked, targeted by `type` in whatever way, or holding the keyboard focus when `type` has no target), protected system paths, the server's own secret files, writes outside `system_tools.allowed_roots`, the action rate limit (`Exceeded action rate limit (300 actions/min).` by default);
 - a GUI action or direct observation aimed at the server's own windows, tray, console, sign-in page, consent or error page, approval dialog or, in HTTP mode, the server's terminal;
 - `window_control` on a sensitive window, its child or a dialog it owns, for every operation except `unlock_target`: `window_control '<operation>' on blocked/sensitive window '[REDACTED_SENSITIVE_WINDOW]' (<program>) is forbidden.`;
 - an action on a numbered element whose position now lies in a sensitive window: `The cached element's position is now inside a blocked/sensitive window (<program>); acting there is forbidden.`;
+- `find`, `read`, `zoom`, `point`, or a control named with `find`, in a sensitive window: `Looking into the blocked/sensitive window '[REDACTED_SENSITIVE_WINDOW]' (<program>) is forbidden.`;
+- `read` of a whole window while a sensitive dialog of it is open: `A blocked/sensitive dialog of '<title>' is open, so the text of this window cannot be read as a whole. Read one control of it with 'find'.`;
+- `type` into something whose click put the keyboard focus into a password field: `The click put the keyboard focus into a password field; nothing was typed. …`;
+- a folder for the clipboard that holds a link or a file that must not be read: `The folder '<path>' cannot be copied: …`;
 - a disabled tool group: `tool group '<group>' is disabled in config.json`;
 - a browser tool with a URL that is not `http://` or `https://`, the server's own console, local API or OAuth address (`browser_navigate`), any loopback URL or host name that resolves to one (`browser_scrape`: `Scraping local loopback addresses is forbidden (the host name resolves to this PC).`), a tab showing the server's console, local API or OAuth pages, or a tab with a sensitive title (`Reading the content of a browser tab whose title marks it as sensitive is forbidden.`);
 - `switch_mode` to `sandbox` or `hyperv` when no guest agent is configured: `Switching to '<mode>' is refused: no guest agent has been configured by the person at the PC (isolation.guest_agent_host in config.json still points at this PC itself). The mode stays '<current>'.`;
@@ -133,11 +190,19 @@ In stdio mode there is no dialog and no console, so with strict approvals every 
 
 ### `ELEMENT_NOT_FOUND`
 
-**Message:** `ELEMENT_NOT_FOUND: SoM element_id=<n> not found in latest observation.`
+**Message, for a number:** `ELEMENT_NOT_FOUND: SoM element_id=<n> not found in latest observation.`
 
-**Meaning:** `element_id` is not in the observation named by `observation_id`, or in the latest observation, or there is no observation yet in the current isolation mode.
+**Message, for a name:** `ELEMENT_NOT_FOUND: Nothing in window '<title>' (<program>) says '<text>'. Call observe to see what is there.`
 
-**Model:** call `observe` and use a number from the new result.
+**Meaning:** there is no such control.
+
+- **A number:** `element_id` is not in the observation named by `observation_id`, or in the latest observation, or there is no observation yet in the current isolation mode.
+- **A name:** nothing in the window fits `find`, together with `role` and `near`. Also when the text of `near` is not on the screen. Which places were searched is described under [Naming a target](./tools.md#naming-a-target).
+- **`scroll` with `find`:** the message says whether the view was scrolled as far as it goes, or there is more to come. In the second case the same call goes on from there.
+
+The action `find` does not end with this code. It answers with `"found": 0`.
+
+**Model:** for a number, call `observe` and use one from the new result. For a name, check that `target_window` is the right window, try fewer words or leave out `role`, scroll with the same `find`, or call `observe` to see how the control is called.
 
 ### `STALE_ELEMENT`
 
@@ -145,23 +210,25 @@ In stdio mode there is no dialog and no console, so with strict approvals every 
 
 **Meaning:** the server refused to act on something that may have changed. Causes:
 
-- the observation is more than 60 seconds old;
+- the observation that `element_id` comes from is more than 60 seconds old;
 - it was taken in another isolation mode;
-- another window is now at the element's position, or covers the target point (`is occluded by window …`);
+- another window covers the target point (`is occluded by window …`), or all places where the control could be hit;
+- the control has moved, and looking for it in its window did not lead to exactly one control of the same kind, name and automation ID;
 - no window is at the target point;
 - the element's name changed (`SoM element #<n> no longer matches the control at its position; call observe again.`; the message quotes neither name), or it became a password field (`SoM element #<n> is now a password input; refusing stale action.`);
-- the live UI Automation check at that point failed or timed out (the server does not act blind);
-- a `type` call without `element_id` or `x`, `y` could not find out which control has the keyboard focus: no answer in time, no UI Automation, an error for the focused control, or a password flag that cannot be read (`Could not check which control has the keyboard focus before typing (…); refusing to type into an unverified control.`), so the password-field check could not run;
+- the program at the target did not answer the live UI Automation check in time (`The program at the target does not answer (…); wait a moment and call observe again.`), or, for `type`, the control could not be checked (`The control at the target could not be checked before typing (…)`);
+- with strict approvals, something else is there after the person was asked: `What <tool> was aimed at changed while the person was asked for approval; nothing was done. Call observe again.`;
+- a `type` call without a target could not find out which control has the keyboard focus: no answer in time, no UI Automation, an error for the focused control, or a password flag that cannot be read (`Could not check which control has the keyboard focus before typing (…); refusing to type into an unverified control.`), so the password-field check could not run;
 - a UI Automation action reported that the element is gone, or that it no longer has the name it was observed with (`UIA element no longer has the name it was observed with; refusing stale invoke`);
 - for the `chrome_*` tools: the tab moved to another site since it was checked, the element reference is from an earlier `chrome_read_page`, or Chrome ended DeskUse's debugger session in the middle of the call (`Chrome detached DeskUse's debugger from this tab while the call was running`). The last one happens when another extension shows a frame of its own in the page, such as a password manager's autofill menu; the action may have been carried out only in part.
 
-**Model:** call `observe` again and retry with the new numbers. If a window covers the target, move or close it first, or ask the person. For a `chrome_*` tool, look at the page again with `chrome_screenshot` or `chrome_read_page` before repeating the action.
+**Model:** call `observe` again and retry with the new numbers, or name the control with `find`, which looks for it at that moment. If a window covers the target, move or close it first, or ask the person. For a `chrome_*` tool, look at the page again with `chrome_screenshot` or `chrome_read_page` before repeating the action.
 
 ### `STALE_OBSERVATION_ID`
 
 **Message:** `STALE_OBSERVATION_ID: observation_id='<id>' not found or expired from cache; call observe again.` (or `belongs to mode '<a>' instead of active mode '<b>'`)
 
-**Meaning:** the server keeps the 24 most recent observations, including the screenshots attached after actions. The ID is older than that, unknown, or from another isolation mode.
+**Meaning:** the server keeps the 24 most recent observations, including the screenshots attached after actions and the pictures of `zoom`. The ID is older than that, unknown, or from another isolation mode.
 
 **Model:** call `observe` and use the new `observation_id`, or omit `observation_id` to use the latest observation.
 
@@ -169,7 +236,7 @@ In stdio mode there is no dialog and no console, so with strict approvals every 
 
 **Message:** `WINDOW_NOT_FOUND: Window handle hwnd=<n> is invalid or no longer exists.`
 
-**Meaning:** the `hwnd` given does not exist any more, or the window locked with `window_control` `lock_target` was closed (the lock is then cleared). `window_control` also returns it when the window, its top-level window or the window that owns it cannot be described; nothing is done then.
+**Meaning:** the `hwnd` given does not exist any more, or the window locked with `window_control` `lock_target` was closed (the lock is then cleared). `window_control` also returns it when the window, its top-level window or the window that owns it cannot be described; nothing is done then. The same code comes when Windows does not carry out the operation, for example because the window hangs, and for an operation that does not exist.
 
 **Model:** call `list_windows` to find the window again, or use `target_window`.
 
@@ -180,22 +247,53 @@ In stdio mode there is no dialog and no console, so with strict approvals every 
 **Meaning:** the server could not make sure that input goes to the intended window, so it sent nothing. Causes:
 
 - `No visible window matched target_window='<text>'`;
-- the window could not be brought to the foreground after two attempts (`refusing to send blind input`), for example because it is minimized, hung, or another program holds the foreground;
+- the window could not be brought to the foreground after two attempts (`refusing to send blind input`), for example because it hangs or another program holds the foreground;
 - a window lookup or foreground check took longer than 3 seconds;
-- `type`, `hotkey` or `scroll` found no foreground window;
+- an action without a target found no foreground window, or `find` had no window to look in;
+- `read` with `selection` was asked for a window that is not in front (`'<title>' is not in front, so its selection cannot be read. …`);
 - typing or a hotkey without `target_window` or `hwnd` while a browser window showing an AI chat (Gemini, AI Studio, Claude, ChatGPT) is in front (`Refusing keyboard input into AI host browser …`).
 
 **Model:** call `list_windows`, then retry with an exact `target_window` or `hwnd`. If it keeps failing, stop and ask the person.
 
 **You:** restore or click the target window once, close dialogs that keep the focus, then let the AI retry.
 
+### `INPUT_BLOCKED`
+
+**Message:** `INPUT_BLOCKED: <reason>`
+
+**Meaning:** Windows does not let the mouse and keyboard input of DeskUse through, so nothing useful can be sent. Two cases:
+
+| Message begins | Cause | What you can do |
+| --- | --- | --- |
+| `The window in front belongs to '<program>', which runs with administrator rights` | Windows drops all input from programs with fewer rights while such a window is in front, wherever the input is aimed. Nothing was sent. | Bring another window to the front, or start DeskUse as administrator. |
+| `Windows did not take the mouse or keyboard input.` | The desktop is locked or disconnected, shows a UAC prompt, or another program blocks input. | Unlock the PC, open the Remote Desktop window again, or answer the prompt. |
+
+A key or button that the server held at that moment is let go as soon as Windows takes input again.
+
+**Model:** do not retry. Tell the person what the message says and wait for them. [`status`](./tools.md#desktop_status) says in `desktop` whether the desktop can be used again. Looking may still work.
+
 ### `AMBIGUOUS`
 
-**Message:** `AMBIGUOUS: Multiple windows matched target_window='<text>'; specify exact 'hwnd' or a more specific 'target_window'. Candidates: [hwnd=… '…' (…); …]`
+**Message, for windows:** `AMBIGUOUS: Multiple windows matched target_window='<text>'; specify exact 'hwnd' or a more specific 'target_window'. Candidates: [hwnd=… '…' (…); …]`
 
-**Meaning:** `target_window` matched more than one visible window. Up to six candidates are listed with their `hwnd`, title and process name.
+**Message, for controls:** `AMBIGUOUS: <n> controls fit '<text>' in window '<title>'. Say which one: with 'nth', with 'near' (a text next to it), with 'role', or with more of its name.`
 
-**Model:** retry with the `hwnd` of the right candidate, or a longer title.
+**Meaning:** what the call names is not exactly one thing. Nothing was done.
+
+- **Windows:** `target_window` matched more than one visible window. Up to six candidates are listed in the message with their `hwnd`, title and process name.
+- **Controls:** several controls fit `find` equally well, or `nth` is larger than their number. For an end of a drag the message names the parameters with their prefix, for example `end_nth`.
+
+The controls are listed in a second `text` item, inside the untrusted-content marker: the first 20, with the `nth` to use and their place in the last picture.
+
+```text
+nth=1: Button 'Delete' at [860, 212, 918, 236]; nth=2: Button 'Delete' at [860, 244, 918, 268]
+```
+
+A control that the last picture does not show is listed without a place. In a batch this list is the field `screen` of the failed step.
+
+**Model:** for windows, retry with the `hwnd` of the right candidate, or a longer title. For controls, retry with `near` if there is a text next to the right one, else with `nth`. If it is not clear which one is meant, look with `observe` or ask the person.
+
+**Client:** show the model both text items. Without the second one it has to look at the screen again.
 
 ### `INVALID_PARAMS`
 
@@ -203,11 +301,16 @@ In stdio mode there is no dialog and no console, so with strict approvals every 
 
 **Meaning:** the arguments are missing, wrong, or refer to something that does not exist. Common reasons:
 
-- a required argument is missing (`missing 'text'`, `click requires 'element_id' or both '(x, y)' coordinates`, `window_control requires 'window_action' …`);
+- a required argument is missing (`missing 'text'`, `click requires 'find', 'element_id' or both '(x, y)' coordinates`, `window_control requires 'window_action' …`);
 - `desktop_clipboard` called directly without a valid `action` (`missing 'action' for clipboard (expected "read" or "write")`, `unknown clipboard action '…' (expected "read" or "write")`);
 - a `filter` on `list_windows` or `browser_list_tabs` that is not a string (`'filter' must be a string`) or longer than 256 characters (`'filter' is too long (at most 256 characters)`);
 - an unknown tool or action (`unknown tool or action '<name>'`);
-- `batch` problems: no steps, more than 25, or a nested `batch`;
+- `find` without a text or with more than 200 characters, an empty `near`, or an unknown `role`;
+- `batch` problems: no steps, more than 50, a nested `batch`, or an unknown `on_fail`;
+- recipes: there is none with this name (the message lists the names), a gap has no value (`'values' lacks: …`), or steps that cannot be kept (`this cannot be kept as a recipe: …`);
+- a key that does not exist (`unknown key: '…'`), or one that cannot be held during a mouse action;
+- an unknown `until`, `level` or `clipboard_action`, a `region` that is not `[left, top, right, bottom]`, more than 200 points in `via`;
+- a `path` for `wait` or `paths` for the clipboard that are not absolute, more than 50 paths, or a folder with more than 5,000 files;
 - a point that is not on any monitor (`does not lie on any active monitor`);
 - files: the path does not exist (`fs_list`), is a folder (`fs_read`), is larger than `system_tools.max_file_read_bytes`, or `fs_edit` found `old_text` zero or several times;
 - shell: unknown or ended session, or stdin closed because the session was not started with `interactive: true`;
@@ -220,19 +323,32 @@ In stdio mode there is no dialog and no console, so with strict approvals every 
 
 **Message:** `TIMEOUT: <reason>`
 
-**Meaning:** an operation did not finish in time:
+**Meaning:** something did not happen, or did not finish, in time:
 
-- a UI Automation action (Invoke or SetValue) started but did not confirm in time. The server then sends no mouse or keyboard input as a fallback, because the first action may already have taken effect (for example a dialog opened);
-- a Chrome DevTools command took more than 10 seconds;
-- writing to a shell session's stdin timed out because the process does not read it.
+- **`wait`:** what the call waited for did not come: `Waited 8.0 s: nothing says 'Done'. Call observe to see what is there instead.` The message says what was missing: a control, a window, a complete file, a change, or a still screen. With `gone`, it can also mean that DeskUse could not tell: `The program did not answer, or its window is behind others and shows its text only in the picture: bring it to the front with focus_window.` Versions up to 2.1.1 answered `matched: false` instead, which counted as a success.
+- **UI Automation:** an action (Invoke or SetValue) started but did not confirm in time. The server then sends no mouse or keyboard input as a fallback, because the first action may already have taken effect (for example a dialog opened).
+- **Chrome DevTools:** a command took more than 10 seconds.
+- **Shell:** writing to a shell session's stdin timed out because the process does not read it.
 
-**Model:** for the UI Automation case, call `observe` to see what happened before you retry; do not repeat the action blind.
+**Model:** after a `wait`, call `observe` to see what is there instead. If the program is still working, wait again, with a larger `timeout_ms` (at most 30000). In the UI Automation case, call `observe` to see what happened before you retry; do not repeat the action blind.
 
 ### `NOT_SUPPORTED`
 
 **Message:** `NOT_SUPPORTED: <reason>`
 
-**Meaning:** returned by the `chrome_*` tools of the [Chrome extension](../guides/chrome-extension.md) when the extension cannot be used as it is. The message says which case applies:
+**Meaning:** what the call asks for cannot be done here. On the desktop:
+
+| Message | Cause | What to do |
+| --- | --- | --- |
+| `'<action>' works on the desktop of this PC only; use observe in a guest mode.` | `read`, `zoom` or `point` in a guest mode. | Use `observe`. |
+| `files can only be put on the clipboard of this PC` | `clipboard` with `paths` in a guest mode. | Copy the file in the guest. |
+| `The guest agent is an older version that cannot do this (…).` | `move`, `modifiers`, `hold_ms`, `repeat` or `via`, and the guest runs DeskUse 2.1.1 or older. | Update DeskUse in the guest. |
+| `The live overlay is off, so nothing can be shown.` | `point` with `--no-guards` or with every part of the overlay turned off. | Describe the place in words. |
+| `The text cannot be read: …` | `read` of a password field, or of a program that does not answer. | Do not try another way for a password field. |
+| `This program does not tell its text, and it is behind other windows.` | `read` could only use the pixels, and they are covered. | Call `focus_window`, then `read` again. |
+| `No text was found in this window, …` | `read` found nothing in any way. | Use `observe` or `zoom`. |
+
+From the `chrome_*` tools of the [Chrome extension](../guides/chrome-extension.md), when the extension cannot be used as it is:
 
 | Message begins | Cause | What to do |
 | --- | --- | --- |
@@ -244,7 +360,7 @@ In stdio mode there is no dialog and no console, so with strict approvals every 
 
 A minimized Chrome window (for screenshots) and a page the extension cannot reach, such as a `chrome://` page, are reported with this code too.
 
-**Model:** do not retry; tell the person what the message asks for.
+**Model:** do not repeat the same call. Do what the message says, or tell the person what it asks for.
 
 ### `IO_ERROR`
 
@@ -262,7 +378,9 @@ A minimized Chrome window (for screenshots) and a page the extension cannot reac
 
 | Message contains | Cause | What to do |
 | --- | --- | --- |
-| `BitBlt/GetDIBits captured 0 scanlines (screen locked or non-interactive session)` | The screen cannot be captured: it is locked, or the server runs in a session without a desktop. | Unlock the PC; run the server in your signed-in desktop session. |
+| `Windows gave no picture of the screen` | The screen cannot be captured: it is locked, the window of the Remote Desktop client is minimized, or the server runs in a session without a desktop. | Unlock the PC, open the Remote Desktop window again, or run the server in your signed-in desktop session. |
+| `another program keeps the clipboard busy` | Another program did not let go of the clipboard. | Try again. |
+| `the program stopped taking text after <n> characters` | A field took only a part of the text. | Look at the field before going on. |
 | `Chrome CDP unreachable at … (launch Chrome with --remote-debugging-port=9222)` | No Chrome with a debugging port at `system_tools.chrome_cdp_url`. | Start Chrome yourself with that port. See [Chrome through the debugging port](../guides/chrome-cdp.md). |
 | `failed spawning shell` | PowerShell, `pwsh` or cmd could not be started. | Check that the chosen shell is installed. |
 | `tasklist failed`, `taskkill failed` | A Windows tool failed. | Retry; report it if it persists. |
@@ -273,18 +391,22 @@ A minimized Chrome window (for screenshots) and a page the extension cannot reac
 
 ## Batch failures
 
-When a step of a [`batch`](./tools.md#batch) fails, the batch stops there and returns `isError: true`. Instead of the shape above, the text item (inside the untrusted-content marker, with a screenshot unless `return_screenshot` is `false`) contains:
+When a step of a [`batch`](./tools.md#batch) fails, the batch stops there and returns `isError: true`. (A step with `on_fail: "continue"` does not stop it. If the batch then reaches its end, `isError` is `false`, `ok` is `false`, and `failed_steps` says how many failed.) Instead of the shape above, the text item (inside the untrusted-content marker, with a screenshot unless `return_screenshot` is `false`) contains:
 
 | Field | Meaning |
 | --- | --- |
 | `ok` | `false` |
-| `completed_steps` | Number of steps that succeeded before the failure. |
+| `completed_steps` | Number of steps that worked. |
 | `failed_step` | 1-based number of the failed step. |
 | `error_code` | The code of the failure, when the step failed with one of the codes above. |
 | `error` | The message. |
-| `steps` | Log of each step run: `step`, `action`, `ok`, and `summary` and `output`, or `error_code` and `error`. |
+| `control` | `returned` when you interrupted the batch and control has come back since. The batch waits for that up to 45 seconds. |
+| `hint` | What to do then: observe, and go on with the task. |
+| `steps` | Log of each step run: `step`, `action`, `ok`, and `summary` and `output`, or `error_code` and `error`. For `AMBIGUOUS` between controls also `screen`, the list of these controls. |
 
-If the AI was stopped between steps (`EMERGENCY_STOPPED`, `HUMAN_TAKEOVER`, `USER_CONTROL`), `error_code` holds that code.
+If the AI was stopped between steps (`EMERGENCY_STOPPED`, `HUMAN_TAKEOVER`, `USER_CONTROL`), `error_code` holds that code, and there is no screenshot unless control has come back.
+
+**Model:** the steps before the failed one are done. Do not send the whole batch again; look at the screenshot and go on from there.
 
 ## JSON-RPC errors
 
@@ -292,12 +414,13 @@ These are protocol errors, returned as a JSON-RPC `error` object instead of a re
 
 | Code | Message | When |
 | --- | --- | --- |
-| `-32700` | `Parse error: …` | The request is not valid JSON. Over stdio also a line that is valid JSON but not a single request object, such as a batch array or an object without `method`: stdio takes one request per line and does not support batches. Over HTTP: status `400`. The reply has no `id` member. |
-| `-32600` | `Invalid Request: …` | `jsonrpc` is not `"2.0"`, or over HTTP: the request object is malformed, `"id": null`, the body is not an object or array, the batch is empty, or `initialize` is inside a batch (status `400`). |
+| `-32700` | `Parse error: …` | The request is not valid JSON. Over HTTP: status `400`. The reply has no `id` member. |
+| `-32600` | `Invalid Request: …` | `jsonrpc` is not `"2.0"`, the request object is malformed (for example without `method`), `"id"` is `null`, the message is not an object or array, the batch is empty, or `initialize` is inside a batch. Over HTTP, a message that is refused as a whole has status `400`. |
 | `-32601` | `Method not found: <method>` | An unknown method with an `id`. |
 | `-32602` | `missing tool name` | `tools/call` without `params.name`. |
+| `-32603` | `Internal error in this tool call` | A bug in the server ended this call. The server goes on. The details are in its log. |
 
-Over stdio, a request with `"id": null` gets no reply at all: the server treats it like a notification.
+Both transports take several requests in one message (a JSON-RPC batch, part of protocol version 2025-03-26). Over stdio each message is one line.
 
 An unknown tool name in `tools/call` is not a JSON-RPC error: it returns a result with `INVALID_PARAMS`.
 

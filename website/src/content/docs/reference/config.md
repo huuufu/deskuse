@@ -8,7 +8,7 @@ sidebar:
 
 DeskUse reads its settings once at start from `config.json` in the data folder (`%LOCALAPPDATA%\DeskUse` by default); `serve` flags override some keys for one run.
 
-This page documents version 2.1.1 and was checked against its source code, `crates/winuse-common/src/config.rs`. The policy file `policy.yaml` has its own page: [policy reference](./policy.md).
+This page documents version 2.2.0 and was checked against its source code, `crates/winuse-common/src/config.rs`. The policy file `policy.yaml` has its own page: [policy reference](./policy.md).
 
 ## Where configuration comes from
 
@@ -50,7 +50,7 @@ Types: `string`, `bool`, integer types (`u8`, `u16`, `u32`, `u64`, `usize`, unsi
 | `data_dir` | string | `%LOCALAPPDATA%\DeskUse` (see above) | Folder for all state. Layout: [data folder](#data-folder-layout). |
 | `policy_path` | string | `<data_dir>\policy.yaml` | Policy file. |
 | `autonomous_mode` | bool | `true` | `true`: high-risk (L3) actions run without asking, so approvals are off. `false`: they need your approval, as with `--strict-approvals`. What this means in practice: [security model](../concepts/security-model.md), [strict approvals](../guides/strict-approvals.md). |
-| `compact_tool_mode` | bool | `true` | `true`: `tools/list` shows only `deskuse`. `false`: 35 tools, as with `--full-tools`. See [tool reference](./tools.md#one-tool-or-35). |
+| `compact_tool_mode` | bool | `true` | `true`: `tools/list` shows only `deskuse`. `false`: 41 tools, as with `--full-tools`. See [tool reference](./tools.md#one-tool-or-41). |
 | `auto_open_pip` | bool | `true` | Not used in this version. |
 | `start_minimized` | bool | `false` | Not used in this version. |
 | `log_level` | string | `"INFO"` | Log filter (case-insensitive, for example `debug`, `warn`), used when `RUST_LOG` is not set. The log goes to stderr only. It is not the HTTP request log `logs\mcp-http.log` (see [data folder layout](#data-folder-layout)), which this key does not affect. |
@@ -104,12 +104,12 @@ How these are used: [observation](../concepts/observation.md).
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `max_image_edge` | u32 | `1280` | Longest edge, in pixels, of screenshots sent to the client. |
+| `max_image_edge` | u32 | `1280` | Longest edge, in pixels, of screenshots sent to the client, also of the enlarged pictures of `zoom` and of a picture read from the clipboard. |
 | `image_format` | string | `"JPEG"` | `"PNG"` (any case) sends PNG; any other value sends JPEG. |
 | `jpeg_quality` | u8 | `78` | JPEG quality, limited to 40 to 98. |
 | `som_max_elements` | usize | `120` | Maximum numbered elements per observation (UI Automation plus OCR). |
 | `enable_ocr_fallback` | bool | `true` | Run OCR automatically when UI Automation finds too few elements. |
-| `ocr_min_uia_elements` | usize | `8` | "Too few" for that fallback. |
+| `ocr_min_uia_elements` | usize | `8` | "Too few" for that fallback. A window with fewer controls than this counts as one that shows its text only in the picture (see [`wait`](./tools.md#desktop_wait)). |
 | `uia_max_depth` | u32 | `14` | How deep the UI Automation tree is walked. |
 | `uia_timeout_sec` | f64 | `2.5` | Time limit for collecting UI Automation elements. |
 
@@ -129,22 +129,51 @@ Only `host` is a complete mode. Read [isolation modes](../concepts/isolation-mod
 
 ### `control_guard`
 
-What these protect: [human control](../concepts/human-control.md). `serve --no-guards` turns off the first, second and fifth key for one run.
+What these protect: [human control](../concepts/human-control.md). `serve --no-guards` turns off everything in this section for one run, except `look_only`.
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `enable_human_yield` | bool | `true` | Watch the physical mouse and keyboard: input during an AI action pauses the AI until you resume; input just before an action makes it wait (see the next key). |
-| `enable_amber_border` | bool | `true` | Show the amber border while the AI sends input. |
-| `consent_countdown_sec` | u32 | `0` | Not used in this version. |
-| `human_yield_cooldown_ms` | u64 | `1500` | After physical input, GUI input actions (click, type, hotkey, scroll, drag) are refused with `USER_CONTROL` for this long. This wait ends by itself; a pause caused by input during an action does not. |
+| `look_only` | bool | `false` | `true`: the AI may look at the desktop but not touch it. Mouse, keyboard, window changes, program starts and clipboard writes fail with [`LOOK_ONLY`](./error-codes.md#look_only). It does not cover the shell, file, document and browser tools; turn those off under [`system_tools`](#system_tools). |
+| `enable_human_yield` | bool | `true` | Watch the physical mouse and keyboard. Input during an AI action pauses the AI. Input just before an action makes the action wait. |
+| `count_remote_input` | bool | `false` | `true`: input that another program sends counts like yours and pauses the AI too. For a person who uses this PC through remote-control software or an input aid that sends its input by program. Any other program that sends input then interrupts the AI as well. Such input never counts as a sign that a person is at the PC when an approval is answered. |
+| `resume_after_idle_sec` | u32 | `10` | A pause that your input caused ends by itself after this many seconds without input. The status pill counts them down. `0`: it ends only when you press resume. While `overlay.status` is off it works like `0`, because control must not go back unannounced. If you interrupt the AI again within 30 seconds after it resumed by itself, that pause ends only when you press resume. A takeover and an emergency stop never end by themselves. |
+| `human_yield_cooldown_ms` | u64 | `1500` | An action with the mouse or keyboard begins only when you have not used them for this long. It waits for the rest of this time. If you go on for about 4 seconds, it fails with [`USER_CONTROL`](./error-codes.md#user_control). `0` turns the wait off. |
+| `enable_amber_border` | bool | `true` | Light up the edges of all screens while the AI is in control. |
 | `enable_global_hotkey` | bool | `true` | Register the emergency-stop hotkeys Ctrl+Alt+F12 and Ctrl+Alt+Pause. |
+| `consent_countdown_sec` | u32 | `0` | Not used in this version. |
+
+What `overlay` contains is described next.
+
+### `control_guard.overlay`
+
+The live overlay shows what the AI is doing on the desktop. These keys change only what is drawn, with one exception: without the status pill, a pause does not end by itself (see `resume_after_idle_sec` above). Clicks go through the overlay, except on the buttons of the pill. It is never in the screenshots that the AI gets.
+
+| Key | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `pointer` | bool | `true` | Draw the pointer of the AI with its light and label, the rings of a click, and the frame around the control that is about to be used. [`point`](./tools.md#desktop_point) needs it to be seen. |
+| `status` | bool | `true` | Show the status pill at the top of the screen. It says what is happening, shows what [`notify`](./tools.md#desktop_notify) and [`request_human`](./tools.md#desktop_request_human) say, and has the **Resume** and **Stop** buttons while you are in control. |
+| `linger_sec` | u32 | `12` | Seconds the overlay stays after the last action of the AI. Limited to 1 to 600. |
+| `motion` | string | `"auto"` | `"auto"` follows the animation setting of Windows, `"full"` always moves, `"reduced"` never does. |
+| `show_in_recordings` | bool | `false` | `true`: the overlay is visible in screen recordings and screen sharing too. |
+
+An example that keeps the pill, turns the lit edges and the pointer off, and gives control back after 20 seconds:
+
+```json
+{
+  "control_guard": {
+    "enable_amber_border": false,
+    "resume_after_idle_sec": 20,
+    "overlay": { "pointer": false }
+  }
+}
+```
 
 ### `system_tools`
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `enable_shell` | bool | `true` | Offer the shell tools (`shell_start`, `shell_read`, `shell_input`, `shell_kill`, `sys_list_processes`). |
-| `enable_filesystem` | bool | `true` | Offer the file tools (`fs_*`). |
+| `enable_filesystem` | bool | `true` | Offer the file tools (`fs_*`). It also covers `wait` with `path` and `clipboard` with `paths`. |
 | `enable_documents` | bool | `true` | Offer the document tools (`doc_*`). |
 | `enable_browser` | bool | `true` | Offer the browser tools (`browser_*`). |
 | `shell_default_timeout_sec` | u64 | `30` | How long `shell_start` waits before returning when the call gives no `timeout_ms`. |
@@ -156,7 +185,7 @@ What these protect: [human control](../concepts/human-control.md). `serve --no-g
 | `chrome_blocked_sites` | string[] | 29 entries: `*bank*`, `paypal.com`, `alipay.com`, `dashboard.stripe.com`, `binance.com` and other banking, payment and crypto-exchange hosts | Hosts the `chrome_*` tools refuse, as a tab and as an embedded frame. `example.com` covers that host and its subdomains; `*word*` covers every host that contains `word`. A `config.json` without the key gets the default list; an empty list blocks nothing. |
 | `chrome_allow_javascript` | bool | `false` | Offer `chrome_javascript`, which runs the AI's script in your signed-in pages. Off, the action is not listed and its calls fail with `POLICY_DENIED`. See [JavaScript is off by default](../guides/chrome-extension.md#javascript-is-off-by-default). |
 
-A disabled group is removed from the tool list and its calls fail with `POLICY_DENIED`; `sys_list_processes` still runs when called by name. `chrome_upload` reads local files, so it goes with `enable_filesystem`. See [tool reference](./tools.md#one-tool-or-35).
+A disabled group is removed from the tool list and its calls fail with `POLICY_DENIED`; `sys_list_processes` still runs when called by name. `chrome_upload` reads local files, so it goes with `enable_filesystem`. See [tool reference](./tools.md#one-tool-or-41).
 
 ### Keys that are read but not used
 
@@ -176,6 +205,7 @@ Through the tools, the policy denies reading `config.json`, `oauth\` and `tsnet_
 | `policy.yaml` | first `serve` | Copy of the built-in default policy; you can edit it; reloaded when it changes. |
 | `oauth\store.json` | first OAuth registration or token | Authorized OAuth clients and all tokens, in plain text. |
 | `logs\mcp-http.log` | HTTP mode, first request | One line for every request to the MCP, OAuth and discovery endpoints: time, method, path, JSON-RPC method and tool action, the first 8 characters of the session ID, status, size, duration, user agent. No arguments, results or tokens. At 5 MiB it is renamed to `mcp-http.log.1`, replacing the one before. |
+| `recipes\` | first [recipe](./tools.md#recipes) | One JSON file per recipe, `recipe-<name>.json`, with its steps in plain text. Delete a file to delete the recipe. The policy does not protect this folder; the steps are checked every time they run. |
 | `exports\` | every start | Default output folder of `build-skill`. |
 | `sandbox_share\` | every start | Created; not otherwise used. |
 | `tsnet_state\` | tunnel mode `tsnet` (or `auto` choosing it) | Identity and state of the bundled Tailscale node. Deleted by "Switch Tailscale account" in the console. |
