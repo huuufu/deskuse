@@ -6,7 +6,7 @@ sidebar:
   order: 0
 ---
 
-AI クライアントを接続するには、クライアントの MCP 設定に DeskUse を追加します。同じパソコン上のクライアントは stdio でサーバーを自分で起動し、ベンダーのクラウドで動くクライアントは OAuth 付きの HTTPS でサーバーに接続します。
+このパソコン上の AI クライアントを接続するには、`deskuse.exe connect` を実行してクライアントの MCP 設定に DeskUse を追加するか、手動で追加します。ベンダーのクラウドで動くクライアントは、OAuth 付きの HTTPS でパソコンに接続します。
 
 MCP（Model Context Protocol）は、AI クライアントがツールを呼び出すためのプロトコルです。どちらの接続方法でも提供されるツールは同じで、既定では `deskuse` の 1 つ、`--full-tools` を付けると 41 個のツール（`deskuse` と、40 個の個別のツール）です。
 
@@ -18,6 +18,19 @@ MCP（Model Context Protocol）は、AI クライアントがツールを呼び�
 | ベンダーのクラウド上（Gemini アプリ、claude.ai） | **リモート（Streamable HTTP + OAuth）。** クライアントがあなたの MCP URL を呼び出します | 公開 HTTPS アドレスを持ち、HTTP モードで動いている DeskUse と、パソコンに表示される 6 桁のペアリングコード。[リモートアクセス](../guides/remote-access.md)をご覧ください |
 
 両方に対応しているクライアントなら、まずローカルから始めてください。関わる仕組みが少なくて済みます。
+
+## コマンド 1 つで追加する
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect
+C:\Tools\deskuse\deskuse.exe connect cursor
+```
+
+1 行目は、このパソコンで見つかった AI クライアントを一覧表示します。2 行目は、そのうちの 1 つに DeskUse を追加します。追加したら、クライアントを再起動してください。対応しているのは、Claude Code、Claude Desktop、Codex、Cursor、VS Code（GitHub Copilot）、Gemini CLI、Antigravity、Cline です。コマンドで使う名前、書き込まれる内容、外す方法は、[`connect`](../reference/cli.md#connect) で説明しています。
+
+DeskUse を単独で起動している場合は、[コンソール](../guides/autostart-and-tray.md#the-local-console)のボタンでも同じことができます。**接続**、**この PC のエージェント**の順に進んでください。
+
+手動で設定する場合や、`connect` が対応していないクライアントの場合は、各クライアントのページをご覧ください。
 
 ## クライアント一覧
 
@@ -41,7 +54,7 @@ MCP（Model Context Protocol）は、AI クライアントがツールを呼び�
 
 ## どのクライアントでも同じブロック
 
-ほとんどのローカルクライアントは、次のブロックを受け付けます。キーの名前は各クライアントのページに従ってください（多くのクライアントでは `mcpServers` です）。
+クライアントを手動で設定するときは、次のブロックを追加します。ほとんどのローカルクライアントが受け付けます。キーの名前は各クライアントのページに従ってください（多くのクライアントでは `mcpServers` です）。
 
 ```json
 {
@@ -68,6 +81,8 @@ Windows での注意点：
 | --- | --- |
 | `--full-tools` | `deskuse` だけでなく、41 個のツール（`deskuse` と、40 個の個別のツール）を一覧表示します |
 | `--strict-approvals` | 高リスクの操作の前に、パソコン上の Windows ダイアログで確認します。[厳格承認モード](../guides/strict-approvals.md)をご覧ください |
+
+`deskuse connect` は、この 2 つを書き込みません。エントリーに手動で追加しても、あとでそのクライアントに対して `connect` を実行すると取り除かれます。[`config.json`](../reference/config.md) の `"compact_tool_mode": false` と `"autonomous_mode": false` には同じ効果があり、すべてのクライアントに適用されます。
 
 別の設定ファイルを使うには、`"serve"` の前に `"--config", "C:\\path\\to\\config.json"` を入れます。[コマンドラインリファレンス](../reference/cli.md)をご覧ください。
 

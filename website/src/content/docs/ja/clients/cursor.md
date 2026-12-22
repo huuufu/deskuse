@@ -6,7 +6,7 @@ sidebar:
   order: 30
 ---
 
-Cursor に Windows アプリを操作させるには、`~/.cursor/mcp.json`（すべてのプロジェクト）または `.cursor/mcp.json`（1 つのプロジェクト）に、`deskuse.exe serve --stdio` を起動する `deskuse` エントリーを追加します。
+Cursor に Windows アプリを操作させるには、`C:\Tools\deskuse\deskuse.exe connect cursor` を実行し、Cursor を再起動します。
 
 :::caution[Cursor のドキュメントは現在「Grok Build」になっています]
 Cursor の MCP のドキュメントは現在 `docs.grok.com` にリダイレクトされ、製品は「Grok Build」と呼ばれています。設定ファイルは引き続き `.cursor` フォルダーと `mcp.json` という名前を使います。製品名、メニュー、パスは今後も変わる可能性があります。内容が合わないときは、下のベンダーのページを確認してください。
@@ -32,6 +32,16 @@ Cursor の MCP のドキュメントは現在 `docs.grok.com` にリダイレク
 
 ## ローカル接続の設定（stdio）
 
+次のコマンドを実行してから、Cursor を再起動します。
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect cursor
+```
+
+下に示すエントリーが、すべてのプロジェクトで使われる `~/.cursor/mcp.json` に追加されます。ファイルのほかの部分は変わりません。そのあとサイドバーの **Customize** を開き、`deskuse` のトグルがオンになっていることを確認します。コマンドの詳細は [`connect`](../reference/cli.md#connect) をご覧ください。
+
+### 手動で設定する
+
 1. 設定ファイルを開くか、作成します。
    - すべてのプロジェクト用：`~/.cursor/mcp.json`、つまり `%USERPROFILE%\.cursor\mcp.json`
    - 1 つのプロジェクト用：プロジェクトフォルダー内の `.cursor\mcp.json`
@@ -55,7 +65,7 @@ Cursor の MCP のドキュメントは現在 `docs.grok.com` にリダイレク
 
 クラウドエージェントは `~/.cursor/mcp.json` を読みません。この設定は、あなたのパソコン上のエディターとターミナルアプリ向けです。
 
-DeskUse には、ワンクリックでインストールできるリンクはありません。そのようなリンクにはプログラムの絶対パスを含める必要があり、絶対パスはパソコンごとに異なるためです。
+DeskUse には、ワンクリックでインストールできるリンクはありません。そのようなリンクにはプログラムの絶対パスを含める必要があり、絶対パスはパソコンごとに異なるためです。`connect` を使えば、正しいパスが書き込まれます。
 
 ## リモート接続の設定（HTTPS + OAuth）
 

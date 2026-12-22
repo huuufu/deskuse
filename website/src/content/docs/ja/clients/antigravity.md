@@ -6,7 +6,7 @@ sidebar:
   order: 80
 ---
 
-Antigravity を、Windows 向けの Computer Use（AI にパソコンを操作させること）を行う MCP サーバーに接続するには、`~/.gemini/config/mcp_config.json` に、`deskuse.exe serve --stdio` を起動する `deskuse` エントリーを追加します。
+Antigravity を、Windows 向けの Computer Use（AI にパソコンを操作させること）を行う MCP サーバーに接続するには、`C:\Tools\deskuse\deskuse.exe connect antigravity` を実行し、Antigravity の MCP サーバーを再読み込みします。
 
 :::note[状態：導出・未検証]
 - **検証状況：** ドキュメントとコードからの導出、未検証。Antigravity と DeskUse を組み合わせたエンドツーエンドの実行は、まだ誰も行っていません。
@@ -29,6 +29,16 @@ Gemini CLI のドキュメントによると、無料枠と Google One のユー
    JSON のレポートを出力するだけで、何も変更しません。`winrt_ocr_available` が `true` で、`monitors` にお使いの画面が並んでいれば問題ありません。このプログラムはコード署名されていないため、初回の実行時に Windows が警告を表示することがあります。[Windows によって PC が保護されました](../help/smartscreen.md)をご覧ください。
 
 ## ローカル接続の設定（stdio）
+
+次のコマンドを実行してから、MCP サーバーを再読み込みします（下の手順 3）。
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect antigravity
+```
+
+手順 2 のエントリーが、CLI と IDE がすべてのプロジェクトで読み込む `~/.gemini/config/mcp_config.json` に追加されます。ファイルのほかの部分は変わりません。Antigravity App は別のファイルを使うことがあります。その場所の調べ方は手順 1 にあります。コマンドの詳細は [`connect`](../reference/cli.md#connect) をご覧ください。
+
+### 手動で設定する
 
 1. 設定ファイルの場所を確認します。
 

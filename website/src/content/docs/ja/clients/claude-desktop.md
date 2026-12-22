@@ -6,7 +6,7 @@ sidebar:
   order: 20
 ---
 
-Claude Desktop に Windows パソコンを操作させるには、`%APPDATA%\Claude\claude_desktop_config.json` に DeskUse を追加してアプリを再起動します。claude.ai から使うには、DeskUse の HTTPS アドレスをカスタムコネクターとして追加します。
+Claude Desktop に Windows パソコンを操作させるには、`C:\Tools\deskuse\deskuse.exe connect claude-desktop` を実行してアプリを再起動します。claude.ai から使うには、DeskUse の HTTPS アドレスをカスタムコネクターとして追加します。
 
 :::note[状態：導出・未検証]
 - **検証状況：** ドキュメントとコードからの導出、未検証。Claude Desktop や claude.ai と DeskUse を組み合わせたエンドツーエンドの実行は、まだ誰も行っていません。
@@ -32,6 +32,16 @@ Claude Desktop に Windows パソコンを操作させるには、`%APPDATA%\Cla
    JSON のレポートを出力するだけで、何も変更しません。`winrt_ocr_available` が `true` で、`monitors` にお使いの画面が並んでいれば問題ありません。このプログラムはコード署名されていないため、初回の実行時に Windows が警告を表示することがあります。[Windows によって PC が保護されました](../help/smartscreen.md)をご覧ください。
 
 ## ローカル接続の設定（Claude Desktop）
+
+次のコマンドを実行してから、Claude Desktop を完全に終了し、もう一度起動します（下の手順 3）。
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect claude-desktop
+```
+
+手順 2 のエントリーが `%APPDATA%\Claude\claude_desktop_config.json` に追加されます。ファイルのほかの部分は変わりません。サーバーが追加されたことを確認する方法は、手順 4 にあります。Microsoft Store からインストールした Claude Desktop を使っている場合は、下の囲みをお読みください。コマンドの詳細は [`connect`](../reference/cli.md#connect) をご覧ください。
+
+### 手動で設定する
 
 1. Claude Desktop で、アプリのメニューから **Settings** を開き（チャット内のアカウント設定ではありません）、**Developer**、**Edit Config** の順に選びます。`%APPDATA%\Claude\claude_desktop_config.json` が開きます。ファイルがなければ作成されます。
 2. `deskuse` のエントリーを追加します。ファイルにすでに `mcpServers` オブジェクトがある場合は、ファイルを置き換えずに、その中にエントリーを追加します。

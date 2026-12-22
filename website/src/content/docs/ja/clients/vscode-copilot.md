@@ -6,7 +6,7 @@ sidebar:
   order: 40
 ---
 
-VS Code の GitHub Copilot に、Windows 向けの Computer Use（AI にパソコンを操作させること）を行う MCP サーバーを追加するには、`~/.copilot/mcp-config.json` に、`deskuse.exe serve --stdio` を起動する `deskuse` エントリーを追加します。
+VS Code の GitHub Copilot に、Windows 向けの Computer Use（AI にパソコンを操作させること）を行う MCP サーバーを追加するには、`C:\Tools\deskuse\deskuse.exe connect vscode` を実行し、VS Code を再起動します。
 
 :::note[状態：導出・未検証]
 - **検証状況：** ドキュメントとコードからの導出、未検証。VS Code の GitHub Copilot と DeskUse を組み合わせたエンドツーエンドの実行は、まだ誰も行っていません。
@@ -29,6 +29,16 @@ VS Code の GitHub Copilot に、Windows 向けの Computer Use（AI にパソ�
    JSON のレポートを出力するだけで、何も変更しません。`winrt_ocr_available` が `true` で、`monitors` にお使いの画面が並んでいれば問題ありません。このプログラムはコード署名されていないため、初回の実行時に Windows が警告を表示することがあります。[Windows によって PC が保護されました](../help/smartscreen.md)をご覧ください。
 
 ## ローカル接続の設定（stdio）
+
+次のコマンドを実行してから、VS Code を再起動します。
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect vscode
+```
+
+[ファイルを直接編集する](#by-editing-the-file)に示すエントリーが、Copilot harness のファイルである `~/.copilot/mcp-config.json` に追加されます。ファイルのほかの部分は変わりません。コマンドの詳細は [`connect`](../reference/cli.md#connect) をご覧ください。
+
+続く節では、手動で設定する方法を説明します。どれか 1 つを行えば十分です。
 
 ### ガイド付きの設定を使う
 

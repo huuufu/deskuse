@@ -6,7 +6,7 @@ sidebar:
   order: 90
 ---
 
-Cline から Windows デスクトップを操作できるようにするには、`cline_mcp_settings.json` に、`deskuse.exe serve --stdio` を起動する `deskuse` エントリーを追加します。
+Cline から Windows デスクトップを操作できるようにするには、`C:\Tools\deskuse\deskuse.exe connect cline` を実行し、Cline を再起動します。
 
 :::note[状態：導出・未検証]
 - **検証状況：** ドキュメントとコードからの導出、未検証。Cline と DeskUse を組み合わせたエンドツーエンドの実行は、まだ誰も行っていません。
@@ -27,6 +27,16 @@ Cline から Windows デスクトップを操作できるようにするには�
    JSON のレポートを出力するだけで、何も変更しません。`winrt_ocr_available` が `true` で、`monitors` にお使いの画面が並んでいれば問題ありません。このプログラムはコード署名されていないため、初回の実行時に Windows が警告を表示することがあります。[Windows によって PC が保護されました](../help/smartscreen.md)をご覧ください。
 
 ## ローカル接続の設定（stdio）
+
+次のコマンドを実行してから、Cline を再起動します。
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect cline
+```
+
+下に示すエントリーが `~/.cline/data/settings/cline_mcp_settings.json` に追加されます。ファイルのほかの部分は変わりません。`CLINE_MCP_SETTINGS_PATH` を設定している場合や、エディター拡張機能にサーバーが表示されない場合は、手動で設定してください。コマンドの詳細は [`connect`](../reference/cli.md#connect) をご覧ください。
+
+### 手動で設定する
 
 1. `cline_mcp_settings.json` を開きます。
    - **エディター拡張機能：** Cline のパネルで、上部ツールバーにある MCP サーバーのアイコンを選び、**Configure** タブを開いて **Configure MCP Servers** をクリックします。

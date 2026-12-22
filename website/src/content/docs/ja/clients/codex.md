@@ -6,7 +6,7 @@ sidebar:
   order: 50
 ---
 
-Codex で Windows 向けの MCP による Computer Use（AI にパソコンを操作させること）を使うには、`codex mcp add deskuse -- C:\Tools\deskuse\deskuse.exe serve --stdio` を実行するか、Codex の `config.toml` に `[mcp_servers.deskuse]` テーブルを追加します。
+Codex で Windows 向けの MCP による Computer Use（AI にパソコンを操作させること）を使うには、`C:\Tools\deskuse\deskuse.exe connect codex` を実行し、Codex を再起動します。
 
 :::note[状態：導出・未検証]
 - **検証状況：** ドキュメントとコードからの導出、未検証。Codex CLI や ChatGPT デスクトップアプリと DeskUse を組み合わせたエンドツーエンドの実行は、まだ誰も行っていません。
@@ -29,6 +29,16 @@ Codex で Windows 向けの MCP による Computer Use（AI にパソコンを�
    JSON のレポートを出力するだけで、何も変更しません。`winrt_ocr_available` が `true` で、`monitors` にお使いの画面が並んでいれば問題ありません。このプログラムはコード署名されていないため、初回の実行時に Windows が警告を表示することがあります。[Windows によって PC が保護されました](../help/smartscreen.md)をご覧ください。
 
 ## ローカル接続の設定（stdio）
+
+次のコマンドを実行してから、Codex を再起動します。
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect codex
+```
+
+[下に示すテーブル](#by-editing-configtoml)が `config.toml` に追加されます。ファイルのほかの部分は変わりません。そのあと Codex で `/mcp` と入力すると、有効なサーバーが表示されます。ChatGPT デスクトップアプリと IDE 拡張機能も、同じファイルを読み込みます。コマンドの詳細は [`connect`](../reference/cli.md#connect) をご覧ください。
+
+続く 3 つの節では、手動で設定する方法を説明します。どれか 1 つを行えば十分です。
 
 ### `codex mcp add` を使う
 

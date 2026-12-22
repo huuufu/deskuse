@@ -6,7 +6,7 @@ sidebar:
   order: 70
 ---
 
-Gemini CLI から Windows デスクトップを操作できるようにするには、`~/.gemini/settings.json` の `mcpServers` の下に、`deskuse.exe serve --stdio` を起動する `deskuse` エントリーを追加します。
+Gemini CLI から Windows デスクトップを操作できるようにするには、`C:\Tools\deskuse\deskuse.exe connect gemini-cli` を実行し、Gemini CLI を再起動します。
 
 :::caution[Gemini CLI と Antigravity CLI]
 Gemini CLI 自身のドキュメントには、「Unpaid tier and Google One users: Gemini CLI was replaced by Antigravity CLI on June 18th, 2026.」（無料枠と Google One のユーザーについては、2026 年 6 月 18 日に Gemini CLI が Antigravity CLI に置き換えられた）と書かれています。これに当てはまる場合は、代わりに [Antigravity](./antigravity.md) のページをご覧ください。Antigravity は、別のファイルと別のキーを使います。
@@ -19,7 +19,7 @@ Gemini CLI 自身のドキュメントには、「Unpaid tier and Google One use
 - **ベンダーのドキュメント：** [MCP servers with Gemini CLI](https://geminicli.com/docs/tools/mcp-server/)
 :::
 
-DeskUse は、Google とは提携・関係のない独立したプロジェクトです。名前に「Gemini」が入っていても、Gemini CLI の一部ではありません。
+DeskUse は、Google とは提携・関係のない独立したプロジェクトです。
 
 ## 始める前に
 
@@ -33,6 +33,16 @@ DeskUse は、Google とは提携・関係のない独立したプロジェク�
    JSON のレポートを出力するだけで、何も変更しません。`winrt_ocr_available` が `true` で、`monitors` にお使いの画面が並んでいれば問題ありません。このプログラムはコード署名されていないため、初回の実行時に Windows が警告を表示することがあります。[Windows によって PC が保護されました](../help/smartscreen.md)をご覧ください。
 
 ## ローカル接続の設定（stdio）
+
+次のコマンドを実行してから、Gemini CLI を再起動します。
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect gemini-cli
+```
+
+下に示すエントリーが、すべてのプロジェクトで使われる `~/.gemini/settings.json` に追加されます。ファイルのほかの部分は変わりません。そのあと Gemini CLI で `/mcp` と入力すると、サーバーとその状態が表示されます。コメントを含む `settings.json` は変更されないため、その場合は手動でエントリーを追加してください。コマンドの詳細は [`connect`](../reference/cli.md#connect) をご覧ください。
+
+### 手動で設定する
 
 1. すべてのプロジェクトで使うには、`~/.gemini/settings.json`、つまり `%USERPROFILE%\.gemini\settings.json` を開くか、作成します。1 つのプロジェクトだけで使う場合は、プロジェクトフォルダー内の `.gemini\settings.json` を使います。
 2. エントリーを追加します。ファイルにすでに設定や `mcpServers` オブジェクトがある場合は、その中に `deskuse` を追加します。ファイルを置き換えないでください。

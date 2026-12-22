@@ -24,7 +24,7 @@ sidebar:
 | 項目 | 主な事実 |
 | --- | --- |
 | ツール | 既定では統合ツール `deskuse` の 1 つだけ。`--full-tools` では 41 個：`deskuse` に加えて、デスクトップ 20 個、シェルとプロセス 5 個、ファイル 5 個、文書 6 個、ブラウザー 4 個。 |
-| コマンド | `serve`、`autostart`、`guest-agent`、`doctor`、`benchmark`、`build-skill`、`tools`、`config`。コマンドを指定しない場合は `serve --open-ui` と同じ。 |
+| コマンド | `serve`、`connect`、`autostart`、`guest-agent`、`doctor`、`benchmark`、`build-skill`、`tools`、`config`。Chrome 拡張機能用に `chrome-install`、`chrome-uninstall`、`chrome-status`。コマンドを指定しない場合は `serve --open-ui` と同じ。 |
 | 設定 | `%LOCALAPPDATA%\DeskUse\config.json`。初回の起動時に作成される。`serve` のフラグは、その回の実行に限ってこれより優先される。 |
 | ポリシー | 同じフォルダーにある `policy.yaml`。編集内容は再起動しなくても反映される。既定の内容はどの言語でも同じ。既存のファイルは、新しいバージョンにしても更新されない。 |
 | UI の言語 | 英語、日本語、簡体字中国語のいずれか。`--lang`、`DESKUSE_LANG`、`config.json` の `language`、または Windows の表示言語で決まる。サーバーがモデルに送る内容は常に英語。 |

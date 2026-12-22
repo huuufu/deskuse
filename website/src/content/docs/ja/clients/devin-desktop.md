@@ -42,7 +42,7 @@ Devin Desktop の MCP のページ（2026-12-03 に確認）には、次のよ�
 - **Windows でのパス。** デスクトップ版のページには `~/.config/devin/mcp_config.json` と、CLI のページには Windows 用として `%APPDATA%\devin\mcp_config.json` と書かれています。Devin Desktop が Windows でどちらを使うのかは、わかっていません。
 - **DeskUse へのサインイン。** DeskUse は、Dynamic Client Registration と、認可ページでの 6 桁のペアリングコードを提供しています。Devin Desktop の OAuth のフローがこれで動くかどうかは、未検証です。
 
-これらが確認されるまでは、画面上でコマンドを入力できるようであれば、**Customize > MCPs** からサーバーを追加してください。DeskUse に必要な設定は、どのクライアントでも同じです。
+これらが確認されるまで、`deskuse connect` は Devin Desktop に対応しません。画面上でコマンドを入力できるようであれば、**Customize > MCPs** からサーバーを追加してください。DeskUse に必要な設定は、どのクライアントでも同じです。
 
 | 設定 | 値 |
 | --- | --- |

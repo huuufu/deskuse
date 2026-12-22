@@ -1,12 +1,12 @@
 ---
 title: "クイックスタート：Windows で MCP サーバーを設定する"
-description: "Windows で MCP サーバーを設定する手順。DeskUse を入手し、doctor で確認して Claude Code、Cursor、Codex に追加。トンネル・アカウント不要。"
+description: "Windows で MCP サーバーを設定する手順。DeskUse を入手し、doctor で確認して、Claude Code、Cursor、Codex などにコマンド 1 つで追加します。トンネルもアカウントも不要です。"
 sidebar:
   label: "クイックスタート"
   order: 20
 ---
 
-Claude Code、Cursor、Codex などのローカルの AI クライアントに Windows パソコンを操作させるには、DeskUse をフォルダーに展開し、`deskuse.exe doctor` でパソコンを確認してから、`deskuse.exe serve --stdio` を実行するエントリーをクライアントの MCP 設定に 1 つ追加します。
+Claude Code、Cursor、Codex などのローカルの AI クライアントに Windows パソコンを操作させるには、DeskUse をフォルダーに展開し、`deskuse.exe doctor` でパソコンを確認してから、`deskuse.exe connect` でクライアントに DeskUse を追加します。
 
 このページでは、ローカル（stdio）接続を設定します。クライアントが自分でサーバーを起動するため、アカウントもトンネルも、ポートの開放も必要ありません。Gemini アプリなどのクラウド上のアプリから使う場合は、[リモートアクセス](../guides/remote-access.md)をご覧ください。
 
@@ -65,27 +65,42 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ## 3. stdio でクライアントを接続する
 
-以下から、お使いのクライアントを選んでください。どの設定例も `serve --stdio` でサーバーを起動します。設定例は各ベンダーのドキュメントに記載された形式に従っていますが、エンドツーエンドではまだ検証していません。詳細、そのほかのクライアント、既知の問題は、リンク先のクライアント別のページにあります。
+1. このパソコンで DeskUse が見つけた AI クライアントを確認します。
 
-### Claude Code
+   ```powershell
+   C:\Tools\deskuse\deskuse.exe connect
+   ```
 
-コマンド プロンプト（`cmd`）で次を実行します。
+   このコマンドは何も変更しません。出力の例：
 
-```cmd
-claude mcp add --transport stdio --scope user deskuse -- "C:\Tools\deskuse\deskuse.exe" serve --stdio
-```
+   ```text
+   AI clients on this PC:
 
-`--` で Claude Code 自身のオプションが終わるため、`--stdio` はサーバーに渡されます。保存された内容は `claude mcp get deskuse` で確認できます。コマンドは `deskuse.exe` のフルパス、引数は `serve --stdio` になっている必要があります。違っている場合は、`claude mcp remove deskuse` でエントリーを削除し、代わりに[プロジェクトファイル](../clients/claude-code.md#project-file-instead-of-a-command)を使ってください。詳しくは [Claude Code](../clients/claude-code.md) をご覧ください。
+     claude-code      Claude Code                DeskUse is not in it
+     cursor           Cursor                     DeskUse is not in it
 
-### Cursor
+   Add it:       deskuse connect <name> ...   or  deskuse connect --all
+   Take it out:  deskuse connect --remove <name> ...
+   ```
 
-`~/.cursor/mcp.json`（すべてのプロジェクト）または `.cursor/mcp.json`（1 つのプロジェクト）に、次のエントリーを追加します。
+2. 左端の列にある名前を指定して、そのうちの 1 つに DeskUse を追加します。
 
-```json title="~/.cursor/mcp.json"
+   ```powershell
+   C:\Tools\deskuse\deskuse.exe connect claude-code
+   ```
+
+これで、`serve --stdio` でサーバーを起動するエントリーが 1 つ、クライアント自身の設定に書き込まれます。ファイルのほかの部分は変わりません。書き込みのしくみと、エントリーを外す方法は、[`connect`](../reference/cli.md#connect) をご覧ください。
+
+エントリーは各ベンダーのドキュメントに記載された形式に従っていますが、[エンドツーエンドで検証](../clients/index.md#what-untested-means)したクライアントはまだありません。
+
+### 手動で設定する、またはほかのクライアントを使う
+
+ローカルのプログラムを起動できる MCP クライアントなら、どれでも DeskUse を使えます。コマンドは `deskuse.exe` のフルパス、引数は `serve` と `--stdio` です。ほとんどのクライアントは、次のブロックを受け付けます。
+
+```json
 {
   "mcpServers": {
     "deskuse": {
-      "type": "stdio",
       "command": "C:\\Tools\\deskuse\\deskuse.exe",
       "args": ["serve", "--stdio"]
     }
@@ -93,28 +108,11 @@ claude mcp add --transport stdio --scope user deskuse -- "C:\Tools\deskuse\desku
 }
 ```
 
-JSON では、バックスラッシュを 2 つ重ねて書く必要があります。詳しくは [Cursor](../clients/cursor.md) をご覧ください。
-
-### Codex
-
-`~/.codex/config.toml` に次を追加します。
-
-```toml title="~/.codex/config.toml"
-[mcp_servers.deskuse]
-command = 'C:\Tools\deskuse\deskuse.exe'
-args = ["serve", "--stdio"]
-tool_timeout_sec = 120
-```
-
-TOML では、単一引用符で囲むと Windows のパスが書いたとおりに扱われます。詳しくは [Codex](../clients/codex.md) をご覧ください。
-
-### そのほかのクライアント
-
-ローカルのプログラムを起動できる MCP クライアントなら、同じコマンドと引数で使えます。VS Code、Gemini CLI、Antigravity、Cline などについては、[AI クライアントの接続](../clients/index.md)を参照してください。
+JSON では、バックスラッシュを 2 つ重ねて書く必要があります。どのファイルに書くか、どこで形式が異なるかは、各クライアントのページにあります。[Claude Code](../clients/claude-code.md)、[Cursor](../clients/cursor.md)、[Codex](../clients/codex.md)、[そのほかのクライアント](../clients/index.md)をご覧ください。
 
 ## 4. 安全な最初のタスクを試す
 
-1. クライアントを再起動または再読み込みして、サーバーを起動させます。
+1. クライアントを再起動して、サーバーを起動させます。
 2. 次のように頼みます。
 
    ```text wrap

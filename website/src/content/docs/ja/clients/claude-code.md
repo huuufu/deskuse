@@ -6,7 +6,7 @@ sidebar:
   order: 10
 ---
 
-Claude Code から Windows デスクトップを操作できるようにするには、`claude mcp add --transport stdio --scope user deskuse -- "C:\Tools\deskuse\deskuse.exe" serve --stdio` を 1 回実行します。以後、Claude Code は必要なときに DeskUse を起動します。DeskUse は、Windows 向けの Computer Use（AI にパソコンを操作させること）を提供する MCP サーバーです。
+Claude Code から Windows デスクトップを操作できるようにするには、`C:\Tools\deskuse\deskuse.exe connect claude-code` を 1 回実行します。以後、Claude Code は必要なときに DeskUse を起動します。DeskUse は、Windows 向けの Computer Use（AI にパソコンを操作させること）を提供する MCP サーバーです。
 
 :::note[状態：導出・未検証]
 - **検証状況：** ドキュメントとコードからの導出、未検証。Claude Code と DeskUse を組み合わせたエンドツーエンドの実行は、まだ誰も行っていません。
@@ -27,6 +27,16 @@ Claude Code から Windows デスクトップを操作できるようにする�
    JSON のレポートを出力するだけで、何も変更しません。`winrt_ocr_available` が `true` で、`monitors` にお使いの画面が並んでいれば問題ありません。このプログラムはコード署名されていないため、初回の実行時に Windows が警告を表示することがあります。[Windows によって PC が保護されました](../help/smartscreen.md)をご覧ください。
 
 ## ローカル接続の設定（stdio）
+
+次のコマンドを実行してから、Claude Code を再起動します。
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect claude-code
+```
+
+このコマンドは、Claude Code 自身のコマンド（下の手順 1 と同じもの）を、すべてのプロジェクトを対象に実行します。そのあと Claude Code で `/mcp` と入力すると、`deskuse` が接続済みとして表示されるはずです。変更される内容と元に戻す方法は、[`connect`](../reference/cli.md#connect) をご覧ください。
+
+### 手動で設定する
 
 1. コマンドプロンプト（`cmd`）で次を実行します。
 
@@ -123,7 +133,7 @@ C:\Tools\deskuse\deskuse.exe serve --stdio
 
 ### `spawn … ENOENT`
 
-たいていは、Claude Code が試したパスにプログラムが見つからなかったことを意味します（`ENOENT` は「そのようなファイルやディレクトリはない」という意味です。Claude Code のドキュメントでは、関連する設定で実行ファイルのパスを誤った例として `spawn claude ENOENT` が示されています）。`claude mcp get deskuse` でパスを確認してください。パスは絶対パスで、フォルダーではなく `deskuse.exe` そのものを指している必要があります。
+たいていは、Claude Code が試したパスにプログラムが見つからなかったことを意味します（`ENOENT` は「そのようなファイルやディレクトリはない」という意味です。Claude Code のドキュメントでは、関連する設定で実行ファイルのパスを誤った例として `spawn claude ENOENT` が示されています）。`claude mcp get deskuse` でパスを確認してください。パスは絶対パスで、フォルダーではなく `deskuse.exe` そのものを指している必要があります。プログラムを移動した場合は、新しいフォルダーの `deskuse.exe` で `connect claude-code` をもう一度実行してください。
 
 ### Claude が `USER_CONTROL` または `EMERGENCY_STOPPED` で止まる
 

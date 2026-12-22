@@ -60,7 +60,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### クライアントでサーバーが「切断」や「失敗」と表示される
 
-**対処法：** クライアントの設定にあるコマンドを、そのままターミナルで実行して（たとえば `C:\Tools\deskuse\deskuse.exe serve --stdio`）、出力を読み、設定を修正します。**原因：** ローカルのクライアントはサーバーを自分で起動するため、パスの誤り、引数の不足、壊れた JSON ファイルがあると、ツールの呼び出しより前に止まってしまいます。次の点を確認してください。
+**対処法：** クライアントの設定にあるコマンドを、そのままターミナルで実行して（たとえば `C:\Tools\deskuse\deskuse.exe serve --stdio`）、出力を読み、設定を修正します。**原因：** ローカルのクライアントはサーバーを自分で起動するため、パスの誤り、引数の不足、壊れた JSON ファイルがあると、ツールの呼び出しより前に止まってしまいます。DeskUse が対応しているクライアントなら、`deskuse.exe connect` でそのクライアントが何を起動するかを確認でき、`deskuse.exe connect <name>` で正しいエントリーを書き込み直せます（[`connect`](../reference/cli.md#connect)）。それ以外の場合は、次の点を確認してください。
 
 1. `command` が、フォルダーではなく `deskuse.exe` 自体の絶対パスになっている
 2. JSON 内のバックスラッシュが 2 つずつ重ねてある（`C:\\Tools\\deskuse\\deskuse.exe`）
@@ -122,7 +122,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### `ELEMENT_NOT_FOUND`、`STALE_ELEMENT`、`STALE_OBSERVATION_ID`
 
-**対処法：** モデルがもう一度観測するか、`find` でコントロールを名前で指定すれば解決します。あなたが何かをする必要はありません。**原因：** `find` で指定した名前のものがウィンドウの中にないか（`ELEMENT_NOT_FOUND: Nothing in window '…' (…) says '…'.`）、要素の番号がもう使えません。番号は、1 回の観測に属するものです。サーバーは、次のような `element_id` を拒否します。その観測にない番号（`ELEMENT_NOT_FOUND: SoM element_id=<n> not found in latest observation.`）、60 秒より古い観測の番号、なくなったか完全に覆われているコントロールの番号（`STALE_ELEMENT`。通常は `call observe again.` で終わる）、サーバーがもう保持していない観測の番号（保持するのは直近の 24 件）です。対象を指定しない `type` の呼び出しは、キーボードフォーカスのあるコントロールを UI Automation が答えられないとき、`STALE_ELEMENT`（`Could not check which control has the keyboard focus before typing (…); refusing to type into an unverified control.`）で終わります。UI Automation が時間内に応答しなかった、エラーを返した、またはそのコントロールがパスワード欄かどうかを読み取れなかった場合です。モデルが要素の番号か位置でその欄を指定すれば解決します。特定のアプリで繰り返し起きる場合は、一度あなた自身がその欄をクリックしてください。**詳細：** [`STALE_ELEMENT`](../reference/error-codes.md#stale_element)、[`ELEMENT_NOT_FOUND`](../reference/error-codes.md#element_not_found)、[`STALE_OBSERVATION_ID`](../reference/error-codes.md#stale_observation_id)
+**対処法：** モデルがもう一度観測するか、`find` でコントロールを名前で指定すれば解決します。あなたが何かをする必要はありません。**原因：** 考えられるのは次の 3 つです。`find` で指定した名前のものがウィンドウの中にない（`ELEMENT_NOT_FOUND: Nothing in window '…' (…) says '…'.`）、指定した名前が閉じているメニューの項目のものである（メッセージにそう示されます。モデルは `menu` を使う必要があります）、要素の番号がもう使えない。番号は、1 回の観測に属するものです。サーバーは、次のような `element_id` を拒否します。その観測にない番号（`ELEMENT_NOT_FOUND: SoM element_id=<n> not found in latest observation.`）、60 秒より古い観測の番号、なくなったか完全に覆われているコントロールの番号（`STALE_ELEMENT`。通常は `call observe again.` で終わる）、サーバーがもう保持していない観測の番号（保持するのは直近の 24 件）です。対象を指定しない `type` の呼び出しは、キーボードフォーカスのあるコントロールを UI Automation が答えられないとき、`STALE_ELEMENT`（`Could not check which control has the keyboard focus before typing (…); refusing to type into an unverified control.`）で終わります。UI Automation が時間内に応答しなかった、エラーを返した、またはそのコントロールがパスワード欄かどうかを読み取れなかった場合です。モデルが要素の番号か位置でその欄を指定すれば解決します。特定のアプリで繰り返し起きる場合は、一度あなた自身がその欄をクリックしてください。**詳細：** [`STALE_ELEMENT`](../reference/error-codes.md#stale_element)、[`ELEMENT_NOT_FOUND`](../reference/error-codes.md#element_not_found)、[`STALE_OBSERVATION_ID`](../reference/error-codes.md#stale_observation_id)
 
 ### `FOCUS_FAILED`
 
@@ -150,7 +150,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### `NOT_SUPPORTED: … cannot be done in the background, so nothing was done. …`
 
-**対処法：** 何もする必要はありません。モデルが `background: false` を付けて呼び出し直すと、ウィンドウが前面に出ます。前面のウィンドウを替えたくない場合は、この手順を自分で行ってください。**原因：** AI はあなたのウィンドウの後ろにあるウィンドウで作業していて、しようとしたことは実際の入力でしかできません。たとえば、ドラッグ、右クリック、Windows が描くメニューです。**詳細：** [できないこと](../guides/work-in-background.md#what-it-cannot-do)、[`NOT_SUPPORTED`](../reference/error-codes.md#not_supported)
+**対処法：** 何もする必要はありません。モデルが `background: false` を付けて呼び出し直すと、ウィンドウが前面に出ます。前面のウィンドウを替えたくない場合は、この手順を自分で行ってください。**原因：** AI はあなたのウィンドウの後ろにあるウィンドウで作業していて、しようとしたことは実際の入力でしかできません。たとえば、ドラッグや右クリックです。Windows が描くメニューの場合、メッセージは `This menu opens only in the window in front, …` になります。このときモデルは、バックグラウンドでも使える `menu` で項目を指定します。**詳細：** [できないこと](../guides/work-in-background.md#what-it-cannot-do)、[`NOT_SUPPORTED`](../reference/error-codes.md#not_supported)
 
 ### ブラウザーの画像が古い
 
