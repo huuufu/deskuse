@@ -286,9 +286,14 @@ function groupLog(entries, running) {
 const itemKey = (item) => item.batch ? 'b' + item.batch : (item.run ? 'a' + item.run.id : 'a' + item.entry.key);
 const stepKey = (step) => 'a' + (step.key || step.id);
 const stepStamp = (step) => step.status || 'run' + (step.seen || '');
-// A page can name a button, and somebody a file, with marks that turn the text behind them
-// around: "Report exe.pdf" is a program then. They are shown, as in an approval.
-const visible = (text) => String(text).replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
+// A page can name a button, and somebody a file, with characters that nobody sees, or that turn
+// the text behind them around: "Report exe.pdf" is a program then. They are shown, the same ones
+// and in the same way as in an approval (asking.rs).
+const UNSEEN = /[\x00-\x08\x0b-\x1f\x7f-\x9f\xad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\u{e0000}-\u{e007f}]/gu;
+const visible = (text) => String(text).replace(/\r\n?/g, '\n').replace(UNSEEN, (c) => {
+  const n = c.codePointAt(0);
+  return n < 32 ? String.fromCharCode(0x2400 + n) : n === 127 ? '\u2421' : '<U+' + n.toString(16).toUpperCase().padStart(4, '0') + '>';
+});
 // The words after the name of an action: what it is about, and why it failed.
 function aboutNodes(about) {
   const nodes = [];
@@ -338,7 +343,7 @@ function stepRow(step) {
 }
 function batchSummary(g) {
   const failed = g.steps.filter((s) => s.status && s.status !== 'ok').length;
-  const parts = [t('web.act.steps', { n: numberText(g.steps.length) })];
+  const parts = [stepsText(g.steps.length)];
   if (failed) parts.push(t('web.act.failed_n', { n: numberText(failed) }));
   return parts.join(' · ');
 }

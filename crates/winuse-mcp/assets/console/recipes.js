@@ -9,22 +9,40 @@ async function loadRecipes() {
   } catch (_) {}
   renderRecipes();
 }
-// A gap in a text, "{{month}}", is what the person fills in.
-function withGaps(node, text) {
+// A gap in a text, "{{month}}", is what the person fills in. Other braces are only braces.
+function withGaps(node, text, values) {
   for (const part of String(text).split(/(\{\{[^{}]+\}\})/)) {
-    const gap = /^\{\{(.+)\}\}$/.exec(part);
-    node.append(gap ? el('span', 'gap', gap[1].trim()) : visible(part));
+    const gap = part.startsWith('{{') ? part.slice(2, -2).trim() : '';
+    node.append(values.includes(gap) ? el('span', 'gap', gap) : visible(part));
   }
   return node;
 }
-function recipeStep(step) {
+const BUTTON = { left: '', right: 'web.recipes.click_right', middle: 'web.recipes.click_middle' };
+const CLICKS = { 1: '', 2: 'web.recipes.click_double', 3: 'web.recipes.click_triple' };
+function recipeStep(step, values) {
   const li = el('li');
   const mark = el('span', 'kind-ico');
   mark.appendChild(icon(actionInfo(step.action).icon));
   const text = el('span', 'recipe-words');
-  text.appendChild(el('b', '', actionTitle(step.action)));
-  if (step.target) text.append(' ', withGaps(el('span', 'step-about'), step.target));
-  if (step.says) text.append(' ', withGaps(el('span', 'recipe-says mono'), step.says));
+  const more = Object.assign({}, step.more);
+  // What there are words for is said with them, the rest by its name in the file.
+  const take = (name, words) => {
+    if (!Object.hasOwn(words, more[name])) return '';
+    const key = words[more[name]];
+    delete more[name];
+    return key;
+  };
+  const add = (className, what) => { if (what) text.append(' ', withGaps(el('span', className), what, values)); };
+  const how = take('button', BUTTON) || take('clicks', CLICKS);
+  text.appendChild(el('b', '', how ? t(how) : actionTitle(step.action)));
+  add('step-about', step.target);
+  // Typing a line break is pressing Enter.
+  add('recipe-says mono', step.action === 'type' ? step.says.replace(/\r\n?|\n/g, '\u21b5\n') : step.says);
+  if (step.into != null) { text.append(' \u2192'); add(step.action === 'drag' ? 'step-about' : 'recipe-says mono', step.into); }
+  if (take('press_enter', { true: 'Enter' })) text.append(' + ', el('kbd', '', 'Enter'));
+  const clears = take('clear_first', { true: 'web.recipes.clear_first' });
+  const rest = Object.entries(more).map(([name, value]) => value === 'true' ? name : name + ': ' + value);
+  add('recipe-rest', (clears ? [t(clears)] : []).concat(rest).join(' \u00b7 '));
   li.append(mark, text);
   return li;
 }
@@ -40,7 +58,7 @@ function recipeCard(r, old) {
   });
   head.setAttribute('aria-expanded', open ? 'true' : 'false');
   head.setAttribute('aria-controls', id);
-  const about = [r.target_window, t('web.recipes.steps', { n: numberText(r.steps.length) }), agoText(r.age_sec)].filter(Boolean).join(' · ');
+  const about = [r.target_window, stepsText(r.steps.length), agoText(r.age_sec)].filter(Boolean).join(' · ');
   head.append(icon('i-chev', 'icon recipe-chev'), el('b', '', visible(r.name)), el('span', 'muted', visible(about)));
 
   const run = el('form', 'recipe-run');
@@ -71,7 +89,7 @@ function recipeCard(r, old) {
   more.id = id;
   more.hidden = !open;
   const steps = el('ol', 'recipe-steps');
-  steps.append(...r.steps.map(recipeStep));
+  steps.append(...r.steps.map((step) => recipeStep(step, r.values)));
   const file = el('details', 'approval-tech');
   file.append(el('summary', '', t('web.recipes.file')), el('pre', 'mono recipe-file', visible(r.text)));
   more.append(steps, file);

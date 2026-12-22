@@ -151,6 +151,7 @@ function numberText(value, digits) {
   const d = digits || 0;
   return fmt('n' + d, (l) => new Intl.NumberFormat(l, { minimumFractionDigits: d, maximumFractionDigits: d })).format(Number(value) || 0);
 }
+const stepsText = (n) => Number(n) === 1 ? t('web.act.step_one') : t('web.act.steps', { n: numberText(n) });
 // "0.4 ms", "128 ms", "2.4 s", "1:05"
 function msText(ms) {
   const v = Math.max(0, Number(ms) || 0);

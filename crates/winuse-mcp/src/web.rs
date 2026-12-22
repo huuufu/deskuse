@@ -1128,6 +1128,51 @@ mod tests {
         }
     }
 
+    /// What nobody can see in a name or a command is marked in the console as it is in a request
+    /// for approval (`visible` in asking.rs).
+    #[test]
+    fn unseen_characters_are_marked_as_in_an_approval() {
+        let between = |text: &'static str, from: &str, to: &str| {
+            let rest = text.split(from).nth(1).expect(from);
+            rest.split(to).next().unwrap()
+        };
+        let class = between(console_js("live.js"), "const UNSEEN = /", "/gu;");
+        let class = Regex::new(class).unwrap();
+        let asking = include_str!("../../winuse-security/src/asking.rs");
+        let list = between(asking, "out.push('\\u{2421}'),", "=> out.push_str");
+        let listed = Regex::new(r"'\\u\{([0-9a-f]+)\}'(?:\.\.='\\u\{([0-9a-f]+)\}')?").unwrap();
+        let code = |hex: &str| u32::from_str_radix(hex, 16).unwrap();
+        let listed: Vec<(u32, u32)> = listed
+            .captures_iter(list)
+            .map(|m| {
+                (
+                    code(&m[1]),
+                    code(m.get(2).unwrap_or(m.get(1).unwrap()).as_str()),
+                )
+            })
+            .collect();
+        assert!(listed.len() > 10, "{listed:?}");
+        for n in (0..0x3000).chain(0xfe00..0x10000).chain(0xdff80..0xe0100) {
+            let Some(c) = char::from_u32(n) else { continue };
+            let control = c.is_ascii_control() && !matches!(c, '\n' | '\t');
+            let unseen = control || listed.iter().any(|(from, to)| (*from..=*to).contains(&n));
+            assert_eq!(class.is_match(c.encode_utf8(&mut [0; 4])), unseen, "{n:x}");
+        }
+    }
+
+    /// Only a value that has to be filled in is drawn as one, and a step tells what it presses.
+    #[test]
+    fn a_step_of_a_recipe_is_told_whole() {
+        let recipes = console_js("recipes.js");
+        assert!(function_of(recipes, "withGaps").contains("values.includes(gap)"));
+        let step = function_of(recipes, "recipeStep");
+        for name in ["press_enter", "clear_first", "button", "clicks"] {
+            assert!(step.contains(&format!("take('{name}', ")), "{name}");
+        }
+        // Whatever has no words is there by its name.
+        assert!(step.contains("Object.entries(more)"));
+    }
+
     /// The body of a function at the top level of a script.
     fn function_of<'a>(script: &'a str, name: &str) -> &'a str {
         script

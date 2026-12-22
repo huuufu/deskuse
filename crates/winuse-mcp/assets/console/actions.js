@@ -185,7 +185,7 @@ function subject(entry) {
       return { text: called.text || (m ? msText(m[1]) : text), full: text };
     case 'batch':
       m = /executed (\d+) steps/.exec(text);
-      return about(m ? t('web.act.steps', { n: numberText(m[1]) }) : '');
+      return about(m ? stepsText(m[1]) : '');
     default:
   }
   m = /^listed (\d+) /.exec(text);

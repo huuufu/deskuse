@@ -5,7 +5,7 @@
 //! call runs all of them. They are carried out like any other batch: every step is checked
 //! again and may ask the person.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +23,8 @@ tokio::task_local! {
 const NAME_MAX_CHARS: usize = 60;
 /// Most recipes that are listed.
 const LISTED_MAX: usize = 100;
+/// How much of a text the list of steps shows. The whole file is below it.
+const SHOWN_CHARS: usize = 300;
 
 /// Steps under a name, as they are kept.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -168,38 +170,109 @@ pub(crate) struct Kept {
 struct KeptStep {
     action: String,
     target: String,
-    /// What is typed, pressed or written.
+    /// What is typed, pressed, written or replaced.
     says: String,
+    /// What takes its place, which can be nothing, or where it is dragged to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    into: Option<String>,
+    /// Everything else in the step, by its name in the file. The page has words for what is
+    /// usual; what it has none for is shown as it is, so nothing that a step does is left out.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    more: BTreeMap<String, String>,
+}
+
+/// What says how something is found or how long to wait for it, and not what is done.
+const NOT_TOLD: [&str; 9] = [
+    "action",
+    "background",
+    "exact",
+    "prefer_cursorless",
+    "reason",
+    "return_screenshot",
+    "role",
+    "timeout_ms",
+    "wait_after_ms",
+];
+/// Where the target of a step comes from.
+const TARGETS: [&str; 10] = [
+    "command",
+    "prompt",
+    "url",
+    "find",
+    "start_find",
+    "wait_for_window_title",
+    "path",
+    "target_window",
+    "target",
+    "text",
+];
+
+/// A value as a person reads it. None for one that is the same as none.
+fn in_words(value: &Value) -> Option<String> {
+    let words = match value {
+        Value::Null | Value::Bool(false) => return None,
+        Value::String(text) => text.clone(),
+        Value::Array(all) => {
+            let all: Vec<String> = all.iter().filter_map(in_words).collect();
+            all.join(", ")
+        }
+        other => other.to_string(),
+    };
+    (!words.is_empty()).then(|| truncate(&words, SHOWN_CHARS))
 }
 
 impl KeptStep {
     fn of(step: &Value) -> Self {
         let step = &merge_unified_args(step);
         let action = action_name("deskuse", step);
-        let says = match step.get("keys").and_then(Value::as_array) {
-            Some(keys) => {
-                let keys = keys.iter().filter_map(Value::as_str).map(str::to_string);
-                let keys: Vec<String> = keys.collect();
-                let chord = display_chord(&keys).filter(|_| gaps_in(&keys.concat()).is_empty());
-                chord.unwrap_or_else(|| keys.join(" + "))
+        let given = step.as_object().into_iter().flatten();
+        let mut more: BTreeMap<String, String> = given
+            .filter(|(name, _)| !NOT_TOLD.contains(&name.as_str()))
+            .filter_map(|(name, value)| Some((name.clone(), in_words(value)?)))
+            .collect();
+
+        let way = menus::way_of(step).ok().flatten();
+        let target = match way.filter(|_| action == "click") {
+            Some(way) => {
+                more.remove("menu");
+                way.join(" > ")
             }
-            None => [
+            None => trace::action_target(&action, step).map_or_else(String::new, |(it, _)| it),
+        };
+        let is_target = |name: &&&str| more.get(**name).is_some_and(|it| it.trim() == target);
+        if action == "launch_app" {
+            more.remove("target");
+            more.remove("args");
+        } else if let Some(name) = TARGETS.iter().find(is_target) {
+            more.remove(*name);
+        }
+
+        let mut first_of = |names: &[&str]| names.iter().find_map(|name| more.remove(*name));
+        let keys = step.get("keys").and_then(|k| parse_keys_arg(Some(k)).ok());
+        let says = match keys {
+            Some(keys) => {
+                first_of(&["keys"]);
+                let chord = display_chord(&keys).filter(|_| gaps_in(&keys.concat()).is_empty());
+                Some(chord.unwrap_or_else(|| keys.join(" + ")))
+            }
+            None => first_of(&[
                 "text",
                 "value",
                 "content",
                 "input",
+                "old_text",
                 "window_action",
                 "until",
-            ]
-            .iter()
-            .find_map(|key| text_arg(step, key))
-            .unwrap_or_default()
-            .to_string(),
+            ]),
         };
+        let into = first_of(&["new_text", "end_find"]);
+        let into = into.or_else(|| (action == "fs_edit").then(String::new));
         Self {
-            target: trace::action_target(&action, step).map_or_else(String::new, |(it, _)| it),
-            says: truncate(&says, 300),
             action,
+            target,
+            says: says.unwrap_or_default(),
+            into,
+            more,
         }
     }
 }
@@ -520,7 +593,10 @@ mod tests {
             recipe["steps"],
             json!([
                 {"action": "click", "target": "Export", "says": ""},
-                {"action": "type", "target": "Month", "says": "{{month}} {{ year }}"},
+                {
+                    "action": "type", "target": "Month", "says": "{{month}} {{ year }}",
+                    "more": {"clear_first": "true"}
+                },
                 {"action": "hotkey", "target": "", "says": "ctrl + {{key}}"},
             ])
         );
@@ -535,6 +611,63 @@ mod tests {
         assert!(recipes.delete("export REPORT"));
         assert!(recipes.kept().is_empty() && !recipes.delete("Export report"));
         std::fs::remove_dir_all(recipes.dir.parent().unwrap()).unwrap();
+    }
+
+    /// The person reads a step before they run it. What it presses, replaces or does to
+    /// something else than they think has to be there.
+    #[test]
+    fn a_step_tells_everything_that_it_does() {
+        for (step, told) in [
+            (
+                json!({"action": "type", "find": "Message", "text": "hello\n", "press_enter": true}),
+                json!({"action": "type", "target": "Message", "says": "hello\n", "more": {"press_enter": "true"}}),
+            ),
+            (
+                json!({"action": "click", "find": "Delete", "near": "Invoice 42", "button": "right", "clicks": 2,
+                       "modifiers": ["ctrl", "shift"], "target_window": "Ledger", "role": "button", "exact": false}),
+                json!({"action": "click", "target": "Delete", "says": "", "more": {
+                    "button": "right", "clicks": "2", "modifiers": "ctrl, shift", "near": "Invoice 42", "target_window": "Ledger"
+                }}),
+            ),
+            (
+                json!({"action": "click", "menu": "File>Save as", "target_window": "Notes"}),
+                json!({"action": "click", "target": "File > Save as", "says": "", "more": {"target_window": "Notes"}}),
+            ),
+            (
+                json!({"action": "click", "params": {"menu": ["View", "a > b"]}}),
+                json!({"action": "click", "target": "View > a > b", "says": ""}),
+            ),
+            (
+                json!({"action": "fs_edit", "path": "C:\\x.txt", "old_text": "one", "new_text": "two"}),
+                json!({"action": "fs_edit", "target": "C:\\x.txt", "says": "one", "into": "two"}),
+            ),
+            (
+                json!({"action": "fs_edit", "path": "C:\\x.txt", "old_text": "one", "new_text": ""}),
+                json!({"action": "fs_edit", "target": "C:\\x.txt", "says": "one", "into": ""}),
+            ),
+            (
+                json!({"action": "shell", "command": "cd a\ndel b", "cwd": "D:\\", "timeout_ms": 5}),
+                json!({"action": "shell_start", "target": "cd a\ndel b", "says": "", "more": {"cwd": "D:\\"}}),
+            ),
+            (
+                json!({"action": "hotkey", "keys": "ctrl+s", "repeat": 3}),
+                json!({"action": "hotkey", "target": "", "says": "Ctrl + S", "more": {"repeat": "3"}}),
+            ),
+            (
+                json!({"action": "drag", "start_find": "Report", "end_find": "Trash"}),
+                json!({"action": "drag", "target": "Report", "says": "", "into": "Trash"}),
+            ),
+            (
+                json!({"action": "launch_app", "target": "cmd", "args": ["/c", "dir"]}),
+                json!({"action": "launch_app", "target": "cmd /c dir", "says": ""}),
+            ),
+            (
+                json!({"action": "notify", "text": "Done"}),
+                json!({"action": "notify", "target": "Done", "says": ""}),
+            ),
+        ] {
+            assert_eq!(json!(KeptStep::of(&step)), told, "{step}");
+        }
     }
 
     #[test]

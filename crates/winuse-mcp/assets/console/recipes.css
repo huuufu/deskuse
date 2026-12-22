@@ -17,7 +17,10 @@
 .recipe-steps { display: grid; gap: .5rem; list-style: none; }
 .recipe-steps li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .65rem; font-size: var(--gwu-text-sm); }
 .recipe-words { min-width: 0; overflow-wrap: anywhere; }
-.recipe-says { color: var(--gwu-text-muted); white-space: pre-wrap; }
+.recipe-says, .recipe-rest { color: var(--gwu-text-muted); }
+.recipe-says, .recipe-words .step-about { white-space: pre-wrap; }
+.recipe-rest::before { content: '('; }
+.recipe-rest::after { content: ')'; }
 .gap { padding: 0 .4em; border: 1px dashed var(--gwu-border-strong); border-radius: 4px; background: var(--gwu-selected); color: var(--gwu-text); }
 .recipe-file { max-height: 40vh; margin-top: var(--gwu-space-2); overflow: auto; padding: var(--gwu-space-3); border-radius: var(--gwu-radius-sm); background: var(--gwu-bg-code); font-size: var(--gwu-text-xs); line-height: 1.6; }
 @media (max-width: 46rem) {
