@@ -44,7 +44,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetSystemMetrics, PostMessageW, SetCursorPos, SM_CXVIRTUALSCREEN,
     SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOWNORMAL, WM_CHAR,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WM_LBUTTONDOWN, WM_LBUTTONUP,
 };
 
 const DETACHED_PROCESS: u32 = 0x0000_0008;
@@ -546,47 +546,60 @@ pub fn send_mouse_move(runtime: &Arc<RuntimeState>, x: i32, y: i32) -> WinUseRes
     send(runtime, &[move_input((aside, y)), move_input((x, y))])
 }
 
-/// Send background mouse click directly to a target window via PostMessage (without stealing physical cursor).
+/// Send a left click straight to a control via PostMessage, without the pointer. False when the
+/// control does not take it.
 #[cfg(windows)]
-pub fn post_background_click(hwnd_val: isize, screen_x: i32, screen_y: i32, button: &str) -> bool {
-    if hwnd_val == 0 {
-        return false;
-    }
+pub fn post_background_click(
+    runtime: &RuntimeState,
+    hwnd_val: isize,
+    (x, y): (i32, i32),
+) -> WinUseResult<bool> {
+    runtime.ensure_may_go_on()?;
     let hwnd = HWND(hwnd_val as *mut std::ffi::c_void);
-    let mut pt = POINT {
-        x: screen_x,
-        y: screen_y,
-    };
+    let mut pt = POINT { x, y };
+    // SAFETY: posts two messages; a window that is gone is an error.
     unsafe {
-        if !ScreenToClient(hwnd, &mut pt).as_bool() {
-            return false;
+        if hwnd_val == 0 || !ScreenToClient(hwnd, &mut pt).as_bool() {
+            return Ok(false);
         }
         let lparam = LPARAM((((pt.y as u32) & 0xFFFF) << 16 | ((pt.x as u32) & 0xFFFF)) as isize);
-        let (down_msg, up_msg, wparam) = match button {
-            "right" => (WM_RBUTTONDOWN, WM_RBUTTONUP, WPARAM(2)),
-            _ => (WM_LBUTTONDOWN, WM_LBUTTONUP, WPARAM(1)),
-        };
-        let ok1 = PostMessageW(hwnd, down_msg, wparam, lparam).is_ok();
-        let ok2 = PostMessageW(hwnd, up_msg, WPARAM(0), lparam).is_ok();
-        ok1 && ok2
+        let down = PostMessageW(hwnd, WM_LBUTTONDOWN, WPARAM(1), lparam).is_ok();
+        let up = PostMessageW(hwnd, WM_LBUTTONUP, WPARAM(0), lparam).is_ok();
+        Ok(down && up)
     }
 }
 
-/// Send background Unicode text directly to a target window via WM_CHAR without moving focus.
+/// Send text straight to a control via WM_CHAR, without moving the focus. False when it does
+/// not take any. A person who takes over stops it.
 #[cfg(windows)]
-pub fn post_background_text(hwnd_val: isize, text: &str) -> bool {
+pub fn post_background_text(
+    runtime: &RuntimeState,
+    hwnd_val: isize,
+    text: &str,
+) -> WinUseResult<bool> {
+    /// Characters between two looks at whether it may go on.
+    const AT_ONCE: usize = 32;
     if hwnd_val == 0 {
-        return false;
+        return Ok(false);
     }
     let hwnd = HWND(hwnd_val as *mut std::ffi::c_void);
-    unsafe {
-        for unit in text.encode_utf16() {
-            if PostMessageW(hwnd, WM_CHAR, WPARAM(unit as usize), LPARAM(0)).is_err() {
-                return false;
+    let generation = runtime.stop_generation();
+    for (n, unit) in text.encode_utf16().enumerate() {
+        if n % AT_ONCE == 0 {
+            still_in_control(runtime, generation)?;
+        }
+        // SAFETY: posts a message; a window that is gone is an error.
+        if unsafe { PostMessageW(hwnd, WM_CHAR, WPARAM(unit as usize), LPARAM(0)) }.is_err() {
+            if n == 0 {
+                return Ok(false);
             }
+            // Typing all of it again would write the first part twice.
+            return Err(WinUseError::Internal(format!(
+                "the program stopped taking text after {n} characters; look at the field before you go on"
+            )));
         }
     }
-    true
+    Ok(true)
 }
 
 /// Type text as Unicode characters, independent of the keyboard layout and of input methods.

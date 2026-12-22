@@ -8,7 +8,7 @@ use rand::Rng;
 use serde::Serialize;
 use tokio::sync::broadcast;
 
-use crate::calls::CallSwitch;
+use crate::calls::{work_was_called_off, working_for, CallSwitch};
 use crate::clock::UtcTimestamp;
 use crate::config::random_token;
 use crate::error::{WinUseError, WinUseResult};
@@ -490,15 +490,20 @@ impl RuntimeState {
     }
 
     fn ensure_still_wanted(&self) -> WinUseResult<()> {
-        match &*self.on_desktop.read() {
-            Some(call) if call.is_off() => Err(WinUseError::Cancelled),
-            _ => Ok(()),
+        let on_desktop = || {
+            let call = self.on_desktop.read();
+            call.as_ref().is_some_and(|call| call.is_off())
+        };
+        if work_was_called_off().unwrap_or_else(on_desktop) {
+            return Err(WinUseError::Cancelled);
         }
+        Ok(())
     }
 
     /// Asked before every part of an input: whether the AI may act, and whether the call it
-    /// acts for is still wanted. Only for code that works for the call on the desktop; other
-    /// calls have to look at their own switch.
+    /// acts for is still wanted. In [`ControlSessionGuard::run`] that is the call that began
+    /// the session, elsewhere the one on the desktop; other calls have to look at their own
+    /// switch.
     pub fn ensure_may_go_on(&self) -> WinUseResult<()> {
         self.ensure_can_act()?;
         self.ensure_still_wanted()
@@ -740,6 +745,7 @@ impl RuntimeState {
         }
         Ok(ControlSessionGuard {
             runtime: Arc::clone(self),
+            call: self.on_desktop.read().clone(),
         })
     }
 
@@ -1080,8 +1086,21 @@ impl RuntimeState {
     }
 }
 
+/// The AI controls the desktop as long as this lives.
 pub struct ControlSessionGuard {
     runtime: Arc<RuntimeState>,
+    /// The call that needs it.
+    call: Option<Arc<CallSwitch>>,
+}
+
+impl ControlSessionGuard {
+    /// Send the input of this session from the present thread, which may have to wait for a
+    /// program. The session lasts until `work` is done, also when its call was dropped in the
+    /// meantime: a person's hand on the mouse still ends it, and
+    /// [`RuntimeState::ensure_may_go_on`] asks this very call.
+    pub fn run<T>(self, work: impl FnOnce() -> T) -> T {
+        working_for(self.call.clone(), work)
+    }
 }
 
 impl Drop for ControlSessionGuard {
@@ -1167,6 +1186,28 @@ mod tests {
 
     /// Security review S-07 / S-01: the tray icon and the approval dialog must not take the
     /// server's own click or key press for a person's. The rule on plain numbers.
+    /// A thread that waited for a slow program when its call was taken back went on to click
+    /// and type afterwards: the call was no longer on the desktop, and nobody had called off
+    /// the next one.
+    #[test]
+    fn input_stays_bound_to_the_call_that_asked_for_it() {
+        let rt = RuntimeState::new(IsolationMode::Host);
+        let (first, second) = (Arc::new(CallSwitch::default()), Arc::default());
+        rt.set_call_on_desktop(Some(Arc::clone(&first)));
+        let session = rt.enter_control_session().unwrap();
+        session.run(|| {
+            assert!(rt.ensure_may_go_on().is_ok());
+            // Taken back and dropped; the next call has the desktop now.
+            first.call_off();
+            rt.set_call_on_desktop(Some(second));
+            let why = rt.ensure_may_go_on().unwrap_err();
+            assert_eq!(why.code(), "CANCELLED");
+            assert_eq!(rt.state(), EngineState::Busy, "the session goes on");
+        });
+        assert_eq!(rt.state(), EngineState::Ready);
+        assert!(rt.ensure_may_go_on().is_ok(), "the next call may");
+    }
+
     #[test]
     fn own_input_rule_covers_running_calls_and_the_moment_after_them() {
         let window = 1500;

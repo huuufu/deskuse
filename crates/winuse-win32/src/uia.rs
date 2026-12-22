@@ -377,13 +377,36 @@ pub fn collect_uia_elements(req: UiaCollectRequest) -> UiaCollectResponse {
     start_collecting(req).wait()
 }
 
+/// The answer of the UI Automation thread. `None` when it does not come within `limit`, or
+/// when `carry_on` says that nobody wants it any more.
+fn answer_within<T>(
+    reply: &mpsc::Receiver<T>,
+    limit: Duration,
+    carry_on: &dyn Fn() -> bool,
+) -> Option<T> {
+    let until = Instant::now() + limit;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        match reply.recv_timeout(left.min(Duration::from_millis(15))) {
+            Ok(answer) => return Some(answer),
+            Err(mpsc::RecvTimeoutError::Timeout) if !left.is_zero() && carry_on() => {}
+            Err(_) => return None,
+        }
+    }
+}
+
 /// Attempt cursorless UIA Invoke / Toggle / SelectionItem on the target element.
 /// Uses an atomic Pending/Started/Cancelled state machine so:
 /// - If timeout occurs BEFORE COM `Invoke()` starts, execution is cancelled atomically and
 ///   `FallbackAllowed` is returned (physical SendInput fallback is safe).
 /// - If COM `Invoke()` ALREADY STARTED and blocks (e.g. opening a modal confirmation dialog),
 ///   `InFlightOrCommitted` is returned so the caller NEVER fires a duplicate physical click.
-pub fn uia_invoke_element(control: ControlAt, name: &str) -> Result<&'static str, UiaActionError> {
+/// - When `carry_on` says no while it waits, nothing is started any more.
+pub fn uia_invoke_element(
+    control: ControlAt,
+    name: &str,
+    carry_on: &dyn Fn() -> bool,
+) -> Result<&'static str, UiaActionError> {
     let exec_state = Arc::new(AtomicU8::new(UIA_STATE_PENDING));
     let (reply_tx, reply_rx) = mpsc::channel();
     worker()
@@ -395,9 +418,9 @@ pub fn uia_invoke_element(control: ControlAt, name: &str) -> Result<&'static str
             reply: reply_tx,
         })
         .map_err(|_| UiaActionError::FallbackAllowed("UIA worker channel closed".to_string()))?;
-    match reply_rx.recv_timeout(Duration::from_millis(2000)) {
-        Ok(res) => res,
-        Err(_) => {
+    match answer_within(&reply_rx, Duration::from_millis(2000), carry_on) {
+        Some(res) => res,
+        None => {
             if try_cancel_before_start(&exec_state) {
                 Err(UiaActionError::FallbackAllowed(
                     "UIA invoke timed out before COM pattern started".to_string(),
@@ -419,6 +442,7 @@ pub fn uia_set_value(
     control: ControlAt,
     text: &str,
     only_if_empty: bool,
+    carry_on: &dyn Fn() -> bool,
 ) -> Result<&'static str, UiaActionError> {
     let exec_state = Arc::new(AtomicU8::new(UIA_STATE_PENDING));
     let (reply_tx, reply_rx) = mpsc::channel();
@@ -432,9 +456,9 @@ pub fn uia_set_value(
             reply: reply_tx,
         })
         .map_err(|_| UiaActionError::FallbackAllowed("UIA worker channel closed".to_string()))?;
-    match reply_rx.recv_timeout(Duration::from_millis(2000)) {
-        Ok(res) => res,
-        Err(_) => {
+    match answer_within(&reply_rx, Duration::from_millis(2000), carry_on) {
+        Some(res) => res,
+        None => {
             if try_cancel_before_start(&exec_state) {
                 Err(UiaActionError::FallbackAllowed(
                     "UIA set_value timed out before COM pattern started".to_string(),
@@ -519,6 +543,7 @@ pub fn uia_scroll_element(
     control: ControlAt,
     direction: &str,
     amount: i32,
+    carry_on: &dyn Fn() -> bool,
 ) -> Result<&'static str, String> {
     let cancel = Arc::new(AtomicBool::new(false));
     let (reply_tx, reply_rx) = mpsc::channel();
@@ -532,13 +557,10 @@ pub fn uia_scroll_element(
             reply: reply_tx,
         })
         .map_err(|_| "UIA worker channel closed".to_string())?;
-    match reply_rx.recv_timeout(Duration::from_millis(1200)) {
-        Ok(res) => res,
-        Err(_) => {
-            cancel.store(true, Ordering::Release);
-            Err("UIA scroll timed out".to_string())
-        }
-    }
+    answer_within(&reply_rx, Duration::from_millis(1200), carry_on).unwrap_or_else(|| {
+        cancel.store(true, Ordering::Release);
+        Err("UIA scroll timed out".to_string())
+    })
 }
 
 /// Longest wait for the answer of a probe.

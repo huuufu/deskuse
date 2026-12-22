@@ -8,8 +8,8 @@ use base64::Engine;
 use serde::Serialize;
 use serde_json::{json, Value};
 use winuse_common::{
-    display_chord, AppConfig, ElementNode, IsolationMode, LiveCue, ObservationResult, RuntimeState,
-    WinUseError, WinUseResult, WindowInfo,
+    display_chord, AppConfig, ControlSessionGuard, ElementNode, IsolationMode, LiveCue,
+    ObservationResult, RuntimeState, WinUseError, WinUseResult, WindowInfo,
 };
 use winuse_security::{is_loopback_http_url, PolicyEngine};
 use winuse_win32::{
@@ -103,11 +103,13 @@ fn ensure_focus_takes_text(focused: Result<Option<ElementNode>, String>) -> WinU
     }
 }
 
-/// Run something that blocks (input, UI Automation) away from the threads that serve requests.
+/// Send input away from the threads that serve requests, because it may have to wait for a
+/// program. The control session goes along: see [`ControlSessionGuard::run`].
 async fn blocking<T: Send + 'static>(
+    session: ControlSessionGuard,
     work: impl FnOnce() -> WinUseResult<T> + Send + 'static,
 ) -> WinUseResult<T> {
-    tokio::task::spawn_blocking(work)
+    tokio::task::spawn_blocking(move || session.run(work))
         .await
         .map_err(|e| WinUseError::Internal(e.to_string()))?
 }
@@ -193,15 +195,17 @@ impl IsolationDriver for HostDriver {
     }
 
     async fn click(&self, input: &ClickInput) -> WinUseResult<ActionOutcome> {
-        let _session = self.runtime.enter_control_session()?;
+        let session = self.runtime.enter_control_session()?;
         let input = input.clone();
         let rt = Arc::clone(&self.runtime);
         let give_back = self.policy.restore_cursor_after_fallback();
-        blocking(move || {
+        blocking(session, move || {
+            let may_go_on = || rt.ensure_may_go_on().is_ok();
             // 1. Cursorless UIA Invoke/Toggle/Select for single left-click
             if input.prefer_cursorless && input.is_plain() {
-                if let Some(ref el) = input.element {
-                    match uia_invoke_element(ControlAt::new(el, input.screen_xy), &el.name) {
+                if let Some(el) = input.element.as_ref() {
+                    let control = ControlAt::new(el, input.screen_xy);
+                    match uia_invoke_element(control, &el.name, &may_go_on) {
                         Ok(method) => {
                             return Ok(ActionOutcome::new(
                                 method.to_string(),
@@ -235,7 +239,7 @@ impl IsolationDriver for HostDriver {
                 if let Some(ref el) = input.element {
                     if el.control_type == "Button"
                         && is_valid_child_of_root(el.native_hwnd, el.hwnd)
-                        && post_background_click(el.native_hwnd, sx, sy, "left")
+                        && post_background_click(&rt, el.native_hwnd, (sx, sy))?
                     {
                         return Ok(ActionOutcome::new(
                             "bg_postmessage",
@@ -280,9 +284,9 @@ impl IsolationDriver for HostDriver {
     }
 
     async fn move_pointer(&self, x: i32, y: i32) -> WinUseResult<ActionOutcome> {
-        let _session = self.runtime.enter_control_session()?;
+        let session = self.runtime.enter_control_session()?;
         let rt = Arc::clone(&self.runtime);
-        blocking(move || {
+        blocking(session, move || {
             send_mouse_move(&rt, x, y)?;
             Ok(ActionOutcome::new(
                 "send_input_move",
@@ -293,21 +297,18 @@ impl IsolationDriver for HostDriver {
     }
 
     async fn type_text(&self, input: &TypeInput) -> WinUseResult<ActionOutcome> {
-        let _session = self.runtime.enter_control_session()?;
+        let session = self.runtime.enter_control_session()?;
         let input = input.clone();
         let rt = Arc::clone(&self.runtime);
         let give_back = self.policy.restore_cursor_after_fallback();
-        blocking(move || {
+        blocking(session, move || {
             let text = input.text.as_str();
-            // Text that is added to what is there goes to the end of it.
-            let mut to_the_end = false;
+            let may_go_on = || rt.ensure_may_go_on().is_ok();
+            let mut has_text = false;
             if input.prefer_cursorless && !input.press_enter {
                 if let Some(ref el) = input.element {
-                    match uia_set_value(
-                        ControlAt::new(el, input.screen_xy),
-                        text,
-                        !input.clear_first,
-                    ) {
+                    let control = ControlAt::new(el, input.screen_xy);
+                    match uia_set_value(control, text, !input.clear_first, &may_go_on) {
                         Ok(method) => {
                             return Ok(ActionOutcome::new(
                                 method.to_string(),
@@ -320,14 +321,14 @@ impl IsolationDriver for HostDriver {
                         Err(UiaActionError::Stale(msg)) => {
                             return Err(WinUseError::StaleElement(msg));
                         }
-                        Err(UiaActionError::HasText) => to_the_end = true,
+                        Err(UiaActionError::HasText) => has_text = true,
                         Err(UiaActionError::FallbackAllowed(_)) => {}
                     }
                     if !input.clear_first
-                        && !to_the_end
+                        && !has_text
                         && el.control_type == "Edit"
                         && is_valid_child_of_root(el.native_hwnd, el.hwnd)
-                        && post_background_text(el.native_hwnd, text)
+                        && post_background_text(&rt, el.native_hwnd, text)?
                     {
                         return Ok(ActionOutcome::new(
                             "bg_wm_char",
@@ -338,6 +339,7 @@ impl IsolationDriver for HostDriver {
             }
 
             if let Some((x, y)) = input.point() {
+                rt.ensure_may_go_on()?;
                 let hwnd = input.element.as_ref().map_or(0, |el| el.hwnd);
                 if hwnd != 0 {
                     let _ = focus_window(hwnd);
@@ -376,7 +378,8 @@ impl IsolationDriver for HostDriver {
             if input.clear_first {
                 press(&["ctrl", "a"])?;
                 press(&["backspace"])?;
-            } else if to_the_end {
+            } else if has_text {
+                // Text that is added to what is there goes to the end of it.
                 press(&["ctrl", "end"])?;
             }
             send_unicode_text(&rt, text, input.press_enter)?;
@@ -393,10 +396,10 @@ impl IsolationDriver for HostDriver {
     }
 
     async fn hotkey(&self, input: &KeysInput) -> WinUseResult<ActionOutcome> {
-        let _session = self.runtime.enter_control_session()?;
+        let session = self.runtime.enter_control_session()?;
         let input = input.clone();
         let rt = Arc::clone(&self.runtime);
-        blocking(move || {
+        blocking(session, move || {
             let repeat = input.repeat.clamp(1, REPEAT_MAX);
             let hold = Duration::from_millis(input.hold_ms.min(HOLD_MS_MAX));
             send_hotkey(&rt, &input.keys, repeat, hold)?;
@@ -416,20 +419,20 @@ impl IsolationDriver for HostDriver {
     }
 
     async fn scroll(&self, input: &ScrollInput) -> WinUseResult<ActionOutcome> {
-        let _session = self.runtime.enter_control_session()?;
+        let session = self.runtime.enter_control_session()?;
         let input = input.clone();
         let rt = Arc::clone(&self.runtime);
         let give_back = self.policy.restore_cursor_after_fallback();
-        blocking(move || {
+        blocking(session, move || {
             let (dir, amount) = (input.direction.as_str(), input.amount);
             if let Some(el) = input
                 .element
                 .as_ref()
                 .filter(|_| input.modifiers.is_empty())
             {
-                if let Ok(method) =
-                    uia_scroll_element(ControlAt::new(el, input.screen_xy), dir, amount)
-                {
+                let control = ControlAt::new(el, input.screen_xy);
+                let may_go_on = || rt.ensure_may_go_on().is_ok();
+                if let Ok(method) = uia_scroll_element(control, dir, amount, &may_go_on) {
                     return Ok(ActionOutcome::new(
                         method.to_string(),
                         format!("Cursorless UIA scroll {dir} x{amount}"),
@@ -455,10 +458,10 @@ impl IsolationDriver for HostDriver {
     }
 
     async fn drag(&self, input: &DragInput) -> WinUseResult<ActionOutcome> {
-        let _session = self.runtime.enter_control_session()?;
+        let session = self.runtime.enter_control_session()?;
         let input = input.clone();
         let rt = Arc::clone(&self.runtime);
-        blocking(move || {
+        blocking(session, move || {
             send_mouse_drag(
                 &rt,
                 &input.path,
