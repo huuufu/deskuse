@@ -26,7 +26,7 @@ use {
     windows::Win32::System::Threading::GetCurrentThreadId,
     windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VIRTUAL_KEY, VK_CANCEL, VK_CONTROL,
-        VK_ESCAPE, VK_F12, VK_LWIN, VK_MENU, VK_PAUSE, VK_RWIN, VK_TAB,
+        VK_ESCAPE, VK_F12, VK_LMENU, VK_LWIN, VK_MENU, VK_PAUSE, VK_RMENU, VK_RWIN, VK_TAB,
     },
     windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, DispatchMessageW, GetCursorPos, GetSystemMetrics, KillTimer, PeekMessageW,
@@ -42,6 +42,8 @@ use {
 const LLMHF_INJECTED: u32 = 0x0000_0001;
 #[cfg(windows)]
 const LLKHF_INJECTED: u32 = 0x0000_0010;
+#[cfg(windows)]
+const LLKHF_ALTDOWN: u32 = 0x0000_0020;
 /// While the hooks are there, the guard looks whether control returns to the AI this often.
 #[cfg(windows)]
 const TICK_MS: u32 = 1_000;
@@ -175,16 +177,20 @@ const KEY_ECHO_MS: u32 = 60;
 #[cfg(windows)]
 static STOP_KEYS: AtomicBool = AtomicBool::new(false);
 
+#[cfg(windows)]
+fn is_down(key: VIRTUAL_KEY) -> bool {
+    // SAFETY: reads the state of a key.
+    unsafe { GetAsyncKeyState(i32::from(key.0)) < 0 }
+}
+
 /// Whether this key makes Ctrl+Alt+F12 or Ctrl+Alt+Pause complete.
 #[cfg(windows)]
 fn completes_the_stop_keys(key: u32) -> bool {
-    // SAFETY: reads the state of a key.
-    let down = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0;
     [VK_F12, VK_PAUSE, VK_CANCEL]
         .iter()
         .any(|k| u32::from(k.0) == key)
-        && down(VK_CONTROL)
-        && down(VK_MENU)
+        && is_down(VK_CONTROL)
+        && is_down(VK_MENU)
 }
 
 /// Whose input a hook sees.
@@ -220,6 +226,7 @@ impl From {
 thread_local! {
     /// The hooks run on the guard thread only.
     static HAND: RefCell<HandOnMouse> = RefCell::default();
+    static WAY_OUT: RefCell<WayOut> = RefCell::default();
 }
 
 /// Milliseconds on a clock of this process.
@@ -273,6 +280,10 @@ impl Hooks {
             if GetCursorPos(&mut at).is_ok() {
                 pointer_placed(at.x, at.y);
             }
+            // Nobody has seen what was pressed before. Whoever holds Alt may be choosing a
+            // window.
+            let list_is_open = is_down(VK_MENU);
+            WAY_OUT.with_borrow_mut(|way| *way = WayOut { list_is_open });
             let module = GetModuleHandleW(None).unwrap_or_default();
             Self {
                 mouse: SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_ll_proc), module, 0)
@@ -303,10 +314,38 @@ impl Hooks {
 #[cfg(windows)]
 static LAST_SWITCH: AtomicU32 = AtomicU32::new(0);
 
+/// Finds the keys by which a person goes to another window.
 #[cfg(windows)]
-fn is_a_switch(key: u32, with_alt: bool) -> bool {
-    let key = VIRTUAL_KEY(key as u16);
-    key == VK_LWIN || key == VK_RWIN || (with_alt && (key == VK_TAB || key == VK_ESCAPE))
+#[derive(Debug, Default)]
+struct WayOut {
+    /// The list of windows is open. It leads to one of them when Alt is let go, which can be
+    /// long after Tab was pressed.
+    list_is_open: bool,
+}
+
+#[cfg(windows)]
+impl WayOut {
+    /// Whether the person may be in another window after this key. `with_alt`, `with_windows`:
+    /// these keys are held.
+    fn leads_out(
+        &mut self,
+        key: VIRTUAL_KEY,
+        goes_down: bool,
+        with_alt: bool,
+        with_windows: impl FnOnce() -> bool,
+    ) -> bool {
+        match key {
+            // Start opens when it goes up.
+            VK_LWIN | VK_RWIN => true,
+            VK_MENU | VK_LMENU | VK_RMENU if !goes_down => std::mem::take(&mut self.list_is_open),
+            VK_TAB | VK_ESCAPE if goes_down && with_alt => {
+                self.list_is_open = true;
+                true
+            }
+            // Win+1, Win+Tab.
+            _ => goes_down && with_windows(),
+        }
+    }
 }
 
 /// Whether somebody may have gone to another window since `tick`. `None` when nobody watches.
@@ -560,13 +599,18 @@ unsafe extern "system" fn kbd_ll_proc(code: i32, wparam: WPARAM, lparam: LPARAM)
         LAST_HOOK_EVENT.store(GetTickCount(), Ordering::Release);
         let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
         let pressed = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+        if !from_a_server(info.dwExtraInfo) {
+            let key = VIRTUAL_KEY(info.vkCode as u16);
+            let with_alt = info.flags.0 & LLKHF_ALTDOWN != 0;
+            let with_windows = || is_down(VK_LWIN) || is_down(VK_RWIN);
+            let way = |way: &mut WayOut| way.leads_out(key, pressed, with_alt, with_windows);
+            if WAY_OUT.with_borrow_mut(way) {
+                LAST_SWITCH.store(LAST_HOOK_EVENT.load(Ordering::Acquire), Ordering::Release);
+            }
+        }
         if let (true, Some(runtime)) = (pressed, HOOK_RUNTIME.get()) {
             let injected = info.flags.0 & LLKHF_INJECTED != 0;
             let now = GetTickCount();
-            let with_alt = wparam.0 as u32 == WM_SYSKEYDOWN;
-            if is_a_switch(info.vkCode, with_alt) && !from_a_server(info.dwExtraInfo) {
-                LAST_SWITCH.store(now, Ordering::Release);
-            }
             // Whoever presses these, stopping is right. Only the keys of a server do not count.
             if STOP_KEYS.load(Ordering::Acquire)
                 && !from_a_server(info.dwExtraInfo)
@@ -600,9 +644,21 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn only_what_leads_to_another_window_counts_as_a_switch() {
-        let (tab, a) = (u32::from(VK_TAB.0), u32::from(b'A'));
-        assert!(is_a_switch(tab, true) && is_a_switch(u32::from(VK_LWIN.0), false));
-        assert!(!is_a_switch(tab, false) && !is_a_switch(a, false) && !is_a_switch(a, true));
+        let mut way = WayOut::default();
+        let mut leads = |key, down, alt, win| way.leads_out(key, down, alt, || win);
+        let a = VIRTUAL_KEY(b'A'.into());
+        assert!(!leads(VK_TAB, true, false, false) && !leads(a, true, false, false));
+        // Alt+A is a menu, and AltGr types a sign.
+        assert!(!leads(a, true, true, false) && !leads(VK_LMENU, false, false, false));
+        assert!(!leads(VK_RMENU, true, true, false) && !leads(VK_RMENU, false, false, false));
+        // Win, and what is pressed with it.
+        assert!(leads(VK_LWIN, true, false, true) && leads(VK_LWIN, false, false, false));
+        assert!(leads(VIRTUAL_KEY(b'1'.into()), true, false, true));
+        assert!(!leads(VIRTUAL_KEY(b'1'.into()), false, false, true));
+        // The list of windows, which leads there when Alt is let go.
+        assert!(leads(VK_TAB, true, true, false) && !leads(VK_TAB, false, true, false));
+        assert!(leads(VK_LMENU, false, false, false));
+        assert!(!leads(VK_LMENU, false, false, false), "once");
     }
 
     /// Control comes back to the AI by itself only when the pill announces it.
