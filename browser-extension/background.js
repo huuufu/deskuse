@@ -807,16 +807,33 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 // Page helpers (dom.js in the isolated world)
 // ---------------------------------------------------------------------------------------
 
+// VERSION of the dom.js that belongs to this file. A page keeps the copy it was given for as long
+// as it lives, also when the extension is reloaded with new files.
+const DOM_VERSION = 3;
+
+// Run dom.js's `op` in the extension's world of the main frame. The file is sent only to a page
+// that does not have it yet.
 async function inPage(tabId, op, args = {}) {
   checkNoDialogFor(tabId);
-  try {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ['dom.js'] });
+  const run = async () => {
     const [frame] = await chrome.scripting.executeScript({
       target: { tabId },
-      func: (name, a) => globalThis.__deskuseDom[name](a),
-      args: [op, args],
+      func: async (version, name, a) => {
+        const dom = globalThis.__deskuseDom;
+        return dom && dom.version === version ? { result: await dom[name](a) } : { missing: true };
+      },
+      args: [DOM_VERSION, op, args],
     });
-    const result = frame && frame.result;
+    return (frame && frame.result) || {};
+  };
+  try {
+    let answer = await run();
+    if (answer.missing) {
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['dom.js'] });
+      answer = await run();
+      if (answer.missing) throw new Error('dom.js did not load');
+    }
+    const { result } = answer;
     if (result && result.error) throw new BridgeError(result.error, result.message || result.error);
     return result;
   } catch (e) {
@@ -899,15 +916,21 @@ async function worldIn(target, frameId, deadline) {
 
 // Run dom.js's `op` in a frame's private world (op null: nothing but the frame's address).
 async function runInWorld(target, contextId, op, args, deadline) {
-  const src = await domScript();
   const call = op ? `api[${JSON.stringify(op)}](${JSON.stringify(args || {})})` : 'null';
-  const expression =
-    `${src}\n;(() => { const api = globalThis.__deskuseDom; ` +
+  const look =
+    `(() => { const api = globalThis.__deskuseDom; if (!api || api.version !== ${DOM_VERSION}) return { missing: true }; ` +
     `return { href: location.href, inner: [innerWidth, innerHeight], ` +
     `pdf: document.contentType === 'application/pdf', result: ${call} }; })()`;
-  const res = await frameCommand(target, 'Runtime.evaluate', { expression, contextId, returnByValue: true, silent: true }, deadline);
-  const value = res && !res.exceptionDetails && res.result && res.result.value;
-  if (!value || typeof value !== 'object') throw new BridgeError('FRAME_SCRIPT', 'dom.js failed in a frame');
+  const evaluate = async (expression) => {
+    const res = await frameCommand(target, 'Runtime.evaluate', { expression, contextId, returnByValue: true, silent: true }, deadline);
+    const value = res && !res.exceptionDetails && res.result && res.result.value;
+    if (!value || typeof value !== 'object') throw new BridgeError('FRAME_SCRIPT', 'dom.js failed in a frame');
+    return value;
+  };
+  let value = await evaluate(look);
+  // The first look into this frame: the world has no dom.js yet.
+  if (value.missing) value = await evaluate(`${await domScript()}\n;${look}`);
+  if (value.missing) throw new BridgeError('FRAME_SCRIPT', 'dom.js did not load in a frame');
   return value;
 }
 

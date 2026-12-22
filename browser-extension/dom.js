@@ -11,7 +11,9 @@
 // a world mean nothing to the model and are dropped there.
 (() => {
   'use strict';
-  const VERSION = 2;
+  // Raise this, and DOM_VERSION in background.js with it, when this file changes: a page that is
+  // open keeps the copy it has otherwise.
+  const VERSION = 3;
   if (globalThis.__deskuseDom && globalThis.__deskuseDom.version === VERSION) return;
 
   const refs = new Map(); // "e12" -> WeakRef(element)
