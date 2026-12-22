@@ -85,20 +85,20 @@ pub enum LiveCue {
         #[serde(skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
-    /// A click goes out now. `moves_pointer` is false when the control is operated without
-    /// the mouse pointer (UI Automation or a posted message).
+    /// A click goes out now, with the mouse pointer or without it (UI Automation or a posted
+    /// message).
     Press {
         point: (i32, i32),
         button: PointerButton,
         clicks: u32,
-        moves_pointer: bool,
     },
     /// The mouse button is held and the pointer follows `path` for `duration_ms`.
     Drag {
         path: Vec<(i32, i32)>,
         duration_ms: u64,
     },
-    /// The wheel turns at `point`; `dx`/`dy` is the direction the content is moved in.
+    /// The wheel turns at `point`; `dx`/`dy` is the direction the view moves in, so scrolling
+    /// down is `dy` > 0.
     Scroll {
         point: Option<(i32, i32)>,
         dx: i32,

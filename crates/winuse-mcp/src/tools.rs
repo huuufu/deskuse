@@ -11,9 +11,10 @@ use winuse_browser::{
 };
 use winuse_common::{
     clamp_drag_duration_ms, is_protected_control_window_title, ActionLogEntry, AppConfig,
-    ElementNode, EngineState, IsolationMode, ObservationResult, PolicyAction, PolicyDecision,
-    RiskLevel, RuntimeEvent, RuntimeState, UtcTimestamp, WinUseError, WinUseResult, WindowInfo,
-    DRAG_DURATION_MS_DEFAULT, DRAG_DURATION_MS_MAX, DRAG_DURATION_MS_MIN, SOM_OBSERVATION_TTL_SEC,
+    ElementNode, EngineState, IsolationMode, LiveAction, ObservationResult, PolicyAction,
+    PolicyDecision, RiskLevel, RuntimeEvent, RuntimeState, UtcTimestamp, WinUseError, WinUseResult,
+    WindowInfo, DRAG_DURATION_MS_DEFAULT, DRAG_DURATION_MS_MAX, DRAG_DURATION_MS_MIN,
+    SOM_OBSERVATION_TTL_SEC,
 };
 use winuse_isolation::IsolationManager;
 use winuse_security::{
@@ -35,6 +36,9 @@ use winuse_win32::{
 };
 
 mod chrome_ext;
+mod live;
+
+use live::Shown;
 
 struct DispatchOutput {
     content: Vec<Value>,
@@ -250,6 +254,7 @@ impl ToolRegistry {
                 })
             }
             Err(err) => {
+                self.runtime.show_refusal();
                 let code = err.code().to_string();
                 // An error message is not inside the untrusted-content wrapper, and it can
                 // quote text the server did not write: a window title, a file name, what a
@@ -1290,6 +1295,8 @@ impl ToolRegistry {
             };
 
             let hwnd = target_win.hwnd;
+            let title = self.safe_window_title(&target_win);
+            let shown = Shown::start_named(&self.runtime, LiveAction::Window, Some(&title));
             if self.is_host_desktop() {
                 self.ensure_not_self_or_control_window(&target_win, "focus_window")?;
                 if self.policy.is_sensitive_window(&target_win) {
@@ -1324,6 +1331,7 @@ impl ToolRegistry {
                     true,
                 )
                 .await;
+            shown.done();
             return Ok(DispatchOutput::ok(content, detail, RiskLevel::L1Low));
         }
 
@@ -1408,6 +1416,7 @@ impl ToolRegistry {
             // Re-check emergency stop / human takeover / user yield before EVERY step without
             // discarding logs of already completed steps.
             if let Err(e) = self.runtime.ensure_can_act() {
+                self.runtime.show_refusal();
                 let err_code = e.code().to_string();
                 let err_msg = e.to_string();
                 self.runtime.log_action(ActionLogEntry {
@@ -1678,6 +1687,7 @@ impl ToolRegistry {
                 ))
             }
             "desktop_observe" => {
+                let shown = Shown::start(&self.runtime, LiveAction::Look);
                 if let Some(tw) = args.get("target_window").and_then(|v| v.as_str()) {
                     if !tw.trim().is_empty() {
                         let _ = self
@@ -1787,6 +1797,7 @@ impl ToolRegistry {
                     obs.elements.len(),
                     obs.timing_ms.total_ms
                 );
+                shown.done();
                 Ok((
                     vec![
                         json!({ "type": "image", "data": b64, "mimeType": obs.mime_type }),
@@ -1798,6 +1809,7 @@ impl ToolRegistry {
             }
             "desktop_click" => {
                 self.check_human_yield_cooldown()?;
+                let shown = Shown::start(&self.runtime, LiveAction::Click);
                 let target_window = args.get("target_window").and_then(|v| v.as_str());
                 let explicit_hwnd = args.get("hwnd").and_then(|v| v.as_i64()).map(|v| v as isize);
                 let obs_id = args.get("observation_id").and_then(|v| v.as_str());
@@ -1855,6 +1867,7 @@ impl ToolRegistry {
                         self.validate_host_screen_point(xy, "desktop_click")?;
                     }
                 }
+                shown.aim(screen_xy, target_el.as_ref());
 
                 // Always probe the live window and UIA control at target screen coordinates on host
                 // desktop (both for (x, y) coordinates and cached SoM element_id) to block occlusion
@@ -1900,6 +1913,9 @@ impl ToolRegistry {
                 }
 
                 let point_el = uia_probe.ok().flatten();
+                if target_el.is_none() {
+                    shown.aim(screen_xy, point_el.as_ref());
+                }
                 let target_win = if self.is_host_desktop() {
                     let Some(pw) = point_win else {
                         return Err(WinUseError::StaleElement(format!(
@@ -1952,10 +1968,12 @@ impl ToolRegistry {
                         true,
                     )
                     .await;
+                shown.done();
                 Ok((content, out.detail, risk))
             }
             "desktop_type" => {
                 self.check_human_yield_cooldown()?;
+                let shown = Shown::start(&self.runtime, LiveAction::Type);
                 let text = args
                     .get("text")
                     .and_then(|v| v.as_str())
@@ -2021,6 +2039,9 @@ impl ToolRegistry {
                     if let Some(xy) = probe_xy {
                         self.validate_host_screen_point(xy, "desktop_type")?;
                     }
+                }
+                if probe_xy.is_some() {
+                    shown.aim(probe_xy, target_el.as_ref());
                 }
                 let (point_win, uia_probe) = if let Some((sx, sy)) = probe_xy {
                     if self.is_host_desktop() {
@@ -2108,6 +2129,10 @@ impl ToolRegistry {
                 // The live control the text will go to: the one at the target point, or the
                 // focused one when the call has no target.
                 let live_el = click_point_el.as_ref().or(focused_el.as_ref());
+                if target_el.is_none() {
+                    let place = probe_xy.or_else(|| focused_el.as_ref().map(|e| e.rect.center()));
+                    shown.aim(place, live_el);
+                }
 
                 if let Some((sx, sy)) = click_screen_xy {
                     let click_dec = self
@@ -2189,10 +2214,12 @@ impl ToolRegistry {
                         true,
                     )
                     .await;
+                shown.done();
                 Ok((content, out.detail, risk))
             }
             "desktop_hotkey" => {
                 self.check_human_yield_cooldown()?;
+                let shown = Shown::start(&self.runtime, LiveAction::Keys);
                 let keys = parse_keys_arg(args.get("keys"))?;
                 let target_window = args.get("target_window").and_then(|v| v.as_str());
                 let explicit_hwnd = args.get("hwnd").and_then(|v| v.as_i64()).map(|v| v as isize);
@@ -2257,10 +2284,12 @@ impl ToolRegistry {
                         true,
                     )
                     .await;
+                shown.done();
                 Ok((content, out.detail, risk))
             }
             "desktop_scroll" => {
                 self.check_human_yield_cooldown()?;
+                let shown = Shown::start(&self.runtime, LiveAction::Scroll);
                 let target_window = args.get("target_window").and_then(|v| v.as_str());
                 let explicit_hwnd = args.get("hwnd").and_then(|v| v.as_i64()).map(|v| v as isize);
                 let obs_id = args.get("observation_id").and_then(|v| v.as_str());
@@ -2305,6 +2334,7 @@ impl ToolRegistry {
                 if self.is_host_desktop() {
                     if let Some(xy) = screen_xy {
                         self.validate_host_screen_point(xy, "desktop_scroll")?;
+                        shown.aim(Some(xy), target_el.as_ref());
                         let point_win = window_from_point(xy.0, xy.1);
                         let expected_hwnd = explicit_hwnd
                             .or_else(|| resolved_target.as_ref().map(|w| w.hwnd))
@@ -2381,10 +2411,12 @@ impl ToolRegistry {
                         true,
                     )
                     .await;
+                shown.done();
                 Ok((content, out.detail, RiskLevel::L1Low))
             }
             "desktop_drag" => {
                 self.check_human_yield_cooldown()?;
+                let shown = Shown::start(&self.runtime, LiveAction::Drag);
                 let target_window = args.get("target_window").and_then(|v| v.as_str());
                 let explicit_hwnd = args.get("hwnd").and_then(|v| v.as_i64()).map(|v| v as isize);
                 let obs_id = args.get("observation_id").and_then(|v| v.as_str());
@@ -2419,6 +2451,7 @@ impl ToolRegistry {
                 let risk = if self.is_host_desktop() {
                     self.validate_host_screen_point((psx, psy), "desktop_drag")?;
                     self.validate_host_screen_point((pex, pey), "desktop_drag")?;
+                    shown.aim(Some((psx, psy)), None);
                     let start_win = window_from_point(psx, psy);
                     let end_win = window_from_point(pex, pey);
                     let expected_hwnd = explicit_hwnd
@@ -2476,6 +2509,7 @@ impl ToolRegistry {
                         true,
                     )
                     .await;
+                shown.done();
                 Ok((content, out.detail, risk))
             }
             "desktop_window_control" => {
@@ -2529,6 +2563,9 @@ impl ToolRegistry {
                         RiskLevel::L1Low,
                     ));
                 }
+                let title = win.as_ref().map(|w| self.safe_window_title(w));
+                let shown =
+                    Shown::start_named(&self.runtime, LiveAction::Window, title.as_deref());
                 let reason = args.get("reason").and_then(|v| v.as_str()).unwrap_or("window control");
                 let risk = if action == "close" {
                     let dec = self.policy.evaluate_window_close(win.as_ref());
@@ -2561,6 +2598,7 @@ impl ToolRegistry {
                         matches!(action, "focus" | "maximize" | "restore" | "move_resize"),
                     )
                     .await;
+                shown.done();
                 Ok((content, out.detail, risk))
             }
             "desktop_launch_app" => {
@@ -2578,6 +2616,11 @@ impl ToolRegistry {
                             .collect()
                     })
                     .unwrap_or_default();
+                let shown = Shown::start_named(
+                    &self.runtime,
+                    LiveAction::Launch,
+                    Some(launch_name(target)),
+                );
                 let reason = args.get("reason").and_then(|v| v.as_str()).unwrap_or("launch app");
                 let decision = self.policy.evaluate_launch_app_with_args(target, &cli_args);
                 let launch_summary = if cli_args.is_empty() {
@@ -2635,6 +2678,7 @@ impl ToolRegistry {
                         args.get("return_screenshot").and_then(|v| v.as_bool()).unwrap_or(false),
                     )
                     .await;
+                shown.done();
                 Ok((content, out.detail, risk))
             }
             "desktop_clipboard" => {
@@ -2651,6 +2695,7 @@ impl ToolRegistry {
                         truncate(action, 40)
                     )));
                 }
+                let shown = Shown::start(&self.runtime, LiveAction::Clipboard);
                 if action == "write" {
                     let text = args
                         .get("text")
@@ -2662,6 +2707,7 @@ impl ToolRegistry {
                         .enforce_policy(dec, "desktop_clipboard", "write clipboard", reason, None)
                         .await?;
                     self.isolation.active().clipboard_write(text).await?;
+                    shown.done();
                     Ok((
                         vec![text_content(json!({ "ok": true, "chars": text.chars().count() }))],
                         format!("wrote {} chars to clipboard", text.chars().count()),
@@ -2670,6 +2716,7 @@ impl ToolRegistry {
                 } else {
                     let text = self.isolation.active().clipboard_read().await?;
                     let safe = wrap_untrusted_screen_text(&self.policy.redact_text(&text));
+                    shown.done();
                     Ok((
                         vec![raw_text_content(safe)],
                         "read clipboard (PII redacted)".into(),
@@ -2678,6 +2725,7 @@ impl ToolRegistry {
                 }
             }
             "desktop_wait" => {
+                let shown = Shown::start(&self.runtime, LiveAction::Wait);
                 let ms = args.get("ms").and_then(|v| v.as_u64()).unwrap_or(800).clamp(50, 15_000);
                 if let Some(title_sub) = args.get("wait_for_window_title").and_then(|v| v.as_str()) {
                     let needle = title_sub.to_ascii_lowercase();
@@ -2698,6 +2746,7 @@ impl ToolRegistry {
                             .into_iter()
                             .find(|w| self.wait_title_matches(w, &needle))
                         {
+                            shown.done();
                             let safe_title = self.safe_window_title(&found);
                             let wrapped = wrap_untrusted_screen_text(
                                 &serde_json::to_string_pretty(&json!({
@@ -2734,6 +2783,7 @@ impl ToolRegistry {
                 let content = self
                     .finalize_gui_result(args, json!({ "waited_ms": ms }), None, None, false)
                     .await;
+                shown.done();
                 Ok((content, format!("waited {ms}ms"), RiskLevel::L0ReadOnly))
             }
             "desktop_switch_mode" => {
@@ -3733,6 +3783,27 @@ fn route_unified_clipboard_action(obj: &mut serde_json::Map<String, Value>) {
     }
 }
 
+/// What the person sees of a launch target: the site of a web address, or the name of the
+/// program or file without its folder and without `.exe`.
+fn launch_name(target: &str) -> &str {
+    let target = target.trim().trim_matches('"');
+    if let Some((_, rest)) = target.split_once("://") {
+        let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+        return host.rsplit('@').next().unwrap_or(host);
+    }
+    let file = target.rsplit(['\\', '/']).next().unwrap_or(target);
+    match file.len().checked_sub(4) {
+        Some(stem)
+            if stem > 0
+                && file.is_char_boundary(stem)
+                && file[stem..].eq_ignore_ascii_case(".exe") =>
+        {
+            &file[..stem]
+        }
+        _ => file,
+    }
+}
+
 fn stricter_decision(a: PolicyDecision, b: PolicyDecision) -> PolicyDecision {
     let rank = |act: &PolicyAction| match act {
         PolicyAction::Deny => 3,
@@ -4459,6 +4530,73 @@ mod tests {
             shell,
         );
         (reg, runtime)
+    }
+
+    /// Whatever way a desktop action ends, the overlay and the console hear that it is over.
+    /// And when the AI tries to act while the person is in control, they are shown again how
+    /// to give control back.
+    #[tokio::test]
+    async fn an_action_is_shown_until_it_is_over_and_a_refused_one_shows_who_is_in_control() {
+        use winuse_common::LiveCue;
+        let (reg, runtime) = make_registry();
+        let mut shown = runtime.subscribe_live();
+        let mut cues = || {
+            let mut all = Vec::new();
+            while let Ok(cue) = shown.try_recv() {
+                all.push(cue);
+            }
+            all
+        };
+        let call = json!({"action": "scroll", "element_id": 9999});
+        let res = reg.call("deskuse", call.clone()).await;
+        assert_eq!(res["isError"], true);
+        let seen = cues();
+        assert!(
+            matches!(
+                seen.first(),
+                Some(LiveCue::Aim {
+                    action: LiveAction::Scroll,
+                    point: None,
+                    ..
+                })
+            ),
+            "{seen:?}"
+        );
+        assert_eq!(
+            seen.last(),
+            Some(&LiveCue::Done {
+                action: LiveAction::Scroll,
+                ok: false
+            })
+        );
+
+        runtime.set_human_takeover(true);
+        cues();
+        let res = reg.call("deskuse", call).await;
+        assert_eq!(res["isError"], true);
+        assert_eq!(
+            cues(),
+            [LiveCue::State {
+                state: EngineState::HumanTakeover,
+                resumes_after_idle_sec: None
+            }]
+        );
+    }
+
+    #[test]
+    fn a_launched_program_is_shown_by_its_plain_name() {
+        for (target, shown) in [
+            ("notepad", "notepad"),
+            (r"C:\Program Files\App\App.EXE", "App"),
+            (r#""C:\Tools\run.cmd""#, "run.cmd"),
+            ("https://user:secret@example.com/a?token=1", "example.com"),
+            ("https://example.com?token=1", "example.com"),
+            ("ms-settings:display", "ms-settings:display"),
+            (".exe", ".exe"),
+            ("\u{8bb0}\u{4e8b}\u{672c}", "\u{8bb0}\u{4e8b}\u{672c}"),
+        ] {
+            assert_eq!(launch_name(target), shown, "{target}");
+        }
     }
 
     /// The description of the unified tool said "zero internal confirmation dialogs" in every

@@ -255,10 +255,7 @@ impl RuntimeState {
 
     pub fn emit(&self, event: RuntimeEvent) {
         match &event {
-            RuntimeEvent::StateChanged { state, .. } => self.live.send(LiveCue::State {
-                state: *state,
-                resumes_after_idle_sec: self.resumes_in().map(|(_, whole)| whole.as_secs() as u32),
-            }),
+            RuntimeEvent::StateChanged { state, .. } => self.show_state(*state),
             RuntimeEvent::ApprovalRequested(_) => {
                 self.live.send(LiveCue::Approval { waiting: true })
             }
@@ -270,10 +267,33 @@ impl RuntimeState {
         let _ = self.events_tx.send(event);
     }
 
+    fn show_state(&self, state: EngineState) {
+        self.live.send(LiveCue::State {
+            state,
+            resumes_after_idle_sec: self.resumes_in().map(|(_, whole)| whole.as_secs() as u32),
+        });
+    }
+
     /// Tell the overlay and the console what the AI is doing. Never blocks, and nothing is
-    /// decided from it; see [`crate::live`].
+    /// decided from it; see [`crate::live`]. In a guest mode the actions happen on another
+    /// desktop, so nothing is shown on this one.
     pub fn cue(&self, cue: LiveCue) {
-        self.live.send(cue);
+        let about_the_desktop = !matches!(
+            cue,
+            LiveCue::State { .. } | LiveCue::Approval { .. } | LiveCue::Notice { .. }
+        );
+        if !(about_the_desktop && self.isolation_mode().is_guest()) {
+            self.live.send(cue);
+        }
+    }
+
+    /// The AI tried to act while the person is in control: show them again who is, and how
+    /// to give control back.
+    pub fn show_refusal(&self) {
+        let state = self.state();
+        if !matches!(state, EngineState::Ready | EngineState::Busy) {
+            self.show_state(state);
+        }
     }
 
     /// Live cues for a reader of its own pace (the console's event stream).

@@ -438,7 +438,6 @@ fn the_overlay_is_seen_by_the_person_and_by_nobody_else() {
             point: (x, y),
             button: PointerButton::Left,
             clicks: 1,
-            moves_pointer: true,
         });
     };
     let started = Instant::now();

@@ -107,7 +107,7 @@ pub(crate) enum LabelText {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct WheelView {
-    /// Direction the content is moved in: -1, 0 or 1.
+    /// Direction the view moves in: -1, 0 or 1.
     pub dx: i32,
     pub dy: i32,
     /// Runs from 0 to 1 while one arrow passes.
@@ -374,7 +374,6 @@ impl Scene {
                 point,
                 button,
                 clicks,
-                moves_pointer: _,
             } => {
                 self.touch(now);
                 self.acted = true;
@@ -790,7 +789,6 @@ mod tests {
             point: (x, y),
             button: PointerButton::Left,
             clicks: 1,
-            moves_pointer: true,
         }
     }
 
@@ -898,7 +896,6 @@ mod tests {
             point: (1500, 700),
             button: PointerButton::Left,
             clicks: 2,
-            moves_pointer: true,
         };
         scene.handle(&double, 1_000.0, MOUSE);
         assert_eq!(scene.frame(1_010.0, None).presses[1], None);

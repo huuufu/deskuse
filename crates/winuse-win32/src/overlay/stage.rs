@@ -581,7 +581,6 @@ mod tests {
                 point: (x, y),
                 button: PointerButton::Left,
                 clicks: 1,
-                moves_pointer: true,
             },
         ]
     }

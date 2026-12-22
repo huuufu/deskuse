@@ -6,8 +6,8 @@ use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use serde_json::{json, Value};
 use winuse_common::{
-    AppConfig, ElementNode, IsolationMode, ObservationResult, RuntimeState, WinUseError,
-    WinUseResult, WindowInfo,
+    display_chord, AppConfig, ElementNode, IsolationMode, LiveCue, ObservationResult,
+    PointerButton, RuntimeState, WinUseError, WinUseResult, WindowInfo,
 };
 use winuse_security::{is_loopback_http_url, PolicyEngine};
 use winuse_win32::{
@@ -747,8 +747,9 @@ impl IsolationDriver for GuestAgentDriver {
 /// input call (click, type, hotkey, scroll, drag) marked in the runtime while it runs
 /// (`RuntimeState::enter_own_input`). The mark is set here, around the driver, so that it
 /// covers every way a driver sends input (SendInput, UI Automation patterns, posted
-/// messages, a guest agent) and cannot be forgotten in a new driver. Everything else is
-/// passed through unchanged.
+/// messages, a guest agent) and cannot be forgotten in a new driver. For the same reason this
+/// is where the input is shown to the person (`RuntimeState::cue`), at the moment it goes out.
+/// Everything else is passed through unchanged.
 struct OwnInputMarking {
     inner: Arc<dyn IsolationDriver>,
     runtime: Arc<RuntimeState>,
@@ -796,6 +797,13 @@ impl IsolationDriver for OwnInputMarking {
         prefer_cursorless: bool,
     ) -> WinUseResult<ActionOutcome> {
         let _own_input = self.runtime.enter_own_input();
+        if let Some(point) = screen_xy.or_else(|| element.map(|e| e.rect.center())) {
+            self.runtime.cue(LiveCue::Press {
+                point,
+                button: PointerButton::from_arg(button),
+                clicks,
+            });
+        }
         self.inner
             .click(element, screen_xy, button, clicks, prefer_cursorless)
             .await
@@ -809,12 +817,20 @@ impl IsolationDriver for OwnInputMarking {
         prefer_cursorless: bool,
     ) -> WinUseResult<ActionOutcome> {
         let _own_input = self.runtime.enter_own_input();
+        self.runtime.cue(LiveCue::Typing {
+            chars: text.chars().count(),
+        });
         self.inner
             .type_text(element, text, clear_first, press_enter, prefer_cursorless)
             .await
     }
     async fn hotkey(&self, keys: &[String]) -> WinUseResult<ActionOutcome> {
         let _own_input = self.runtime.enter_own_input();
+        self.runtime.cue(match display_chord(keys) {
+            Some(chord) => LiveCue::Keys { chord },
+            // A character that could be part of a text is not shown.
+            None => LiveCue::Typing { chars: 1 },
+        });
         self.inner.hotkey(keys).await
     }
     async fn scroll(
@@ -825,6 +841,17 @@ impl IsolationDriver for OwnInputMarking {
         amount: i32,
     ) -> WinUseResult<ActionOutcome> {
         let _own_input = self.runtime.enter_own_input();
+        let (dx, dy) = match direction {
+            "up" => (0, -amount),
+            "left" => (-amount, 0),
+            "right" => (amount, 0),
+            _ => (0, amount),
+        };
+        self.runtime.cue(LiveCue::Scroll {
+            point: screen_xy.or_else(|| element.map(|e| e.rect.center())),
+            dx,
+            dy,
+        });
         self.inner
             .scroll(element, screen_xy, direction, amount)
             .await
@@ -839,6 +866,10 @@ impl IsolationDriver for OwnInputMarking {
         duration_ms: u64,
     ) -> WinUseResult<ActionOutcome> {
         let _own_input = self.runtime.enter_own_input();
+        self.runtime.cue(LiveCue::Drag {
+            path: vec![(sx, sy), (ex, ey)],
+            duration_ms,
+        });
         self.inner.drag(sx, sy, ex, ey, button, duration_ms).await
     }
     async fn window_control(
@@ -993,6 +1024,169 @@ impl IsolationManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A driver that does nothing and says so.
+    struct Idle(IsolationMode);
+
+    #[async_trait]
+    impl IsolationDriver for Idle {
+        fn mode(&self) -> IsolationMode {
+            self.0
+        }
+        fn is_available(&self) -> bool {
+            true
+        }
+        async fn list_windows(&self) -> WinUseResult<Vec<WindowInfo>> {
+            Ok(Vec::new())
+        }
+        async fn observe(
+            &self,
+            _: Option<isize>,
+            _: i32,
+            _: bool,
+            _: Option<bool>,
+            _: bool,
+        ) -> WinUseResult<ObservationResult> {
+            Err(WinUseError::NotSupported("test".into()))
+        }
+        async fn observe_fast_visual(
+            &self,
+            _: Option<isize>,
+            _: i32,
+            _: bool,
+        ) -> WinUseResult<ObservationResult> {
+            Err(WinUseError::NotSupported("test".into()))
+        }
+        async fn click(
+            &self,
+            _: Option<&ElementNode>,
+            _: Option<(i32, i32)>,
+            _: &str,
+            _: u32,
+            _: bool,
+        ) -> WinUseResult<ActionOutcome> {
+            Ok(ActionOutcome::new("idle", "click"))
+        }
+        async fn type_text(
+            &self,
+            _: Option<&ElementNode>,
+            _: &str,
+            _: bool,
+            _: bool,
+            _: bool,
+        ) -> WinUseResult<ActionOutcome> {
+            Ok(ActionOutcome::new("idle", "type"))
+        }
+        async fn hotkey(&self, _: &[String]) -> WinUseResult<ActionOutcome> {
+            Ok(ActionOutcome::new("idle", "hotkey"))
+        }
+        async fn scroll(
+            &self,
+            _: Option<&ElementNode>,
+            _: Option<(i32, i32)>,
+            _: &str,
+            _: i32,
+        ) -> WinUseResult<ActionOutcome> {
+            Ok(ActionOutcome::new("idle", "scroll"))
+        }
+        async fn drag(
+            &self,
+            _: i32,
+            _: i32,
+            _: i32,
+            _: i32,
+            _: &str,
+            _: u64,
+        ) -> WinUseResult<ActionOutcome> {
+            Ok(ActionOutcome::new("idle", "drag"))
+        }
+        async fn window_control(
+            &self,
+            _: isize,
+            _: &str,
+            _: Option<i32>,
+            _: Option<i32>,
+            _: Option<i32>,
+            _: Option<i32>,
+        ) -> WinUseResult<ActionOutcome> {
+            Ok(ActionOutcome::new("idle", "window"))
+        }
+        async fn launch_app(&self, _: &str, _: &[String], _: bool) -> WinUseResult<ActionOutcome> {
+            Ok(ActionOutcome::new("idle", "launch"))
+        }
+        async fn clipboard_read(&self) -> WinUseResult<String> {
+            Ok(String::new())
+        }
+        async fn clipboard_write(&self, _: &str) -> WinUseResult<()> {
+            Ok(())
+        }
+    }
+
+    /// Everything that sends input is shown to the person when it goes out: where, which
+    /// button, which way. What is typed is not: a cue has the number of characters and
+    /// nothing else. In a guest mode the input goes to another desktop, so nothing is shown.
+    #[tokio::test]
+    async fn input_is_shown_when_it_goes_out_and_typed_text_never_is() {
+        for mode in [IsolationMode::Host, IsolationMode::HyperV] {
+            let runtime = RuntimeState::new(mode);
+            let mut shown = runtime.subscribe_live();
+            let driver = OwnInputMarking {
+                inner: Arc::new(Idle(mode)),
+                runtime: Arc::clone(&runtime),
+            };
+            let at = Some((40, 50));
+            driver.click(None, at, "right", 2, true).await.unwrap();
+            driver
+                .type_text(None, "hunter2 \u{65e5}", false, false, true)
+                .await
+                .unwrap();
+            let chord = ["ctrl".to_string(), "s".to_string()];
+            driver.hotkey(&chord).await.unwrap();
+            // One letter could belong to a password that is sent key by key.
+            driver.hotkey(&["h".to_string()]).await.unwrap();
+            driver.scroll(None, at, "down", 3).await.unwrap();
+            driver.scroll(None, None, "left", 2).await.unwrap();
+            driver.drag(1, 2, 30, 40, "left", 300).await.unwrap();
+
+            let mut cues = Vec::new();
+            while let Ok(cue) = shown.try_recv() {
+                cues.push(cue);
+            }
+            if mode.is_guest() {
+                assert!(cues.is_empty(), "{cues:?}");
+                continue;
+            }
+            assert_eq!(
+                cues,
+                [
+                    LiveCue::Press {
+                        point: (40, 50),
+                        button: PointerButton::Right,
+                        clicks: 2,
+                    },
+                    LiveCue::Typing { chars: 9 },
+                    LiveCue::Keys {
+                        chord: "Ctrl + S".into(),
+                    },
+                    LiveCue::Typing { chars: 1 },
+                    LiveCue::Scroll {
+                        point: at,
+                        dx: 0,
+                        dy: 3,
+                    },
+                    LiveCue::Scroll {
+                        point: None,
+                        dx: -2,
+                        dy: 0,
+                    },
+                    LiveCue::Drag {
+                        path: vec![(1, 2), (30, 40)],
+                        duration_ms: 300,
+                    },
+                ]
+            );
+        }
+    }
 
     /// `switch_mode` may enter a guest mode only when the person configured a guest: an agent
     /// address on another machine, or a guest mode as the start mode. The built-in address is

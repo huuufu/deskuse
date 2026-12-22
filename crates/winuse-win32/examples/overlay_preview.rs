@@ -29,7 +29,6 @@ fn press(p: (i32, i32), button: PointerButton, clicks: u32) -> LiveCue {
         point: p,
         button,
         clicks,
-        moves_pointer: true,
     }
 }
 
