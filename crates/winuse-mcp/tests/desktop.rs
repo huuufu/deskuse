@@ -127,6 +127,10 @@ mod form {
                 std::thread::sleep(std::time::Duration::from_millis(wparam.0 as u64));
                 LRESULT(0)
             }
+            WM_MOUSEWHEEL => {
+                println!("wheel {}", (wparam.0 >> 16) as i16);
+                LRESULT(0)
+            }
             WM_LBUTTONDOWN => {
                 let (x, y) = (lparam.0 as i16, (lparam.0 >> 16) as i16);
                 println!("down {x} {y}");
@@ -871,6 +875,20 @@ async fn what_the_last_action_brings_is_waited_for() {
     let (_, why, took) = tools.call(missing).await;
     assert!(why.contains("ELEMENT_NOT_FOUND"), "{why}");
     assert!(took < 1_500.0, "{took}");
+}
+
+/// The pointer is back over something else after every click, and Windows gives the wheel to
+/// whatever is under it. A program scrolled that nobody had asked for.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "uses the mouse and the keyboard of the real desktop"]
+async fn the_wheel_turns_in_the_window_that_was_named() {
+    use windows::Win32::UI::WindowsAndMessaging::SetCursorPos;
+    let tools = tools(true);
+    // SAFETY: moves the pointer next to the window.
+    unsafe { SetCursorPos(form::LEFT - 60, form::TOP + 40) }.unwrap();
+    let turned = json!({"action": "scroll", "direction": "down", "amount": 2});
+    let done = tools.ok(turned).await;
+    assert!(tools.form.says("wheel").starts_with('-'), "{done}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -506,7 +506,7 @@ fn flag_of(button: PointerButton, up: bool, swapped: bool) -> MOUSE_EVENT_FLAGS 
 
 /// Where the pointer is. `None` when Windows does not tell, for example on a locked desktop.
 #[cfg(windows)]
-fn pointer_position() -> Option<(i32, i32)> {
+pub fn pointer_position() -> Option<(i32, i32)> {
     let mut p = POINT::default();
     // SAFETY: fills in the point.
     unsafe { GetCursorPos(&mut p) }.ok().map(|()| (p.x, p.y))
@@ -1639,8 +1639,6 @@ fn _keep_pwstr(_: PWSTR) {}
 mod tests {
     use super::*;
 
-    /// 2.1.1 lost a pixel near the left and the top edge of the desktop: Windows cuts the
-    /// fraction off when it turns the absolute position back into a pixel.
     #[cfg(windows)]
     #[test]
     fn a_click_presses_what_it_should_also_for_the_left_hand() {
@@ -1669,6 +1667,8 @@ mod tests {
         assert!(let_go_of_all(&all, |_| unreachable!("nothing is held")));
     }
 
+    /// 2.1.1 lost a pixel near the left and the top edge of the desktop: Windows cuts the
+    /// fraction off when it turns the absolute position back into a pixel.
     #[test]
     fn an_absolute_position_lands_on_its_own_pixel_on_every_desktop_size() {
         let sizes = [

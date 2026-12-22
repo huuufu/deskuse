@@ -1553,8 +1553,12 @@ impl ToolRegistry {
         if let At::Named(wanted) = &spot.at {
             return self.scroll_to(args, wanted, shown).await;
         }
-        let aimed = self.aim(&spot, Care::Pointer, LABEL, &shown).await?;
+        let mut aimed = self.aim(&spot, Care::Pointer, LABEL, &shown).await?;
         self.refuse_sensitive(aimed.window.as_ref(), "Scrolling")?;
+        if aimed.point.is_none() && !aimed.behind {
+            let window = aimed.asked.as_ref().or(aimed.window.as_ref());
+            aimed.point = self.place_to_scroll(window, LABEL)?;
+        }
         let input = ScrollInput {
             element: aimed.element(),
             screen_xy: aimed.point,
@@ -1580,6 +1584,29 @@ impl ToolRegistry {
             .await;
         shown.done();
         Ok((content, out.detail, RiskLevel::L1Low))
+    }
+
+    /// Where the wheel turns when a call names no place: under the pointer if that is over
+    /// `window`, else in the middle of it. Windows gives the wheel to the program under the
+    /// pointer, which goes back to where the person had it after every click.
+    fn place_to_scroll(
+        &self,
+        window: Option<&WindowInfo>,
+        label: &str,
+    ) -> WinUseResult<Option<(i32, i32)>> {
+        let Some(window) = window.filter(|w| self.is_host_desktop() && w.rect.is_valid()) else {
+            return Ok(None);
+        };
+        let belongs = |at: (i32, i32)| {
+            let there = window_from_point(at.0, at.1);
+            self.verify_point_matches_target_window(at, there.as_ref(), Some(window.hwnd), label)
+        };
+        if let Some(pointer) = pointer_position().filter(|&at| belongs(at).is_ok()) {
+            return Ok(Some(pointer));
+        }
+        let middle = window.rect.center();
+        belongs(middle)?;
+        Ok(Some(middle))
     }
 
     /// Scroll until something is in view: at once when its program can do that, else with the
@@ -1609,10 +1636,14 @@ impl ToolRegistry {
             fits = self.look_for(&window, wanted).await?;
             how = "scrolled right to it".into();
         }
-        let middle = window.rect.is_valid().then(|| window.rect.center());
+        let place = match aimed.point {
+            None if !aimed.behind => self.place_to_scroll(Some(&window), LABEL)?,
+            None => window.rect.is_valid().then(|| window.rect.center()),
+            place => place,
+        };
         let input = ScrollInput {
             element: None,
-            screen_xy: aimed.point.or(middle),
+            screen_xy: place,
             direction: arg_str(args, "direction").unwrap_or("down").to_string(),
             amount: notches_arg(args),
             modifiers: Vec::new(),

@@ -270,6 +270,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `shift+del`, `super+r` and "Return" in a chat went through without a question,
   because the rules say `shift+delete`, `win+r` and `enter`. In Chrome, Enter
   with Shift on a button is asked about like Enter alone.
+- `scroll` with a window but no place turns the wheel in that window. It turned
+  wherever the pointer of the person was, in another program for example.
 - In a batch, reading the clipboard after Ctrl+C waits until the program has
   copied something. It came too early and returned what was on the clipboard
   before. What is written to the clipboard after Ctrl+V no longer replaces what

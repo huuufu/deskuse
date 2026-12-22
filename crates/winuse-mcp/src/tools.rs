@@ -40,14 +40,14 @@ use winuse_win32::{
     is_browser_window, is_classic_control, is_held_by_a_dialog, is_hwnd_owned_by_or_same, is_page,
     is_point_on_any_monitor, is_window_busy, is_window_same_app_foreground, keyboard_focus_in,
     list_monitors, list_windows, monitor_index_for_hwnd, monitor_of_window, observe_desktop,
-    observe_place, observe_place_behind, post_click, post_keys, post_text, post_wheel, put_behind,
-    put_text, read_behind, read_place, show_behind, surface_at, take_turn, text_of_main_control,
-    uia_element_at_point_checked, uia_focused_element_checked, uia_invoke_element,
-    uia_open_element, uia_read_text, uia_scroll_element, uia_scroll_into_view, uia_set_value,
-    virtual_screen_rect, wait_for_change, wait_until_at_rest, wait_until_settled, watch_from_now,
-    window_from_point, ChordActivation, Clipboard, ControlAt, FieldKind, Fill, Into, KeepsFront,
-    Look, ObserveParams, Patience, PointProbe, ProbeError, Settled, TextLine, TextOf, Turn,
-    UiaActionError, UiaCollectRequest, WINDOW_PLACES,
+    observe_place, observe_place_behind, pointer_position, post_click, post_keys, post_text,
+    post_wheel, put_behind, put_text, read_behind, read_place, show_behind, surface_at, take_turn,
+    text_of_main_control, uia_element_at_point_checked, uia_focused_element_checked,
+    uia_invoke_element, uia_open_element, uia_read_text, uia_scroll_element, uia_scroll_into_view,
+    uia_set_value, virtual_screen_rect, wait_for_change, wait_until_at_rest, wait_until_settled,
+    watch_from_now, window_from_point, ChordActivation, Clipboard, ControlAt, FieldKind, Fill,
+    Into, KeepsFront, Look, ObserveParams, Patience, PointProbe, ProbeError, Settled, TextLine,
+    TextOf, Turn, UiaActionError, UiaCollectRequest, WINDOW_PLACES,
 };
 
 mod aim;
