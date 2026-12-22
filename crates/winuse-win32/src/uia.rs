@@ -91,11 +91,14 @@ use windows::Win32::System::Com::{
 #[cfg(windows)]
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, CUIAutomation8, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
-    IUIAutomationScrollPattern, IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern,
-    IUIAutomationValuePattern, ScrollAmount_LargeDecrement, ScrollAmount_LargeIncrement,
-    ScrollAmount_NoAmount, ScrollAmount_SmallDecrement, ScrollAmount_SmallIncrement,
-    TreeScope_Subtree, UIA_InvokePatternId, UIA_IsPasswordPropertyId, UIA_ScrollPatternId,
-    UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
+    IUIAutomationScrollPattern, IUIAutomationSelectionItemPattern, IUIAutomationTextPattern,
+    IUIAutomationTogglePattern, IUIAutomationValuePattern, ScrollAmount_LargeDecrement,
+    ScrollAmount_LargeIncrement, ScrollAmount_NoAmount, ScrollAmount_SmallDecrement,
+    ScrollAmount_SmallIncrement, TreeScope_Descendants, TreeScope_Subtree,
+    UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_InvokePatternId,
+    UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_IsTextPatternAvailablePropertyId,
+    UIA_ScrollPatternId, UIA_SelectionItemPatternId, UIA_TextPatternId, UIA_TogglePatternId,
+    UIA_ValuePatternId,
 };
 
 #[derive(Debug, Clone)]
@@ -207,6 +210,12 @@ enum UiaCommand {
     FocusedElement {
         cancel: Arc<AtomicBool>,
         reply: mpsc::Sender<FocusProbe>,
+    },
+    ReadText {
+        source: TextOf,
+        max_chars: usize,
+        cancel: Arc<AtomicBool>,
+        reply: mpsc::Sender<TextAnswer>,
     },
     Reveal {
         hwnd: isize,
@@ -456,6 +465,43 @@ pub fn uia_scroll_into_view(
         })
         .map_err(|_| "UIA worker channel closed".to_string())?;
     reply_rx.recv_timeout(REVEAL_LIMIT).unwrap_or_else(|_| {
+        cancel.store(true, Ordering::Release);
+        Err("the program did not answer in time".to_string())
+    })
+}
+
+/// The text of a control: `Ok(None)` when it has none that UI Automation knows of.
+pub type TextAnswer = Result<Option<String>, String>;
+
+/// Whose text to read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextOf {
+    /// The document in a window: a page, a text, the output of a terminal.
+    Window(isize),
+    /// The control at a point of the screen.
+    Point(i32, i32),
+    /// What is selected in the control with the keyboard focus.
+    Selection,
+}
+
+/// Longest wait for the text of a control.
+const READ_LIMIT: Duration = Duration::from_millis(2_500);
+
+/// What a window, a control or a selection contains, also what is scrolled out of sight. At
+/// most `max_chars` characters. A password field is an error.
+pub fn uia_read_text(source: TextOf, max_chars: usize) -> TextAnswer {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (reply_tx, reply_rx) = mpsc::channel();
+    worker()
+        .tx
+        .send(UiaCommand::ReadText {
+            source,
+            max_chars,
+            cancel: Arc::clone(&cancel),
+            reply: reply_tx,
+        })
+        .map_err(|_| "UIA worker channel closed".to_string())?;
+    reply_rx.recv_timeout(READ_LIMIT).unwrap_or_else(|_| {
         cancel.store(true, Ordering::Release);
         Err("the program did not answer in time".to_string())
     })
@@ -775,6 +821,9 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                         // No UI Automation means no answer, not "nothing is focused".
                         let _ = reply.send(Err("IUIAutomation unavailable".to_string()));
                     }
+                    UiaCommand::ReadText { reply, .. } => {
+                        let _ = reply.send(Err("IUIAutomation unavailable".to_string()));
+                    }
                     UiaCommand::Reveal { reply, .. } => {
                         let _ = reply.send(Err("IUIAutomation unavailable".to_string()));
                     }
@@ -880,6 +929,18 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                     }
                     limit(PROBE_LIMIT);
                     let _ = reply.send(focused_element_impl(uia, questions.as_ref()));
+                }
+                UiaCommand::ReadText {
+                    source,
+                    max_chars,
+                    cancel,
+                    reply,
+                } => {
+                    if cancel.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    limit(READ_LIMIT);
+                    let _ = reply.send(read_text_impl(uia, source, max_chars));
                 }
                 UiaCommand::Reveal {
                     hwnd,
@@ -1144,6 +1205,85 @@ unsafe fn element_at_point_impl(
             e.code().0 as u32
         ))),
     }
+}
+
+#[cfg(windows)]
+unsafe fn read_text_impl(uia: &IUIAutomation, source: TextOf, max_chars: usize) -> TextAnswer {
+    let failed = |e: windows::core::Error| format!("UI Automation failed (0x{:08X})", e.code().0);
+    let el = match source {
+        TextOf::Window(hwnd) => uia.ElementFromHandle(HWND(hwnd as *mut std::ffi::c_void)),
+        TextOf::Point(x, y) => uia.ElementFromPoint(POINT { x, y }),
+        TextOf::Selection => uia.GetFocusedElement(),
+    }
+    .map_err(failed)?;
+    let secret = |el: &IUIAutomationElement| el.CurrentIsPassword().map_or(true, |b| b.as_bool());
+    if secret(&el) {
+        return Err("this is a password field, or it cannot be told whether it is one".into());
+    }
+    if source == TextOf::Selection {
+        return Ok(selection_in(&el, max_chars));
+    }
+    if let Some(text) = text_of(&el, max_chars) {
+        return Ok(Some(text));
+    }
+    // The control is only a frame around the text: take the first document in it, else the
+    // first control that knows its text.
+    let has = |property, value: VARIANT| uia.CreatePropertyCondition(property, &value);
+    let shown = has(UIA_IsOffscreenPropertyId, VARIANT::from(false)).map_err(failed)?;
+    let texts = has(UIA_IsTextPatternAvailablePropertyId, VARIANT::from(true)).map_err(failed)?;
+    let texts = uia.CreateAndCondition(&shown, &texts).map_err(failed)?;
+    let documents = has(
+        UIA_ControlTypePropertyId,
+        VARIANT::from(UIA_DocumentControlTypeId.0),
+    )
+    .map_err(failed)?;
+    let documents = uia.CreateAndCondition(&documents, &texts).map_err(failed)?;
+    for wanted in [documents, texts] {
+        if let Ok(inner) = el.FindFirst(TreeScope_Descendants, &wanted) {
+            if !secret(&inner) {
+                if let Some(text) = text_of(&inner, max_chars) {
+                    return Ok(Some(text));
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// What is selected in a control.
+#[cfg(windows)]
+unsafe fn selection_in(el: &IUIAutomationElement, max_chars: usize) -> Option<String> {
+    let ranges = el
+        .GetCurrentPattern(UIA_TextPatternId)
+        .and_then(|p| p.cast::<IUIAutomationTextPattern>())
+        .and_then(|p| p.GetSelection())
+        .ok()?;
+    let mut parts = Vec::new();
+    for n in 0..ranges.Length().ok()? {
+        let most = max_chars.min(i32::MAX as usize) as i32;
+        let text = ranges.GetElement(n).and_then(|r| r.GetText(most)).ok()?;
+        parts.push(text.to_string());
+    }
+    let text: String = parts.join("\n").chars().take(max_chars).collect();
+    (!text.trim().is_empty()).then_some(text)
+}
+
+/// What a control contains, by the pattern for documents or as its value.
+#[cfg(windows)]
+unsafe fn text_of(el: &IUIAutomationElement, max_chars: usize) -> Option<String> {
+    let document = el
+        .GetCurrentPattern(UIA_TextPatternId)
+        .and_then(|p| p.cast::<IUIAutomationTextPattern>())
+        .and_then(|p| p.DocumentRange())
+        .and_then(|range| range.GetText(max_chars.min(i32::MAX as usize) as i32));
+    let text = document.or_else(|_| {
+        el.GetCurrentPattern(UIA_ValuePatternId)
+            .and_then(|p| p.cast::<IUIAutomationValuePattern>())
+            .and_then(|p| p.CurrentValue())
+    });
+    text.ok()
+        .map(|t| t.to_string().chars().take(max_chars).collect::<String>())
+        .filter(|t| !t.trim().is_empty())
 }
 
 #[cfg(windows)]

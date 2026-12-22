@@ -35,10 +35,11 @@ use winuse_win32::{
     find_window_candidates_hiding_titles, find_window_candidates_in_list, floating_popups,
     get_foreground_window_info, get_root_owner_window_hwnd, get_root_window_hwnd, get_window_info,
     is_ai_host_browser_window, is_hwnd_owned_by_or_same, is_point_on_any_monitor, is_window_busy,
-    is_window_same_app_foreground, list_monitors, monitor_index_for_hwnd, read_place,
-    uia_element_at_point_checked, uia_focused_element_checked, uia_scroll_into_view,
-    virtual_screen_rect, wait_for_change, wait_until_settled, watch_from_now, window_from_point,
-    ChordActivation, Patience, PointProbe, ProbeError, Settled, TextLine, UiaCollectRequest,
+    is_window_same_app_foreground, list_monitors, monitor_index_for_hwnd, observe_place,
+    read_place, uia_element_at_point_checked, uia_focused_element_checked, uia_read_text,
+    uia_scroll_into_view, virtual_screen_rect, wait_for_change, wait_until_settled, watch_from_now,
+    window_from_point, ChordActivation, Patience, PointProbe, ProbeError, Settled, TextLine,
+    TextOf, UiaCollectRequest,
 };
 
 mod aim;
@@ -47,6 +48,7 @@ mod chrome_ext;
 mod desktop;
 mod find;
 mod live;
+mod read;
 mod schema;
 mod trace;
 mod wait;
@@ -674,6 +676,8 @@ impl ToolRegistry {
             "desktop_clipboard" => self.clipboard(args).await,
             "desktop_wait" => self.wait(args).await,
             "desktop_find" => self.find(args).await,
+            "desktop_read" => self.read(args).await,
+            "desktop_zoom" => self.zoom(args).await,
             "desktop_switch_mode" => {
                 let mode_str = args
                     .get("mode")
@@ -1575,6 +1579,8 @@ fn needs_gui_lock(mapped_tool: &str) -> bool {
             | "desktop_launch_app"
             | "desktop_clipboard"
             | "desktop_find"
+            | "desktop_read"
+            | "desktop_zoom"
             // Not an input action itself, but it decides where the next ones go and which
             // window checks they get: it must never change under a GUI action that has
             // passed its checks and not acted yet (for example while it waits for approval).
@@ -1647,7 +1653,10 @@ fn is_readonly_tool_call(name: &str, _args: &Value) -> bool {
 
 /// Actions that change nothing: after a pause of the person they can simply be done again.
 fn only_looks(action: &str) -> bool {
-    matches!(action, "observe" | "list_windows" | "find" | "wait")
+    matches!(
+        action,
+        "observe" | "list_windows" | "find" | "read" | "zoom" | "wait"
+    )
 }
 
 fn ensure_enabled(flag: bool, group: &str) -> WinUseResult<()> {
@@ -1743,6 +1752,8 @@ fn map_unified_action_name(action: &str) -> &str {
         "clipboard" | "desktop_clipboard" => "desktop_clipboard",
         "wait" | "sleep" | "wait_for" | "desktop_wait" => "desktop_wait",
         "find" | "desktop_find" => "desktop_find",
+        "read" | "read_text" | "get_text" | "desktop_read" => "desktop_read",
+        "zoom" | "desktop_zoom" => "desktop_zoom",
         "switch_mode" | "desktop_switch_mode" => "desktop_switch_mode",
         "request_human" | "desktop_request_human" => "desktop_request_human",
         "shell" | "run" | "cmd" | "powershell" | "shell_start" => "shell_start",
@@ -1957,7 +1968,7 @@ mod tests {
             compact_tool_mode: false,
             ..Default::default()
         });
-        assert_eq!(defs.len(), 37);
+        assert_eq!(defs.len(), 39);
         let banned = [
             "high-speed",
             "ripgrep-speed",
@@ -2120,7 +2131,7 @@ mod tests {
             compact_tool_mode: false,
             ..on.clone()
         });
-        assert_eq!(full.len(), 37 + chrome_ext::CHROME_ACTIONS.len());
+        assert_eq!(full.len(), 39 + chrome_ext::CHROME_ACTIONS.len());
         for d in full
             .iter()
             .filter(|d| d["name"].as_str().unwrap_or("").starts_with("chrome_"))
@@ -2163,7 +2174,7 @@ mod tests {
             compact_tool_mode: false,
             ..on.clone()
         });
-        assert_eq!(full.len(), 37 + chrome_ext::CHROME_ACTIONS.len() - 1);
+        assert_eq!(full.len(), 39 + chrome_ext::CHROME_ACTIONS.len() - 1);
 
         let mut no_files = on.clone();
         no_files.system_tools.chrome_allow_javascript = true;

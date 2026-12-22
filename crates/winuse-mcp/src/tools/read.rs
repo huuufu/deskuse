@@ -1,0 +1,337 @@
+//! Reads what is on the screen more closely than a screenshot shows it: the text of a window
+//! or a control, and a part of the picture enlarged.
+
+use super::aim::{At, Spot};
+use super::desktop::Done;
+use super::*;
+
+/// How much text one call returns.
+const CHARS_DEFAULT: usize = 8_000;
+const CHARS_MAX: usize = 40_000;
+/// How much text is asked for, so that a later part can be returned.
+const CHARS_ASKED: usize = 400_000;
+/// The smallest part of the screen that is enlarged.
+const ZOOM_MIN: i32 = 24;
+
+/// Programs that write at the end of their text: there the end is what one wants to read.
+fn writes_at_the_end(window: &WindowInfo) -> bool {
+    matches!(
+        window.class_name.as_str(),
+        "CASCADIA_HOSTING_WINDOW_CLASS" | "ConsoleWindowClass" | "mintty" | "PseudoConsoleWindow"
+    )
+}
+
+/// The part of `text` that a call gets: `most` characters from `offset` on, which counts from
+/// the end when it is negative. Returns the part and where it begins.
+fn part_of(text: &str, offset: i64, most: usize) -> (String, usize) {
+    let whole = text.chars().count();
+    let back = usize::try_from(offset.unsigned_abs()).unwrap_or(usize::MAX);
+    let from = if offset < 0 {
+        whole.saturating_sub(back)
+    } else {
+        back.min(whole)
+    };
+    (text.chars().skip(from).take(most).collect(), from)
+}
+
+/// `region`: the edges of a part of the picture, `[left, top, right, bottom]`.
+fn region_arg(args: &Value) -> WinUseResult<Option<[f64; 4]>> {
+    let Some(region) = args.get("region").filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let edges: Vec<f64> = region
+        .as_array()
+        .map(|all| all.iter().filter_map(Value::as_f64).collect())
+        .unwrap_or_default();
+    match edges.as_slice() {
+        &[left, top, right, bottom] if right > left && bottom > top => {
+            Ok(Some([left, top, right, bottom]))
+        }
+        _ => Err(WinUseError::InvalidParams(
+            "'region' must be [left, top, right, bottom] in the pixels of the picture".into(),
+        )),
+    }
+}
+
+/// `place` with a part of its surroundings, inside of `monitor`.
+fn surroundings(place: Rect, monitor: Rect) -> Option<Rect> {
+    let across = (place.width() / 2).clamp(60, 240);
+    let down = (place.height() / 2).clamp(40, 160);
+    Rect::new(
+        place.left - across,
+        place.top - down,
+        place.right + across,
+        place.bottom + down,
+    )
+    .intersection(monitor)
+}
+
+impl ToolRegistry {
+    /// These two look at the desktop of this PC with its own means.
+    fn only_on_this_desktop(&self, action: &str) -> WinUseResult<()> {
+        if self.is_host_desktop() {
+            return Ok(());
+        }
+        Err(WinUseError::NotSupported(format!(
+            "'{action}' works on the desktop of this PC only; use observe in a guest mode."
+        )))
+    }
+
+    /// Where a call points, without touching anything: no window is brought to the front, and
+    /// nothing is scrolled. The control is `None` for a mere place.
+    async fn place_of(
+        &self,
+        spot: &Spot<'_>,
+        window: Option<&WindowInfo>,
+    ) -> WinUseResult<Option<Rect>> {
+        let expected;
+        let rect = match &spot.at {
+            At::Nothing => return Ok(None),
+            At::Element(id) => {
+                let obs = self.resolve_observation_for_element(spot.observation)?;
+                let el = obs.as_ref().and_then(|o| o.find_element(*id));
+                let el = el.ok_or_else(|| WinUseError::no_element(*id))?;
+                expected = Some(el.hwnd).filter(|&h| h != 0);
+                el.rect
+            }
+            At::Named(wanted) => {
+                let window = self.window_to_search(window)?;
+                expected = Some(window.hwnd);
+                let fits = self.look_for(&window, wanted, true).await?;
+                self.the_one(&window, wanted, fits)?.rect
+            }
+            At::Picture(x, y) => {
+                expected = window.map(|w| w.hwnd);
+                let (x, y) = match self.resolve_observation_for_coords(spot.observation)? {
+                    Some(o) => o.image_to_screen_f64(*x, *y),
+                    None => (x.round() as i32, y.round() as i32),
+                };
+                Rect::new(x, y, x + 1, y + 1)
+            }
+        };
+        let point = rect.center();
+        self.validate_host_screen_point(point, "read")?;
+        let there = window_from_point(point.0, point.1);
+        self.verify_point_matches_target_window(point, there.as_ref(), expected, "read")?;
+        self.window_to_search(there.as_ref())?;
+        Ok(Some(rect))
+    }
+
+    /// The text of a window, of a control in it, or of what is selected.
+    pub(super) async fn read(&self, args: &Value) -> WinUseResult<Done> {
+        self.only_on_this_desktop("read")?;
+        let shown = Shown::start(&self.runtime, LiveAction::Look);
+        let asked = self.window_of_call(args).await?;
+        let window = self.window_to_search(asked.as_ref())?;
+        let selection = args.get("selection").and_then(Value::as_bool) == Some(true);
+        let place = self.place_of(&Spot::of(args)?, asked.as_ref()).await?;
+        if let Some(place) = place {
+            shown.aim(Some(place.center()), None);
+        }
+        let source = match place.map(|p| p.center()) {
+            _ if selection => TextOf::Selection,
+            Some((x, y)) => TextOf::Point(x, y),
+            None => TextOf::Window(window.hwnd),
+        };
+        let reading = phase("read");
+        let answer = tokio::task::spawn_blocking(move || uia_read_text(source, CHARS_ASKED))
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+        let in_front = get_foreground_window_info().is_some_and(|w| w.hwnd == window.hwnd);
+        let (text, method) = match answer {
+            Ok(Some(text)) => (text, "ui_automation"),
+            // A password field, or a program that does not answer: pixels are not a way
+            // around the first, and the second shows nothing current.
+            Err(why) if place.is_some() || selection => {
+                return Err(WinUseError::NotSupported(format!(
+                    "The text cannot be read: {why}."
+                )))
+            }
+            _ if selection => (String::new(), "ui_automation"),
+            _ if in_front => (self.pixels_as_text(&window, place).await, "ocr"),
+            _ => {
+                return Err(WinUseError::NotSupported(
+                    "This program does not tell its text, and it is behind other windows. Bring it to the front with focus_window, then read again."
+                        .into(),
+                ))
+            }
+        };
+        drop(reading);
+
+        let text = self.policy.redact_text(&text);
+        let whole = text.chars().count();
+        let most = args
+            .get("max_chars")
+            .and_then(Value::as_u64)
+            .map_or(CHARS_DEFAULT, |n| n as usize)
+            .clamp(100, CHARS_MAX);
+        let offset = args.get("offset").and_then(Value::as_i64);
+        let offset = offset.unwrap_or_else(|| match place {
+            None if !selection && writes_at_the_end(&window) => -(most as i64),
+            _ => 0,
+        });
+        let (part, from) = part_of(&text, offset, most);
+        let shown_chars = part.chars().count();
+        let mut about = json!({
+            "window": {
+                "hwnd": window.hwnd,
+                "title": self.safe_window_title(&window),
+                "process_name": window.process_name
+            },
+            "method": method,
+            "chars": whole,
+            "from": from
+        });
+        if from + shown_chars < whole {
+            about["next_offset"] = json!(from + shown_chars);
+        }
+        if selection && whole == 0 {
+            about["note"] = json!("Nothing is selected, or this program does not say what is.");
+        }
+        shown.done();
+        let answer = format!("{about}\n{part}");
+        Ok((
+            vec![raw_text_content(wrap_untrusted_screen_text(&answer))],
+            format!("read {shown_chars} of {whole} characters"),
+            RiskLevel::L0ReadOnly,
+        ))
+    }
+
+    /// The text in the pixels of a window, or of a part of it, line by line.
+    async fn pixels_as_text(&self, window: &WindowInfo, place: Option<Rect>) -> String {
+        let lines = self.read_window(window).await;
+        let wanted = lines
+            .iter()
+            .filter(|line| place.is_none_or(|place| place.intersects(&line.rect)));
+        let mut out = String::new();
+        let mut last: Option<Rect> = None;
+        for line in wanted {
+            // What stands next to each other stays in one line.
+            let same = last.is_some_and(|l| line.rect.center().1 < l.bottom);
+            if last.is_some() {
+                out.push_str(if same { "  " } else { "\n" });
+            }
+            out.push_str(&line.text);
+            last = Some(line.rect);
+        }
+        out
+    }
+
+    /// A part of the screen, enlarged.
+    pub(super) async fn zoom(&self, args: &Value) -> WinUseResult<Done> {
+        self.only_on_this_desktop("zoom")?;
+        let shown = Shown::start(&self.runtime, LiveAction::Look);
+        let spot = Spot::of(args)?;
+        let place = if let Some([left, top, right, bottom]) = region_arg(args)? {
+            let picture = self.resolve_observation_for_coords(spot.observation)?;
+            let point = |x: f64, y: f64| match &picture {
+                Some(o) => o.image_to_screen_f64(x, y),
+                None => (x.round() as i32, y.round() as i32),
+            };
+            let ((l, t), (r, b)) = (point(left, top), point(right, bottom));
+            Rect::new(l, t, r.max(l + ZOOM_MIN), b.max(t + ZOOM_MIN))
+        } else {
+            let asked = self.window_of_call(args).await?;
+            let place = self.place_of(&spot, asked.as_ref()).await?.ok_or_else(|| {
+                WinUseError::InvalidParams(
+                    "zoom needs 'region' [left, top, right, bottom], 'find', 'element_id' or (x, y)"
+                        .into(),
+                )
+            })?;
+            place
+        };
+        let monitors = list_monitors();
+        let (x, y) = place.center();
+        let monitor = monitors
+            .iter()
+            .map(|m| m.rect)
+            .find(|m| x >= m.left && x < m.right && y >= m.top && y < m.bottom)
+            .unwrap_or_else(virtual_screen_rect);
+        let place = match &spot.at {
+            _ if args.get("region").is_some_and(|v| !v.is_null()) => place.intersection(monitor),
+            At::Picture(..) => {
+                // A quarter of the width and the height around a point.
+                let (w, h) = (monitor.width() / 8, monitor.height() / 8);
+                Rect::new(x - w, y - h, x + w, y + h).intersection(monitor)
+            }
+            _ => surroundings(place, monitor),
+        }
+        .ok_or_else(|| WinUseError::InvalidParams("this part is not on the screen".into()))?;
+
+        let (cfg, policy) = (self.cfg.capture.clone(), Arc::clone(&self.policy));
+        let mode = self.runtime.isolation_mode();
+        let looking = phase("screenshot");
+        let obs = tokio::task::spawn_blocking(move || observe_place(place, &cfg, &policy, mode))
+            .await
+            .map_err(|e| WinUseError::Internal(e.to_string()))??;
+        drop(looking);
+        let obs = Arc::new(obs);
+        self.runtime.record_visual_observation(Arc::clone(&obs));
+        let about = json!({
+            "observation_id": obs.observation_id,
+            "image_size": [obs.image_width, obs.image_height],
+            "capture_rect": [place.left, place.top, place.right, place.bottom],
+            "enlarged": round2(1.0 / obs.scale_x),
+            "note": "x and y of the next call are in the pixels of this picture."
+        });
+        shown.done();
+        Ok((
+            vec![
+                json!({ "type": "image", "data": B64.encode(&obs.image_bytes), "mimeType": obs.mime_type }),
+                raw_text_content(wrap_untrusted_screen_text(&about.to_string())),
+            ],
+            format!("zoomed into {}x{}", place.width(), place.height()),
+            RiskLevel::L0ReadOnly,
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_text_is_returned_in_parts_from_either_end() {
+        let text = "0123456789\u{65e5}\u{672c}";
+        let part = |offset, most| part_of(text, offset, most);
+        assert_eq!(part(0, 4), ("0123".into(), 0));
+        assert_eq!(part(8, 100), ("89\u{65e5}\u{672c}".into(), 8));
+        assert_eq!(part(-3, 100), ("9\u{65e5}\u{672c}".into(), 9));
+        assert_eq!(part(-3, 1), ("9".into(), 9));
+        assert_eq!(part(-99, 2), ("01".into(), 0));
+        assert_eq!(part(99, 2), (String::new(), 12));
+        assert_eq!(part(i64::MIN, 2), ("01".into(), 0));
+        assert_eq!(part_of("", -5, 5), (String::new(), 0));
+    }
+
+    #[test]
+    fn a_region_has_four_edges_in_order() {
+        let region = |v: Value| region_arg(&json!({ "region": v }));
+        assert_eq!(region(json!(null)).unwrap(), None);
+        assert_eq!(
+            region(json!([1, 2, 3.5, 4])).unwrap(),
+            Some([1.0, 2.0, 3.5, 4.0])
+        );
+        for odd in [
+            json!([1, 2, 3]),
+            json!([3, 2, 1, 4]),
+            json!("1,2,3,4"),
+            json!([1, 2, "3", 4]),
+        ] {
+            assert!(region(odd).is_err());
+        }
+    }
+
+    #[test]
+    fn a_control_is_enlarged_with_what_is_around_it() {
+        let screen = Rect::new(0, 0, 1920, 1080);
+        let button = Rect::new(500, 500, 580, 524);
+        assert_eq!(
+            surroundings(button, screen),
+            Some(Rect::new(440, 460, 640, 564))
+        );
+        let corner = Rect::new(0, 0, 20, 20);
+        assert_eq!(surroundings(corner, screen), Some(Rect::new(0, 0, 80, 60)));
+        assert_eq!(surroundings(Rect::new(5000, 0, 5020, 20), screen), None);
+    }
+}

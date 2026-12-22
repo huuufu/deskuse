@@ -12,8 +12,12 @@ use winuse_security::{redact_image_regions, PolicyEngine};
 
 use image::RgbImage;
 
-use crate::capture::{capture_place, capture_screen_or_window, encode_image, shrink, RawCapture};
-use crate::dpi::{floating_popups, get_foreground_window_info, get_window_info, list_windows};
+use crate::capture::{
+    capture_place, capture_screen_or_window, encode_image, enlarge, shrink, RawCapture,
+};
+use crate::dpi::{
+    floating_popups, get_foreground_window_info, get_window_info, list_windows, window_from_point,
+};
 use crate::ocr::{read_text, run_winrt_ocr_bgra, OcrOutcome, TextLine};
 use crate::som::draw_som_overlay;
 use crate::uia::{
@@ -250,7 +254,15 @@ struct Picture {
 
 impl Picture {
     fn of(raw: &RawCapture, max_edge: u32) -> Self {
-        let (image, scale_x, scale_y) = shrink(&raw.bgra, raw.width, raw.height, max_edge);
+        Self::from(raw, shrink(&raw.bgra, raw.width, raw.height, max_edge))
+    }
+
+    /// A small part of the screen, enlarged.
+    fn large(raw: &RawCapture, max_edge: u32) -> Self {
+        Self::from(raw, enlarge(&raw.bgra, raw.width, raw.height, max_edge))
+    }
+
+    fn from(raw: &RawCapture, (image, scale_x, scale_y): (RgbImage, f64, f64)) -> Self {
         Self {
             image,
             scale_x,
@@ -515,6 +527,57 @@ pub fn observe_desktop(
             redact_and_som_ms: round2(redact_and_som_ms),
             encode_ms: round2(encode_ms),
             total_ms: round2(total_t0.elapsed().as_secs_f64() * 1000.0),
+        },
+    })
+}
+
+/// A part of the screen (screen coordinates) at its full resolution, enlarged when it is small.
+/// What an observation hides is hidden here too. Coordinates in the picture lead back to the
+/// screen like those of any other observation.
+pub fn observe_place(
+    place: Rect,
+    cfg: &CaptureConfig,
+    policy: &PolicyEngine,
+    mode: IsolationMode,
+) -> WinUseResult<ObservationResult> {
+    let total_t0 = Instant::now();
+    let mut sensitive_readings = sensitive_windows_now(policy);
+    let raw = capture_place(place)?;
+    let (x, y) = place.center();
+    let window = window_from_point(x, y);
+    let root_hwnd = window.as_ref().map_or(0, |w| w.hwnd);
+    let password_query = uia_ask_password_fields(root_hwnd, place);
+    sensitive_readings.extend(sensitive_windows_now(policy));
+    if let Some(w) = window.as_ref().filter(|w| policy.is_sensitive_window(w)) {
+        sensitive_readings.push((w.hwnd, w.rect));
+    }
+    let (_, mut hidden) = sensitive_windows_around_capture(&sensitive_readings, place);
+    let mut picture = Picture::large(&raw, cfg.max_image_edge);
+    hidden.extend(password_rects_for(root_hwnd, password_query));
+    let redacted_regions = picture.black_out(&hidden);
+    let t_enc = Instant::now();
+    let (image_bytes, mime_type) = encode_image(&picture.image, cfg)?;
+    Ok(ObservationResult {
+        observation_id: Uuid::new_v4().to_string(),
+        timestamp: UtcTimestamp::now(),
+        mode,
+        target_hwnd: None,
+        active_window: window,
+        capture_rect: place,
+        image_width: picture.image.width(),
+        image_height: picture.image.height(),
+        scale_x: picture.scale_x,
+        scale_y: picture.scale_y,
+        mime_type,
+        image_bytes,
+        elements: Vec::new(),
+        redacted_regions,
+        ocr_used: false,
+        timing_ms: CaptureTimingMs {
+            screenshot_ms: round2(raw.elapsed_ms),
+            encode_ms: round2(t_enc.elapsed().as_secs_f64() * 1000.0),
+            total_ms: round2(total_t0.elapsed().as_secs_f64() * 1000.0),
+            ..CaptureTimingMs::default()
         },
     })
 }

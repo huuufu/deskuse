@@ -488,7 +488,7 @@ async fn controls_are_used_by_name() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "uses the mouse and the keyboard of the real desktop"]
-async fn the_screen_is_waited_for_and_read() {
+async fn the_screen_is_waited_for_read_and_enlarged() {
     let tools = tools(true);
     let form = &tools.form;
     let steps = json!({"action": "batch", "steps": [
@@ -512,4 +512,20 @@ async fn the_screen_is_waited_for_and_read() {
         "{down} {done}"
     );
     assert!(at[1] > place.top && at[1] < place.bottom, "{down}");
+
+    let (_, text, _) = tools.call(json!({"action": "read"})).await;
+    println!("{text}");
+    let zoom = json!({"action": "zoom", "find": "remember me"});
+    let (answer, text, _) = tools.call(zoom).await;
+    assert_eq!(answer["content"][0]["type"], "image", "{text}");
+    assert!(json_in(&text)["enlarged"].as_f64().unwrap() > 1.5, "{text}");
+    // Coordinates in the enlarged picture lead to the control.
+    let size = json_in(&text)["image_size"].clone();
+    let (x, y) = (
+        size[0].as_f64().unwrap() / 2.0,
+        size[1].as_f64().unwrap() / 2.0,
+    );
+    let done = tools.ok(json!({"action": "click", "x": x, "y": y})).await;
+    assert_eq!(done["hit"]["name"], "Remember me", "{done}");
+    assert_eq!(form.says("command"), "107");
 }

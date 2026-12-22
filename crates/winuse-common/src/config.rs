@@ -358,7 +358,7 @@ pub struct AppConfig {
     /// Approval prompts off (true = high-risk actions run without asking; only the always-denied L4 rules apply).
     pub autonomous_mode: bool,
     /// Expose a single unified tool (`deskuse`) in `tools/list` so web clients only ask "Always allow" ONCE for all capabilities.
-    /// Legacy `winuse` alias and 36 individual tool names remain callable via `tools/call` for full backward compatibility.
+    /// Legacy `winuse` alias and 38 individual tool names remain callable via `tools/call` for full backward compatibility.
     pub compact_tool_mode: bool,
     pub auto_open_pip: bool,
     pub start_minimized: bool,

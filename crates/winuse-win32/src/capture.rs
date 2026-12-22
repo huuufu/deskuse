@@ -299,14 +299,39 @@ pub fn capture_place(rect: Rect) -> WinUseResult<RawCapture> {
 /// how many captured pixels one pixel of the result stands for, across and down.
 pub fn shrink(bgra: &[u8], width: u32, height: u32, max_edge: u32) -> (RgbImage, f64, f64) {
     let longest = width.max(height);
-    if max_edge > 0 && longest > max_edge {
-        let ratio = f64::from(max_edge) / f64::from(longest);
+    let ratio = if max_edge > 0 && longest > max_edge {
+        f64::from(max_edge) / f64::from(longest)
+    } else {
+        1.0
+    };
+    scaled(bgra, width, height, ratio)
+}
+
+/// A small part of the screen made easier to read: enlarged up to three times, but not beyond
+/// `max_edge`. A part that is larger than that is made to fit.
+pub fn enlarge(bgra: &[u8], width: u32, height: u32, max_edge: u32) -> (RgbImage, f64, f64) {
+    let room = f64::from(max_edge.max(1)) / f64::from(width.max(height).max(1));
+    // A little larger is not easier to read, only less sharp.
+    let ratio = match room.min(3.0) {
+        ratio if (1.0..1.25).contains(&ratio) => 1.0,
+        ratio => ratio,
+    };
+    scaled(bgra, width, height, ratio)
+}
+
+fn scaled(bgra: &[u8], width: u32, height: u32, ratio: f64) -> (RgbImage, f64, f64) {
+    if ratio != 1.0 {
         let fit = |edge: u32| (f64::from(edge) * ratio).round().max(1.0) as u32;
         let (w, h) = (fit(width), fit(height));
         let mut small = FirImage::new(w, h, PixelType::U8x4);
+        let filter = if ratio < 1.0 {
+            FilterType::Bilinear
+        } else {
+            FilterType::CatmullRom
+        };
         // The fourth byte is no transparency.
         let options = ResizeOptions::new()
-            .resize_alg(ResizeAlg::Convolution(FilterType::Bilinear))
+            .resize_alg(ResizeAlg::Convolution(filter))
             .use_alpha(false);
         let done = FirImageRef::new(width, height, bgra, PixelType::U8x4).is_ok_and(|from| {
             Resizer::new()
@@ -371,6 +396,20 @@ mod tests {
             let (same, sx, sy) = shrink(&bgra, 1920, 1080, limit);
             assert_eq!(same.dimensions(), (1920, 1080), "{limit}");
             assert_eq!((sx, sy), (1.0, 1.0));
+        }
+        // A small part is enlarged, at most three times and only when that helps.
+        for ((w, h), (new_w, new_h)) in [
+            ((200, 100), (600, 300)),
+            ((640, 100), (1280, 200)),
+            ((1100, 100), (1100, 100)),
+            ((1920, 1080), (1280, 720)),
+        ] {
+            let part = &bgra[..(w * h * 4) as usize];
+            let (large, sx, sy) = enlarge(part, w, h, 1280);
+            assert_eq!(large.dimensions(), (new_w, new_h));
+            assert_eq!(sx, f64::from(w) / f64::from(new_w));
+            assert_eq!(sy, f64::from(h) / f64::from(new_h));
+            assert_eq!(large.get_pixel(new_w / 2, new_h / 2).0, [250, 140, 20]);
         }
         // Tall pictures are measured along their height.
         let (tall, ..) = shrink(&bgra, 1080, 1920, 1280);

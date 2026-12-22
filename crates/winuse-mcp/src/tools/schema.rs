@@ -98,7 +98,7 @@ fn hold_arg() -> Value {
 }
 
 pub(super) fn winuse_super_tool_def(cfg: &AppConfig) -> Value {
-    let mut groups = vec!["GUI Computer Use (observe/find/focus_window/click/move/type/hotkey/scroll/drag/window_control/launch_app/clipboard/wait/batch)"];
+    let mut groups = vec!["GUI Computer Use (observe/find/focus_window/click/move/type/hotkey/scroll/drag/window_control/launch_app/clipboard/wait/read/zoom/batch)"];
     let mut allowed_actions: Vec<&'static str> = vec![
         "observe",
         "list_windows",
@@ -114,6 +114,8 @@ pub(super) fn winuse_super_tool_def(cfg: &AppConfig) -> Value {
         "launch_app",
         "clipboard",
         "wait",
+        "read",
+        "zoom",
         "batch",
         "status",
         "switch_mode",
@@ -186,7 +188,7 @@ Key rules for reliable GUI control: \
 (3) Use action='batch' with steps:[...] to execute multi-step sequences (focus -> hotkey -> type -> wait) in a single call and receive the updated screenshot at the end. Between steps the screen is waited for. \
 (4) observe captures the whole monitor selected by monitor_index; target_window only brings that window to the foreground first. To capture a single window, pass hwnd or pin it with window_control lock_target. \
 (5) If you know what a control says, name it instead of observing first: click with find='Save'. role, near ('Delete' near 'Invoice 42') and nth tell twins apart; AMBIGUOUS lists them. scroll with find scrolls until it is in view. \
-(6) Wait for what you expect, not for a time: wait with find, with wait_for_window_title, or until='rest' (gone=true: until it is gone).",
+(6) Wait for what you expect, not for a time: wait with find, with wait_for_window_title, or until='rest' (gone=true: until it is gone). read returns the text of a window or control, also what is scrolled out of sight; zoom enlarges a small part of the screen.",
         groups.join(" | "),
         approval_mode_description(cfg)
     );
@@ -242,6 +244,8 @@ Key rules for reliable GUI control: \
             "until": { "type": "string", "enum": ["change", "rest"] },
             "gone": { "type": "boolean" },
             "timeout_ms": { "type": "integer" },
+            "region": { "type": "array", "items": { "type": "number" } },
+            "selection": { "type": "boolean" },
             "return_screenshot": { "type": "boolean" },
             "wait_after_ms": { "type": "integer" }
         }),
@@ -287,7 +291,7 @@ Key rules for reliable GUI control: \
                 "description": "For action='batch': ordered list of up to 50 sub-actions, e.g. [{\"action\":\"focus_window\",\"target_window\":\"WeChat\"},{\"action\":\"hotkey\",\"keys\":[\"ctrl\",\"f\"]},{\"action\":\"type\",\"text\":\"Alice\"},{\"action\":\"click\",\"find\":\"Alice\",\"role\":\"item\"}].",
                 "items": step_item_schema
             },
-            "find": { "type": "string", "description": "What a control says (name, label or text), instead of element_id or x and y. Capitals, '...' and shortcuts do not matter. For click, move, type, scroll (until it is in view), wait and find." },
+            "find": { "type": "string", "description": "What a control says (name, label or text), instead of element_id or x and y. Capitals, '...' and shortcuts do not matter. For click, move, type, scroll (until it is in view), wait, read, zoom and find." },
             "role": { "type": "string", "enum": ROLES, "description": "With find: only this kind of control." },
             "near": { "type": "string", "description": "With find: text next to the wanted control, e.g. find='Delete', near='Invoice 42'." },
             "nth": { "type": "integer", "minimum": 1, "description": "With find: which one of several, in the order AMBIGUOUS and the find action list them." },
@@ -336,6 +340,8 @@ Key rules for reliable GUI control: \
             "until": { "type": "string", "enum": ["change", "rest"], "description": "For wait: until something on the screen changes, or until nothing does any more." },
             "gone": { "type": "boolean", "default": false, "description": "For wait: until what find or wait_for_window_title names is no longer there." },
             "timeout_ms": { "type": "integer", "description": "For wait: give up with TIMEOUT after this (default 8000, at most 30000). For shell_start: how long to wait for output." },
+            "region": { "type": "array", "items": { "type": "number" }, "description": "For zoom: [left, top, right, bottom] in the pixels of the last picture." },
+            "selection": { "type": "boolean", "default": false, "description": "For read: only what is selected in the control with the keyboard focus." },
             "mode": { "type": "string", "enum": ["host", "vdesktop", "sandbox", "hyperv"] },
             "prompt": { "type": "string", "description": "For request_human: what the user needs to do (optional; a generic prompt is used when omitted)." },
             "reason": { "type": "string" }
@@ -346,7 +352,7 @@ Key rules for reliable GUI control: \
             "interactive": { "type": "boolean", "default": false, "description": "Open piped stdin for shell_start (default false binds stdin to null)." },
             "cwd": { "type": "string" },
             "session_id": { "type": "string" },
-            "offset": { "type": "integer" },
+            "offset": { "type": "integer", "description": "For shell_read and read: where to begin; for read a negative number counts from the end." },
             "length": { "type": "integer" },
             "input": { "type": "string" },
             "filter": { "type": "string", "description": "Case-insensitive substring filter for list_windows (title or process name), browser_list_tabs (title or URL) and sys_list_processes (process name)." },
@@ -451,11 +457,19 @@ pub(super) fn build_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
 
     let mut defs = vec![
         winuse_super_tool_def(cfg),
-        // 16 GUI Computer Use tools
+        // 18 GUI Computer Use tools
         tool_def("desktop_status", "Inspect DeskUse engine state, isolation backends, monitor topology, capture timings, and recent actions.", json!({"type":"object","properties":{"recent_limit":{"type":"integer","minimum":1,"maximum":STATUS_RECENT_ACTIONS_MAX,"default":STATUS_RECENT_ACTIONS_DEFAULT,"description":"How many of the most recent actions to return."}}}), true, false),
         tool_def("desktop_list_windows", "List visible top-level windows with hwnd, title, process name, bounding rect, and responsiveness.", json!({"type":"object","properties":{"filter":{"type":"string","description":"Optional case-insensitive substring: only windows whose title or process name contains it are listed."}}}), true, false),
         tool_def("desktop_observe", "Screen/window capture (including popup/dropdown overlays) + UIA controls + optional offline WinRT OCR + PII redaction + Set-of-Mark numbered screenshot. Captures the whole monitor selected by monitor_index unless hwnd is given or a window is pinned with lock_target; target_window only brings that window to the foreground before the capture.", json!({"type":"object","properties":{"hwnd":{"type":"integer","description":"Capture only this window."},"target_window":{"type":"string","description":"Window title or process name substring to bring to the foreground before capturing. The screenshot still covers the whole monitor (monitor_index), not just that window."},"monitor_index":{"type":"integer","default":0,"description":"Monitor to capture when no hwnd is given (see desktop_status for the monitor list)."},"include_som":{"type":"boolean","default":true},"include_ocr":{"type":"boolean","description":include_ocr_description(cfg)},"draw_grid":{"type":"boolean","default":false}},"additionalProperties":false}), true, false),
         tool_def("desktop_find", "List the controls of a window that say something, the best fit first, without touching anything: type, name, value, place. Also finds text that is only in the pixels.", takes(&[target_args(), window_args()], &["find"]), true, false),
+        tool_def("desktop_read", "Read the text of a window (a page, a document, the output of a terminal), of one control, or of what is selected, also what is scrolled out of sight. PII-redacted.", takes(&[target_args(), window_args(), json!({
+            "selection": { "type": "boolean", "default": false, "description": "Only what is selected in the control with the keyboard focus." },
+            "offset": { "type": "integer", "description": "Where to begin; a negative number counts from the end. A terminal is read from its end by default." },
+            "max_chars": { "type": "integer", "default": 8000, "maximum": 40000 }
+        })], &[]), true, false),
+        tool_def("desktop_zoom", "A small part of the screen, enlarged, for what is too small to read in a screenshot. x and y of the next call can be given in the pixels of this picture.", takes(&[json!({
+            "region": { "type": "array", "items": { "type": "number" }, "description": "[left, top, right, bottom] in the pixels of the last picture." }
+        }), target_args(), window_args()], &[]), true, false),
         tool_def("desktop_click", "Click a control by what it says (find), by its SoM element_id, or at screenshot coordinates (x, y). Verifies target_window foreground focus and returns a fresh post-action screenshot by default.", takes(&[target_args(), window_args(), json!({
             "button": { "type": "string", "enum": ["left", "right", "middle"], "default": "left" },
             "clicks": { "type": "integer", "minimum": 1, "maximum": 3, "default": 1 },
