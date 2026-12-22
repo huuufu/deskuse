@@ -8,10 +8,11 @@ use winuse_common::{spawn_vital, ControlGuardConfig, EngineState, RuntimeState};
 
 #[cfg(windows)]
 use {
+    crate::dpi::{main_window_of, pid_of, top_level_window_at},
     crate::input::{
         aimed_by_this_server, from_a_server, release_all_modifiers, release_held_input,
     },
-    crate::neighbours::Street,
+    crate::neighbours::{is_a_server, Street},
     crate::overlay::start_live_overlay,
     crate::rights::window_out_of_reach,
     crate::stop_keys::{self, KeyHolder},
@@ -25,8 +26,9 @@ use {
     windows::Win32::System::SystemInformation::GetTickCount,
     windows::Win32::System::Threading::GetCurrentThreadId,
     windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VIRTUAL_KEY, VK_CANCEL, VK_CONTROL,
-        VK_ESCAPE, VK_F12, VK_LMENU, VK_LWIN, VK_MENU, VK_PAUSE, VK_RMENU, VK_RWIN, VK_TAB,
+        GetAsyncKeyState, GetDoubleClickTime, GetLastInputInfo, LASTINPUTINFO, VIRTUAL_KEY,
+        VK_CANCEL, VK_CONTROL, VK_ESCAPE, VK_F12, VK_LMENU, VK_LWIN, VK_MENU, VK_PAUSE, VK_RMENU,
+        VK_RWIN, VK_TAB,
     },
     windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, DispatchMessageW, GetCursorPos, GetSystemMetrics, KillTimer, PeekMessageW,
@@ -309,10 +311,60 @@ impl Hooks {
     }
 }
 
-/// Tick count of the last thing by which a person goes to another window: a click, Alt+Tab, the
-/// Windows key. The hooks see it, typing does not count.
+/// Tick count of the last key by which a person goes to another window: Alt+Tab, the Windows
+/// key. Typing does not count.
 #[cfg(windows)]
 static LAST_SWITCH: AtomicU32 = AtomicU32::new(0);
+
+/// What a person has clicked lately. A click in the window they are in leads nowhere, unless it
+/// is the second one of a double click: that opens a document.
+#[cfg(windows)]
+static CLICKS: Mutex<Clicks> = Mutex::new(Clicks([None; 6]));
+
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Click {
+    /// Tick count.
+    at: u32,
+    point: (i32, i32),
+    /// The main window of the one that got it.
+    window: isize,
+    process: u32,
+    left: bool,
+    opens: bool,
+}
+
+/// The newest one comes first.
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy)]
+struct Clicks([Option<Click>; 6]);
+
+#[cfg(windows)]
+impl Clicks {
+    /// `within`: so many milliseconds are between the two of a double click.
+    fn add(&mut self, mut click: Click, within: u32) {
+        let near = |a: i32, b: i32| (a - b).abs() <= 4;
+        click.opens = self.0[0].is_some_and(|last| {
+            click.left
+                && last.left
+                && !last.opens
+                && last.window == click.window
+                && click.at.wrapping_sub(last.at) <= within
+                && near(last.point.0, click.point.0)
+                && near(last.point.1, click.point.1)
+        });
+        self.0.rotate_right(1);
+        self.0[0] = Some(click);
+    }
+
+    /// Whether one since `tick` may have led out of the main window `from`. Those on windows of
+    /// a server lead nowhere: they answer a question of it.
+    fn led_out_of(&self, from: isize, tick: u32, of_a_server: impl Fn(u32) -> bool) -> bool {
+        let since = self.0.iter().flatten().filter(|c| is_since(c.at, tick));
+        let mut out = since.filter(|c| c.window != from || c.opens);
+        out.any(|c| !of_a_server(c.process))
+    }
+}
 
 /// Finds the keys by which a person goes to another window.
 #[cfg(windows)]
@@ -348,12 +400,19 @@ impl WayOut {
     }
 }
 
-/// Whether somebody may have gone to another window since `tick`. `None` when nobody watches.
+/// Whether somebody may have gone from the main window `from` to another one since `tick`.
+/// `None` when nobody watches.
 #[cfg(windows)]
-pub(crate) fn switched_since(tick: u32) -> Option<bool> {
+pub(crate) fn left_since(from: isize, tick: u32) -> Option<bool> {
     let watched = HOOK_RUNTIME.get().is_some_and(|rt| rt.guards_are_awake());
     let last = LAST_SWITCH.load(Ordering::Acquire);
-    watched.then(|| last != 0 && is_since(last, tick))
+    watched.then(|| {
+        let by_key = last != 0 && is_since(last, tick);
+        // The hook must not wait for what comes now.
+        let clicks = *CLICKS.lock();
+        let of_a_server = |process| process == std::process::id() || is_a_server(process);
+        by_key || clicks.led_out_of(from, tick, of_a_server)
+    })
 }
 
 /// Whether tick count `last` is not before `tick`. The count starts again every 49 days.
@@ -530,7 +589,17 @@ fn on_mouse(runtime: &RuntimeState, msg: u32, info: &MSLLHOOKSTRUCT) -> Verdict 
         WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
     );
     if pressed && !from_a_server(info.dwExtraInfo) {
-        LAST_SWITCH.store(LAST_HOOK_EVENT.load(Ordering::Acquire), Ordering::Release);
+        let window = main_window_of(top_level_window_at((x, y)));
+        let click = Click {
+            at: LAST_HOOK_EVENT.load(Ordering::Acquire),
+            point: (x, y),
+            window,
+            process: pid_of(window),
+            left: msg == WM_LBUTTONDOWN,
+            opens: false,
+        };
+        // SAFETY: a plain call.
+        CLICKS.lock().add(click, unsafe { GetDoubleClickTime() });
     }
     let from = From::of(info.flags & LLMHF_INJECTED != 0, info.dwExtraInfo);
     let verdict = judge(runtime, msg, info, (x, y, now), from);
@@ -672,6 +741,35 @@ mod tests {
         assert!(leads(VK_TAB, true, true, false) && !leads(VK_TAB, false, true, false));
         assert!(leads(VK_LMENU, false, false, false));
         assert!(!leads(VK_LMENU, false, false, false), "once");
+    }
+
+    /// The person clicks in window 1 all the time, and answers a question of server 9.
+    #[cfg(windows)]
+    #[test]
+    fn a_click_leads_out_of_a_window_when_it_is_outside_or_opens_something() {
+        let mut clicks = Clicks([None; 6]);
+        let mut click = |at: u32, window: isize, x: i32, left: bool| {
+            let click = Click {
+                at,
+                point: (x, 50),
+                window,
+                process: window as u32,
+                left,
+                opens: false,
+            };
+            clicks.add(click, 500);
+            let since = |tick| clicks.led_out_of(1, tick, |process| process == 9);
+            (since(at), since(0))
+        };
+        assert_eq!(click(1_000, 1, 10, true), (false, false));
+        assert_eq!(click(1_900, 1, 10, true), (false, false), "too late");
+        assert_eq!(click(2_100, 1, 60, true), (false, false), "too far away");
+        assert_eq!(click(2_200, 1, 60, false), (false, false), "a menu");
+        assert_eq!(click(3_000, 9, 60, true), (false, false), "Allow");
+        assert_eq!(click(4_000, 1, 60, true), (false, false));
+        assert_eq!(click(4_200, 1, 62, true), (true, true), "a double click");
+        assert_eq!(click(4_300, 1, 62, true), (false, true), "and once more");
+        assert_eq!(click(9_000, 2, 62, true), (true, true), "the taskbar");
     }
 
     /// Control comes back to the AI by itself only when the pill announces it.

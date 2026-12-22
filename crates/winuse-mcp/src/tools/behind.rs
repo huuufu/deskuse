@@ -613,6 +613,7 @@ impl ToolRegistry {
             match (asked_wait, patience) {
                 (Some(ms), _) => {
                     let _settling = phase("settle");
+                    let _effects = self.front.wait_for_effects();
                     tokio::time::sleep(Duration::from_millis(ms.min(3_000))).await;
                     *self.before.lock() = None;
                 }
@@ -759,14 +760,15 @@ mod tests {
         drop(reg.begin(&args, LiveAction::Keys).await.unwrap());
         assert!(!reg.front.is_kept() && !reg.worked_behind());
 
-        // `focus_window`, and `observe` with a window.
+        // `focus_window`, or `observe` with a window, that does not get to bring it to the
+        // front: this server has its hands off, as while somebody types. It stays the person's.
         works_behind();
         let window = WindowInfo {
             hwnd: NO_WINDOW,
             ..WindowInfo::default()
         };
         assert!(reg.focus_and_verify_host_window(&window).await.is_err());
-        assert!(!reg.front.is_kept() && !reg.worked_behind());
+        assert!(reg.front.is_kept() && reg.worked_behind());
     }
 
     /// A button contains its caption, and a page contains everything.

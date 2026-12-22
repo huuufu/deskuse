@@ -698,26 +698,31 @@ impl ToolRegistry {
         win: &WindowInfo,
     ) -> WinUseResult<bool> {
         let _focusing = phase("focus");
-        // Also when it is there already: it may have come forward by itself, and has to stay now.
-        self.takes_the_front();
         let hwnd = win.hwnd;
         let pid = win.pid;
-        let already_fg = tokio::time::timeout(
-            Duration::from_secs(3),
-            tokio::task::spawn_blocking(move || is_window_same_app_foreground(hwnd, pid)),
-        )
-        .await
-        .map_err(|_| {
-            WinUseError::FocusFailed(format!("Foreground check timed out for hwnd={hwnd}"))
-        })?
-        .map_err(|e| WinUseError::Internal(e.to_string()))?;
-
-        if already_fg {
-            batch::note_place(false, hwnd);
-            return Ok(false);
+        let is_there = async || {
+            let limit = Duration::from_secs(3);
+            let look = move || is_window_same_app_foreground(hwnd, pid);
+            tokio::time::timeout(limit, tokio::task::spawn_blocking(look))
+                .await
+                .map_err(|_| {
+                    WinUseError::FocusFailed(format!("Foreground check timed out for hwnd={hwnd}"))
+                })?
+                .map_err(|e| WinUseError::Internal(e.to_string()))
+        };
+        if is_there().await? {
+            // It may have come forward by itself, and has to stay now. Unless the person has got
+            // the front back in this very moment.
+            self.takes_the_front();
+            if is_there().await? {
+                batch::note_place(false, hwnd);
+                return Ok(false);
+            }
         }
         self.runtime.ensure_may_touch()?;
         self.wait_for_the_person().await?;
+        // Not before: when they go on typing, the front stays theirs.
+        self.takes_the_front();
 
         for _ in 0..2 {
             let limit = Duration::from_millis(160);

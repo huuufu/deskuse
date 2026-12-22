@@ -123,6 +123,7 @@ impl ToolRegistry {
     pub(super) async fn wait(&self, args: &Value) -> WinUseResult<Done> {
         let behind = self.stays_behind(args);
         let shown = Shown::start_where(&self.runtime, LiveAction::Wait, behind);
+        let _effects = self.front.wait_for_effects();
         let goal = Goal::of(args)?;
         let started = Instant::now();
         let timeout = args

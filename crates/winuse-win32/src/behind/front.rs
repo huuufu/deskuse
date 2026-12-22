@@ -2,11 +2,13 @@
 //! with behind their window.
 //!
 //! What is remembered for that has one life. It begins with an action in the background, goes
-//! with the person when a dialog of their own opens, and it is over
+//! with the person when they go to another window or a dialog of their own opens, and it is over
 //!
-//! * a moment after the action: what comes forward later has other reasons;
-//! * when the person goes to another window themselves. Typing does not take them there: who
-//!   goes on typing is the one who needs their window back;
+//! * a moment after the action, or after the wait for what it brings: what comes forward later
+//!   has other reasons;
+//! * when the person goes to a window of the program themselves. Typing does not take them
+//!   there, and neither does a click in their own window: who goes on there is the one who needs
+//!   it back;
 //! * when their window is closed, hidden or minimized: they have no use for it any more;
 //! * when this server brings a window to the front on purpose, or another one is at work.
 //!
@@ -30,7 +32,7 @@ use winuse_common::RuntimeState;
 
 use super::{class_of, window};
 use crate::dpi::{foreground_window, is_window_answering, main_window_of, pid_of};
-use crate::guards::{is_since, last_input, sent_unseen, switched_since};
+use crate::guards::{is_since, last_input, left_since, sent_unseen};
 use crate::input::INPUT_TAG;
 use crate::neighbours::{has_the_turn, take_turn};
 use crate::rights::has_more_rights;
@@ -88,28 +90,39 @@ trait Desk {
     fn hand_the_front_to(&self, window: Window) -> Handed;
 }
 
+/// A window that is worked with.
+struct Worked {
+    /// The action that it is about.
+    action: u64,
+    /// As it was before the action: that may close it. `None` for a program that has not shown
+    /// one yet.
+    window: Option<Window>,
+    /// `None` while the action goes on.
+    until: Option<Instant>,
+}
+
 /// What is remembered while the AI works behind the window of the person.
 struct Kept {
     person: Option<Window>,
-    /// Tick count.
+    /// Tick count. What the person has done before it has led to where they are.
     since: u32,
-    /// The window that is worked with, as it was before the action: that may close it. `None`
-    /// for a program that has not shown one yet.
-    with: Option<Window>,
-    /// `None` while the action goes on.
-    until: Option<Instant>,
-    /// Not before this, whenever the action ends.
-    at_least: Instant,
+    /// What they did right before `since` can still have its effect.
+    looks_back: bool,
+    /// One action can follow the other in another program, and both may still come forward.
+    with: Vec<Worked>,
+    /// So many calls wait for what the actions bring. While they do, no action is over.
+    waits: u32,
     /// How often the front was given back.
     times: u32,
     next: Instant,
 }
 
 impl Kept {
-    /// Whether a window has come from the program that is worked with. When the person uses
+    /// The window that is worked with from whose program this one has come. When the person uses
     /// another window of the same program, only what belongs to the window of the AI has.
-    fn comes_from_it(&self, front: Window) -> bool {
-        self.with.is_some_and(|with| {
+    fn origin_of(&self, front: Window) -> Option<Window> {
+        let mut known = self.with.iter().filter_map(|with| with.window);
+        known.find(|with| {
             let same = |window: Window| window.process == with.process && with.process != 0;
             front.main == with.main || (same(front) && !self.person.is_some_and(same))
         })
@@ -117,20 +130,29 @@ impl Kept {
 
     /// Whether the person may have gone to the window in front, or opened it.
     fn was_chosen(&self, desk: &impl Desk, front: Window) -> bool {
-        let is_it = self.with.is_some_and(|with| with.main == front.main);
-        let takes = match is_it {
+        let mut known = self.with.iter().filter_map(|with| with.window);
+        let takes = match known.any(|with| with.main == front.main) {
+            _ if !self.looks_back => Duration::ZERO,
             true => LEADS_THERE_WITHIN,
             false => OPENS_WITHIN,
         };
-        // What they did right before the action has its effect only now.
         let since = self.since.wrapping_sub(takes.as_millis() as u32);
         self.person
             .is_some_and(|person| desk.was_left(person, since))
     }
 
+    /// The person is in this window now, and what comes counts from here.
+    fn person_is_in(&mut self, window: Window, now: u32) {
+        (self.person, self.since, self.looks_back) = (Some(window), now, false);
+    }
+
     /// Look at the front, and give it back when it has to be. False when this is over.
     fn look(&mut self, desk: &impl Desk, now: Instant) -> bool {
-        if self.until.is_some_and(|until| now >= until) || !desk.goes_on() {
+        if self.waits == 0 {
+            self.with
+                .retain(|with| with.until.is_none_or(|until| now < until));
+        }
+        if self.with.is_empty() || !desk.goes_on() {
             return false;
         }
         let Some(front) = desk.front() else {
@@ -142,16 +164,15 @@ impl Kept {
         if desk.leads_on(front) {
             return false;
         }
-        let Some(with) = self.with else {
-            // Nobody can tell yet whose window it is.
+        let Some(with) = self.origin_of(front) else {
+            // While a program has shown no window, nobody can tell whose this one is.
+            if self.with.iter().all(|with| with.window.is_some()) {
+                self.person_is_in(front, desk.now());
+            }
             return true;
         };
         if self.was_chosen(desk, front) {
             return false;
-        }
-        if !self.comes_from_it(front) {
-            self.person = Some(front);
-            return true;
         }
         // With both in one window, the person sees what the AI does and wants no other one.
         let usable = |person: &Window| person.main != with.main && desk.can_be_used(*person);
@@ -162,7 +183,7 @@ impl Kept {
             return true;
         }
         match desk.hand_the_front_to(person) {
-            Handed::Over => self.since = desk.now(),
+            Handed::Over => self.person_is_in(person, desk.now()),
             Handed::Refused => {}
             Handed::NotOurTurn => return false,
         }
@@ -175,8 +196,7 @@ impl Kept {
 #[derive(Default)]
 struct State {
     kept: Option<Kept>,
-    /// The action it is about. One that was called off can still be running when the next one
-    /// begins, and has nothing more to say then.
+    /// The number of the last action.
     action: u64,
     /// The thread is there.
     looked_after: bool,
@@ -185,54 +205,74 @@ struct State {
 impl State {
     /// An action begins, on window `with` when that is known.
     fn begin(&mut self, desk: &impl Desk, with: Option<isize>, now: Instant) -> u64 {
-        // What the one before it has brought forward goes back first: it must not pass for the
-        // window of the person.
+        // What the ones before it have brought forward goes back first: it must not pass for
+        // the window of the person.
         let earlier = self.kept.take();
         let earlier = earlier.and_then(|mut kept| kept.look(desk, now).then_some(kept));
         let front = desk.front();
         let person = match &earlier {
-            Some(kept) if front.is_none_or(|front| kept.comes_from_it(front)) => kept.person,
+            Some(kept) if front.is_none_or(|front| kept.origin_of(front).is_some()) => kept.person,
             _ => front,
         };
-        let with = with.map(|hwnd| desk.window(hwnd));
-        let same = |kept: &Kept| kept.with.map(|w| w.process) == with.map(|w| w.process);
         self.action += 1;
+        let window = with.map(|hwnd| desk.window(hwnd));
+        let (mut with, waits) = earlier.map_or_else(Default::default, |k| (k.with, k.waits));
+        with.push(Worked {
+            action: self.action,
+            window,
+            until: None,
+        });
         self.kept = (!person.is_some_and(|person| desk.leads_on(person))).then(|| Kept {
             person,
             since: desk.now(),
+            // A window of a program that was not there yet is none that they could go to.
+            looks_back: window.is_some(),
             with,
-            until: None,
-            at_least: earlier.filter(same).map_or(now, |kept| kept.at_least),
+            waits,
             times: 0,
             next: now,
         });
         self.action
     }
 
-    fn of(&mut self, action: u64) -> Option<&mut Kept> {
-        self.kept.as_mut().filter(|_| self.action == action)
+    fn of(&mut self, action: u64) -> Option<&mut Worked> {
+        let mut with = self.kept.as_mut()?.with.iter_mut();
+        with.find(|with| with.action == action)
     }
 
     /// A program that was started has shown a window.
     fn works_with(&mut self, desk: &impl Desk, action: u64, hwnd: isize, now: Instant) {
-        if let Some(kept) = self.of(action) {
-            kept.with = Some(desk.window(hwnd));
+        if let Some(with) = self.of(action) {
+            with.window = Some(desk.window(hwnd));
             self.look(desk, now);
         }
     }
 
     /// The action has ended.
     fn end(&mut self, action: u64, after: Duration, now: Instant) {
-        let Some(kept) = self.of(action) else {
+        let Some(with) = self.of(action) else {
             return;
         };
-        if kept.with.is_none() {
-            // It has opened no window, so nobody could tell what comes from it.
-            self.kept = None;
+        // It has opened no window, so nobody could tell what comes from it.
+        let after = with.window.map_or(Duration::ZERO, |_| after);
+        with.until = Some(now + after);
+    }
+
+    /// A call waits for what the actions bring. False when nothing is remembered.
+    fn wait_begins(&mut self) -> bool {
+        let kept = self.kept.as_mut();
+        kept.map(|kept| kept.waits += 1).is_some()
+    }
+
+    fn wait_ends(&mut self, now: Instant) {
+        let Some(kept) = &mut self.kept else {
             return;
+        };
+        kept.waits = kept.waits.saturating_sub(1);
+        let until = now + AFTER_AN_ACTION;
+        for ended in kept.with.iter_mut().filter_map(|with| with.until.as_mut()) {
+            *ended = until.max(*ended);
         }
-        let until = (now + after).max(kept.at_least);
-        (kept.at_least, kept.until) = (until, Some(until));
     }
 
     /// False when there is nothing more to look after.
@@ -287,6 +327,15 @@ impl KeepsFront {
         }
     }
 
+    /// The AI waits for what its last actions bring, so they are not over before it has come: a
+    /// message "Finished" after ten seconds still comes from them. Keep what this returns until
+    /// the wait has ended. A program that comes forward while nothing is remembered has reasons
+    /// of its own.
+    pub fn wait_for_effects(&self) -> WaitsForEffects {
+        let waits = self.0.lock().wait_begins();
+        WaitsForEffects(waits.then(|| self.clone()))
+    }
+
     /// This server is going to bring a window to the front, or uses the one that is there: from
     /// now on nothing is given back.
     pub fn let_go(&self) {
@@ -336,6 +385,17 @@ impl Drop for WorksBehind {
     }
 }
 
+/// See [`KeepsFront::wait_for_effects`].
+pub struct WaitsForEffects(Option<KeepsFront>);
+
+impl Drop for WaitsForEffects {
+    fn drop(&mut self) {
+        if let Some(front) = &self.0 {
+            front.0.lock().wait_ends(Instant::now());
+        }
+    }
+}
+
 /// The desktop of this process.
 struct Screen(Arc<RuntimeState>);
 
@@ -365,7 +425,7 @@ impl Desk for Screen {
     fn was_left(&self, window: Window, tick: u32) -> bool {
         // Windows shows the guard nothing of what a person does in a window with more rights.
         // Then, and where there is no guard, any input may have taken them somewhere else.
-        let watched = (!has_more_rights(window.hwnd)).then(|| switched_since(tick));
+        let watched = (!has_more_rights(window.hwnd)).then(|| left_since(window.main, tick));
         watched
             .flatten()
             .unwrap_or_else(|| last_input().is_some_and(|last| is_since(last, tick)))
@@ -479,7 +539,10 @@ mod tests {
     const DIALOG_OF_LEDGER: isize = 21;
     /// Another window of the same program.
     const SECOND_LEDGER: isize = 25;
+    /// A program that the AI starts meanwhile.
+    const VIEWER: isize = 30;
     const START: isize = 90;
+    const TASKBAR: isize = 80;
 
     /// A desktop that does what a test says.
     struct Table {
@@ -487,8 +550,10 @@ mod tests {
         /// Hidden or minimized.
         unusable: Cell<isize>,
         closed: Cell<isize>,
-        /// When the person last went to another window.
+        /// When the person last pressed Alt+Tab.
         switched: Cell<u32>,
+        /// When and where the person has clicked, and whether twice.
+        clicked: RefCell<Vec<(u32, isize, bool)>>,
         tick: Cell<u32>,
         answer: Cell<Handed>,
         given: RefCell<Vec<isize>>,
@@ -503,6 +568,7 @@ mod tests {
                 unusable: Cell::new(0),
                 closed: Cell::new(0),
                 switched: Cell::new(0),
+                clicked: RefCell::default(),
                 tick: Cell::new(100_000),
                 answer: Cell::new(Handed::Over),
                 given: RefCell::default(),
@@ -520,10 +586,22 @@ mod tests {
             self
         }
 
-        /// The person clicks, or presses Alt+Tab.
-        fn person_clicks(&self) -> &Self {
+        fn person_presses_alt_tab(&self) -> &Self {
             self.passes(1);
             self.switched.set(self.tick.get());
+            self
+        }
+
+        fn person_clicks(&self, hwnd: isize) -> &Self {
+            self.passes(1);
+            let click = (self.tick.get(), self.window(hwnd).main, false);
+            self.clicked.borrow_mut().push(click);
+            self
+        }
+
+        fn person_opens_a_file(&self) -> &Self {
+            self.person_clicks(LETTER);
+            self.clicked.borrow_mut().last_mut().unwrap().2 = true;
             self
         }
 
@@ -566,8 +644,10 @@ mod tests {
             self.tick.get()
         }
 
-        fn was_left(&self, _: Window, tick: u32) -> bool {
-            self.switched.get() >= tick
+        fn was_left(&self, window: Window, tick: u32) -> bool {
+            let clicked = self.clicked.borrow();
+            let mut out = clicked.iter().filter(|c| c.1 != window.main || c.2);
+            self.switched.get() >= tick || out.any(|c| c.0 >= tick)
         }
 
         fn leads_on(&self, window: Window) -> bool {
@@ -634,14 +714,21 @@ mod tests {
     fn a_person_who_goes_to_the_window_of_the_ai_stays_there() {
         let table = Table::new();
         let mut state = after_an_action(&table);
-        table.person_clicks().front.set(LEDGER);
+        table.person_clicks(LEDGER).front.set(LEDGER);
         assert!(!state.look(&table, table.passes(30).time()));
         // The action has begun between the click and what it led to.
-        let table = Table::new();
-        table.person_clicks().passes(100);
-        let mut state = after_an_action(&table);
-        table.front.set(LEDGER);
-        assert!(!state.look(&table, table.passes(30).time()));
+        for by_key in [false, true] {
+            let table = Table::new();
+            match by_key {
+                true => table.person_presses_alt_tab(),
+                false => table.person_clicks(TASKBAR),
+            }
+            .passes(100);
+            let mut state = after_an_action(&table);
+            table.front.set(LEDGER);
+            assert!(!state.look(&table, table.passes(30).time()));
+            assert!(table.given.borrow().is_empty());
+        }
         // By way of Start, where nobody has seen what they chose.
         let table = Table::new();
         let mut state = after_an_action(&table);
@@ -659,6 +746,34 @@ mod tests {
         assert!(table.given.borrow().is_empty());
     }
 
+    /// "Allow" in the AI app, and then they go on in their letter. A click there has led nobody
+    /// to the window of the AI, whether it was before the action or after it.
+    #[test]
+    fn a_click_in_the_window_of_the_person_is_no_way_out_of_it() {
+        for comes in [LEDGER, DIALOG_OF_LEDGER, SECOND_LEDGER] {
+            for before in [60, 250, 1_000, 1_900] {
+                let table = Table::new();
+                table.person_clicks(LETTER).passes(before);
+                let mut state = after_an_action(&table);
+                table.person_clicks(LETTER).front.set(comes);
+                assert!(state.look(&table, table.passes(30).time()));
+                assert_eq!(table.back_to(LETTER), 1, "{comes}, {before} ms");
+            }
+        }
+    }
+
+    /// They have gone on to another program, and that is where they type now.
+    #[test]
+    fn the_front_goes_to_where_the_person_is_now() {
+        let table = Table::new();
+        let mut state = after_an_action(&table);
+        table.person_presses_alt_tab().front.set(VIEWER);
+        assert!(state.look(&table, table.passes(30).time()));
+        table.front.set(DIALOG_OF_LEDGER);
+        assert!(state.look(&table, table.passes(300).time()));
+        assert_eq!((table.back_to(VIEWER), table.back_to(LETTER)), (1, 0));
+    }
+
     /// A workbook that is opened by a double click comes after a second or more, in a new window
     /// of the program in which the AI works. A click in their own window is no reason for its
     /// other window to come.
@@ -666,7 +781,7 @@ mod tests {
     fn a_document_that_the_person_opens_stays_in_front() {
         for (comes, back) in [(SECOND_LEDGER, 0), (DIALOG_OF_LEDGER, 1)] {
             let table = Table::new();
-            table.person_clicks().passes(900);
+            table.person_opens_a_file().passes(900);
             let mut state = after_an_action(&table);
             table.front.set(comes);
             state.look(&table, table.passes(400).time());
@@ -759,7 +874,7 @@ mod tests {
             assert_eq!(person.map(|person| person.hwnd), Some(LETTER));
         }
         // But a window to which the person has gone is theirs from then on.
-        table.person_clicks().front.set(DIALOG_OF_LETTER);
+        table.person_clicks(LETTER).front.set(DIALOG_OF_LETTER);
         state.begin(&table, Some(LEDGER), table.time());
         let person = state.kept.as_ref().and_then(|kept| kept.person);
         assert_eq!(person.map(|person| person.hwnd), Some(DIALOG_OF_LETTER));
@@ -770,7 +885,7 @@ mod tests {
     fn a_started_program_is_looked_after_until_its_real_window_has_come() {
         let table = Table::new();
         // They click in their own window now and then.
-        table.person_clicks().passes(400);
+        table.person_clicks(LETTER).passes(400);
         let mut state = State::default();
         let action = state.begin(&table, None, table.time());
         // Nobody knows yet whose window this is.
@@ -787,9 +902,85 @@ mod tests {
         assert!(state.look(&table, table.passes(3_000).time()));
         assert_eq!(table.back_to(LETTER), 2);
         // One that opens no window has nothing that could come forward.
+        let mut state = State::default();
         let action = state.begin(&table, None, table.time());
         state.end(action, AFTER_A_START, table.time());
         assert!(!state.look(&table, table.time()));
+    }
+
+    /// What the person did before the program was there cannot have led to its windows, however
+    /// late they come.
+    #[test]
+    fn a_click_before_the_start_has_opened_none_of_its_windows() {
+        for (on, before) in [
+            (LETTER, 100),
+            (LETTER, 1_500),
+            (TASKBAR, 100),
+            (TASKBAR, 400),
+        ] {
+            let table = Table::new();
+            table.person_clicks(on).passes(before);
+            let mut state = State::default();
+            let action = state.begin(&table, None, table.time());
+            table.front.set(LEDGER);
+            state.works_with(&table, action, LEDGER, table.passes(500).time());
+            state.end(action, AFTER_A_START, table.time());
+            assert_eq!(table.back_to(LETTER), 1, "{on}, {before} ms");
+            table.front.set(SECOND_LEDGER);
+            assert!(state.look(&table, table.passes(1_200).time()));
+            assert_eq!(table.back_to(LETTER), 2, "{on}, {before} ms");
+        }
+    }
+
+    /// The first program still loads when the AI starts another one, or clicks in one. Its
+    /// window must not pass for that of the person.
+    #[test]
+    fn two_programs_are_looked_after_at_the_same_time() {
+        for started in [true, false] {
+            let table = Table::new();
+            let mut state = State::default();
+            let first = state.begin(&table, None, table.time());
+            state.works_with(&table, first, LEDGER, table.passes(300).time());
+            state.end(first, AFTER_A_START, table.time());
+            let next = (!started).then_some(VIEWER);
+            let second = state.begin(&table, next, table.passes(200).time());
+            state.works_with(&table, second, VIEWER, table.time());
+            state.end(second, AFTER_AN_ACTION, table.time());
+            for (times, comes) in [(1, SECOND_LEDGER), (2, VIEWER)] {
+                table.front.set(comes);
+                assert!(state.look(&table, table.passes(400).time()));
+                assert_eq!(table.back_to(LETTER), times, "{comes}");
+            }
+            assert_eq!(table.given.borrow().len(), 2, "nobody else gets it");
+            // Each has its own time.
+            table.front.set(VIEWER);
+            assert!(state.look(&table, table.passes(2_000).time()));
+            assert_eq!(table.given.borrow().len(), 2);
+            let person = state.kept.as_ref().and_then(|kept| kept.person);
+            assert_eq!(person.map(|person| person.hwnd), Some(VIEWER));
+        }
+    }
+
+    /// Click "Export", and wait for "Finished": it comes after ten seconds.
+    #[test]
+    fn no_action_is_over_while_the_ai_waits_for_what_it_brings() {
+        let table = Table::new();
+        let mut state = after_an_action(&table);
+        assert!(state.wait_begins());
+        assert!(state.look(&table, table.passes(10_000).time()));
+        table.front.set(DIALOG_OF_LEDGER);
+        assert!(state.look(&table, table.passes(30).time()));
+        assert_eq!(table.back_to(LETTER), 1);
+        // It has seen the message, and clicks in it a moment later.
+        state.wait_ends(table.time());
+        assert!(state.look(&table, table.passes(1_000).time()));
+        let action = state.begin(&table, Some(LEDGER), table.time());
+        state.end(action, AFTER_AN_ACTION, table.time());
+        assert!(!state.look(&table, table.passes(2_000).time()));
+        // Whoever has done nothing waits for nothing of its own.
+        let mut state = State::default();
+        assert!(!state.wait_begins());
+        state.wait_ends(table.time());
     }
 
     #[test]
