@@ -6,7 +6,7 @@
 //! control on its own, which is thousands of calls from one process to another for one
 //! window. The walk is still here for programs that do not answer the big question in time.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -29,6 +29,8 @@ const REMEMBER_SLOW: Duration = Duration::from_secs(60);
 /// first time. So often, and so long each time, they are asked again until the page is there.
 const BROWSER_TRIES: u32 = 6;
 const BROWSER_NEEDS: Duration = Duration::from_millis(90);
+/// UI Automation takes no shorter limit than this.
+const SHORTEST_MS: u32 = 50;
 /// Longest text of a control that is passed on.
 const VALUE_MAX_CHARS: usize = 200;
 /// Controls smaller than this cannot be hit.
@@ -90,6 +92,8 @@ const PATTERNS: [(UIA_PROPERTY_ID, &str); 5] = [
 pub(super) struct Questions {
     /// Limits how long an answer may take (Windows 8 and later).
     limits: Option<IUIAutomation2>,
+    /// The program that is asked now is in the middle of something.
+    busy: Cell<bool>,
     /// Everything that is needed about a control.
     pub details: IUIAutomationCacheRequest,
     /// On the screen, and either usable, a text, or a password field.
@@ -154,6 +158,7 @@ impl Questions {
         let entry = uia.CreateAndCondition(&control_view, &entry)?;
         Ok(Self {
             limits: uia.cast().ok(),
+            busy: Cell::new(false),
             details,
             wanted_in_menus: uia.CreateOrCondition(&wanted, &entry)?,
             wanted,
@@ -205,8 +210,17 @@ impl Questions {
     }
 
     /// The next answer may take what is left until `deadline`, and no more than one question
-    /// may.
+    /// may. Of a program that is busy with a dialog many windows do not answer, and each of
+    /// them costs the shorter time.
     fn limit_until(&self, deadline: Instant) {
+        if let Some(limits) = self.limits.as_ref().filter(|_| self.busy.get()) {
+            // SAFETY: as above.
+            unsafe {
+                let _ = limits.SetConnectionTimeout(SHORTEST_MS);
+                let _ = limits.SetTransactionTimeout(400);
+            }
+            return;
+        }
         let left = deadline.saturating_duration_since(Instant::now());
         self.limit(left.min(BULK_LIMIT).max(Duration::from_millis(100)));
     }
@@ -262,6 +276,10 @@ pub(super) unsafe fn collect(
     } else {
         GetForegroundWindow().0 as isize
     };
+    let busy = super::is_left_alone(main);
+    if let Some(questions) = questions {
+        questions.busy.set(busy);
+    }
     // What floats above the window (an open menu, a list of suggestions) comes first: it is
     // what the next action is about.
     for hwnd in req.popups.iter().copied().chain([main]) {
@@ -288,7 +306,9 @@ pub(super) unsafe fn collect(
             }
             _ => false,
         };
-        if !answered {
+        if !answered && busy {
+            complete = false;
+        } else if !answered {
             if let Some(questions) = questions {
                 questions.limit_until(deadline);
             }
@@ -376,7 +396,9 @@ unsafe fn ask(
             Ok(answer) => answer,
             Err(e) => {
                 tracing::debug!("UI Automation bulk query failed ({e}); walking the tree");
-                SLOW.with_borrow_mut(|slow| slow.push((hwnd, Instant::now())));
+                if !questions.busy.get() {
+                    SLOW.with_borrow_mut(|slow| slow.push((hwnd, Instant::now())));
+                }
                 return false;
             }
         };

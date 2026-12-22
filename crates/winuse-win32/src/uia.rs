@@ -11,6 +11,8 @@ mod collect;
 const UIA_STATE_PENDING: u8 = 0;
 const UIA_STATE_STARTED: u8 = 1;
 const UIA_STATE_CANCELLED: u8 = 2;
+/// The program has begun with it, and has not come back in time.
+const UIA_STATE_NOT_BACK: u8 = 3;
 
 /// Structured UIA cursorless action failure indicating whether physical fallback is safe.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,7 +93,7 @@ use windows::Win32::System::Com::{
 #[cfg(windows)]
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, CUIAutomation8, ExpandCollapseState_Collapsed, ExpandCollapseState_Expanded,
-    ExpandCollapseState_PartiallyExpanded, IUIAutomation, IUIAutomationElement,
+    ExpandCollapseState_PartiallyExpanded, IUIAutomation, IUIAutomation2, IUIAutomationElement,
     IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
     IUIAutomationLegacyIAccessiblePattern, IUIAutomationScrollPattern,
     IUIAutomationSelectionItemPattern, IUIAutomationTextPattern, IUIAutomationTogglePattern,
@@ -102,7 +104,8 @@ use windows::Win32::UI::Accessibility::{
     UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
     UIA_ScrollHorizontallyScrollablePropertyId, UIA_ScrollPatternId, UIA_ScrollPatternNoScroll,
     UIA_ScrollVerticallyScrollablePropertyId, UIA_SelectionItemPatternId, UIA_TextPatternId,
-    UIA_TogglePatternId, UIA_TreeItemControlTypeId, UIA_ValuePatternId, UIA_PATTERN_ID,
+    UIA_TogglePatternId, UIA_TreeItemControlTypeId, UIA_ValuePatternId, UIA_E_TIMEOUT,
+    UIA_PATTERN_ID,
 };
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
@@ -439,12 +442,17 @@ pub enum Fill {
     OnlyIfEmpty,
 }
 
+/// Longest wait for an action.
+const LONGEST_ACTION: Duration = Duration::from_secs(2);
+
 /// Attempt cursorless UIA Invoke / Toggle / SelectionItem on the target element.
 /// Uses an atomic Pending/Started/Cancelled state machine so:
 /// - If timeout occurs BEFORE COM `Invoke()` starts, execution is cancelled atomically and
 ///   `FallbackAllowed` is returned (physical SendInput fallback is safe).
-/// - If COM `Invoke()` ALREADY STARTED and blocks (e.g. opening a modal confirmation dialog),
-///   `InFlightOrCommitted` is returned so the caller NEVER fires a duplicate physical click.
+/// - If the program does not come back from it but answers its messages, it has opened a dialog
+///   or a menu: that is done.
+/// - If it answers nothing for two seconds, `InFlightOrCommitted` is returned so the caller
+///   NEVER fires a duplicate physical click.
 /// - When `carry_on` says no while it waits, nothing is started any more.
 pub fn uia_invoke_element(
     control: ControlAt,
@@ -469,6 +477,12 @@ fn ask_to_act(
     open: bool,
     carry_on: &dyn Fn() -> bool,
 ) -> Result<&'static str, UiaActionError> {
+    let started = Instant::now();
+    let still_busy = || {
+        UiaActionError::InFlightOrCommitted(
+            "UIA Invoke already started and the program has not answered for 2000ms; refusing physical click fallback to prevent double-triggering. Call observe to verify UI state.".to_string(),
+        )
+    };
     let exec_state = Arc::new(AtomicU8::new(UIA_STATE_PENDING));
     let (reply_tx, reply_rx) = mpsc::channel();
     worker()
@@ -481,19 +495,21 @@ fn ask_to_act(
             reply: reply_tx,
         })
         .map_err(|_| UiaActionError::FallbackAllowed("UIA worker channel closed".to_string()))?;
-    match answer_within(&reply_rx, Duration::from_millis(2000), carry_on) {
-        Some(res) => res,
-        None => {
-            if try_cancel_before_start(&exec_state) {
-                Err(UiaActionError::FallbackAllowed(
-                    "UIA invoke timed out before COM pattern started".to_string(),
-                ))
-            } else {
-                Err(UiaActionError::InFlightOrCommitted(
-                    "UIA Invoke already started and did not return within 2000ms (a modal dialog may have opened); refusing physical click fallback to prevent double-triggering. Call observe to verify UI state.".to_string(),
-                ))
+    match answer_within(&reply_rx, LONGEST_ACTION, carry_on) {
+        Some(Ok(method)) if exec_state.load(Ordering::Acquire) == UIA_STATE_NOT_BACK => {
+            *LEFT_ALONE.lock() = crate::dpi::get_root_window_hwnd(control.hwnd);
+            while !crate::dpi::is_window_answering(control.hwnd, Duration::from_millis(50)) {
+                if started.elapsed() >= LONGEST_ACTION || !carry_on() {
+                    return Err(still_busy());
+                }
             }
+            Ok(method)
         }
+        Some(res) => res,
+        None if try_cancel_before_start(&exec_state) => Err(UiaActionError::FallbackAllowed(
+            "UIA invoke timed out before COM pattern started".to_string(),
+        )),
+        None => Err(still_busy()),
     }
 }
 
@@ -518,7 +534,7 @@ pub fn uia_set_value(
             reply: reply_tx,
         })
         .map_err(|_| UiaActionError::FallbackAllowed("UIA worker channel closed".to_string()))?;
-    match answer_within(&reply_rx, Duration::from_millis(2000), carry_on) {
+    match answer_within(&reply_rx, LONGEST_ACTION, carry_on) {
         Some(res) => res,
         None => {
             if try_cancel_before_start(&exec_state) {
@@ -855,10 +871,39 @@ impl IsolatedPasswordQuery {
     }
 }
 
-/// A pattern call may take as long as the program needs to handle it, for example until a
-/// dialog that it opened is closed.
+/// Frameworks whose controls answer only when everything is over that their program does at a
+/// click. When that is a dialog, it is over when the dialog is closed, and until then the
+/// program answers UI Automation badly or not at all. The first ones are bridged from the older
+/// interface and belong to none; menus that Windows draws are among them.
 #[cfg(windows)]
-const ACTION_LIMIT: Duration = Duration::from_secs(20);
+const ANSWERS_AFTERWARDS: [&str; 3] = ["", "WinForm", "Qt"];
+
+/// So long a program may take for what a control does before it is left alone with it.
+#[cfg(windows)]
+const EFFECT_LIMIT: Duration = Duration::from_millis(250);
+
+/// The window whose program was left alone with an action last.
+static LEFT_ALONE: Mutex<isize> = Mutex::new(0);
+
+/// Whether the program of `window` is still in the middle of an action that UI Automation asked
+/// for, because a dialog is open. It answers little then, and each question about it takes as
+/// long as it may.
+fn is_left_alone(window: isize) -> bool {
+    let mut left = LEFT_ALONE.lock();
+    if *left != 0 && !crate::behind::is_held_by_a_dialog(*left) {
+        *left = 0;
+    }
+    *left != 0 && crate::dpi::pid_of(window) == crate::dpi::pid_of(*left)
+}
+
+/// Holds for the next call. The question after it sets a limit of its own.
+#[cfg(windows)]
+fn limit_the_effect(uia: &IUIAutomation) {
+    if let Ok(limits) = uia.cast::<IUIAutomation2>() {
+        // SAFETY: sets a number of an object of this thread.
+        let _ = unsafe { limits.SetTransactionTimeout(EFFECT_LIMIT.as_millis() as u32) };
+    }
+}
 
 /// When two threads of a program ask UI Automation their first question at the same moment, one
 /// of them gets an error at once. The first picture of a new server had no controls then.
@@ -888,7 +933,7 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
         };
         // How long a control may take, and whether its window may come to the front for it.
         let use_control = |control: &ControlAt| {
-            limit(ACTION_LIMIT);
+            limit(LONGEST_ACTION);
             if let Some(questions) = &questions {
                 questions.focus_first(control.at.is_some());
             }
@@ -1155,13 +1200,20 @@ unsafe fn invoke_impl(
     }
     // From here on it may happen, so nothing else may be tried after an error.
     let begin = |what: &str| match try_claim_uia_start(exec_state) {
-        true => Ok(()),
+        true => {
+            limit_the_effect(uia);
+            Ok(())
+        }
         false => Err(UiaActionError::FallbackAllowed(format!(
             "UIA {what} cancelled before it began"
         ))),
     };
-    let went = |what: &'static str, how: windows::core::Result<()>| {
-        how.map_err(|e| classify_uia_com_error(what, e.code().0, e))
+    let went = |what: &'static str, how: windows::core::Result<()>| match how {
+        Err(e) if e.code().0 as u32 == UIA_E_TIMEOUT => {
+            exec_state.store(UIA_STATE_NOT_BACK, Ordering::Release);
+            Ok(())
+        }
+        how => how.map_err(|e| classify_uia_com_error(what, e.code().0, e)),
     };
     let kind = el.CurrentControlType().unwrap_or_default();
     let is_entry = [
@@ -1186,11 +1238,16 @@ unsafe fn invoke_impl(
             "an entry of a list is clicked with the mouse".into(),
         ));
     }
+    let framework = el.CurrentFrameworkId().unwrap_or_default().to_string();
+    if control.at.is_some() && ANSWERS_AFTERWARDS.contains(&framework.as_str()) {
+        return Err(UiaActionError::FallbackAllowed(
+            "a control of this framework is clicked with the mouse".into(),
+        ));
+    }
     if kind == UIA_MenuItemControlTypeId {
         // UI Automation has no way of its own into a menu that Windows draws, which belongs to no
         // framework. It presses Alt and a letter, twice, or clicks, in whatever window is in
         // front; now and then the second time closes the menu.
-        let framework = el.CurrentFrameworkId().unwrap_or_default();
         if framework.is_empty() || framework == "Win32" {
             return Err(UiaActionError::FallbackAllowed(
                 "a menu that Windows draws is used with the mouse".into(),
