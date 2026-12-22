@@ -92,13 +92,11 @@ use windows::Win32::System::Com::{
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, CUIAutomation8, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
     IUIAutomationScrollPattern, IUIAutomationSelectionItemPattern, IUIAutomationTextPattern,
-    IUIAutomationTogglePattern, IUIAutomationValuePattern, ScrollAmount_LargeDecrement,
-    ScrollAmount_LargeIncrement, ScrollAmount_NoAmount, ScrollAmount_SmallDecrement,
-    ScrollAmount_SmallIncrement, TreeScope_Descendants, TreeScope_Subtree,
-    UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_InvokePatternId,
+    IUIAutomationTogglePattern, IUIAutomationValuePattern, TreeScope_Descendants,
+    TreeScope_Subtree, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_InvokePatternId,
     UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_IsTextPatternAvailablePropertyId,
-    UIA_ScrollPatternId, UIA_SelectionItemPatternId, UIA_TextPatternId, UIA_TogglePatternId,
-    UIA_ValuePatternId,
+    UIA_ScrollPatternId, UIA_ScrollPatternNoScroll, UIA_SelectionItemPatternId, UIA_TextPatternId,
+    UIA_TogglePatternId, UIA_ValuePatternId,
 };
 
 #[derive(Debug, Clone)]
@@ -1112,6 +1110,20 @@ unsafe fn set_value_impl(
     Ok("uia_value")
 }
 
+/// Where a view stands after turning the wheel by `notches`, in percent of the way it can go.
+/// It stands at `at` now, shows `view` percent of what it contains, and is `length` pixels
+/// long. One notch moves by 100 pixels, as in a browser, but in a small list never by more
+/// than a third of what it shows, so that nothing is skipped unseen.
+fn scroll_position(at: f64, view: f64, length: i32, notches: i32, back: bool) -> f64 {
+    let length = f64::from(length.max(1));
+    let content = length * 100.0 / view.clamp(0.1, 100.0);
+    let way = (content - length).max(1.0);
+    let step = f64::from(notches.max(1)) * f64::min(100.0, length / 3.0);
+    let moved = step / way * 100.0;
+    let to = if back { at - moved } else { at + moved };
+    to.clamp(0.0, 100.0)
+}
+
 #[cfg(windows)]
 unsafe fn scroll_impl(
     uia: &IUIAutomation,
@@ -1134,46 +1146,39 @@ unsafe fn scroll_impl(
     let sp = unk
         .cast::<IUIAutomationScrollPattern>()
         .map_err(|e| format!("cast ScrollPattern failed: {e}"))?;
-    let large = amount >= 5;
-    let (h, v) = match direction {
-        "up" => (
-            ScrollAmount_NoAmount,
-            if large {
-                ScrollAmount_LargeDecrement
-            } else {
-                ScrollAmount_SmallDecrement
-            },
-        ),
-        "down" => (
-            ScrollAmount_NoAmount,
-            if large {
-                ScrollAmount_LargeIncrement
-            } else {
-                ScrollAmount_SmallIncrement
-            },
-        ),
-        "left" => (
-            if large {
-                ScrollAmount_LargeDecrement
-            } else {
-                ScrollAmount_SmallDecrement
-            },
-            ScrollAmount_NoAmount,
-        ),
-        "right" => (
-            if large {
-                ScrollAmount_LargeIncrement
-            } else {
-                ScrollAmount_SmallIncrement
-            },
-            ScrollAmount_NoAmount,
-        ),
-        _ => (ScrollAmount_NoAmount, ScrollAmount_SmallIncrement),
+    let failed = |e: windows::core::Error| format!("Scroll failed: {e}");
+    let across = matches!(direction, "left" | "right");
+    let back = matches!(direction, "up" | "left");
+    let (can, view, at, length) = if across {
+        (
+            sp.CurrentHorizontallyScrollable(),
+            sp.CurrentHorizontalViewSize(),
+            sp.CurrentHorizontalScrollPercent(),
+            rect.width(),
+        )
+    } else {
+        (
+            sp.CurrentVerticallyScrollable(),
+            sp.CurrentVerticalViewSize(),
+            sp.CurrentVerticalScrollPercent(),
+            rect.height(),
+        )
     };
+    if !can.map_err(failed)?.as_bool() {
+        // The mouse wheel may still move something around it.
+        return Err("the control does not scroll in this direction".into());
+    }
+    let (view, at) = (view.map_err(failed)?, at.map_err(failed)?);
+    let to = scroll_position(at, view, length, amount, back);
     if cancel.load(Ordering::Acquire) {
         return Err("UIA scroll cancelled after timeout".into());
     }
-    sp.Scroll(h, v).map_err(|e| format!("Scroll failed: {e}"))?;
+    let (h, v) = if across {
+        (to, UIA_ScrollPatternNoScroll)
+    } else {
+        (UIA_ScrollPatternNoScroll, to)
+    };
+    sp.SetScrollPercent(h, v).map_err(failed)?;
     Ok("uia_scroll")
 }
 
@@ -1393,6 +1398,29 @@ unsafe fn password_rects_impl(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The amount used to be ignored but for "small" and "large", so scrolling by 20 went no
+    /// further than by 5.
+    #[test]
+    fn a_control_scrolls_as_far_as_it_is_asked_to() {
+        let near = |a: f64, b: f64| (a - b).abs() < 0.01;
+        // A page of 5,000 pixels in a view of 1,000: one notch is 100 of the 4,000 to go.
+        let page = |at, notches, back| scroll_position(at, 20.0, 1_000, notches, back);
+        assert!(near(page(0.0, 1, false), 2.5));
+        assert!(near(page(0.0, 4, false), 10.0));
+        assert!(near(page(50.0, 4, true), 40.0));
+        // It ends where the page ends.
+        assert!(near(page(99.0, 20, false), 100.0));
+        assert!(near(page(3.0, 20, true), 0.0));
+        // A list of 150 pixels moves by 50 at a time, not by 100.
+        let list = scroll_position(0.0, 10.0, 150, 2, false);
+        assert!(near(list, 100.0 / 1_350.0 * 100.0), "{list}");
+        // Odd answers of a program do not lead to odd numbers.
+        for (view, length) in [(0.0, 100), (100.0, 100), (150.0, 0)] {
+            let to = scroll_position(0.0, view, length, 3, false);
+            assert!((0.0..=100.0).contains(&to), "{view} {length}: {to}");
+        }
+    }
 
     #[test]
     fn uia_cas_state_prevents_fallback_once_invoke_started() {

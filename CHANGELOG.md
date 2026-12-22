@@ -142,6 +142,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   neither does an internal error in one tool call.
 - A click on a numbered control and a drag counted twice for
   `max_actions_per_minute`.
+- `scroll` on a control goes as far as `amount` says. It knew only a small and a
+  large step, so 20 went no further than 5.
 - The emergency-stop hotkey could fail while an action was running. The keyboard
   hook answered every key press of the person by releasing the modifier keys, and
   so took Ctrl and Alt out of Ctrl+Alt+F12.
