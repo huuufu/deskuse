@@ -2140,12 +2140,20 @@ impl ToolRegistry {
         let y = parse_coord_f64(args, "y").map(|v| v.round() as i32);
         let width = parse_coord_f64(args, "width").map(|v| v.round() as i32);
         let height = parse_coord_f64(args, "height").map(|v| v.round() as i32);
+        let brings_it_to_the_front = matches!(action, "focus" | "maximize" | "restore");
+        // It may ask back in front of the person ("Save changes?"), and closes a moment later.
+        let behind = !brings_it_to_the_front && self.stays_behind(args);
+        let works = behind.then(|| self.front.work_behind(&self.runtime, hwnd));
+        if behind {
+            let before = tokio::task::spawn_blocking(move || Look::at(hwnd));
+            *self.before.lock() = before.await.ok();
+        }
         let out = self
             .isolation
             .active()
             .window_control(hwnd, action, x, y, width, height)
             .await?;
-        let brings_it_to_the_front = matches!(action, "focus" | "maximize" | "restore");
+        drop(works);
         let now_in_front = brings_it_to_the_front.then(|| in_front(args));
         if brings_it_to_the_front {
             if let Some(ref w) = win {
