@@ -8,22 +8,26 @@
 //! * only the program that is worked with counts, and what it brings to the front: a progress
 //!   sign that turns in another window has nothing to do with the action;
 //! * a blinking text cursor is not a change;
-//! * a program that is still working (its window does not answer, or the pointer says so) gets
-//!   more time, also when nothing has changed yet;
+//! * a program that is still working (its window does not answer, the pointer says so, or a
+//!   dialog is about to open) gets more time, also when nothing has changed yet;
 //! * something that never comes to rest, a video or a progress ring, is recognised, and the
 //!   place where it plays is left out of account for the next actions.
 
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorInfo, LoadCursorW, CURSORINFO, IDC_APPSTARTING, IDC_WAIT,
+    GetCursorInfo, GetWindowLongW, GetWindowThreadProcessId, LoadCursorW, CURSORINFO, GWL_EXSTYLE,
+    IDC_APPSTARTING, IDC_WAIT, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
 };
 use winuse_common::Rect;
 
 use crate::dpi::{
-    foreground_window, is_window_answering, main_window_of, pid_of, top_level_window_at,
-    top_level_windows, TopLevel,
+    foreground_window, get_root_window_hwnd, is_window_answering, main_window_of, pid_of,
+    top_level_window_at, top_level_windows, TopLevel,
 };
 use crate::duplication::{forget_changes, next_change, Change, Connection};
 
@@ -100,6 +104,8 @@ pub(crate) struct Judge {
     last: Option<f64>,
     /// The latest stretch of changes that all lie in about the same place.
     stretch: Option<(f64, Rect)>,
+    /// When the program was seen working last.
+    worked: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -119,6 +125,7 @@ impl Judge {
             changed: None,
             last: None,
             stretch: None,
+            worked: None,
         }
     }
 
@@ -144,7 +151,7 @@ impl Judge {
         self.last = Some(now);
     }
 
-    pub fn verdict(&self, now: f64, busy: impl FnOnce() -> bool) -> Verdict {
+    pub fn verdict(&mut self, now: f64, busy: impl FnOnce() -> bool) -> Verdict {
         let little = self.changed.is_some_and(|c| c.area() < self.little)
             && self.patience != Patience::AfterInput;
         let factor = self.patience.factor();
@@ -154,10 +161,16 @@ impl Judge {
             None => FIRST_CHANGE_MS * factor,
         };
         if now >= quiet_at {
-            return if now < BUSY_LIMIT_MS && busy() {
-                Verdict::Wait(20.0)
-            } else {
-                Verdict::AtRest
+            if now < BUSY_LIMIT_MS && busy() {
+                self.worked = Some(now);
+                return Verdict::Wait(20.0);
+            }
+            // What a program has worked for is there a moment later: the dialog has a window
+            // before it is drawn.
+            let shows = self.worked.map_or(now, |worked| worked + QUIET_MS * factor);
+            return match now < shows.min(BUSY_LIMIT_MS) {
+                true => Verdict::Wait((shows - now).max(1.0)),
+                false => Verdict::AtRest,
             };
         }
         if now >= LIMIT_MS || self.animation(now).is_some() {
@@ -396,8 +409,46 @@ fn is_caret(place: Rect) -> bool {
     place.width() <= CARET_WIDTH && place.height() <= CARET_HEIGHT
 }
 
-/// Whether the program of window `hwnd` is still working: its window does not answer, or the
-/// mouse pointer has the shape that says so.
+/// Whether a window has been switched off for a dialog that nobody can see yet. The windows of
+/// Windows for opening and saving a file need half a second and more for that.
+pub fn is_opening_a_dialog(hwnd: isize) -> bool {
+    let window = |hwnd: isize| HWND(hwnd as *mut std::ffi::c_void);
+    // SAFETY: plain calls; a window that is gone is neither enabled nor has it a thread.
+    let is_enabled = |hwnd: isize| unsafe { IsWindowEnabled(window(hwnd)) }.as_bool();
+    let thread_of = |hwnd: isize| unsafe { GetWindowThreadProcessId(window(hwnd), None) };
+    // A tool tip can be clicked through, and takes no keys.
+    let takes_input = |hwnd: isize| {
+        let style = unsafe { GetWindowLongW(window(hwnd), GWL_EXSTYLE) } as u32;
+        style & (WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0) == 0
+    };
+    let main = main_window_of(hwnd);
+    let thread = thread_of(main);
+    if hwnd == 0 || thread == 0 || is_enabled(get_root_window_hwnd(hwnd)) {
+        return false;
+    }
+    // Windows keeps a new window from being seen until its program has drawn something.
+    let is_cloaked = |hwnd: isize| {
+        let mut cloaked = 0u32;
+        let size = std::mem::size_of::<u32>() as u32;
+        let to = (&raw mut cloaked).cast();
+        // SAFETY: fills in a number of this size.
+        let told = unsafe { DwmGetWindowAttribute(window(hwnd), DWMWA_CLOAKED, to, size) };
+        told.is_ok() && cloaked != 0
+    };
+    // The dialog belongs to the window, or at least to its thread, which waits for the answer.
+    let there = top_level_windows();
+    let mut its = there
+        .iter()
+        .filter(|w| w.main == main || thread_of(w.hwnd) == thread)
+        .peekable();
+    let is_there = |w: &TopLevel| {
+        w.rect.is_valid() && is_enabled(w.hwnd) && takes_input(w.hwnd) && !is_cloaked(w.hwnd)
+    };
+    its.peek().is_some() && !its.any(is_there)
+}
+
+/// Whether the program of window `hwnd` is still working: its window does not answer, a dialog is
+/// about to open, or the mouse pointer has the shape that says so.
 pub fn is_window_busy(hwnd: isize) -> bool {
     if hwnd == 0 {
         return false;
@@ -414,7 +465,7 @@ pub fn is_window_busy(hwnd: isize) -> bool {
                 .filter_map(|shape| LoadCursorW(None, shape).ok())
                 .any(|shape| shape == info.hCursor)
     };
-    waiting || !is_window_answering(hwnd, Duration::from_millis(12))
+    waiting || is_opening_a_dialog(hwnd) || !is_window_answering(hwnd, Duration::from_millis(12))
 }
 
 #[cfg(test)]
@@ -561,6 +612,24 @@ mod tests {
         let (when, verdict) = play(&mut judge(), &[], f64::MAX);
         assert!((1_500.0..1_530.0).contains(&when), "{when}");
         assert_eq!(verdict, Verdict::AtRest);
+    }
+
+    /// "Save as" of Windows needs longer than a click without an effect is waited for. The answer
+    /// said that nothing had changed, and its picture had no dialog in it now and then.
+    #[test]
+    fn a_dialog_that_is_about_to_open_is_waited_for() {
+        let dialog = at(300, 200, 900, 600);
+        // The window is switched off at once, the dialog is there after 330 ms and drawn later.
+        let drawn = [(365.0, dialog)];
+        let mut j = judge();
+        assert_eq!(play(&mut j, &drawn, 330.0), (445.0, Verdict::AtRest));
+        assert_eq!(j.changed, Some(dialog));
+        // One that is drawn where nobody sees it ends the wait a moment after it has come.
+        let (when, verdict) = play(&mut judge(), &[], 330.0);
+        assert_eq!(verdict, Verdict::AtRest);
+        assert!((400.0..430.0).contains(&when), "{when}");
+        // A click that opens nothing takes as long as before.
+        assert_eq!(play(&mut judge(), &[], 0.0).0, 140.0);
     }
 
     #[test]

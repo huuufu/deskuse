@@ -188,7 +188,7 @@ An action with the mouse, the keyboard or a window waits until the screen has co
 
 - Without any change, it goes on after about 0.15 seconds. After a change, it waits for a short time without another one.
 - Only the program that is worked with counts, with the windows that opened or came to the front since. A progress indicator or a clock in another window does not.
-- A blinking text cursor and the overlay do not count. While the program is busy, it gets up to 1.5 seconds.
+- A blinking text cursor and the overlay do not count. While the program is busy, it gets up to 1.5 seconds. A window that is switched off for a dialog that cannot be seen yet gets as long.
 - A video or an animation never comes to rest. It is recognized after about 0.4 seconds, and no wait goes beyond 0.9 seconds while the screen keeps changing. The answer then says `still_changing`.
 
 `wait_after_ms` waits for exactly that time instead (at most 3,000). Where changes cannot be watched, for example in a guest, the wait is a fixed 0.18 seconds.

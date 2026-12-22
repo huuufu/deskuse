@@ -231,9 +231,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   text when the field is left heard nothing of it. Only texts of more than 500
   characters still go in as a whole.
 - An action waits until the screen has come to rest instead of a fixed 180 ms:
-  about 150 ms when nothing changes, longer while a menu slides open or a
-  program is still working. A blinking text cursor, a video and DeskUse's own
-  overlay do not count. `wait_after_ms` still waits for an exact time.
+  about 150 ms when nothing changes, longer while a menu slides open, a dialog
+  is about to open or a program is still working. A blinking text cursor, a
+  video and DeskUse's own overlay do not count. `wait_after_ms` still waits for
+  an exact time.
 - Between two steps of a batch the screen gets a moment to react. Until now the
   next step started at once, and models had to add waits of their own.
 - A batch in which only files and commands were used returns no screenshot,

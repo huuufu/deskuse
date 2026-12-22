@@ -44,7 +44,7 @@ use crate::dpi::{
 pub use crate::hidden::has_stopped_drawing;
 use crate::input::parse_virtual_key;
 use crate::page::is_page;
-use crate::settle::{Judge, Patience, Settled, Verdict};
+use crate::settle::{is_opening_a_dialog, Judge, Patience, Settled, Verdict};
 
 mod fields;
 mod front;
@@ -912,12 +912,12 @@ pub fn wait_until_at_rest(
     let started = Instant::now();
     let now = || started.elapsed().as_secs_f64() * 1_000.0;
     let mut judge = Judge::new(first.capture_rect, patience, None);
-    let busy = || !is_window_answering(before.hwnd, Duration::from_millis(12));
     let mut last: Option<RawCapture> = None;
     let at_rest = loop {
         std::thread::sleep(LOOK_EVERY);
+        let above = floating_popups(before.hwnd);
         // It may have been closed, which is a change as well.
-        let Ok(picture) = picture_of(before.hwnd) else {
+        let Ok(picture) = capture_behind(before.hwnd, &above) else {
             judge.change(now(), first.capture_rect);
             break true;
         };
@@ -928,6 +928,12 @@ pub fn wait_until_at_rest(
         if !carry_on() {
             break false;
         }
+        let busy = || {
+            is_opening_a_dialog(before.hwnd)
+                || !is_window_answering(before.hwnd, Duration::from_millis(12))
+                // Something can have come up while the picture was taken.
+                || floating_popups(before.hwnd) != above
+        };
         match judge.verdict(now(), busy) {
             Verdict::Wait(_) => {}
             Verdict::AtRest => break true,
