@@ -56,6 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or entry is chosen (`selected`), and which branch or section is open (`open`).
 - The heads of columns are listed, found and clicked like other controls (`role:
   "header"`), and a date field of Windows is a field with its date.
+- An editor to which its page gives no role, as many libraries make them, and a
+  field for a time are fields like any other. They were not in the list.
 - What a call names is waited for when the action before it may only be about to
   bring it: a menu, a dialog, the next page, a button that is still grey. The
   steps of a batch need no `wait` in between. When nothing was done in the last

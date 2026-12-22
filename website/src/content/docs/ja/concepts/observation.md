@@ -77,7 +77,7 @@ UI Automation は、ボタン、入力欄、メニューを記述する Windows 
   | たどるノード数 | 1,400（固定）。1 つずつたどる場合のみ |
   | 1 ノードあたりに読み取る子要素数 | 120（固定）。1 つずつたどる場合のみ |
 
-- **保持される要素。** 次のコントロールタイプのいずれかであれば保持されます：Button、CheckBox、ComboBox、DataItem、Document、Edit、HeaderItem（列見出し。`Header` として報告）、Hyperlink（`Link` として報告）、ListItem、MenuItem、RadioButton、Slider、Spinner、SplitButton、TabItem、TreeItem。または、Windows の日付欄（`DatePicker` として報告）、名前を持つ Text 要素。さらに、6 × 6 ピクセル以上の大きさで、キャプチャした領域と重なり、その領域の 90 % 未満を占め、名前、オートメーション ID、対応するコントロールパターンのいずれかを持っている必要があります。
+- **保持される要素。** 次のコントロールタイプのいずれかであれば保持されます：Button、CheckBox、ComboBox、DataItem、Document、Edit、HeaderItem（列見出し。`Header` として報告）、Hyperlink（`Link` として報告）、ListItem、MenuItem、RadioButton、Slider、Spinner、SplitButton、TabItem、TreeItem。または、Windows の日付欄（`DatePicker` として報告）、入力できるページ内のグループ（`Edit` として報告。ページがロールを付けていないエディターなど）、名前を持つ Text 要素。さらに、6 × 6 ピクセル以上の大きさで、キャプチャした領域と重なり、その領域の 90 % 未満を占め、名前、オートメーション ID、対応するコントロールパターンのいずれかを持っている必要があります。
 - **読み飛ばすもの。** 画面上にないコントロール。たとえば、スクロールしないと見えないリストの項目です。こうしたコントロールを[名前で指定](#naming-a-control-instead)したアクションは、それを見える位置まで動かします。ボタンと同じことを言っているだけのボタン上のテキストと、行を数えるだけの行見出しも読み飛ばします。
 - **名前。** 名前のないコントロールは、その中の言葉、またはツールチップで呼びます。表示内容について何も言わない名前を持つ行やタブも同じです。WPF は、多くのリストの行をデータのクラス名で呼びます。
 - **状態。** どのチェックボックスがオンか（`checked`）、どのラジオボタン、タブ、項目が選ばれているか（`selected`）、どの枝やセクションが開いているか（`open`）。

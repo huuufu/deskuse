@@ -77,7 +77,7 @@ UI Automation 是 Windows 的无障碍接口，用来描述按钮、输入框和
   | 访问的节点 | 1,400 个（固定），仅用于逐个遍历 |
   | 每个节点读取的子元素 | 120 个（固定），仅用于逐个遍历 |
 
-- **保留哪些元素。** 属于以下控件类型之一的元素会被保留：Button、CheckBox、ComboBox、DataItem、Document、Edit、HeaderItem（列标题，报告为 `Header`）、Hyperlink（报告为 `Link`）、ListItem、MenuItem、RadioButton、Slider、Spinner、SplitButton、TabItem、TreeItem；Windows 的日期字段（报告为 `DatePicker`）；或者是有名称的 Text 元素。它还必须至少有 6 × 6 像素，与截取区域有重叠，覆盖面积小于截取区域的 90%，并且具有名称、自动化 ID，或某个受支持的、对应操作的控件模式。
+- **保留哪些元素。** 属于以下控件类型之一的元素会被保留：Button、CheckBox、ComboBox、DataItem、Document、Edit、HeaderItem（列标题，报告为 `Header`）、Hyperlink（报告为 `Link`）、ListItem、MenuItem、RadioButton、Slider、Spinner、SplitButton、TabItem、TreeItem；Windows 的日期字段（报告为 `DatePicker`）；网页中可以输入内容的分组（报告为 `Edit`），例如网页没有给出角色的编辑器；或者是有名称的 Text 元素。它还必须至少有 6 × 6 像素，与截取区域有重叠，覆盖面积小于截取区域的 90%，并且具有名称、自动化 ID，或某个受支持的、对应操作的控件模式。
 - **跳过。** 不在屏幕上的控件，例如列表中滚动到可见范围之外的条目。[用名称指定](#naming-a-control-instead)这类控件的操作，会先让它进入可见范围。按钮上与按钮名称相同的文字，以及只用来计数的行标题，也会跳过。
 - **名称。** 没有名称的控件，用它里面的文字或它的工具提示来称呼。如果一行或一个选项卡的名称与它显示的内容无关，也是如此：WPF 会用数据的类名来称呼许多列表中的行。
 - **状态。** 哪个复选框已勾选（`checked`），哪个单选按钮、选项卡或条目被选中（`selected`），哪个分支或区段处于展开状态（`open`）。

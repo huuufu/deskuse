@@ -79,6 +79,9 @@ const INTERACTIVE: [(UIA_CONTROLTYPE_ID, &str); 17] = [
 const HEAD: &str = "Header";
 /// The class that a head in a table of Windows Forms gets here. It has none of its own.
 const HEAD_OF_A_TABLE: &str = "DataGridView";
+/// The class that a field of a page gets here which UI Automation calls a group: an editor whose
+/// page gives it no role, and a field for a time.
+const FIELD_OF_A_PAGE: &str = "field of a page";
 /// The date field of Windows, which UI Automation calls a surface.
 const DATE: &str = "DatePicker";
 
@@ -100,6 +103,9 @@ pub(super) fn control_type_name(id: i32) -> &'static str {
 pub(super) fn type_to_ask(control: &ElementNode) -> i32 {
     /// Stands for no type, so that nothing is found, and the control is clicked instead.
     const NONE: i32 = -1;
+    if control.class_name == FIELD_OF_A_PAGE {
+        return UIA_GroupControlTypeId.0;
+    }
     if control.control_type != HEAD {
         return control_type_id(&control.control_type);
     }
@@ -176,6 +182,8 @@ impl Questions {
             UIA_ToggleToggleStatePropertyId,
             UIA_SelectionItemIsSelectedPropertyId,
             UIA_HelpTextPropertyId,
+            UIA_IsKeyboardFocusablePropertyId,
+            UIA_IsTextPatternAvailablePropertyId,
         ]
         .into_iter()
         .chain(PATTERNS.map(|(id, _)| id))
@@ -202,6 +210,17 @@ impl Questions {
         for (kind, _) in INTERACTIVE {
             kinds.push(Some(is(UIA_ControlTypePropertyId, VARIANT::from(kind.0))?));
         }
+        // A field of a page that is called a group, see `describe`.
+        let yes = |property| is(property, VARIANT::from(true));
+        let group = VARIANT::from(UIA_GroupControlTypeId.0);
+        kinds.push(Some(uia.CreateAndConditionFromNativeArray(&[
+            Some(is(UIA_ControlTypePropertyId, group)?),
+            Some(yes(UIA_IsKeyboardFocusablePropertyId)?),
+            Some(uia.CreateOrCondition(
+                &yes(UIA_IsTextPatternAvailablePropertyId)?,
+                &yes(UIA_IsValuePatternAvailablePropertyId)?,
+            )?),
+        ])?));
         let kinds = uia.CreateOrConditionFromNativeArray(&kinds)?;
         let hidden_or_not = |hidden: bool| {
             uia.CreateAndConditionFromNativeArray(&[
@@ -1163,7 +1182,6 @@ pub(super) unsafe fn describe(
     let rect = Rect::new(at.left, at.top, at.right, at.bottom);
     let kind = el.CachedControlType().map(|c| c.0).unwrap_or(0);
     let is_password = el.CachedIsPassword().ok()?.as_bool();
-    let is_interactive = is_interactive_control_type(kind);
     let text = |answer: windows::core::Result<BSTR>| {
         answer
             .map(|b| b.to_string().trim().to_string())
@@ -1179,6 +1197,12 @@ pub(super) unsafe fn describe(
             .and_then(|v| bool::try_from(&v).ok())
             .unwrap_or(false)
     };
+    // What can have the cursor and has a text or a value is a field, whatever its page says.
+    let is_field_of_a_page = kind == UIA_GroupControlTypeId.0
+        && has(UIA_IsKeyboardFocusablePropertyId)
+        && (has(UIA_IsTextPatternAvailablePropertyId)
+            || has(UIA_IsValuePatternAvailablePropertyId));
+    let is_interactive = is_field_of_a_page || is_interactive_control_type(kind);
     let id = text(el.CachedAutomationId());
     // Without the default value, which would pass for the answer of one that has no such state.
     let state = state_of(kind, &id, |property| {
@@ -1208,9 +1232,13 @@ pub(super) unsafe fn describe(
         element_id: 0,
         words: tool_tip(tips.into_iter().filter(|_| nameless).filter_map(property)),
         name,
-        control_type: control_type_name(kind).to_string(),
+        control_type: match is_field_of_a_page {
+            true => control_type_name(UIA_EditControlTypeId.0).to_string(),
+            false => control_type_name(kind).to_string(),
+        },
         automation_id: id,
         class_name: match text(el.CachedClassName()) {
+            _ if is_field_of_a_page => FIELD_OF_A_PAGE.to_string(),
             class
                 if class.is_empty()
                     && kind == UIA_HeaderControlTypeId.0
