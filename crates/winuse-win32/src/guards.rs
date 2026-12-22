@@ -8,7 +8,9 @@ use winuse_common::{spawn_vital, ControlGuardConfig, EngineState, RuntimeState};
 
 #[cfg(windows)]
 use {
-    crate::dpi::{main_window_of, pid_of, top_level_window_at},
+    crate::dpi::{
+        foreground_window, main_window_of, pid_of, read_window_class, top_level_window_at,
+    },
     crate::input::{
         aimed_by_this_server, from_a_server, release_all_modifiers, release_held_input,
     },
@@ -31,12 +33,13 @@ use {
         VK_RWIN, VK_TAB,
     },
     windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, DispatchMessageW, GetCursorPos, GetSystemMetrics, KillTimer, PeekMessageW,
-        PostThreadMessageW, SetTimer, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
-        HHOOK, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, SM_REMOTESESSION, WH_KEYBOARD_LL,
+        CallNextHookEx, DispatchMessageW, GetCursorPos, GetSystemMetrics, GetWindowLongW,
+        GetWindowThreadProcessId, KillTimer, PeekMessageW, PostThreadMessageW, SetTimer,
+        SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, GWL_EXSTYLE, HHOOK,
+        KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, SM_REMOTESESSION, WH_KEYBOARD_LL,
         WH_MOUSE_LL, WM_APP, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
         WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN,
-        WM_RBUTTONUP, WM_SYSKEYDOWN, WM_TIMER, WM_XBUTTONDOWN,
+        WM_RBUTTONUP, WM_SYSKEYDOWN, WM_TIMER, WM_XBUTTONDOWN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     },
 };
 
@@ -357,12 +360,35 @@ impl Clicks {
         self.0[0] = Some(click);
     }
 
-    /// Whether one since `tick` may have led out of the main window `from`. Those on windows of
-    /// a server lead nowhere: they answer a question of it.
-    fn led_out_of(&self, from: isize, tick: u32, of_a_server: impl Fn(u32) -> bool) -> bool {
-        let since = self.0.iter().flatten().filter(|c| is_since(c.at, tick));
-        let mut out = since.filter(|c| c.window != from || c.opens);
-        out.any(|c| !of_a_server(c.process))
+    /// Whether one since `tick` may have led out of the main window `from`. What came before the
+    /// last click in it has led there. `may_open`: the second half of a double click counts, too.
+    /// Those on windows of a server lead nowhere: they answer a question of it.
+    fn led_out_of(
+        &self,
+        from: isize,
+        tick: u32,
+        may_open: bool,
+        of_a_server: impl Fn(u32) -> bool,
+    ) -> bool {
+        let since = self.0.iter().flatten().take_while(|c| is_since(c.at, tick));
+        for click in since.filter(|c| !of_a_server(c.process)) {
+            if click.window != from {
+                return true;
+            }
+            if !click.opens {
+                return false;
+            }
+            if may_open {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether the person has clicked in this window after `tick`.
+    fn came_back_to(&self, window: isize, tick: u32) -> bool {
+        let mut there = self.0.iter().flatten().filter(|c| c.window == window);
+        there.any(|c| c.at != tick && is_since(c.at, tick))
     }
 }
 
@@ -400,18 +426,18 @@ impl WayOut {
     }
 }
 
-/// Whether somebody may have gone from the main window `from` to another one since `tick`.
-/// `None` when nobody watches.
+/// Whether somebody may have gone from the main window `from` to another one since `tick`, or,
+/// with `may_open`, have opened one there. `None` when nobody watches.
 #[cfg(windows)]
-pub(crate) fn left_since(from: isize, tick: u32) -> Option<bool> {
+pub(crate) fn left_since(from: isize, tick: u32, may_open: bool) -> Option<bool> {
     let watched = HOOK_RUNTIME.get().is_some_and(|rt| rt.guards_are_awake());
     let last = LAST_SWITCH.load(Ordering::Acquire);
     watched.then(|| {
-        let by_key = last != 0 && is_since(last, tick);
         // The hook must not wait for what comes now.
         let clicks = *CLICKS.lock();
+        let by_key = last != 0 && is_since(last, tick) && !clicks.came_back_to(from, last);
         let of_a_server = |process| process == std::process::id() || is_a_server(process);
-        by_key || clicks.led_out_of(from, tick, of_a_server)
+        by_key || clicks.led_out_of(from, tick, may_open, of_a_server)
     })
 }
 
@@ -599,7 +625,7 @@ fn on_mouse(runtime: &RuntimeState, msg: u32, info: &MSLLHOOKSTRUCT) -> Verdict 
         WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
     );
     if pressed && !from_a_server(info.dwExtraInfo) {
-        let window = main_window_of(top_level_window_at((x, y)));
+        let window = window_of_click((x, y));
         let click = Click {
             at: LAST_HOOK_EVENT.load(Ordering::Acquire),
             point: (x, y),
@@ -619,6 +645,38 @@ fn on_mouse(runtime: &RuntimeState, msg: u32, info: &MSLLHOOKSTRUCT) -> Verdict 
         return Verdict::Drop;
     }
     verdict
+}
+
+/// The main window that a click at a point is meant for. A context menu and the open list of a
+/// field are windows of their own that belong to none, as far as Windows says.
+#[cfg(windows)]
+fn window_of_click(point: (i32, i32)) -> isize {
+    let there = top_level_window_at(point);
+    let front = foreground_window();
+    match is_part_of_front(there, front) {
+        true => main_window_of(front),
+        false => main_window_of(there),
+    }
+}
+
+/// Whether a window is a menu, a list or a panel that the window in front has opened.
+#[cfg(windows)]
+fn is_part_of_front(window: isize, front: isize) -> bool {
+    let handle = |hwnd: isize| HWND(hwnd as *mut std::ffi::c_void);
+    if window == 0 || front == 0 {
+        return false;
+    }
+    // SAFETY: plain calls; a window that is gone has no class, no thread and no style.
+    unsafe {
+        let class = read_window_class(handle(window));
+        let style = GetWindowLongW(handle(window), GWL_EXSTYLE) as u32;
+        let takes_no_focus = style & (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) != 0;
+        let thread = GetWindowThreadProcessId(handle(window), None);
+        matches!(class.as_str(), "#32768" | "ComboLBox")
+            || (takes_no_focus
+                && thread != 0
+                && thread == GetWindowThreadProcessId(handle(front), None))
+    }
 }
 
 /// What becomes of a mouse event, and what it says about the person.
@@ -768,7 +826,7 @@ mod tests {
                 opens: false,
             };
             clicks.add(click, 500);
-            let since = |tick| clicks.led_out_of(1, tick, |process| process == 9);
+            let since = |tick| clicks.led_out_of(1, tick, true, |process| process == 9);
             (since(at), since(0))
         };
         assert_eq!(click(1_000, 1, 10, true), (false, false));
@@ -778,8 +836,18 @@ mod tests {
         assert_eq!(click(3_000, 9, 60, true), (false, false), "Allow");
         assert_eq!(click(4_000, 1, 60, true), (false, false));
         assert_eq!(click(4_200, 1, 62, true), (true, true), "a double click");
-        assert_eq!(click(4_300, 1, 62, true), (false, true), "and once more");
+        assert_eq!(
+            click(4_300, 1, 62, true),
+            (false, false),
+            "they go on there"
+        );
         assert_eq!(click(9_000, 2, 62, true), (true, true), "the taskbar");
+        assert_eq!(click(9_800, 1, 62, true), (false, false), "and back again");
+        // A window that was there already is not opened by a double click.
+        assert_eq!(click(9_900, 1, 62, true), (true, true));
+        assert!(!clicks.led_out_of(1, 9_500, false, |_| false));
+        assert!(clicks.came_back_to(1, 9_000) && !clicks.came_back_to(1, 9_900));
+        assert!(!clicks.came_back_to(2, 9_000));
     }
 
     /// Control comes back to the AI by itself only when the pill announces it.

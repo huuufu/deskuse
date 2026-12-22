@@ -26,10 +26,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ChildWindowFromPointEx, GetClientRect, GetGUIThreadInfo, GetMenu, GetWindowLongW,
     GetWindowThreadProcessId, IsIconic, IsWindow, PostMessageW, SendMessageTimeoutW, SetWindowPos,
     ShowWindow, CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, ES_PASSWORD,
-    GUITHREADINFO, GWL_STYLE, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SW_SHOWNOACTIVATE, WM_CHAR, WM_GETTEXTLENGTH, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_SYSKEYDOWN,
-    WM_SYSKEYUP,
+    GUITHREADINFO, GWL_EXSTYLE, GWL_STYLE, HWND_TOP, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SW_SHOWNOACTIVATE, WM_CHAR, WM_GETTEXTLENGTH, WM_KEYDOWN, WM_KEYUP,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_SYSKEYDOWN, WM_SYSKEYUP, WS_EX_TOPMOST,
 };
 use winuse_common::{Rect, RuntimeState, WinUseError, WinUseResult};
 
@@ -80,9 +80,17 @@ pub fn put_behind(hwnd: isize) {
     let front = foreground_window();
     if front != 0 && front != hwnd {
         let quiet = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
-        // SAFETY: a plain call; a window that is gone is an error.
+        // SAFETY: plain calls; a window that is gone is an error.
         unsafe {
-            let _ = SetWindowPos(window(hwnd), window(front), 0, 0, 0, 0, quiet);
+            let is_on_top = |hwnd: isize| {
+                GetWindowLongW(window(hwnd), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0
+            };
+            // Under one that is always on top, this one would become one as well.
+            let under = match is_on_top(front) && !is_on_top(hwnd) {
+                true => HWND_TOP,
+                false => window(front),
+            };
+            let _ = SetWindowPos(window(hwnd), under, 0, 0, 0, 0, quiet);
         }
     }
 }

@@ -6,9 +6,9 @@
 //!
 //! * a moment after the action, or after the wait for what it brings: what comes forward later
 //!   has other reasons;
-//! * when the person goes to a window of the program themselves. Typing does not take them
-//!   there, and neither does a click in their own window: who goes on there is the one who needs
-//!   it back;
+//! * when the person goes to a window of the program themselves, also by way of Start. Typing
+//!   does not take them there, and neither does a click in their own window: who goes on there is
+//!   the one who needs it back;
 //! * when their window is closed, hidden or minimized: they have no use for it any more;
 //! * when this server brings a window to the front on purpose, or another one is at work.
 //!
@@ -47,11 +47,11 @@ const LOOK_EVERY: Duration = Duration::from_millis(30);
 /// The front is given back so often for one action, with a longer pause each time. A program
 /// that still comes forward would only make the screen flicker.
 const MOST_TIMES: u32 = 6;
-/// So long after a click or Alt+Tab the window it leads to can come to the front.
-const LEADS_THERE_WITHIN: Duration = Duration::from_millis(300);
-/// A document that was opened by a double click needs longer, and its window may be one of the
-/// very program that is worked with.
-const OPENS_WITHIN: Duration = Duration::from_secs(2);
+/// So long after a click, a double click or Alt+Tab the window it leads to can come to the
+/// front: a program has to be started, or a document opened.
+const LEADS_THERE_WITHIN: Duration = Duration::from_secs(2);
+/// To a window that is there already it leads at once.
+const LEADS_BACK_WITHIN: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Window {
@@ -80,11 +80,11 @@ trait Desk {
     /// Tick count.
     fn now(&self) -> u32;
     /// Whether the person has done something since `tick` that leads from `window` to another
-    /// one.
-    fn was_left(&self, window: Window, tick: u32) -> bool;
-    /// Whether a window is only there to get to another one: Start, the search, the list that
-    /// Alt+Tab shows.
-    fn leads_on(&self, window: Window) -> bool;
+    /// one, or, with `may_open`, that opens one.
+    fn was_left(&self, window: Window, tick: u32, may_open: bool) -> bool;
+    /// For a window that is only there to get to another one, Start, the search, the list that
+    /// Alt+Tab shows: how long the one that was chosen there can take to come.
+    fn leads_on(&self, window: Window) -> Option<Duration>;
     /// Whether the person can go on in it as it is.
     fn can_be_used(&self, window: Window) -> bool;
     fn hand_the_front_to(&self, window: Window) -> Handed;
@@ -104,10 +104,17 @@ struct Worked {
 /// What is remembered while the AI works behind the window of the person.
 struct Kept {
     person: Option<Window>,
-    /// Tick count. What the person has done before it has led to where they are.
-    since: u32,
-    /// What they did right before `since` can still have its effect.
-    looks_back: bool,
+    /// Tick count, where it is known: they were in this window by then. What they did before it
+    /// has led there, and nowhere else.
+    there_since: Option<u32>,
+    /// Tick count: Start or the list of Alt+Tab was in front then. What they chose there can
+    /// come for so long.
+    on_the_way: Option<(u32, Duration)>,
+    /// Windows of the program of the person that have come by themselves, and when, while one
+    /// that was started had shown no window. Nobody can tell before that which are theirs.
+    seen: Vec<(Window, u32)>,
+    /// Tick count of the last action.
+    began: u32,
     /// One action can follow the other in another program, and both may still come forward.
     with: Vec<Worked>,
     /// So many calls wait for what the actions bring. While they do, no action is over.
@@ -130,20 +137,80 @@ impl Kept {
 
     /// Whether the person may have gone to the window in front, or opened it.
     fn was_chosen(&self, desk: &impl Desk, front: Window) -> bool {
+        let now = desk.now();
+        let ago = |tick: u32| Duration::from_millis(u64::from(now.wrapping_sub(tick)));
+        let mut on_the_way = self.on_the_way.iter();
+        if on_the_way.any(|(at, within)| ago(*at) < *within) {
+            return true;
+        }
+        // The window of the AI was there before the action, and what led to it had led there by
+        // then. A dialog of it is opened by no click somewhere else. Another window of the
+        // program can be a document that the person has opened.
         let mut known = self.with.iter().filter_map(|with| with.window);
-        let takes = match known.any(|with| with.main == front.main) {
-            _ if !self.looks_back => Duration::ZERO,
+        let may_be_opened = !known.any(|with| with.main == front.main);
+        let counts = match may_be_opened {
             true => LEADS_THERE_WITHIN,
-            false => OPENS_WITHIN,
+            false => LEADS_THERE_WITHIN.min(ago(self.began) + LEADS_BACK_WITHIN),
         };
-        let since = self.since.wrapping_sub(takes.as_millis() as u32);
+        let counts = self.there_since.map_or(counts, |at| ago(at).min(counts));
+        let since = now.wrapping_sub(counts.as_millis() as u32);
         self.person
-            .is_some_and(|person| desk.was_left(person, since))
+            .is_some_and(|person| desk.was_left(person, since, may_be_opened))
     }
 
-    /// The person is in this window now, and what comes counts from here.
-    fn person_is_in(&mut self, window: Window, now: u32) {
-        (self.person, self.since, self.looks_back) = (Some(window), now, false);
+    /// The person is in this window since `at`.
+    fn person_is_in(&mut self, window: Window, at: u32) {
+        if self.person.is_some_and(|person| person.main != window.main) {
+            // What they chose has come.
+            self.on_the_way = None;
+        }
+        (self.person, self.there_since) = (Some(window), Some(at));
+        self.seen.clear();
+    }
+
+    fn knows_all_windows(&self) -> bool {
+        self.with.iter().all(|with| with.window.is_some())
+    }
+
+    /// A window is in front that has come from none of the programs, as far as anybody can tell.
+    fn saw(&mut self, desk: &impl Desk, front: Window) {
+        if self.knows_all_windows() || self.was_chosen(desk, front) {
+            return self.person_is_in(front, desk.now());
+        }
+        // Of a program that shows none yet it can be the first picture, or what has started it.
+        // But it can also be a dialog or a new document of the person.
+        let same = |person: Window| person.process == front.process && person.process != 0;
+        let is_new = self.seen.last().is_none_or(|(last, _)| *last != front);
+        if is_new && self.person.is_some_and(same) {
+            self.seen.push((front, desk.now()));
+        }
+    }
+
+    /// The programs have shown their windows, so the others are those of the person.
+    fn settle(&mut self) {
+        if self.seen.is_empty() || !self.knows_all_windows() {
+            return;
+        }
+        let of_the_ai = |window: Window| {
+            let mut known = self.with.iter().filter_map(|with| with.window);
+            known.any(|with| window.main == with.main)
+        };
+        let mut seen = self.seen.iter().rev();
+        match seen.find(|(window, _)| !of_the_ai(*window)) {
+            Some(&(window, at)) => self.person_is_in(window, at),
+            None => self.seen.clear(),
+        }
+    }
+
+    /// The window of the person is in front.
+    fn they_are_there(&mut self, now: u32) {
+        self.seen.clear();
+        // Back from Start or the list. What they did there has led here.
+        let left = self.on_the_way.map(|(at, _)| at);
+        let stayed = |left| self.there_since.is_some_and(|since| is_since(since, left));
+        if left.is_some_and(|left| !stayed(left)) {
+            self.there_since = Some(now);
+        }
     }
 
     /// Look at the front, and give it back when it has to be. False when this is over.
@@ -155,20 +222,20 @@ impl Kept {
         if self.with.is_empty() || !desk.goes_on() {
             return false;
         }
+        self.settle();
         let Some(front) = desk.front() else {
             return true;
         };
         if self.person.is_some_and(|person| person.hwnd == front.hwnd) {
+            self.they_are_there(desk.now());
             return true;
         }
-        if desk.leads_on(front) {
-            return false;
+        if let Some(within) = desk.leads_on(front) {
+            self.on_the_way = Some((desk.now(), within));
+            return true;
         }
         let Some(with) = self.origin_of(front) else {
-            // While a program has shown no window, nobody can tell whose this one is.
-            if self.with.iter().all(|with| with.window.is_some()) {
-                self.person_is_in(front, desk.now());
-            }
+            self.saw(desk, front);
             return true;
         };
         if self.was_chosen(desk, front) {
@@ -209,29 +276,34 @@ impl State {
         // the window of the person.
         let earlier = self.kept.take();
         let earlier = earlier.and_then(|mut kept| kept.look(desk, now).then_some(kept));
+        // From Start they go somewhere, and nobody knows yet where.
         let front = desk.front();
-        let person = match &earlier {
-            Some(kept) if front.is_none_or(|front| kept.origin_of(front).is_some()) => kept.person,
-            _ => front,
-        };
-        self.action += 1;
+        let within = front.and_then(|front| desk.leads_on(front));
+        let on_the_way = within.map(|within| (desk.now(), within));
+        let mut kept = earlier.unwrap_or_else(|| Kept {
+            person: front.filter(|_| within.is_none()),
+            there_since: None,
+            on_the_way,
+            seen: Vec::new(),
+            began: 0,
+            with: Vec::new(),
+            waits: 0,
+            times: 0,
+            next: now,
+        });
         let window = with.map(|hwnd| desk.window(hwnd));
-        let (mut with, waits) = earlier.map_or_else(Default::default, |k| (k.with, k.waits));
-        with.push(Worked {
+        (kept.began, kept.times, kept.next) = (desk.now(), 0, now);
+        if window.is_none() {
+            // Nothing that was done before a program was started can have opened its windows.
+            (kept.there_since, kept.on_the_way) = (Some(kept.began), on_the_way);
+        }
+        self.action += 1;
+        kept.with.push(Worked {
             action: self.action,
             window,
             until: None,
         });
-        self.kept = (!person.is_some_and(|person| desk.leads_on(person))).then(|| Kept {
-            person,
-            since: desk.now(),
-            // A window of a program that was not there yet is none that they could go to.
-            looks_back: window.is_some(),
-            with,
-            waits,
-            times: 0,
-            next: now,
-        });
+        self.kept = Some(kept);
         self.action
     }
 
@@ -422,29 +494,30 @@ impl Desk for Screen {
         unsafe { GetTickCount() }
     }
 
-    fn was_left(&self, window: Window, tick: u32) -> bool {
+    fn was_left(&self, window: Window, tick: u32, may_open: bool) -> bool {
         // Windows shows the guard nothing of what a person does in a window with more rights.
         // Then, and where there is no guard, any input may have taken them somewhere else.
-        let watched = (!has_more_rights(window.hwnd)).then(|| left_since(window.main, tick));
+        let is_seen = !has_more_rights(window.hwnd);
+        let watched = is_seen.then(|| left_since(window.main, tick, may_open));
         watched
             .flatten()
             .unwrap_or_else(|| last_input().is_some_and(|last| is_since(last, tick)))
     }
 
-    fn leads_on(&self, window: Window) -> bool {
-        matches!(
-            class_of(window.hwnd).as_str(),
+    fn leads_on(&self, window: Window) -> Option<Duration> {
+        match class_of(window.hwnd).as_str() {
             // Start, the search and the panels next to the clock. The window of an app from the
             // Store has another class, also when it is in front.
-            "Windows.UI.Core.CoreWindow"
-                // Alt+Tab and Win+Tab, in all their versions.
-                | "XamlExplorerHostIslandWindow"
-                | "MultitaskingViewFrame"
-                | "TaskSwitcherWnd"
-                | "ForegroundStaging"
-                | "Shell_TrayWnd"
-                | "Shell_SecondaryTrayWnd"
-        )
+            "Windows.UI.Core.CoreWindow" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {
+                Some(LEADS_THERE_WITHIN)
+            }
+            // Alt+Tab and Win+Tab, in all their versions.
+            "XamlExplorerHostIslandWindow"
+            | "MultitaskingViewFrame"
+            | "TaskSwitcherWnd"
+            | "ForegroundStaging" => Some(LEADS_BACK_WITHIN),
+            _ => None,
+        }
     }
 
     fn can_be_used(&self, Window { hwnd, .. }: Window) -> bool {
@@ -534,6 +607,7 @@ mod tests {
     /// The person writes in a window of process 1.
     const LETTER: isize = 10;
     const DIALOG_OF_LETTER: isize = 11;
+    const SECOND_LETTER: isize = 15;
     /// The AI works with a window of process 2.
     const LEDGER: isize = 20;
     const DIALOG_OF_LEDGER: isize = 21;
@@ -542,6 +616,8 @@ mod tests {
     /// A program that the AI starts meanwhile.
     const VIEWER: isize = 30;
     const START: isize = 90;
+    /// What Alt+Tab shows when it is held for a moment.
+    const LIST: isize = 95;
     const TASKBAR: isize = 80;
 
     /// A desktop that does what a test says.
@@ -644,14 +720,21 @@ mod tests {
             self.tick.get()
         }
 
-        fn was_left(&self, window: Window, tick: u32) -> bool {
+        fn was_left(&self, window: Window, tick: u32, may_open: bool) -> bool {
             let clicked = self.clicked.borrow();
-            let mut out = clicked.iter().filter(|c| c.1 != window.main || c.2);
-            self.switched.get() >= tick || out.any(|c| c.0 >= tick)
+            let last = clicked.iter().rev().find(|c| c.0 >= tick);
+            let by_click = last.is_some_and(|c| c.1 != window.main || (c.2 && may_open));
+            let there = clicked.iter().rev().find(|c| c.1 == window.main);
+            let back = there.is_some_and(|c| c.0 > self.switched.get());
+            by_click || (self.switched.get() >= tick && !back)
         }
 
-        fn leads_on(&self, window: Window) -> bool {
-            window.hwnd == START
+        fn leads_on(&self, window: Window) -> Option<Duration> {
+            match window.hwnd {
+                START => Some(LEADS_THERE_WITHIN),
+                LIST => Some(LEADS_BACK_WITHIN),
+                _ => None,
+            }
         }
 
         fn can_be_used(&self, window: Window) -> bool {
@@ -733,10 +816,31 @@ mod tests {
         let table = Table::new();
         let mut state = after_an_action(&table);
         table.front.set(START);
-        assert!(!state.look(&table, table.passes(30).time()));
+        assert!(state.look(&table, table.passes(30).time()));
         table.front.set(LEDGER);
         assert!(!state.look(&table, table.passes(30).time()));
         assert_eq!(table.back_to(LETTER), 0);
+        // What they have opened there needs a moment, and their letter is in front until then.
+        for begins_there in [false, true] {
+            let table = Table::new();
+            let mut state = match begins_there {
+                true => {
+                    table.front.set(START);
+                    after_an_action(&table)
+                }
+                false => {
+                    let state = after_an_action(&table);
+                    table.front.set(START);
+                    state
+                }
+            };
+            assert!(state.look(&table, table.passes(30).time()));
+            table.front.set(LETTER);
+            assert!(state.look(&table, table.passes(30).time()));
+            table.front.set(SECOND_LEDGER);
+            assert!(!state.look(&table, table.passes(900).time()));
+            assert_eq!(table.back_to(LETTER), 0, "{begins_there}");
+        }
         // They are in it when the action begins.
         let table = Table::new();
         table.front.set(LEDGER);
@@ -760,6 +864,145 @@ mod tests {
                 assert_eq!(table.back_to(LETTER), 1, "{comes}, {before} ms");
             }
         }
+    }
+
+    /// They have come to their letter with Alt+Tab or by the taskbar and type at once, without a
+    /// click there. That has led nobody to the window of the AI.
+    #[test]
+    fn the_way_into_the_letter_is_no_way_out_of_it() {
+        for by_key in [false, true] {
+            for before in [400, 1_000, 1_600] {
+                for comes in [LEDGER, DIALOG_OF_LEDGER] {
+                    let table = Table::new();
+                    match by_key {
+                        true => table.person_presses_alt_tab(),
+                        false => table.person_clicks(TASKBAR),
+                    }
+                    .passes(before);
+                    let mut state = after_an_action(&table);
+                    table.front.set(comes);
+                    assert!(state.look(&table, table.passes(30).time()));
+                    let told = (by_key, before, comes);
+                    assert_eq!(table.back_to(LETTER), 1, "{told:?}");
+                }
+            }
+        }
+    }
+
+    /// The AI waits for a result, and the person goes to another program by way of the list of
+    /// windows, or looks into Start and comes back. The message still comes from the AI.
+    #[test]
+    fn a_look_into_start_does_not_end_the_care() {
+        for goes_to in [VIEWER, LETTER] {
+            let table = Table::new();
+            let mut state = after_an_action(&table);
+            assert!(state.wait_begins());
+            table.front.set(START);
+            assert!(state.look(&table, table.passes(3_000).time()));
+            table.front.set(goes_to);
+            assert!(state.look(&table, table.passes(30).time()));
+            assert!(state.look(&table, table.passes(9_000).time()));
+            table.front.set(DIALOG_OF_LEDGER);
+            assert!(state.look(&table, table.passes(30).time()));
+            assert_eq!(table.back_to(goes_to), 1);
+        }
+    }
+
+    /// The same when the AI is at work already and the list of the windows was to be seen. It
+    /// does not matter whether the next action, the program that it starts, or the wait that
+    /// goes on brings something to the front.
+    #[test]
+    fn the_list_of_windows_leads_nowhere_once_they_have_arrived() {
+        for before in [60, 500, 1_000, 1_900] {
+            for then in ["an action", "a start", "a wait"] {
+                let table = Table::new();
+                table.front.set(VIEWER);
+                let mut state = after_an_action(&table);
+                assert!(state.wait_begins());
+                table.person_presses_alt_tab().front.set(LIST);
+                assert!(state.look(&table, table.passes(400).time()));
+                table.front.set(LETTER);
+                assert!(state.look(&table, table.passes(30).time()));
+                table.passes(before);
+                match then {
+                    "an action" => {
+                        state.begin(&table, Some(LEDGER), table.time());
+                    }
+                    "a start" => {
+                        let action = state.begin(&table, None, table.time());
+                        state.works_with(&table, action, LEDGER, table.time());
+                    }
+                    _ => {}
+                }
+                table.front.set(DIALOG_OF_LEDGER);
+                assert!(state.look(&table, table.passes(30).time()));
+                assert_eq!(table.back_to(LETTER), 1, "{then}, {before} ms");
+            }
+        }
+        // They look at the list and stay where they are.
+        let table = Table::new();
+        let mut state = after_an_action(&table);
+        assert!(state.wait_begins());
+        table.person_presses_alt_tab().front.set(LIST);
+        assert!(state.look(&table, table.passes(300).time()));
+        table.front.set(LETTER);
+        assert!(state.look(&table, table.passes(30).time()));
+        table.front.set(SECOND_LEDGER);
+        assert!(state.look(&table, table.passes(600).time()));
+        assert_eq!(table.back_to(LETTER), 1);
+        // It leads to the window of the AI just as well, also when their own one is in front for
+        // a moment in between.
+        for own_one_first in [false, true] {
+            let table = Table::new();
+            let mut state = after_an_action(&table);
+            table.front.set(LIST);
+            assert!(state.look(&table, table.passes(1_000).time()));
+            if own_one_first {
+                table.front.set(LETTER);
+                assert!(state.look(&table, table.passes(30).time()));
+            }
+            table.front.set(LEDGER);
+            assert!(!state.look(&table, table.passes(180).time()));
+            assert_eq!(table.back_to(LETTER), 0, "{own_one_first}");
+        }
+    }
+
+    /// What has led them to their window, or was long ago, leads out of it no more.
+    #[test]
+    fn only_what_can_have_its_effect_now_is_a_way_out() {
+        // By the taskbar, or by Alt+Tab, into the letter, and a click there.
+        for by_key in [false, true] {
+            let table = Table::new();
+            match by_key {
+                true => table.person_presses_alt_tab(),
+                false => table.person_clicks(TASKBAR),
+            }
+            .passes(600)
+            .person_clicks(LETTER)
+            .passes(1_000);
+            let mut state = after_an_action(&table);
+            table.front.set(SECOND_LEDGER);
+            assert!(state.look(&table, table.passes(30).time()));
+            assert_eq!(table.back_to(LETTER), 1, "{by_key}");
+        }
+        // They were seen to come there, so nothing before that counts for the next actions.
+        let table = Table::new();
+        table.front.set(VIEWER);
+        let mut state = after_an_action(&table);
+        table.person_clicks(TASKBAR).front.set(LETTER);
+        assert!(state.look(&table, table.passes(30).time()));
+        state.begin(&table, Some(LEDGER), table.passes(300).time());
+        table.front.set(DIALOG_OF_LEDGER);
+        assert!(state.look(&table, table.passes(30).time()));
+        assert_eq!(table.back_to(LETTER), 1);
+        // A word that is selected with a double click opens nothing ten seconds later.
+        let table = Table::new();
+        let mut state = after_an_action(&table);
+        assert!(state.wait_begins());
+        table.person_opens_a_file().passes(10_000);
+        table.front.set(SECOND_LEDGER);
+        assert!(state.look(&table, table.passes(30).time()));
+        assert_eq!(table.back_to(LETTER), 1);
     }
 
     /// They have gone on to another program, and that is where they type now.
@@ -906,6 +1149,70 @@ mod tests {
         let action = state.begin(&table, None, table.time());
         state.end(action, AFTER_A_START, table.time());
         assert!(!state.look(&table, table.time()));
+    }
+
+    /// The program needs three seconds. Meanwhile the person goes on to their mail, comes back
+    /// from there, opens a new letter, or stays, and another program shows its first picture.
+    #[test]
+    fn a_person_who_goes_on_while_a_program_loads_gets_the_front_where_they_are() {
+        for (by, gets_it) in [
+            ("key", VIEWER),
+            ("list", VIEWER),
+            ("click", VIEWER),
+            ("start", VIEWER),
+            ("and back", LETTER),
+            ("new letter", SECOND_LETTER),
+            ("nothing", LETTER),
+        ] {
+            let table = Table::new();
+            let mut state = State::default();
+            let action = state.begin(&table, None, table.time());
+            match by {
+                "key" | "and back" => {
+                    table.person_presses_alt_tab();
+                }
+                "click" => {
+                    table.person_clicks(VIEWER);
+                }
+                "list" | "start" => {
+                    table.front.set(if by == "list" { LIST } else { START });
+                    assert!(state.look(&table, table.passes(300).time()));
+                }
+                _ => {}
+            }
+            let goes_to = [VIEWER, SECOND_LETTER];
+            table.front.set(goes_to[usize::from(by == "new letter")]);
+            assert!(state.look(&table, table.passes(30).time()));
+            if by == "and back" {
+                table.person_clicks(LETTER).front.set(LETTER);
+                assert!(state.look(&table, table.passes(200).time()));
+            }
+            table.front.set(LEDGER);
+            assert!(state.look(&table, table.passes(2_500).time()));
+            assert!(table.given.borrow().is_empty(), "nobody knows it yet");
+            state.works_with(&table, action, LEDGER, table.passes(50).time());
+            assert_eq!(*table.given.borrow(), [gets_it], "{by}");
+        }
+    }
+
+    /// The person has a folder open and the AI opens another one, which is a window of the same
+    /// program. It does not pass for one that they have opened.
+    #[test]
+    fn a_window_that_is_started_in_the_program_of_the_person_is_not_theirs() {
+        for theirs in [None, Some(DIALOG_OF_LEDGER)] {
+            let table = Table::new();
+            table.front.set(LEDGER);
+            let mut state = State::default();
+            let action = state.begin(&table, None, table.time());
+            if let Some(theirs) = theirs {
+                table.front.set(theirs);
+                assert!(state.look(&table, table.passes(300).time()));
+            }
+            table.front.set(SECOND_LEDGER);
+            assert!(state.look(&table, table.passes(2_500).time()));
+            state.works_with(&table, action, SECOND_LEDGER, table.passes(50).time());
+            assert_eq!(*table.given.borrow(), [theirs.unwrap_or(LEDGER)]);
+        }
     }
 
     /// What the person did before the program was there cannot have led to its windows, however
