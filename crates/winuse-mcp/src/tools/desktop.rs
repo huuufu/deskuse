@@ -500,6 +500,7 @@ impl ToolRegistry {
         if already_fg {
             return Ok(false);
         }
+        self.runtime.ensure_may_touch()?;
 
         for _ in 0..2 {
             let limit = Duration::from_millis(160);
@@ -1053,6 +1054,8 @@ impl ToolRegistry {
         reason: &str,
         window: Option<&WindowInfo>,
     ) -> WinUseResult<Permit> {
+        // Nobody is asked about something that cannot happen anyway.
+        self.runtime.ensure_may_touch()?;
         let asked = decision.action == PolicyAction::Approve && !self.cfg.autonomous_mode;
         let risk = self
             .enforce_policy(decision, label, summary, reason, window)
@@ -1459,6 +1462,7 @@ impl ToolRegistry {
 
     /// Bring a window to the front.
     pub(super) async fn focus_window_action(&self, args: &Value) -> WinUseResult<Done> {
+        self.runtime.ensure_may_touch()?;
         self.runtime.ensure_can_act()?;
         let window = if let Some(query) = arg_str(args, "target_window") {
             self.resolve_target_window_unique(query).await?

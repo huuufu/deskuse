@@ -174,6 +174,9 @@ impl Default for IsolationConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ControlGuardConfig {
+    /// The AI may look at the desktop but not touch it: no mouse, no keyboard, no windows, no
+    /// programs.
+    pub look_only: bool,
     /// Immediately yield control to user upon detecting real physical mouse/keyboard input.
     pub enable_human_yield: bool,
     /// Seconds without physical input after which such a pause ends by itself (0 = only when
@@ -194,6 +197,7 @@ pub struct ControlGuardConfig {
 impl Default for ControlGuardConfig {
     fn default() -> Self {
         Self {
+            look_only: false,
             enable_human_yield: true,
             resume_after_idle_sec: 10,
             enable_amber_border: true,

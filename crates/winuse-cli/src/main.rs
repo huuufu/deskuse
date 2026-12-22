@@ -379,6 +379,7 @@ async fn main() -> Result<()> {
 
             let runtime = RuntimeState::new(cfg.isolation.default_mode);
             runtime.set_locale(locale);
+            runtime.set_look_only(cfg.control_guard.look_only);
             let policy = Arc::new(PolicyEngine::load_or_create(
                 std::path::Path::new(&cfg.policy_path),
                 cfg.system_tools.allowed_roots.clone(),

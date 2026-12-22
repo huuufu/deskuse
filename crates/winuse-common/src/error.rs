@@ -17,6 +17,9 @@ pub enum WinUseError {
     #[error("CONTROL_RETURNED: The person used the PC ({reason}), so this action was not carried out, or not to its end. They have stopped since, and control is back. The screen may have changed: call observe, then go on with the task.")]
     ControlReturned { reason: String },
 
+    #[error("LOOK_ONLY: The person lets the AI look at the desktop but not touch it: no mouse, no keyboard, no windows, no programs. Nothing was done. Tell them what you would do, or ask them to turn off \"look only\" in the DeskUse console.")]
+    LookOnly,
+
     #[error("POLICY_DENIED: {0}")]
     PolicyDenied(String),
 
@@ -71,6 +74,7 @@ impl WinUseError {
             Self::HumanTakeoverActive => "HUMAN_TAKEOVER",
             Self::UserControlYielded { .. } => "USER_CONTROL",
             Self::ControlReturned { .. } => "CONTROL_RETURNED",
+            Self::LookOnly => "LOOK_ONLY",
             Self::PolicyDenied(_) => "POLICY_DENIED",
             Self::ApprovalDenied(_) => "APPROVAL_DENIED",
             Self::ApprovalTimeout { .. } => "APPROVAL_TIMEOUT",

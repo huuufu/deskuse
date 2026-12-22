@@ -726,7 +726,8 @@ impl IsolationDriver for GuestAgentDriver {
 /// (`RuntimeState::enter_own_input`). The mark is set here, around the driver, so that it
 /// covers every way a driver sends input (SendInput, UI Automation patterns, posted
 /// messages, a guest agent) and cannot be forgotten in a new driver. For the same reason this
-/// is where the input is shown to the person (`RuntimeState::cue`), at the moment it goes out.
+/// is where the input is shown to the person (`RuntimeState::cue`), at the moment it goes out,
+/// and where nothing gets through while the AI may only look.
 /// Everything else is passed through unchanged.
 struct OwnInputMarking {
     inner: Arc<dyn IsolationDriver>,
@@ -767,6 +768,7 @@ impl IsolationDriver for OwnInputMarking {
             .await
     }
     async fn click(&self, input: &ClickInput) -> WinUseResult<ActionOutcome> {
+        self.runtime.ensure_may_touch()?;
         let _own_input = self.runtime.enter_own_input();
         if let Some(point) = input.point() {
             self.runtime.cue(LiveCue::Press {
@@ -778,10 +780,12 @@ impl IsolationDriver for OwnInputMarking {
         self.inner.click(input).await
     }
     async fn move_pointer(&self, x: i32, y: i32) -> WinUseResult<ActionOutcome> {
+        self.runtime.ensure_may_touch()?;
         let _own_input = self.runtime.enter_own_input();
         self.inner.move_pointer(x, y).await
     }
     async fn type_text(&self, input: &TypeInput) -> WinUseResult<ActionOutcome> {
+        self.runtime.ensure_may_touch()?;
         let _own_input = self.runtime.enter_own_input();
         self.runtime.cue(LiveCue::Typing {
             chars: input.text.chars().count(),
@@ -789,6 +793,7 @@ impl IsolationDriver for OwnInputMarking {
         self.inner.type_text(input).await
     }
     async fn hotkey(&self, input: &KeysInput) -> WinUseResult<ActionOutcome> {
+        self.runtime.ensure_may_touch()?;
         let _own_input = self.runtime.enter_own_input();
         self.runtime.cue(match display_chord(&input.keys) {
             Some(chord) => LiveCue::Keys { chord },
@@ -798,6 +803,7 @@ impl IsolationDriver for OwnInputMarking {
         self.inner.hotkey(input).await
     }
     async fn scroll(&self, input: &ScrollInput) -> WinUseResult<ActionOutcome> {
+        self.runtime.ensure_may_touch()?;
         let _own_input = self.runtime.enter_own_input();
         let (dx, dy) = match input.direction.as_str() {
             "up" => (0, -input.amount),
@@ -813,6 +819,7 @@ impl IsolationDriver for OwnInputMarking {
         self.inner.scroll(input).await
     }
     async fn drag(&self, input: &DragInput) -> WinUseResult<ActionOutcome> {
+        self.runtime.ensure_may_touch()?;
         let _own_input = self.runtime.enter_own_input();
         self.runtime.cue(LiveCue::Drag {
             path: input.path.clone(),
@@ -829,6 +836,7 @@ impl IsolationDriver for OwnInputMarking {
         width: Option<i32>,
         height: Option<i32>,
     ) -> WinUseResult<ActionOutcome> {
+        self.runtime.ensure_may_touch()?;
         self.inner
             .window_control(hwnd, action, x, y, width, height)
             .await
@@ -839,6 +847,7 @@ impl IsolationDriver for OwnInputMarking {
         args: &[String],
         trackable_interpreter: bool,
     ) -> WinUseResult<ActionOutcome> {
+        self.runtime.ensure_may_touch()?;
         self.inner
             .launch_app(target, args, trackable_interpreter)
             .await
@@ -847,6 +856,7 @@ impl IsolationDriver for OwnInputMarking {
         self.inner.clipboard_read().await
     }
     async fn clipboard_write(&self, text: &str) -> WinUseResult<()> {
+        self.runtime.ensure_may_touch()?;
         self.inner.clipboard_write(text).await
     }
 }
@@ -1099,6 +1109,29 @@ mod tests {
             while let Ok(cue) = shown.try_recv() {
                 cues.push(cue);
             }
+            // While the AI may only look, nothing reaches the driver, and nothing is shown.
+            runtime.set_look_only(true);
+            let refused = [
+                driver.click(&click).await,
+                driver.move_pointer(1, 2).await,
+                driver.type_text(&typing).await,
+                driver.hotkey(&KeysInput::default()).await,
+                driver.scroll(&ScrollInput::default()).await,
+                driver.drag(&drag).await,
+                driver
+                    .window_control(1, "close", None, None, None, None)
+                    .await,
+                driver.launch_app("notepad", &[], false).await,
+                driver
+                    .clipboard_write("x")
+                    .await
+                    .map(|()| ActionOutcome::new("", "")),
+            ];
+            for outcome in refused {
+                assert_eq!(outcome.unwrap_err().code(), "LOOK_ONLY");
+            }
+            assert!(shown.try_recv().is_err());
+
             if mode.is_guest() {
                 assert!(cues.is_empty(), "{cues:?}");
                 continue;

@@ -2260,9 +2260,12 @@ mod tests {
         }
     }
 
+    /// A registry that works on the real desktop but may only look at it: whatever a test
+    /// calls, no key and no click reaches the windows of the person who runs the tests.
     fn make_registry() -> (Arc<ToolRegistry>, Arc<RuntimeState>) {
         let cfg = AppConfig::default();
         let runtime = RuntimeState::new(IsolationMode::Host);
+        runtime.set_look_only(true);
         let policy = Arc::new(PolicyEngine::from_default());
         let approvals = ApprovalBroker::new(Arc::clone(&runtime));
         let isolation =
@@ -4566,6 +4569,57 @@ mod tests {
         assert_eq!(err.code(), "EMERGENCY_STOPPED");
     }
 
+    /// The person moves the mouse in the middle of an action. When control comes back by
+    /// itself, the call waits for that. Looking is simply done again; an action is not, the
+    /// model is told to look first.
+    #[tokio::test]
+    async fn a_call_outlasts_a_short_pause_and_says_that_the_screen_may_have_changed() {
+        let (reg, rt) = make_registry();
+        let pause = || {
+            let session = rt.enter_control_session();
+            rt.set_look_only(false);
+            let session = session.or_else(|_| rt.enter_control_session()).unwrap();
+            rt.notify_physical_human_input("physical mouse movement");
+            drop(session);
+            rt.set_look_only(true);
+            assert_eq!(rt.state(), EngineState::UserYielded);
+        };
+        // The overlay ends the pause in a real server; here a task does.
+        let resume = |rt: &Arc<RuntimeState>| {
+            let rt = Arc::clone(rt);
+            tokio::spawn(async move {
+                while !rt.resume_if_idle() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+        };
+        rt.set_resume_after_idle(Some(Duration::from_millis(300)));
+
+        pause();
+        let waiting = resume(&rt);
+        let res = reg.call("deskuse", json!({"action": "scroll"})).await;
+        waiting.await.unwrap();
+        assert_eq!(res["isError"], true);
+        let said = result_json(&res);
+        assert_eq!(said["error"], "CONTROL_RETURNED");
+        assert!(said["message"].as_str().unwrap().contains("call observe"));
+
+        rt.clear_user_yield();
+        pause();
+        let waiting = resume(&rt);
+        let res = reg.call("deskuse", json!({"action": "list_windows"})).await;
+        waiting.await.unwrap();
+        assert_eq!(res["isError"], false, "{res}");
+
+        // Without a return by itself there is nothing to wait for.
+        rt.set_resume_after_idle(None);
+        pause();
+        let started = Instant::now();
+        let res = reg.call("deskuse", json!({"action": "scroll"})).await;
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert_eq!(result_json(&res)["error"], "USER_CONTROL");
+    }
+
     #[tokio::test]
     async fn batch_inherits_top_level_hwnd_and_fails_with_window_not_found() {
         let (reg, _rt) = make_registry();
@@ -5050,6 +5104,8 @@ mod tests {
     #[tokio::test]
     async fn human_takeover_terminates_tracked_launch_app_script_process() {
         let (reg, rt) = make_registry();
+        // A hidden process that only waits: nothing of it shows on the desktop.
+        rt.set_look_only(false);
         // Spawn a harmless sleeping cmd/timeout/ping process directly via `desktop_launch_app`
         // (tracked as an `app_*` Job Object), then trigger HumanTakeover and assert it is reaped.
         let res = reg

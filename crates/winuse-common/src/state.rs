@@ -115,6 +115,8 @@ pub struct RuntimeState {
     own_input_calls: AtomicU32,
     /// When such a call last started or ended (ms since `start_instant`; 0 = never).
     last_own_input_ms: AtomicU64,
+    /// See `set_look_only`.
+    look_only: AtomicBool,
     /// See `set_resume_after_idle` (ms; 0 = never).
     resume_after_ms: AtomicU64,
     /// When control last returned to the AI by itself (ms since `start_instant`; 0 = never).
@@ -162,6 +164,7 @@ impl RuntimeState {
             last_human_input_ms: AtomicU64::new(0),
             own_input_calls: AtomicU32::new(0),
             last_own_input_ms: AtomicU64::new(0),
+            look_only: AtomicBool::new(false),
             resume_after_ms: AtomicU64::new(0),
             self_resumed_ms: AtomicU64::new(0),
             yield_held: AtomicBool::new(false),
@@ -326,6 +329,24 @@ impl RuntimeState {
             }
             EngineState::Ready | EngineState::Busy => Ok(()),
         }
+    }
+
+    /// Let the AI look at the desktop but not touch it: input, window changes, program starts
+    /// and clipboard writes are refused until this is turned off again.
+    pub fn set_look_only(&self, look_only: bool) {
+        self.look_only.store(look_only, Ordering::Release);
+    }
+
+    pub fn is_look_only(&self) -> bool {
+        self.look_only.load(Ordering::Acquire)
+    }
+
+    /// Checked before anything that changes the desktop, besides [`Self::ensure_can_act`].
+    pub fn ensure_may_touch(&self) -> WinUseResult<()> {
+        if self.is_look_only() {
+            return Err(WinUseError::LookOnly);
+        }
+        Ok(())
     }
 
     /// Called where the desktop guards are installed, before their thread starts.
@@ -559,6 +580,7 @@ impl RuntimeState {
 
     /// RAII guard marking an active AI desktop manipulation scope (triggers amber border + human yield).
     pub fn enter_control_session(self: &Arc<Self>) -> WinUseResult<ControlSessionGuard> {
+        self.ensure_may_touch()?;
         self.ensure_can_act()?;
         self.active_control_sessions.fetch_add(1, Ordering::AcqRel);
         self.ai_control_epoch.fetch_add(1, Ordering::AcqRel);

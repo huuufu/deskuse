@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   interrupts again within 30 seconds keeps control until they press Resume, and
   so they do after a takeover and an emergency stop, which never end by
   themselves.
+- `control_guard.look_only`: the AI may look at the desktop but not touch it.
+  Input, window changes, program starts and clipboard writes fail with
+  `LOOK_ONLY`.
 - `move` rests the pointer on something, for menus and hints that open by
   themselves. `click`, `scroll` and `drag` take `modifiers` (Ctrl, Shift, Alt,
   Win), `click` and `hotkey` take `hold_ms`, `hotkey` takes `repeat`, and `drag`
