@@ -8,42 +8,66 @@
   "language": {
     "message": "zh-TW"
   },
-  "popupTitle": {
-    "message": "DeskUse 瀏覽器橋接"
-  },
-  "statusConnected": {
-    "message": "已連線至本機的 DeskUse。"
-  },
-  "statusDisconnected": {
-    "message": "未連線至 DeskUse。請先執行一次「deskuse.exe chrome-install」，再重新載入這個擴充功能。"
-  },
-  "statusPaused": {
-    "message": "已停止。在你按下「繼續」之前，DeskUse 在 Chrome 中什麼都不能做。"
-  },
-  "statusWorking": {
-    "message": "DeskUse 正在 $COUNT$ 個分頁中操作。",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      }
-    }
-  },
-  "statusIdle": {
-    "message": "閒置中。"
-  },
-  "groupTabs": {
-    "message": "DeskUse 群組中的分頁：$COUNT$",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      }
-    }
-  },
   "btnStop": {
     "message": "停止"
   },
   "btnResume": {
     "message": "繼續"
+  },
+  "stateWorking": {
+    "message": "DeskUse 正在操作"
+  },
+  "stateReady": {
+    "message": "就緒"
+  },
+  "stateStopped": {
+    "message": "已停止"
+  },
+  "stateOffline": {
+    "message": "未連線"
+  },
+  "workingOne": {
+    "message": "正在控制 1 個分頁。"
+  },
+  "workingMany": {
+    "message": "正在控制 $COUNT$ 個分頁。",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "readyDetail": {
+    "message": "已連線至本機的 DeskUse。"
+  },
+  "stoppedDetail": {
+    "message": "在你按下「繼續」之前，DeskUse 在 Chrome 中什麼都不能做。"
+  },
+  "offlineDetail": {
+    "message": "請執行一次「deskuse.exe chrome-install」，再重新載入這個擴充功能。"
+  },
+  "tabsTitle": {
+    "message": "DeskUse 的分頁"
+  },
+  "tabsEmpty": {
+    "message": "還沒有分頁"
+  },
+  "tabInUse": {
+    "message": "使用中"
+  },
+  "lastAction": {
+    "message": "最近操作：$WHEN$",
+    "placeholders": {
+      "when": {
+        "content": "$1"
+      }
+    }
+  },
+  "lastActionNone": {
+    "message": "還沒有操作"
+  },
+  "guide": {
+    "message": "使用指南"
   },
   "hint": {
     "message": "DeskUse 只會在「DeskUse」分頁群組的分頁中操作。把分頁拖進該群組，就交給 DeskUse 使用；拖出來，就收回。"

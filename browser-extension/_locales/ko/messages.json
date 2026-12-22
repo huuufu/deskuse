@@ -8,45 +8,69 @@
   "language": {
     "message": "ko"
   },
-  "popupTitle": {
-    "message": "DeskUse 브라우저 브리지"
-  },
-  "statusConnected": {
-    "message": "이 PC의 DeskUse에 연결되었습니다."
-  },
-  "statusDisconnected": {
-    "message": "DeskUse에 연결되어 있지 않습니다. \"deskuse.exe chrome-install\"을 한 번 실행한 다음 이 확장 프로그램을 새로고침하세요."
-  },
-  "statusPaused": {
-    "message": "중지되었습니다. 재개를 누를 때까지 DeskUse는 Chrome에서 아무 작업도 할 수 없습니다."
-  },
-  "statusWorking": {
-    "message": "DeskUse가 탭 $COUNT$개에서 작업 중입니다.",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      }
-    }
-  },
-  "statusIdle": {
-    "message": "대기 중입니다."
-  },
-  "groupTabs": {
-    "message": "DeskUse 그룹의 탭: $COUNT$",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      }
-    }
-  },
   "btnStop": {
     "message": "중지"
   },
   "btnResume": {
     "message": "재개"
   },
+  "stateWorking": {
+    "message": "DeskUse 작업 중"
+  },
+  "stateReady": {
+    "message": "준비됨"
+  },
+  "stateStopped": {
+    "message": "중지됨"
+  },
+  "stateOffline": {
+    "message": "연결되지 않음"
+  },
+  "workingOne": {
+    "message": "탭 1개를 제어하고 있습니다."
+  },
+  "workingMany": {
+    "message": "탭 $COUNT$개를 제어하고 있습니다.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "readyDetail": {
+    "message": "이 PC의 DeskUse에 연결되었습니다."
+  },
+  "stoppedDetail": {
+    "message": "‘재개’를 누를 때까지 DeskUse는 Chrome에서 아무 작업도 할 수 없습니다."
+  },
+  "offlineDetail": {
+    "message": "‘deskuse.exe chrome-install’을 한 번 실행한 다음 이 확장 프로그램을 새로고침하세요."
+  },
+  "tabsTitle": {
+    "message": "DeskUse 탭"
+  },
+  "tabsEmpty": {
+    "message": "아직 탭이 없습니다"
+  },
+  "tabInUse": {
+    "message": "사용 중"
+  },
+  "lastAction": {
+    "message": "마지막 작업: $WHEN$",
+    "placeholders": {
+      "when": {
+        "content": "$1"
+      }
+    }
+  },
+  "lastActionNone": {
+    "message": "아직 작업이 없습니다"
+  },
+  "guide": {
+    "message": "가이드"
+  },
   "hint": {
-    "message": "DeskUse는 \"DeskUse\" 탭 그룹의 탭에서만 작업합니다. 탭을 이 그룹으로 끌어 놓으면 DeskUse가 사용할 수 있고, 그룹 밖으로 끌어내면 다시 가져올 수 있습니다."
+    "message": "DeskUse는 ‘DeskUse’ 탭 그룹의 탭에서만 작업합니다. 탭을 이 그룹으로 끌어 놓으면 DeskUse가 사용할 수 있고, 그룹 밖으로 끌어내면 다시 가져올 수 있습니다."
   },
   "livePointer": {
     "message": "마우스 포인터 조작 중"

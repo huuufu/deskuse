@@ -179,11 +179,20 @@ async function handleHostMessage(p, msg) {
   }
 }
 
-// Requests that only ask, on the way to something else: the person is told about that.
+// Requests that only ask, on the way to something else: not what the popup calls the last action.
 const LOOKUPS = new Set([
   'hello', 'tabs_list', 'tab_info', 'resolve', 'screen_size', 'hit_test', 'ref_point', 'focused_info',
   'dialog_info', 'stop_all', 'reload_extension',
 ]);
+// When the last one was, for the popup. Kept in memory only (storage.session is that, too, and
+// outlives this worker): what is on disk says nothing about what DeskUse did.
+let lastActionAt = 0;
+
+function noteAction() {
+  lastActionAt = Date.now();
+  chrome.storage.session.set({ lastActionAt }).catch(() => {});
+}
+
 // Carry out one request.
 async function handle(method, params) {
   const handler = HANDLERS[method];
@@ -196,6 +205,7 @@ async function handle(method, params) {
       const tabs = await takeOpenedTabs(call.tabId);
       if (tabs.length) result.opened_tabs = tabs;
     }
+    if (!LOOKUPS.has(method)) noteAction();
     return result;
   } finally {
     if (call.shown && !LOOKUPS.has(method)) tell(call.tabId, { do: 'done' });
@@ -2826,22 +2836,28 @@ const HANDLERS = {
 // Badge, popup, start-up
 // ---------------------------------------------------------------------------------------
 
+// Amber means that the AI is in control, here as everywhere in DeskUse.
 function updateBadge() {
-  const paused = pausedCache === true;
-  let text = '';
-  let color = '#5f6368';
-  if (paused) {
-    text = '■';
-    color = '#9aa0a6';
-  } else if (sessions.size) {
-    text = 'AI';
-    color = '#d93025';
-  } else if (!port) {
-    text = '!';
-    color = '#9aa0a6';
-  }
+  let [text, color, textColor] = ['', '#475569', '#ffffff'];
+  if (pausedCache === true) [text, color] = ['■', '#dc2626'];
+  else if (sessions.size) [text, color, textColor] = ['AI', '#f59e0b', '#0b1220'];
+  else if (!port) text = '!';
   chrome.action.setBadgeText({ text }).catch(() => {});
   chrome.action.setBadgeBackgroundColor({ color }).catch(() => {});
+  chrome.action.setBadgeTextColor({ color: textColor }).catch(() => {});
+}
+
+// What the popup shows.
+async function status() {
+  const tabs = (await groupTabs()).map((tab) => ({
+    id: tab.id,
+    title: tab.title || '',
+    url: tab.url || '',
+    active: tab.active,
+    working: worksIn(tab.id),
+  }));
+  if (!lastActionAt) ({ lastActionAt = 0 } = await chrome.storage.session.get('lastActionAt'));
+  return { connected: !!port, last_error: lastPortError, paused: await isPaused(), last_action_at: lastActionAt, tabs };
 }
 
 // The messages of the extension's own pages. live.js runs inside of web pages, so what comes from
@@ -2857,13 +2873,7 @@ chrome.runtime.onMessage.addListener((message, sender, answer) => {
       reconnectDelay = 1000;
       connect();
     }
-    return {
-      connected: !!port,
-      last_error: lastPortError,
-      paused: await isPaused(),
-      working_tabs: sessions.size,
-      group_tabs: (await groupTabs()).length,
-    };
+    return status();
   })().then(answer, () => answer(null));
   return true;
 });

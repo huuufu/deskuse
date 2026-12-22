@@ -8,45 +8,69 @@
   "language": {
     "message": "es"
   },
-  "popupTitle": {
-    "message": "DeskUse Browser Bridge"
-  },
-  "statusConnected": {
-    "message": "Conectado a DeskUse en este PC."
-  },
-  "statusDisconnected": {
-    "message": "Sin conexión con DeskUse. Ejecuta \"deskuse.exe chrome-install\" una vez y luego vuelve a cargar esta extensión."
-  },
-  "statusPaused": {
-    "message": "Detenido. DeskUse no puede hacer nada en Chrome hasta que pulses Reanudar."
-  },
-  "statusWorking": {
-    "message": "DeskUse está trabajando en $COUNT$ pestaña(s).",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      }
-    }
-  },
-  "statusIdle": {
-    "message": "Inactivo."
-  },
-  "groupTabs": {
-    "message": "Pestañas en el grupo DeskUse: $COUNT$",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      }
-    }
-  },
   "btnStop": {
     "message": "Detener"
   },
   "btnResume": {
     "message": "Reanudar"
   },
+  "stateWorking": {
+    "message": "DeskUse está trabajando"
+  },
+  "stateReady": {
+    "message": "Listo"
+  },
+  "stateStopped": {
+    "message": "Detenido"
+  },
+  "stateOffline": {
+    "message": "Sin conexión"
+  },
+  "workingOne": {
+    "message": "Controla 1 pestaña en este momento."
+  },
+  "workingMany": {
+    "message": "Controla $COUNT$ pestañas en este momento.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "readyDetail": {
+    "message": "Conectado a DeskUse en este PC."
+  },
+  "stoppedDetail": {
+    "message": "DeskUse no puede hacer nada en Chrome hasta que pulses Reanudar."
+  },
+  "offlineDetail": {
+    "message": "Ejecuta “deskuse.exe chrome-install” una vez y luego vuelve a cargar esta extensión."
+  },
+  "tabsTitle": {
+    "message": "Pestañas de DeskUse"
+  },
+  "tabsEmpty": {
+    "message": "Todavía no hay pestañas"
+  },
+  "tabInUse": {
+    "message": "en uso"
+  },
+  "lastAction": {
+    "message": "Última acción: $WHEN$",
+    "placeholders": {
+      "when": {
+        "content": "$1"
+      }
+    }
+  },
+  "lastActionNone": {
+    "message": "Todavía no hay acciones"
+  },
+  "guide": {
+    "message": "Guía"
+  },
   "hint": {
-    "message": "DeskUse solo funciona en las pestañas del grupo de pestañas \"DeskUse\". Arrastra una pestaña a ese grupo para que DeskUse la use; sácala del grupo para recuperarla."
+    "message": "DeskUse solo funciona en las pestañas del grupo “DeskUse”. Arrastra una pestaña al grupo para que DeskUse la use; sácala para recuperarla."
   },
   "livePointer": {
     "message": "Controlando el puntero"

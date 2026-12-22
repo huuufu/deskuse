@@ -32,6 +32,7 @@ const EXTENSION_FILES: &[(&str, &[u8])] = &[
     ext_file!("dom.js"),
     ext_file!("live.js"),
     ext_file!("popup.html"),
+    ext_file!("popup.css"),
     ext_file!("popup.js"),
     ext_file!("_locales/en/messages.json"),
     ext_file!("_locales/zh_CN/messages.json"),

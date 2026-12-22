@@ -8,45 +8,69 @@
   "language": {
     "message": "en"
   },
-  "popupTitle": {
-    "message": "DeskUse Browser Bridge"
-  },
-  "statusConnected": {
-    "message": "Connected to DeskUse on this PC."
-  },
-  "statusDisconnected": {
-    "message": "Not connected to DeskUse. Run \"deskuse.exe chrome-install\" once, then reload this extension."
-  },
-  "statusPaused": {
-    "message": "Stopped. DeskUse cannot do anything in Chrome until you press Resume."
-  },
-  "statusWorking": {
-    "message": "DeskUse is working in $COUNT$ tab(s).",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      }
-    }
-  },
-  "statusIdle": {
-    "message": "Idle."
-  },
-  "groupTabs": {
-    "message": "Tabs in the DeskUse group: $COUNT$",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      }
-    }
-  },
   "btnStop": {
     "message": "Stop"
   },
   "btnResume": {
     "message": "Resume"
   },
+  "stateWorking": {
+    "message": "DeskUse is working"
+  },
+  "stateReady": {
+    "message": "Ready"
+  },
+  "stateStopped": {
+    "message": "Stopped"
+  },
+  "stateOffline": {
+    "message": "Not connected"
+  },
+  "workingOne": {
+    "message": "In control of 1 tab right now."
+  },
+  "workingMany": {
+    "message": "In control of $COUNT$ tabs right now.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "readyDetail": {
+    "message": "Connected to DeskUse on this PC."
+  },
+  "stoppedDetail": {
+    "message": "DeskUse cannot do anything in Chrome until you press Resume."
+  },
+  "offlineDetail": {
+    "message": "Run “deskuse.exe chrome-install” once, then reload this extension."
+  },
+  "tabsTitle": {
+    "message": "DeskUse tabs"
+  },
+  "tabsEmpty": {
+    "message": "No tabs yet"
+  },
+  "tabInUse": {
+    "message": "in use"
+  },
+  "lastAction": {
+    "message": "Last action: $WHEN$",
+    "placeholders": {
+      "when": {
+        "content": "$1"
+      }
+    }
+  },
+  "lastActionNone": {
+    "message": "No action yet"
+  },
+  "guide": {
+    "message": "Guide"
+  },
   "hint": {
-    "message": "DeskUse only works in tabs of the \"DeskUse\" tab group. Drag a tab into that group to let DeskUse use it; drag it out to take it back."
+    "message": "DeskUse only works in tabs of the “DeskUse” tab group. Drag a tab in to let DeskUse use it, drag it out to take it back."
   },
   "livePointer": {
     "message": "Controlling the pointer"

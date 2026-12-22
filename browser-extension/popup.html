@@ -1,32 +1,42 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<style>
-  body { font: 13px/1.45 system-ui, "Segoe UI", sans-serif; margin: 0; padding: 12px 14px; width: 300px; color: #202124; }
-  h1 { font-size: 14px; margin: 0 0 8px; }
-  p { margin: 6px 0; }
-  .state { padding: 6px 8px; border-radius: 6px; background: #f1f3f4; }
-  .state.off { background: #fce8e6; }
-  .state.paused { background: #fef7e0; }
-  .row { display: flex; gap: 8px; margin: 10px 0 6px; }
-  button { flex: 1; padding: 6px 0; font: inherit; border-radius: 6px; border: 1px solid #dadce0; background: #fff; cursor: pointer; }
-  button.stop { border-color: #d93025; color: #d93025; }
-  button:disabled { opacity: .45; cursor: default; }
-  .hint { color: #5f6368; font-size: 12px; }
-  .err { color: #5f6368; font-size: 11px; word-break: break-all; }
-</style>
+<title>DeskUse</title>
+<link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <h1 id="title"></h1>
-  <p id="state" class="state"></p>
-  <p id="tabs"></p>
-  <div class="row">
-    <button id="stop" class="stop"></button>
-    <button id="resume"></button>
-  </div>
-  <p id="hint" class="hint"></p>
-  <p id="err" class="err"></p>
+  <header>
+    <!-- assets/brand/favicon.svg, the drawing of the mark for small sizes. -->
+    <svg viewBox="0 0 16 16" width="24" height="24" aria-hidden="true">
+      <rect width="16" height="16" rx="3.5" fill="#0b1220"/>
+      <path fill="#f59e0b" d="M10 0H12.5A3.5 3.5 0 0 1 16 3.5V12.5A3.5 3.5 0 0 1 12.5 16H3.5A3.5 3.5 0 0 1 0 12.5V10H2V12.5A1.5 1.5 0 0 0 3.5 14H12.5A1.5 1.5 0 0 0 14 12.5V3.5A1.5 1.5 0 0 0 12.5 2H10z"/>
+      <path fill="#f8fafc" d="M2 2l8 2.5V6L7 7l-1 3H4.5z"/>
+    </svg>
+    <h1>DeskUse</h1>
+    <a id="guide" target="_blank" rel="noopener"><span id="guide-text"></span><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M4.5 2.5h5v5M9.2 2.8 2.75 9.25"/></svg></a>
+  </header>
+  <main>
+    <section id="state" role="status">
+      <span id="sign" aria-hidden="true"><i></i></span>
+      <div>
+        <h2 id="title"></h2>
+        <p id="detail"></p>
+        <p id="error"></p>
+      </div>
+    </section>
+    <div id="actions">
+      <button id="stop" type="button"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" rx="1.5"/></svg><span></span></button>
+      <button id="resume" type="button"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M3 1.9v8.2c0 .6.6.9 1.1.6l6.3-4.1c.4-.3.4-.9 0-1.2L4.1 1.3C3.6 1 3 1.3 3 1.9z"/></svg><span></span></button>
+    </div>
+    <section>
+      <h3><span id="tabs-title"></span><span id="count"></span></h3>
+      <ul id="tabs"></ul>
+      <p id="empty"></p>
+      <p id="hint"></p>
+    </section>
+  </main>
+  <footer id="last"></footer>
   <script src="popup.js"></script>
 </body>
 </html>

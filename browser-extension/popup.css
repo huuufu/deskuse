@@ -1,0 +1,182 @@
+/* The popup of the DeskUse Browser Bridge. Colours, type and shapes are those of
+   assets/brand/tokens.css. Amber is shown only while the AI is in control. */
+:root {
+  color-scheme: light dark;
+  --bg: #f8fafc;
+  --raised: #ffffff;
+  --sunken: #eef2f7;
+  --border: #d8dee9;
+  --text: #0f172a;
+  --muted: #475569;
+  --subtle: #566579;
+  --amber-text: #92400e;
+  --amber-bg: #fef3c7;
+  --amber-line: rgb(217 119 6 / .45);
+  --action: #2563eb;
+  --action-hover: #1d4ed8;
+  --action-text: #1d4ed8;
+  --success: #059669;
+  --success-bg: #d1fae5;
+  --danger: #dc2626;
+  --danger-hover: #b91c1c;
+  --danger-text: #b91c1c;
+  --danger-bg: #fee2e2;
+  --danger-line: rgb(220 38 38 / .3);
+  --focus: #2563eb;
+  --shadow: 0 1px 2px rgb(15 23 42 / .06);
+  --cjk: "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC";
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b1120;
+    --raised: #131c2e;
+    --sunken: #1a2436;
+    --border: #243049;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --subtle: #8291a7;
+    --amber-text: #fbbf24;
+    --amber-bg: #2c1b07;
+    --amber-line: rgb(245 158 11 / .5);
+    --action-text: #60a5fa;
+    --success: #10b981;
+    --success-bg: #0c2a22;
+    --danger-text: #f87171;
+    --danger-bg: #2d1215;
+    --danger-line: rgb(248 113 113 / .32);
+    --focus: #60a5fa;
+    --shadow: none;
+  }
+}
+:lang(zh-TW) { --cjk: "Microsoft JhengHei UI", "PingFang TC", "Noto Sans CJK TC"; }
+:lang(ja) { --cjk: "Yu Gothic UI", "Hiragino Sans", "Noto Sans CJK JP"; }
+:lang(ko) { --cjk: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR"; }
+
+* { box-sizing: border-box; margin: 0; }
+html { background: var(--bg); }
+/* The height it has without any tab: Chrome opens it at that size, before the state is known. */
+body {
+  display: flex;
+  flex-direction: column;
+  width: 320px;
+  min-height: 420px;
+  color: var(--text);
+  font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, var(--cjk), sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+h1, h2, h3 { font: inherit; font-weight: 600; }
+p, h2, h3 { overflow-wrap: anywhere; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+[hidden] { display: none !important; }
+
+header { display: flex; align-items: center; gap: 10px; padding: 14px 16px 12px; }
+header > svg { flex: none; }
+h1 { flex: 1; font-size: 15px; line-height: 20px; letter-spacing: -.01em; }
+#guide { display: flex; align-items: center; gap: 4px; border-radius: 6px; color: var(--action-text); font-weight: 600; font-size: 12.5px; text-decoration: none; }
+#guide:hover span { text-decoration: underline; text-underline-offset: 3px; }
+#guide svg { fill: none; stroke: currentcolor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+
+main { padding: 0 16px; }
+
+/* What DeskUse is doing: the one thing to see at a glance. */
+#state {
+  display: flex;
+  gap: 12px;
+  padding: 14px 14px 14px 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  transition: background-color .2s, border-color .2s;
+}
+#state h2 { font-size: 15px; line-height: 20px; }
+#state p { margin-top: 2px; color: var(--muted); font-size: 12.5px; line-height: 18px; }
+#state #error { margin-top: 6px; color: var(--subtle); font-size: 11.5px; line-height: 16px; user-select: text; }
+#sign { flex: none; position: relative; display: grid; place-items: center; width: 20px; height: 20px; }
+#sign i { width: 10px; height: 10px; border-radius: 50%; background: var(--subtle); }
+#state[data-state="ready"] #sign i { background: var(--success); box-shadow: 0 0 0 4px var(--success-bg); }
+#state[data-state="offline"] #sign i { background: none; border: 2px solid var(--subtle); }
+#state[data-state="stopped"] { border-color: var(--danger-line); background: var(--danger-bg); }
+#state[data-state="stopped"] #sign i { width: 18px; height: 18px; background: conic-gradient(#fff 0 0) center / 7px 7px no-repeat var(--danger); }
+#state[data-state="working"] { border-color: var(--amber-line); background: var(--amber-bg); }
+#state[data-state="working"] #sign i { background: #f59e0b; box-shadow: 0 0 8px rgb(245 158 11 / .6); }
+#state[data-state="working"] #sign::before {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  border: 1.5px solid #f59e0b;
+  border-radius: 50%;
+  animation: wave 1.6s ease-out infinite;
+}
+#state[data-state="stopped"] p, #state[data-state="working"] p { color: var(--text); opacity: .82; }
+@keyframes wave { from { transform: scale(1); opacity: .8; } 70%, to { transform: scale(2.4); opacity: 0; } }
+
+#actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0 18px; }
+#actions button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: #fff;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 18px;
+  cursor: pointer;
+  transition: background-color .12s, transform .12s;
+}
+#actions button:active:enabled { transform: scale(.98); }
+#actions svg { flex: none; fill: currentcolor; }
+#stop { background: var(--danger); }
+#stop:hover { background: var(--danger-hover); }
+/* Nothing to stop right now: it is there, and does not shout. */
+#state:is([data-state="ready"], [data-state="offline"]) + #actions #stop { border-color: var(--danger-line); background: var(--danger-bg); color: var(--danger-text); }
+#state:is([data-state="ready"], [data-state="offline"]) + #actions #stop:hover { background: var(--danger); color: #fff; }
+#resume { background: var(--action); }
+#resume:hover { background: var(--action-hover); }
+#actions button:disabled { border-color: var(--border); background: none; color: var(--subtle); cursor: default; opacity: .75; }
+
+h3 { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12.5px; line-height: 18px; color: var(--muted); }
+#count { min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--sunken); font-size: 11.5px; text-align: center; }
+/* Three tabs and a half, so that it is plain to see that there are more. */
+#tabs { max-height: 164px; margin: 0 -8px; padding: 0; list-style: none; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+#tabs button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+#tabs button:hover { background: var(--sunken); }
+#tabs button:focus-visible { outline-offset: -2px; }
+#tabs .letter { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--sunken); color: var(--muted); font-weight: 600; }
+#tabs button:hover .letter { background: var(--border); }
+#tabs .names { flex: 1; min-width: 0; }
+#tabs .names span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tabs .title { line-height: 18px; }
+#tabs .host { color: var(--muted); font-size: 12px; line-height: 16px; }
+#tabs .chip { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--amber-bg); color: var(--amber-text); font-size: 11.5px; font-weight: 600; }
+#empty { padding: 14px 12px; border: 1px dashed var(--border); border-radius: 10px; color: var(--muted); text-align: center; }
+#hint { margin: 10px 0 14px; color: var(--subtle); font-size: 12px; line-height: 17px; }
+
+footer { margin-top: auto; padding: 10px 16px 12px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; line-height: 16px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before { animation: none !important; transition: none !important; }
+}
+@media (forced-colors: active) {
+  #sign i, #tabs .chip { forced-color-adjust: none; }
+}

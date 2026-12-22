@@ -8,45 +8,69 @@
   "language": {
     "message": "pt-BR"
   },
-  "popupTitle": {
-    "message": "DeskUse Browser Bridge"
-  },
-  "statusConnected": {
-    "message": "Conectado ao DeskUse neste PC."
-  },
-  "statusDisconnected": {
-    "message": "Não conectado ao DeskUse. Execute \"deskuse.exe chrome-install\" uma vez e depois recarregue esta extensão."
-  },
-  "statusPaused": {
-    "message": "Parado. O DeskUse não pode fazer nada no Chrome até você pressionar Retomar."
-  },
-  "statusWorking": {
-    "message": "O DeskUse está trabalhando em $COUNT$ guia(s).",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      }
-    }
-  },
-  "statusIdle": {
-    "message": "Inativo."
-  },
-  "groupTabs": {
-    "message": "Guias no grupo DeskUse: $COUNT$",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      }
-    }
-  },
   "btnStop": {
     "message": "Parar"
   },
   "btnResume": {
     "message": "Retomar"
   },
+  "stateWorking": {
+    "message": "O DeskUse está trabalhando"
+  },
+  "stateReady": {
+    "message": "Pronto"
+  },
+  "stateStopped": {
+    "message": "Parado"
+  },
+  "stateOffline": {
+    "message": "Sem conexão"
+  },
+  "workingOne": {
+    "message": "Controlando 1 guia neste momento."
+  },
+  "workingMany": {
+    "message": "Controlando $COUNT$ guias neste momento.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "readyDetail": {
+    "message": "Conectado ao DeskUse neste PC."
+  },
+  "stoppedDetail": {
+    "message": "O DeskUse não pode fazer nada no Chrome até você pressionar Retomar."
+  },
+  "offlineDetail": {
+    "message": "Execute “deskuse.exe chrome-install” uma vez e depois recarregue esta extensão."
+  },
+  "tabsTitle": {
+    "message": "Guias do DeskUse"
+  },
+  "tabsEmpty": {
+    "message": "Nenhuma guia ainda"
+  },
+  "tabInUse": {
+    "message": "em uso"
+  },
+  "lastAction": {
+    "message": "Última ação: $WHEN$",
+    "placeholders": {
+      "when": {
+        "content": "$1"
+      }
+    }
+  },
+  "lastActionNone": {
+    "message": "Nenhuma ação ainda"
+  },
+  "guide": {
+    "message": "Guia de uso"
+  },
   "hint": {
-    "message": "O DeskUse só trabalha em guias do grupo de guias \"DeskUse\". Arraste uma guia para esse grupo para o DeskUse poder usá-la; arraste-a para fora para tirá-la dele."
+    "message": "O DeskUse só trabalha em guias do grupo “DeskUse”. Arraste uma guia para o grupo para o DeskUse usá-la; arraste-a para fora para tirá-la dele."
   },
   "livePointer": {
     "message": "Controlando o ponteiro"
