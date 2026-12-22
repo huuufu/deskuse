@@ -100,9 +100,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `point` shows the person where something is: the drawn pointer goes there and
   a frame marks it, with a few words of the AI. Nothing is clicked or moved, so
   it also works while the AI may only look.
-- Only the program that is worked with decides when the picture after an action
-  is taken. A progress sign that turns in another window, or a clock, no longer
-  holds it up.
 - A new console. It was one long status page that asked the server every 1.5
   seconds; now it has seven views (Live, Activity, Approvals, Recipes, Connect,
   Settings, Diagnostics) and is told what happens while it happens. The state of
@@ -176,9 +173,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 25 settings can be read and changed through the console's API
   (`/api/local/settings`) and no longer only in `config.json`: the overlay, how a
   person takes over, the picture, the tool groups, approvals and the language.
-  What is drawn on the desktop, look only, whose input counts, and the wait before
-  control returns change at once and for every DeskUse on the desktop, the rest at
-  the next start. Only a person can change them: the server refuses a change that
+  What is drawn on the desktop, look only, the preference for the background, whose
+  input counts, and the wait before control returns change at once, also in the other
+  servers of the same installation, and the rest at the next start. Only a person can change them: the server refuses a change that
   comes with the token stored on disk, or right after its own mouse or keyboard
   input. Options of the command line are never written to the file.
 - "Allow similar for 10 minutes" can be taken back. The console's API lists the
@@ -361,21 +358,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   closed. They are clicked with the mouse now, and so are the menus of Qt. For
   the same time, up to 20 seconds, no control of the dialog was found; that is
   over as well.
-- `read` with `find` or `element_id` returns what the control says when it has
-  no text document, for example a label. It tried to read the pixels, which
-  fails for small letters.
 - With strict approvals, a key is the same one whatever it is called.
   `shift+del`, `super+r` and "Return" in a chat went through without a question,
-  because the rules say `shift+delete`, `win+r` and `enter`. In Chrome, Enter
-  with Shift on a button is asked about like Enter alone.
+  because the rules say `shift+delete`, `win+r` and `enter`.
 - `scroll` with a window but no place turns the wheel in that window. It turned
   wherever the pointer of the person was, in another program for example.
 - With strict approvals, a question about Chrome says what would be done: which
   button or field, a right or a double click, the keys that are held, how often
   a key is pressed, and the address of an embedded page that DeskUse cannot look
   into. "Press Enter" on "Delete account" did not name the button.
-- With strict approvals, the question about a click shows the present label of a
-  button whenever that has changed since the AI looked, "Pay 499 EUR" for "Pay".
 - In a batch, reading the clipboard after Ctrl+C waits until the program has
   copied something. It came too early and returned what was on the clipboard
   before. What is written to the clipboard after Ctrl+V no longer replaces what
@@ -394,8 +385,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now.
 - With the mouse buttons swapped in Windows, for the left hand, a click with the
   pointer is a left click. It opened the context menu.
-- A mouse button does not stay down when a UAC prompt comes up in the middle of
-  a click.
 - A click on a file or another entry of a list selects it, as with a hand.
   DeskUse asked UI Automation to do what the entry is for, which opened it. In
   lists that Windows brings along, the program was not even told that something
@@ -403,8 +392,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With strict approvals the question says everything that is being approved: the
   folder and the shell of a command, the button that Enter or Space presses, the
   field that a text goes into, the keys that are held during a click, and the
-  name that a control has now when it is not the one the AI has seen. Characters
-  that cannot be seen are shown. A NUL cut off the rest of the text in the
+  name that a control has now when it is not the one the AI has seen: "Pay 499
+  EUR" for "Pay". Characters that cannot be seen are shown. A NUL cut off the rest of the text in the
   Windows dialog, and marks for the writing direction could turn a file name
   around.
 - The list of actions shows what a program was started with, not only its name.
