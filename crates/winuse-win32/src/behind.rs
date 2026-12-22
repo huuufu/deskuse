@@ -707,6 +707,7 @@ pub fn wait_until_at_rest(
     Some(Settled {
         changed: judge.changed(),
         at_rest,
+        as_it_was: false,
         waited: started.elapsed(),
     })
 }

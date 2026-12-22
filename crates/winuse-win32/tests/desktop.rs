@@ -36,8 +36,9 @@ use winuse_common::{
 use winuse_win32::overlay::{covered_rects, start_live_overlay, step_aside};
 use winuse_win32::{
     capture_screen_or_window, focus_window, init_dpi_awareness, send_hotkey, send_mouse_click,
-    send_mouse_drag, send_mouse_move, send_mouse_scroll, send_unicode_text, wait_until_settled,
-    watch_from_now, window_from_point, ClickStyle, DesktopGuardHandle, Patience, Settled,
+    send_mouse_drag, send_mouse_move, send_mouse_scroll, send_unicode_text, wait_for_change,
+    wait_until_settled, watch_from_now, window_from_point, ClickStyle, DesktopGuardHandle,
+    Patience, Settled,
 };
 
 /// The desktop, for one test at a time, with the guards of a running server.
@@ -784,7 +785,7 @@ fn warm_up() {
 fn settle(patience: Patience, after: impl FnOnce() + Send + 'static) -> Settled {
     assert!(watch_from_now());
     let acting = std::thread::spawn(after);
-    let settled = wait_until_settled(PLACE, None, patience, || false, || true).unwrap();
+    let settled = wait_until_settled(PLACE, None, patience, || false, || true, || {}).unwrap();
     acting.join().unwrap();
     settled
 }
@@ -918,4 +919,75 @@ fn a_wait_ends_when_the_screen_is_at_rest_and_says_what_changed() {
     println!("the next action: {next:?}");
     assert_eq!(next.changed, None);
     assert!((130..260).contains(&next.waited.as_millis()));
+}
+
+/// The picture for the answer is made while the wait runs down, and only counts when nothing has
+/// changed after it was begun.
+#[test]
+#[ignore = "watches the real screen"]
+fn a_wait_says_when_a_picture_can_be_made_and_whether_it_still_holds() {
+    let (_turn, _) = desktop();
+    let window = Window::open();
+    warm_up();
+    let hwnd = window.hwnd;
+    let settle_and_look = |changes_at: &'static [u64]| {
+        assert!(watch_from_now());
+        let started = Instant::now();
+        let acting = std::thread::spawn(move || {
+            let window = std::mem::ManuallyDrop::new(Window { hwnd, thread: None });
+            for (n, at) in changes_at.iter().enumerate() {
+                pause(at.saturating_sub(ms(started) as u64));
+                window.paint([50, 40, 300, 300], 0x0020_C040 + 0x40 * n as u32);
+            }
+        });
+        let looks = Mutex::new(Vec::new());
+        let look = || {
+            // As a real one does, in the middle of the wait.
+            let _ = capture_screen_or_window(None, 0).unwrap();
+            looks.lock().unwrap().push(ms(started));
+        };
+        let after = Patience::AfterClick;
+        let settled = wait_until_settled(PLACE, None, after, || false, || true, look).unwrap();
+        acting.join().unwrap();
+        let looks = looks.into_inner().unwrap();
+        println!("changes at {changes_at:?} ms, looked at {looks:.0?} ms: {settled:?}");
+        (looks, settled)
+    };
+
+    let (looks, settled) = settle_and_look(&[]);
+    assert_eq!(looks.len(), 1);
+    assert!(settled.as_it_was && settled.changed.is_none());
+
+    let (looks, settled) = settle_and_look(&[20]);
+    assert_eq!(looks.len(), 1);
+    assert!(settled.as_it_was && looks[0] < 120.0, "{settled:?}");
+
+    // What comes after the first look makes a second one necessary.
+    let (looks, settled) = settle_and_look(&[20, 110]);
+    assert_eq!(looks.len(), 2);
+    assert!(settled.as_it_was && looks[1] > 110.0, "{settled:?}");
+}
+
+/// A screenshot takes in what has changed, and whoever waits for a change still hears of it.
+#[test]
+#[ignore = "watches the real screen"]
+fn a_screenshot_hides_no_change_from_a_wait() {
+    let (_turn, _) = desktop();
+    let window = Window::open();
+    warm_up();
+    assert!(watch_from_now());
+    window.paint([50, 40, 300, 300], 0x0020_C040);
+    pause(120);
+    let _ = capture_screen_or_window(None, 0).unwrap();
+    let started = Instant::now();
+    let limit = Duration::from_millis(600);
+    assert_eq!(wait_for_change(PLACE, None, limit, || true), Some(true));
+    assert!(ms(started) < 200.0, "{:.0} ms", ms(started));
+    // What was there before does not count.
+    window.paint([50, 40, 300, 300], 0x00C0_4020);
+    pause(120);
+    let _ = capture_screen_or_window(None, 0).unwrap();
+    assert!(watch_from_now());
+    let limit = Duration::from_millis(150);
+    assert_eq!(wait_for_change(PLACE, None, limit, || true), Some(false));
 }

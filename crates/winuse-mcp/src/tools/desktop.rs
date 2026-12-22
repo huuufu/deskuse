@@ -98,6 +98,23 @@ fn notches_arg(args: &Value) -> i32 {
     amount.unwrap_or(NOTCHES) as i32
 }
 
+/// What the picture after an action shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct View {
+    /// Only this window, else the whole monitor.
+    window: Option<isize>,
+    monitor: i32,
+    grid: bool,
+}
+
+impl View {
+    async fn look(self, driver: &dyn IsolationDriver) -> WinUseResult<ObservationResult> {
+        driver
+            .observe_fast_visual(self.window, self.monitor, self.grid)
+            .await
+    }
+}
+
 /// The monitor that shows the first of these windows, or else the window in front: a window
 /// may have closed because of the action, and what it has opened is in front now.
 fn monitor_that_shows(windows: impl IntoIterator<Item = Option<isize>>) -> i32 {
@@ -900,6 +917,17 @@ impl ToolRegistry {
     /// Wait until the screen has come to rest after an action. Where changes cannot be watched
     /// (in a guest, or before the connection to the screen is open), wait for a fixed time.
     pub(super) async fn settle(&self, hwnd: Option<isize>, patience: Patience) -> Option<Settled> {
+        self.settle_saying(hwnd, patience, || {}).await
+    }
+
+    /// The same. `calm` is called when the screen may have come to rest; see
+    /// [`wait_until_settled`].
+    async fn settle_saying(
+        &self,
+        hwnd: Option<isize>,
+        patience: Patience,
+        calm: impl Fn() + Send + 'static,
+    ) -> Option<Settled> {
         let _settling = phase("settle");
         let mut settled = None;
         if self.is_host_desktop() {
@@ -915,6 +943,7 @@ impl ToolRegistry {
                     patience,
                     || is_window_busy(hwnd.unwrap_or(0)),
                     || runtime.ensure_may_go_on().is_ok(),
+                    calm,
                 )
             })
             .await
@@ -929,6 +958,49 @@ impl ToolRegistry {
             tokio::time::sleep(Duration::from_millis(ms)).await;
         }
         settled
+    }
+
+    /// Wait like [`Self::settle`], and take the picture of what an action has led to. It is made
+    /// while the time runs down in which nothing may change any more, and thrown away when
+    /// something does. `None` for a picture that still has to be made.
+    async fn settle_and_look(
+        &self,
+        hwnd: Option<isize>,
+        patience: Patience,
+        view: impl Fn() -> View,
+    ) -> (Option<Settled>, Option<(View, ObservationResult)>) {
+        if !self.is_host_desktop() {
+            return (self.settle(hwnd, patience).await, None);
+        }
+        let (say, mut said) = tokio::sync::mpsc::unbounded_channel();
+        let settling = self.settle_saying(hwnd, patience, move || {
+            let _ = say.send(());
+        });
+        tokio::pin!(settling);
+        let mut early: Option<(View, tokio::task::JoinHandle<_>)> = None;
+        let settled = loop {
+            tokio::select! {
+                biased;
+                settled = &mut settling => break settled,
+                Some(()) = said.recv() => {
+                    if let Some((_, outdated)) = early.take() {
+                        let _ = outdated.await;
+                    }
+                    let (view, driver) = (view(), self.isolation.active());
+                    let looking = tokio::spawn(async move { view.look(&*driver).await });
+                    early = Some((view, looking));
+                }
+            }
+        };
+        let Some((view, looking)) = early else {
+            return (settled, None);
+        };
+        let _seeing = phase("screenshot");
+        // Also when it is of no use any more: each picture asks the program where its password
+        // fields are, and only one such question can be on its way.
+        let picture = looking.await.ok().and_then(Result::ok);
+        let holds = settled.is_some_and(|settled| settled.as_it_was);
+        (settled, picture.filter(|_| holds).map(|seen| (view, seen)))
     }
 
     /// Complete the answer to an action: wait for its effect, say which window is in front and
@@ -963,7 +1035,27 @@ impl ToolRegistry {
             .get("wait_after_ms")
             .and_then(Value::as_u64)
             .map(|ms| ms.min(3_000));
+        let grid = arg_bool(args, "draw_grid").unwrap_or(false);
+        let shown_before = refocused.as_ref().map(|w| w.hwnd);
+        let view = || match self.runtime.locked_hwnd() {
+            Some(locked) => View {
+                window: Some(locked),
+                monitor: 0,
+                grid,
+            },
+            None if self.is_host_desktop() => View {
+                window: None,
+                monitor: monitor_that_shows([target_hwnd_hint, shown_before]),
+                grid,
+            },
+            None => View {
+                window: target_hwnd_hint,
+                monitor: 0,
+                grid,
+            },
+        };
         let mut settled = None;
+        let mut early = None;
         if self.runtime.ensure_can_act().is_ok() {
             match (asked_wait, patience) {
                 (Some(ms), _) => {
@@ -971,7 +1063,8 @@ impl ToolRegistry {
                     tokio::time::sleep(Duration::from_millis(ms)).await;
                 }
                 (None, Some(patience)) if wants_picture => {
-                    settled = self.settle(target_hwnd_hint, patience).await;
+                    let both = self.settle_and_look(target_hwnd_hint, patience, view);
+                    (settled, early) = both.await;
                 }
                 _ => {}
             }
@@ -1024,26 +1117,20 @@ impl ToolRegistry {
                     return vec![raw_text_content(wrapped)];
                 }
             }
-            let (cap_hwnd, mon_idx) = if let Some(lh) = locked {
-                (Some(lh), 0)
-            } else if self.is_host_desktop() {
-                let refocused = refocused.as_ref().map(|w| w.hwnd);
-                (None, monitor_that_shows([target_hwnd_hint, refocused]))
-            } else {
-                (target_hwnd_hint, 0)
+            // One that was made early has to show what one would show that is made now.
+            let view = view();
+            let in_front = fg_now.as_ref().map(|w| w.hwnd);
+            let early = early.filter(|(seen, picture)| {
+                let window = picture.active_window.as_ref().map(|w| w.hwnd);
+                *seen == view && (window == in_front || view.window.is_some())
+            });
+            let seen = match early {
+                Some((_, picture)) => Ok(picture),
+                None => {
+                    let _seeing = phase("screenshot");
+                    view.look(&*self.isolation.active()).await
+                }
             };
-
-            let draw_grid = args
-                .get("draw_grid")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let seeing = phase("screenshot");
-            let seen = self
-                .isolation
-                .active()
-                .observe_fast_visual(cap_hwnd, mon_idx, draw_grid)
-                .await;
-            drop(seeing);
             if let Ok(obs_raw) = seen {
                 let obs = Arc::new(obs_raw);
                 self.runtime.record_visual_observation(Arc::clone(&obs));

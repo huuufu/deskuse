@@ -17,8 +17,8 @@ use winuse_common::{
     DRAG_DURATION_MS_MAX, DRAG_DURATION_MS_MIN, SOM_OBSERVATION_TTL_SEC,
 };
 use winuse_isolation::{
-    ActionOutcome, ClickInput, DragInput, IsolationManager, KeysInput, ScrollInput, TypeInput,
-    HOLD_MS_MAX, REPEAT_MAX,
+    ActionOutcome, ClickInput, DragInput, IsolationDriver, IsolationManager, KeysInput,
+    ScrollInput, TypeInput, HOLD_MS_MAX, REPEAT_MAX,
 };
 use winuse_security::{
     arg_contains_loopback_http_url, args_contain_executable_or_script,

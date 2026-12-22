@@ -380,6 +380,7 @@ impl IsolationDriver for HostDriver {
                             Patience::BetweenSteps,
                             || is_window_busy(hwnd),
                             || rt.ensure_may_go_on().is_ok(),
+                            || {},
                         )
                     })
                     .flatten();

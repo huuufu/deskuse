@@ -82,6 +82,8 @@ struct Output {
     /// The last picture of the screen, BGRA without padding.
     pixels: Vec<u8>,
     complete: bool,
+    /// What a screenshot has found changed. Whoever waits for changes has not seen it yet.
+    untold: Vec<Rect>,
 }
 
 /// Open the connection in the background, unless it is open or was refused a moment ago.
@@ -171,6 +173,7 @@ pub(crate) fn forget_changes() -> Option<Connection> {
         desktop.check()?;
         for output in &mut desktop.outputs {
             output.catch_up()?;
+            output.untold.clear();
         }
         Ok(Some(connection))
     })
@@ -212,7 +215,11 @@ pub(crate) fn next_change(
             let mut seen: Option<Rect> = None;
             for output in &mut parts {
                 let wait = if alone { left.as_millis() as u32 } else { 0 };
-                for place in output.next(wait)?.into_iter().flatten() {
+                let changed = match std::mem::take(&mut output.untold) {
+                    untold if untold.is_empty() => output.next(wait)?.unwrap_or_default(),
+                    untold => untold,
+                };
+                for place in changed {
                     if let Some(inside) = place.intersection(region).filter(|p| counts(*p)) {
                         seen = Some(seen.map_or(inside, |s| s.union(inside)));
                     }
@@ -406,6 +413,7 @@ impl Output {
             staging,
             pixels: vec![0; width as usize * height as usize * 4],
             complete: false,
+            untold: Vec::new(),
         };
         opened.is_true_to_the_screen().then_some(opened)
     }
@@ -439,9 +447,14 @@ impl Output {
         // More than a few frames in a row means that the screen moves all the time; the
         // newest picture is good enough then.
         for _ in 0..4 {
-            if self.next(0)?.is_none() {
+            let Some(changed) = self.next(0)? else {
                 break;
-            }
+            };
+            self.untold.extend(changed);
+        }
+        if self.untold.len() > MANY_RECTS {
+            let whole = self.untold.drain(..).reduce(|a, b| a.union(b));
+            self.untold.extend(whole);
         }
         Ok(())
     }

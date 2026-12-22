@@ -36,6 +36,14 @@ const QUIET_MS: f64 = 80.0;
 const QUIET_AFTER_LITTLE_MS: f64 = 160.0;
 /// "Small" is less than one part in this many.
 const LITTLE: i64 = 50;
+/// After this long without a change it is worth making the picture that is wanted in the end:
+/// it is done by the time the wait is over. Before the first change a program gets longer.
+const CALM_MS: f64 = 25.0;
+const CALM_AT_FIRST_MS: f64 = 70.0;
+/// So often in one wait. Something that begins and stops all the time is not worth more.
+const CALM_AT_MOST: u32 = 3;
+/// While the picture is made, whoever makes it gets at the screen this often.
+const SHARE_MS: f64 = 5.0;
 /// A program that is still working is waited for this long.
 const BUSY_LIMIT_MS: f64 = 1_500.0;
 /// The longest wait while the screen keeps changing.
@@ -55,6 +63,8 @@ pub struct Settled {
     pub changed: Option<Rect>,
     /// The screen came to rest. False when it was still changing at the end of the wait.
     pub at_rest: bool,
+    /// Nothing has changed since `calm` was called: what was seen then is how it is.
+    pub as_it_was: bool,
     pub waited: Duration,
 }
 
@@ -154,6 +164,11 @@ impl Judge {
             return Verdict::StillMoving;
         }
         Verdict::Wait((quiet_at - now).max(1.0))
+    }
+
+    /// From when on the screen may well stay as it is.
+    fn calm_at(&self) -> f64 {
+        self.last.map_or(CALM_AT_FIRST_MS, |last| last + CALM_MS)
     }
 
     /// The place of something that has been playing for a while.
@@ -279,14 +294,17 @@ impl<'a> Concerned<'a> {
 /// Wait until `region` has come to rest. Call [`watch_from_now`] right before the action, so
 /// that only its own effect counts. With `window`, only changes in the program it belongs to
 /// count, and in windows that have opened or come to the front since. `busy` tells whether
-/// the program is still working, `carry_on` whether to go on at all. `None` when the changes on
-/// this screen cannot be watched.
+/// the program is still working, `carry_on` whether to go on at all. `calm` is called when the
+/// screen may have come to rest, so that a picture of it can be made while the rest of the time
+/// runs down; [`Settled::as_it_was`] tells whether it is still true. `None` when the changes
+/// on this screen cannot be watched.
 pub fn wait_until_settled(
     region: Rect,
     window: Option<isize>,
     patience: Patience,
     busy: impl Fn() -> bool,
     carry_on: impl Fn() -> bool,
+    calm: impl Fn(),
 ) -> Option<Settled> {
     let started = Instant::now();
     let now = || started.elapsed().as_secs_f64() * 1_000.0;
@@ -300,6 +318,9 @@ pub fn wait_until_settled(
     let concerned = Concerned::by(window, &before);
     let counts = |place: Rect| concerned.as_ref().is_none_or(|c| c.at(place));
     let mut wait = 1.0;
+    // The last change at the time when it was said to be calm, and how often that was said.
+    let mut calm_since: Option<Option<f64>> = None;
+    let mut said = 0;
     let at_rest = loop {
         // In slices, so that a stop does not have to wait.
         let slice = Duration::from_secs_f64(f64::min(wait, 40.0) / 1_000.0);
@@ -310,7 +331,21 @@ pub fn wait_until_settled(
             break false;
         }
         match judge.verdict(now(), &busy) {
-            Verdict::Wait(ms) => wait = ms,
+            Verdict::Wait(ms) => {
+                wait = ms;
+                if calm_since == Some(judge.last) {
+                    wait = wait.min(SHARE_MS);
+                } else if said < CALM_AT_MOST {
+                    let left = judge.calm_at() - now();
+                    if left <= 0.0 {
+                        calm();
+                        calm_since = Some(judge.last);
+                        said += 1;
+                    } else {
+                        wait = wait.min(left);
+                    }
+                }
+            }
             Verdict::AtRest => {
                 *AT_REST.lock() = Some(Instant::now());
                 break true;
@@ -327,6 +362,7 @@ pub fn wait_until_settled(
     Some(Settled {
         changed: judge.changed,
         at_rest,
+        as_it_was: calm_since == Some(judge.last),
         waited: started.elapsed(),
     })
 }
@@ -387,6 +423,27 @@ mod tests {
 
     fn at(x: i32, y: i32, w: i32, h: i32) -> Rect {
         Rect::new(x, y, x + w, y + h)
+    }
+
+    /// A picture that is begun then is ready when the wait is over, in every kind of wait that
+    /// ends with one.
+    #[test]
+    fn it_is_calm_long_before_the_wait_is_over() {
+        const A_PICTURE_TAKES: f64 = 40.0;
+        let screen = at(0, 0, 1920, 1080);
+        for patience in [Patience::AfterClick, Patience::AfterInput] {
+            let mut judge = Judge::new(screen, patience, None);
+            for change in [None, Some(at(0, 0, 900, 600)), Some(at(5, 5, 80, 20))] {
+                if let Some(place) = change {
+                    judge.change(10.0, place);
+                }
+                let calm = judge.calm_at();
+                match judge.verdict(calm, || false) {
+                    Verdict::Wait(ms) => assert!(ms >= A_PICTURE_TAKES, "{patience:?} {ms}"),
+                    other => panic!("{patience:?} {other:?}"),
+                }
+            }
+        }
     }
 
     /// A spinner that turned in another program made every action wait for the longest time,
