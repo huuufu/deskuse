@@ -1609,6 +1609,21 @@ impl ToolRegistry {
         let reason = arg_str(args, "reason").unwrap_or("type text");
         let spot = Spot::of(args)?.for_text();
         let mut aimed = self.aim(&spot, Care::Text, LABEL, &shown).await?;
+        if aimed
+            .known
+            .iter()
+            .chain(&aimed.live)
+            .any(|el| !el.is_enabled)
+        {
+            // Everything in a window is while a dialog of it is open.
+            if aimed.hwnd().is_some_and(is_held_by_a_dialog) {
+                return Err(behind::held_by_a_dialog());
+            }
+            // The keys would go to whatever has the cursor.
+            return Err(WinUseError::NotSupported(
+                "This field is disabled, so nothing was typed.".into(),
+            ));
+        }
 
         // A place that is clicked to focus it is rated like a click there.
         let clicks_first = aimed.known.is_none().then_some(aimed.point).flatten();

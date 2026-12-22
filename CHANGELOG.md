@@ -214,6 +214,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and an emergency stop, which never end by themselves. Set
   `control_guard.resume_after_idle_sec` to 0 to be asked every time as before;
   with the pill turned off it is so as well.
+- `type` into a field works as from a keyboard: the field is clicked, and the
+  program gets one character after the other. The text used to be set through UI
+  Automation wherever that was possible. The field showed it then, but a program
+  that checks what is typed, fills in a mask, looks something up or stores the
+  text when the field is left heard nothing of it. Only texts of more than 500
+  characters still go in as a whole.
 - An action waits until the screen has come to rest instead of a fixed 180 ms:
   about 150 ms when nothing changes, longer while a menu slides open or a
   program is still working. A blinking text cursor, a video and DeskUse's own
@@ -344,6 +350,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   counted it as one more command that it had stopped.
 - `type` with `clear_first: false` replaced the text of a field that UI Automation
   can set. It is added at the end now.
+- `type` makes sure that its click has put the cursor into the field, and types
+  nothing otherwise. The text used to go to whatever had the keyboard focus: into
+  the field before it when the call named a label, a disabled field or one that
+  cannot be changed, and in a page to its keyboard shortcuts.
 - A click with the mouse on a control of a page is refused when something else in
   the page lies over it: a banner, a dialog, a header that does not scroll. That
   got the click.

@@ -347,7 +347,7 @@ These parameters mean the same thing on every tool that accepts them. Those that
 | `element_id` | integer | Number of an element in an observation (the numbered marks). Numbers come from `observe` only; screenshots after an action and `zoom` do not change them. They are valid for 60 seconds after the observation, then the call fails with `STALE_ELEMENT`. If the control has moved meanwhile, it is looked up again in its window; if that does not lead to exactly one control, the code is the same. Not in the observation: `ELEMENT_NOT_FOUND`. |
 | `x`, `y` | number | A point in the pixels of a picture: the one named by `observation_id`, else the latest one, whether it came from `observe`, from an action or from `zoom`. With no picture at all they are screen pixels. A point that is not on any monitor: `INVALID_PARAMS`. |
 | `observation_id` | string | The picture that `element_id` or the coordinates refer to. Every screenshot has one. The server keeps the 24 most recent. Unknown or expired: `STALE_OBSERVATION_ID`. |
-| `prefer_cursorless` | boolean | Default `true`. For a plain left click on a control, try UI Automation first (Invoke, Toggle or Select; Expand or Collapse for a menu entry with a menu of its own) before moving the real mouse; for typing, set the text through UI Automation instead of sending keystrokes. An entry of a list, a table or a tree, a menu that Windows draws, and a box to tick in a WPF program are always clicked with the mouse. |
+| `prefer_cursorless` | boolean | Default `true`. For a plain left click on a control, try UI Automation first (Invoke, Toggle or Select; Expand or Collapse for a menu entry with a menu of its own) before moving the real mouse; for a text of more than 500 characters, put it into the field as a whole instead of sending keystrokes. An entry of a list, a table or a tree, a menu that Windows draws, and a box to tick in a WPF program are always clicked with the mouse. |
 | `modifiers` | array of strings: `ctrl`, `shift`, `alt`, `win` | Keys held during `click`, `scroll` and `drag`. The call then uses the real mouse. |
 | `return_screenshot` | boolean | Attach a screenshot after the action. Default `true` where a tool does not say otherwise, and `false` for the steps of a batch. |
 | `wait_after_ms` | integer, 0 to 3000 | Take the screenshot after exactly this time instead of when the screen has come to rest. The time is waited also without a screenshot. Larger values are cut to 3000. |
@@ -738,11 +738,13 @@ Types Unicode text into a field named by what it says, into an element, at a poi
 - **Policy level:** L1; L3 for example for terminals and administrator windows, or `press_enter` in a messaging app; L4 for text matching a deny pattern, password fields and sensitive windows. With `x` and `y` the click that focuses the point is checked as well. Also L3 when the call would activate a control whose name or automation ID matches a risk keyword: Enter (`press_enter`, or a line break in `text`) in the control typed into, or a target that is not a text field (or, with no target, such a focused control), which the server may click to focus or which a typed space or line break would press (rule `high_risk_element_key`).
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
 - **Where the text goes:** into the control named with `element_id` or `find`; else the server first clicks at `x`, `y`; else into the focused control of the foreground window. With `find`, fields go before labels and buttons. Without `target_window` or `hwnd`, typing into a browser window whose title shows an AI chat (Gemini, AI Studio, Claude, ChatGPT) is refused with `FOCUS_FAILED`.
+- **As from the keyboard:** the field is clicked, and the program gets one character after the other. So it can check them, fill in a mask or look something up, and it hears when the field is left. Longer texts go in faster: those with more than 500 characters as a whole, where the field takes that.
 - **What is in the field already:** `clear_first: true` replaces it. Otherwise the text is added at the end of the field. At a point given with `x` and `y` it goes to where the click put the cursor, and without a target to where the cursor is.
+- **When the text would go somewhere else,** nothing is typed: the field is read-only or disabled, or the click did not put the cursor into a field. The call fails with `NOT_SUPPORTED`.
 - **Password fields** are refused with `POLICY_DENIED`, however they are reached: by name, number or point, through a label that passes the focus on to them, or because they have the keyboard focus. Before typing without a target, the server asks UI Automation which control has the keyboard focus and waits at most 400 ms. If it cannot be told whether the control takes a password, the call fails with `STALE_ELEMENT` and types nothing. If UI Automation answers that no control has the focus, the text is typed unchecked. Hotkeys and clipboard writes are not checked this way, so Ctrl+V into a focused password field is not stopped.
 - **When the person interrupts a long text**, typing stops and the message says how much was typed.
 - **Answer:** see [The answer to an action](#the-answer-to-an-action).
-- **Notable errors:** as for `desktop_click`, and `INVALID_PARAMS` when `text` is missing.
+- **Notable errors:** as for `desktop_click`, `NOT_SUPPORTED`, and `INVALID_PARAMS` when `text` is missing.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
@@ -755,7 +757,7 @@ Types Unicode text into a field named by what it says, into an element, at a poi
 | `background` | boolean | no | `false` | Leave the window where it is; see [Working in the background](#working-in-the-background). |
 | `clear_first` | boolean | no | `false` | Replace what is in the field. |
 | `press_enter` | boolean | no | `false` | Press Enter after typing. |
-| `prefer_cursorless` | boolean | no | `true` | Set the text through UI Automation where that is possible, instead of keystrokes. Not used with `press_enter`. |
+| `prefer_cursorless` | boolean | no | `true` | Put a text of more than 500 characters into the field as a whole where that is possible, instead of sending keystrokes. |
 | `return_screenshot`, `wait_after_ms`, `reason` | | no | | See [Common parameters](#common-parameters). |
 
 ```json

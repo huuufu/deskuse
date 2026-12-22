@@ -8,21 +8,20 @@ use base64::Engine;
 use serde::Serialize;
 use serde_json::{json, Value};
 use winuse_common::{
-    display_chord, AppConfig, ControlSessionGuard, ElementNode, IsolationMode, LiveCue,
-    ObservationResult, RuntimeState, WinUseError, WinUseResult, WindowInfo,
+    display_chord, AppConfig, ControlSessionGuard, IsolationMode, LiveCue, ObservationResult,
+    RuntimeState, WinUseError, WinUseResult, WindowInfo,
 };
 use winuse_security::{is_loopback_http_url, PolicyEngine};
 use winuse_win32::{
-    clipboard_read_text, clipboard_write_text, control_window, focus_window,
-    is_valid_child_of_root, is_window_busy, launch_app_with_options, list_windows, observe_desktop,
-    observe_fast_visual, post_background_click, post_background_text, release_held_input,
-    send_hotkey, send_mouse_click, send_mouse_drag, send_mouse_move, send_mouse_scroll,
-    send_unicode_text, uia_focused_element_checked, uia_invoke_element, uia_scroll_element,
-    uia_set_value, virtual_screen_rect, wait_until_settled, watch_from_now, ClickStyle, ControlAt,
-    Fill, ObserveParams, Patience, UiaActionError,
+    clipboard_read_text, clipboard_write_text, control_window, is_valid_child_of_root,
+    launch_app_with_options, list_windows, observe_desktop, observe_fast_visual,
+    post_background_click, release_held_input, send_hotkey, send_mouse_click, send_mouse_drag,
+    send_mouse_move, send_mouse_scroll, uia_invoke_element, uia_scroll_element, ClickStyle,
+    ControlAt, ObserveParams, UiaActionError,
 };
 
 mod input;
+mod typing;
 pub use input::*;
 
 #[derive(Debug, Clone)]
@@ -95,32 +94,6 @@ pub trait IsolationDriver: Send + Sync {
     ) -> WinUseResult<ActionOutcome>;
     async fn clipboard_read(&self) -> WinUseResult<String>;
     async fn clipboard_write(&self, text: &str) -> WinUseResult<()>;
-}
-
-/// A control in which Ctrl+End goes behind the last character. In the cell of a table it goes
-/// somewhere else.
-fn is_text_field(control: &ElementNode) -> bool {
-    control.source != "ocr"
-        && matches!(
-            control.control_type.as_str(),
-            "Edit" | "ComboBox" | "Document"
-        )
-}
-
-/// After a click that puts the focus somewhere: is it where text may go? The label of a field
-/// passes the focus on to it, so the control that was clicked says nothing about that. A
-/// password field is refused, and so is a control nobody can tell anything about.
-fn ensure_focus_takes_text(focused: Result<Option<ElementNode>, String>) -> WinUseResult<()> {
-    match focused {
-        Ok(Some(control)) if control.is_password => Err(WinUseError::PolicyDenied(
-            "The click put the keyboard focus into a password field; nothing was typed. Let the person fill it in (request_human)."
-                .into(),
-        )),
-        Ok(_) => Ok(()),
-        Err(why) => Err(WinUseError::StaleElement(format!(
-            "Could not check which control has the keyboard focus after the click ({why}); nothing was typed. Call observe again."
-        ))),
-    }
 }
 
 /// Send input away from the threads that serve requests, because it may have to wait for a
@@ -324,104 +297,7 @@ impl IsolationDriver for HostDriver {
         let input = input.clone();
         let rt = Arc::clone(&self.runtime);
         let give_back = self.policy.restore_cursor_after_fallback();
-        blocking(session, move || {
-            let text = input.text.as_str();
-            let may_go_on = || rt.ensure_may_go_on().is_ok();
-            let mut has_text = false;
-            if input.prefer_cursorless && !input.press_enter {
-                if let Some(ref el) = input.element {
-                    let control = ControlAt::new(el, input.screen_xy);
-                    let into = match input.clear_first {
-                        true => Fill::Replace,
-                        false => Fill::OnlyIfEmpty,
-                    };
-                    match uia_set_value(control, text, into, &may_go_on) {
-                        Ok(method) => {
-                            return Ok(ActionOutcome::new(
-                                method.to_string(),
-                                format!("Cursorless UIA SetValue into '{}'", el.name),
-                            ));
-                        }
-                        Err(UiaActionError::InFlightOrCommitted(msg)) => {
-                            return Err(WinUseError::Timeout(msg));
-                        }
-                        Err(UiaActionError::Stale(msg)) => {
-                            return Err(WinUseError::StaleElement(msg));
-                        }
-                        Err(UiaActionError::HasText) => has_text = true,
-                        Err(UiaActionError::FallbackAllowed(_)) => {}
-                    }
-                    if !input.clear_first
-                        && !has_text
-                        && el.control_type == "Edit"
-                        && is_valid_child_of_root(el.native_hwnd, el.hwnd)
-                        && post_background_text(&rt, el.native_hwnd, text)?
-                    {
-                        return Ok(ActionOutcome::new(
-                            "bg_wm_char",
-                            format!("Background WM_CHAR into native_hwnd={}", el.native_hwnd),
-                        ));
-                    }
-                }
-            }
-
-            if let Some((x, y)) = input.point() {
-                rt.ensure_may_go_on()?;
-                let hwnd = input.element.as_ref().map_or(0, |el| el.hwnd);
-                if hwnd != 0 {
-                    let _ = focus_window(hwnd);
-                }
-                let watched = watch_from_now();
-                let style = ClickStyle {
-                    clicks: 1,
-                    give_back,
-                    ..ClickStyle::default()
-                };
-                send_mouse_click(&rt, x, y, style)?;
-                // The click may open the field that takes the text (a search box that unfolds).
-                let settled = watched
-                    .then(|| {
-                        wait_until_settled(
-                            virtual_screen_rect(),
-                            Some(hwnd),
-                            Patience::BetweenSteps,
-                            || is_window_busy(hwnd),
-                            || rt.ensure_may_go_on().is_ok(),
-                            || {},
-                        )
-                    })
-                    .flatten();
-                if settled.is_none() {
-                    std::thread::sleep(Duration::from_millis(55));
-                }
-                rt.ensure_may_go_on()?;
-                ensure_focus_takes_text(uia_focused_element_checked())?;
-            }
-            let press = |keys: &[&str]| -> WinUseResult<()> {
-                let keys: Vec<String> = keys.iter().map(|k| (*k).to_string()).collect();
-                send_hotkey(&rt, &keys, 1, Duration::ZERO)?;
-                std::thread::sleep(Duration::from_millis(20));
-                Ok(())
-            };
-            if input.clear_first {
-                press(&["ctrl", "a"])?;
-                press(&["backspace"])?;
-            } else if input.element.as_ref().is_some_and(is_text_field) {
-                // The click put the cursor into the middle of what is there; text that is
-                // added goes to the end of it. Without a control the place was chosen.
-                press(&["ctrl", "end"])?;
-            }
-            send_unicode_text(&rt, text, input.press_enter)?;
-            Ok(ActionOutcome::new(
-                "send_input_unicode",
-                format!(
-                    "Typed {} chars (enter={})",
-                    text.chars().count(),
-                    input.press_enter
-                ),
-            ))
-        })
-        .await
+        blocking(session, move || typing::type_text(&rt, &input, give_back)).await
     }
 
     async fn hotkey(&self, input: &KeysInput) -> WinUseResult<ActionOutcome> {
@@ -1095,21 +971,6 @@ impl IsolationManager {
 mod tests {
     use super::*;
     use winuse_common::PointerButton;
-
-    /// Clicking the label "Password" of a web form puts the focus into the password field. The
-    /// label itself is harmless, so the text went there.
-    #[test]
-    fn a_label_does_not_lead_text_into_a_password_field() {
-        let control = |is_password: bool| ElementNode {
-            is_password,
-            ..Default::default()
-        };
-        let code = |focused| ensure_focus_takes_text(focused).map_err(|e| e.code());
-        assert_eq!(code(Ok(Some(control(true)))), Err("POLICY_DENIED"));
-        assert_eq!(code(Err("no answer".into())), Err("STALE_ELEMENT"));
-        assert_eq!(code(Ok(Some(control(false)))), Ok(()));
-        assert_eq!(code(Ok(None)), Ok(()));
-    }
 
     /// Something that answers like a guest agent, and notes what it was asked.
     async fn guest(

@@ -46,7 +46,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetSystemMetrics, PostMessageW, SetCursorPos, SM_CXVIRTUALSCREEN,
     SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOWNORMAL,
-    WM_CHAR, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_LBUTTONDOWN, WM_LBUTTONUP,
 };
 
 const DETACHED_PROCESS: u32 = 0x0000_0008;
@@ -687,37 +687,12 @@ pub fn post_background_click(
     }
 }
 
-/// Send text straight to a control via WM_CHAR, without moving the focus. False when it does
-/// not take any. A person who takes over stops it.
+/// Tell the program in front that a key has come up, one that was not down. Characters that are
+/// typed are no keys for WPF, and it asks which buttons can be used only after a key.
 #[cfg(windows)]
-pub fn post_background_text(
-    runtime: &RuntimeState,
-    hwnd_val: isize,
-    text: &str,
-) -> WinUseResult<bool> {
-    /// Characters between two looks at whether it may go on.
-    const AT_ONCE: usize = 32;
-    if hwnd_val == 0 {
-        return Ok(false);
-    }
-    let hwnd = HWND(hwnd_val as *mut std::ffi::c_void);
-    let generation = runtime.stop_generation();
-    for (n, unit) in text.encode_utf16().enumerate() {
-        if n % AT_ONCE == 0 {
-            still_in_control(runtime, generation)?;
-        }
-        // SAFETY: posts a message; a window that is gone is an error.
-        if unsafe { PostMessageW(hwnd, WM_CHAR, WPARAM(unit as usize), LPARAM(0)) }.is_err() {
-            if n == 0 {
-                return Ok(false);
-            }
-            // Typing all of it again would write the first part twice.
-            return Err(WinUseError::Internal(format!(
-                "the program stopped taking text after {n} characters; look at the field before you go on"
-            )));
-        }
-    }
-    Ok(true)
+pub fn send_key_up(runtime: &Arc<RuntimeState>) -> WinUseResult<()> {
+    runtime.ensure_may_go_on()?;
+    send(&[vk_input(VK_SHIFT, true)])
 }
 
 /// The longest time between the two clicks of a double click, as the person has set it.

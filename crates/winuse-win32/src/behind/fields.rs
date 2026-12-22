@@ -174,12 +174,12 @@ fn is_read_only(field: isize) -> bool {
 }
 
 /// Whether a field has room for more than one line.
-fn has_lines(field: isize) -> bool {
+pub fn has_lines(field: isize) -> bool {
     style_of(field) & ES_MULTILINE as u32 != 0 || class_of(field).eq_ignore_ascii_case("scintilla")
 }
 
 /// Wait until a field has the cursor. False when it does not get it in time.
-fn wait_for_cursor(field: isize, within: Duration) -> bool {
+pub fn wait_for_cursor(field: isize, within: Duration) -> bool {
     let since = Instant::now();
     loop {
         if about_the_thread_of(field).is_some_and(|it| it.hwndFocus == window(field)) {
@@ -204,7 +204,7 @@ fn enter_field(runtime: &RuntimeState, field: isize, at: (i32, i32)) -> WinUseRe
 }
 
 /// Put the cursor of a field where the text is to go.
-fn place_cursor(hwnd: isize, into: Into) {
+pub fn place_cursor(hwnd: isize, into: Into) {
     const EM_SETSEL: u32 = 0x00B1;
     /// The same for the editor in Notepad++ and many others.
     const SCI_SETSEL: u32 = 2160;
@@ -231,7 +231,7 @@ fn is_empty_mask(text: &str) -> bool {
 }
 
 /// Put a text into a field as a whole. The program can undo it in one step.
-fn put_text_in(runtime: &RuntimeState, field: isize, text: &str) -> WinUseResult<()> {
+pub fn put_text_in(runtime: &RuntimeState, field: isize, text: &str) -> WinUseResult<()> {
     const EM_REPLACESEL: u32 = 0x00C2;
     const CAN_BE_UNDONE: usize = 1;
     /// Some programs search or calculate with every change.

@@ -49,7 +49,10 @@ use crate::settle::{Judge, Patience, Settled, Verdict};
 mod fields;
 mod front;
 
-pub use fields::{ensure_takes, field_in, field_kind, type_into, FieldKind, Into};
+pub use fields::{
+    ensure_takes, field_in, field_kind, has_lines, place_cursor, put_text_in, type_into,
+    wait_for_cursor, FieldKind, Into,
+};
 pub use front::{KeepsFront, KeysCome, WorksBehind};
 
 /// How long a program may take to answer one message.
