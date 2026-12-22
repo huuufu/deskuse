@@ -33,6 +33,9 @@ const LOST_ACTION_MS: f64 = 180_000.0;
 /// How long the pill stays in the states in which the person is in control.
 const PAUSED_MS: f64 = 60_000.0;
 const HANDED_OVER_MS: f64 = 12_000.0;
+/// The same when the AI has asked the person to do something: they need the button to give
+/// control back when they are done.
+const ASKED_MS: f64 = 600_000.0;
 const STOPPED_MS: f64 = 30_000.0;
 /// How long a message from the AI stays.
 const NOTICE_MS: f64 = 6_000.0;
@@ -452,6 +455,10 @@ impl Scene {
         }
         let from_person = !matches!(self.mode, Mode::Working | Mode::Approval);
         self.set_mode(next, now);
+        if next != Mode::Working {
+            // What the AI said before is over; what it asks for now comes after this.
+            self.activity = Activity::Thinking;
+        }
         self.busy = false;
         if next == Mode::Working {
             if from_person {
@@ -468,6 +475,11 @@ impl Scene {
             self.target_alpha.go(0.0, 120.0, now);
             self.edges.go(0.0, 200.0, now);
         }
+    }
+
+    /// The AI has handed control over and said what for.
+    fn asks(&self) -> bool {
+        self.mode == Mode::HandedOver && matches!(self.activity, Activity::Notice { .. })
     }
 
     fn set_mode(&mut self, mode: Mode, now: f64) {
@@ -583,6 +595,7 @@ impl Scene {
         let status = match self.mode {
             Mode::Working | Mode::Approval => lit,
             Mode::Paused => shown_for < PAUSED_MS,
+            Mode::HandedOver if self.asks() => shown_for < ASKED_MS,
             Mode::HandedOver => shown_for < HANDED_OVER_MS,
             Mode::Stopped => shown_for < STOPPED_MS,
         };

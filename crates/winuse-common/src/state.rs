@@ -12,7 +12,7 @@ use crate::clock::UtcTimestamp;
 use crate::config::random_token;
 use crate::error::{WinUseError, WinUseResult};
 use crate::i18n::{Locale, LocalizedText};
-use crate::live::{LiveCue, LiveHub};
+use crate::live::{live_notice, LiveCue, LiveHub, NoticeLevel};
 use crate::models::{
     ActionLogEntry, EngineState, IsolationMode, ObservationResult, RuntimeEvent, WindowInfo,
 };
@@ -453,6 +453,18 @@ impl RuntimeState {
                 "control returned to AI".into()
             },
         });
+    }
+
+    /// The AI hands control to the person and says what it needs them to do. The overlay shows
+    /// it next to the button that gives control back.
+    pub fn hand_over(&self, what: &str) {
+        self.set_human_takeover(true);
+        if let Some(text) = live_notice(what) {
+            self.cue(LiveCue::Notice {
+                level: NoticeLevel::Attention,
+                text,
+            });
+        }
     }
 
     /// Record a physical human input timestamp (even between AI actions) for cooldown gating.

@@ -9,6 +9,9 @@ pub(crate) fn status(locale: Locale, view: &StatusView) -> String {
     match view.mode {
         Mode::Working => activity(locale, &view.activity),
         Mode::Approval => locale.t("overlay.status.approval").to_string(),
+        Mode::HandedOver if matches!(view.activity, Activity::Notice { .. }) => {
+            activity(locale, &view.activity)
+        }
         Mode::Paused | Mode::HandedOver => locale.t("overlay.status.paused").to_string(),
         Mode::Stopped => locale.t("overlay.status.stopped").to_string(),
     }
@@ -18,7 +21,10 @@ fn activity(locale: Locale, activity: &Activity) -> String {
     let (action, name) = match activity {
         Activity::Thinking => return locale.t("overlay.status.thinking").to_string(),
         Activity::Resumed => return locale.t("overlay.status.resumed").to_string(),
-        Activity::Notice { text, .. } => return text.clone(),
+        // Whose words these are is always said: nobody may take them for DeskUse's own.
+        Activity::Notice { text, .. } => {
+            return locale.tf("overlay.status.notice", &[("text", text)])
+        }
         Activity::Doing { action, name } => (*action, name.as_deref()),
     };
     let named = |with: &'static str, without: &'static str| match name {

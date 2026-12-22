@@ -19,6 +19,9 @@ use crate::models::{EngineState, Rect};
 /// Longest control name a cue carries; the rest is cut and marked with an ellipsis.
 pub const LIVE_NAME_MAX_CHARS: usize = 48;
 
+/// Longest message of the AI that a cue carries.
+pub const LIVE_NOTICE_MAX_CHARS: usize = 90;
+
 /// What kind of thing the AI is doing. Picks the icon and the wording.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -134,6 +137,16 @@ pub enum LiveCue {
 /// A control or program name as a cue may show it: one line, trimmed, at most
 /// [`LIVE_NAME_MAX_CHARS`] characters. `None` when nothing is left to show.
 pub fn live_name(name: &str) -> Option<String> {
+    one_line(name, LIVE_NAME_MAX_CHARS)
+}
+
+/// A message of the AI to the person as a cue may show it: one line of at most
+/// [`LIVE_NOTICE_MAX_CHARS`] characters.
+pub fn live_notice(text: &str) -> Option<String> {
+    one_line(text, LIVE_NOTICE_MAX_CHARS)
+}
+
+fn one_line(name: &str, most: usize) -> Option<String> {
     let mut out = String::new();
     let mut count = 0usize;
     for word in name.split_whitespace() {
@@ -142,7 +155,7 @@ pub fn live_name(name: &str) -> Option<String> {
             count += 1;
         }
         for ch in word.chars().filter(|c| !c.is_control()) {
-            if count >= LIVE_NAME_MAX_CHARS {
+            if count >= most {
                 while out.ends_with(' ') {
                     out.pop();
                 }
@@ -284,6 +297,13 @@ mod tests {
         assert!(shown.ends_with('\u{2026}'));
         let exact = "x".repeat(LIVE_NAME_MAX_CHARS);
         assert_eq!(live_name(&exact), Some(exact.clone()));
+        let notice = "Filling in the form\n(3 of 8)";
+        assert_eq!(
+            live_notice(notice).as_deref(),
+            Some("Filling in the form (3 of 8)")
+        );
+        let long = live_notice(&"x".repeat(500)).unwrap();
+        assert_eq!(long.chars().count(), LIVE_NOTICE_MAX_CHARS + 1);
     }
 
     #[test]

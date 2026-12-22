@@ -48,6 +48,7 @@ mod chrome_ext;
 mod desktop;
 mod find;
 mod live;
+mod people;
 mod programs;
 mod read;
 mod schema;
@@ -679,6 +680,7 @@ impl ToolRegistry {
             "desktop_find" => self.find(args).await,
             "desktop_read" => self.read(args).await,
             "desktop_zoom" => self.zoom(args).await,
+            "desktop_notify" => self.notify(args),
             "desktop_switch_mode" => {
                 let mode_str = args
                     .get("mode")
@@ -735,25 +737,7 @@ impl ToolRegistry {
                     risk,
                 ))
             }
-            "desktop_request_human" => {
-                // `prompt` is optional: asking for a human must never fail on a missing text.
-                let prompt = args
-                    .get("prompt")
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|p| !p.is_empty())
-                    .unwrap_or(DEFAULT_HUMAN_PROMPT);
-                self.runtime.set_human_takeover(true);
-                Ok((
-                    vec![text_content(json!({
-                        "status": "WAITING_FOR_HUMAN",
-                        "prompt": prompt,
-                        "instruction": "Human takeover enabled. Tell the user clearly what they need to do, and wait for their reply before calling desktop tools again."
-                    }))],
-                    format!("requested human intervention: {}", truncate(prompt, 80)),
-                    RiskLevel::L0ReadOnly,
-                ))
-            }
+            "desktop_request_human" => self.request_human(args).await,
 
             // ======================== SHELL & PROCESS TOOLS ========================
             "shell_start" => {
@@ -1755,6 +1739,7 @@ fn map_unified_action_name(action: &str) -> &str {
         "find" | "desktop_find" => "desktop_find",
         "read" | "read_text" | "get_text" | "desktop_read" => "desktop_read",
         "zoom" | "desktop_zoom" => "desktop_zoom",
+        "notify" | "say" | "desktop_notify" => "desktop_notify",
         "switch_mode" | "desktop_switch_mode" => "desktop_switch_mode",
         "request_human" | "desktop_request_human" => "desktop_request_human",
         "shell" | "run" | "cmd" | "powershell" | "shell_start" => "shell_start",
@@ -1953,7 +1938,7 @@ mod tests {
             compact_tool_mode: false,
             ..Default::default()
         });
-        assert_eq!(defs.len(), 39);
+        assert_eq!(defs.len(), 40);
         let banned = [
             "high-speed",
             "ripgrep-speed",
@@ -2116,7 +2101,7 @@ mod tests {
             compact_tool_mode: false,
             ..on.clone()
         });
-        assert_eq!(full.len(), 39 + chrome_ext::CHROME_ACTIONS.len());
+        assert_eq!(full.len(), 40 + chrome_ext::CHROME_ACTIONS.len());
         for d in full
             .iter()
             .filter(|d| d["name"].as_str().unwrap_or("").starts_with("chrome_"))
@@ -2159,7 +2144,7 @@ mod tests {
             compact_tool_mode: false,
             ..on.clone()
         });
-        assert_eq!(full.len(), 39 + chrome_ext::CHROME_ACTIONS.len() - 1);
+        assert_eq!(full.len(), 40 + chrome_ext::CHROME_ACTIONS.len() - 1);
 
         let mut no_files = on.clone();
         no_files.system_tools.chrome_allow_javascript = true;

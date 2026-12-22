@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   call.
 - `window_control` puts a window into a half or a quarter of the screen, in the
   middle, or on the next monitor.
+- `notify` shows the person one line of the AI in the status pill, for example
+  how far a longer task is.
+- `request_human` shows on the screen what the person is asked to do, next to
+  the button that gives control back, and can wait for that (`timeout_ms`).
 - Live overlay: while the AI works, DeskUse draws a pointer of its own that flies
   to where the AI acts, with a soft light around it and the words "Controlling
   the pointer". Clicks, drags, scrolling, typing and shortcuts each have their
@@ -99,6 +103,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returns its handle and a screenshot. `timeout_ms` changes the wait.
 - `move_resize` places the visible edges of a window. The invisible border
   around it used to count, so two windows next to each other had a gap.
+- `--full-tools` lists 40 tools: `desktop_find`, `desktop_move`, `desktop_read`,
+  `desktop_zoom` and `desktop_notify` are new.
 - `control_guard.enable_amber_border` now switches the lit screen edges. The old
   border was on the main screen only, and so late that short actions ended before
   it appeared.

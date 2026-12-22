@@ -113,7 +113,7 @@ fn hold_arg() -> Value {
 }
 
 pub(super) fn winuse_super_tool_def(cfg: &AppConfig) -> Value {
-    let mut groups = vec!["GUI Computer Use (observe/find/focus_window/click/move/type/hotkey/scroll/drag/window_control/launch_app/clipboard/wait/read/zoom/batch)"];
+    let mut groups = vec!["GUI Computer Use (observe/find/focus_window/click/move/type/hotkey/scroll/drag/window_control/launch_app/clipboard/wait/read/zoom/notify/batch)"];
     let mut allowed_actions: Vec<&'static str> = vec![
         "observe",
         "list_windows",
@@ -131,6 +131,7 @@ pub(super) fn winuse_super_tool_def(cfg: &AppConfig) -> Value {
         "wait",
         "read",
         "zoom",
+        "notify",
         "batch",
         "status",
         "switch_mode",
@@ -319,7 +320,7 @@ Key rules for reliable GUI control: \
             "prefer_cursorless": { "type": "boolean", "default": true },
             "modifiers": { "type": "array", "items": { "type": "string" }, "description": "Keys held during click, scroll and drag: ctrl, shift, alt, win." },
             "hold_ms": { "type": "integer", "minimum": 0, "maximum": HOLD_MS_MAX, "description": "For click and hotkey: hold the button or the keys this long." },
-            "text": { "type": "string", "description": "Unicode text to type or write to clipboard." },
+            "text": { "type": "string", "description": "Unicode text to type, to write to the clipboard, or to show to the person (notify)." },
             "clear_first": { "type": "boolean", "default": false, "description": "For type: replace what is in the field. Otherwise the text is added at the end." },
             "press_enter": { "type": "boolean", "default": false },
             "keys": { "type": "array", "items": { "type": "string" }, "description": "Shortcut keys, e.g. ['ctrl','f'] or ['enter']." },
@@ -354,9 +355,10 @@ Key rules for reliable GUI control: \
             "wait_for_window_title": { "type": "string", "description": "For wait: until a window with this in its title is open." },
             "until": { "type": "string", "enum": ["change", "rest"], "description": "For wait: until something on the screen changes, or until nothing does any more." },
             "gone": { "type": "boolean", "default": false, "description": "For wait: until what find or wait_for_window_title names is no longer there." },
-            "timeout_ms": { "type": "integer", "description": "For wait: give up with TIMEOUT after this (default 8000, at most 30000). For launch_app: how long to wait for its window (default 5000). For shell_start: how long to wait for output." },
+            "timeout_ms": { "type": "integer", "description": "For wait: give up with TIMEOUT after this (default 8000, at most 30000). For launch_app: how long to wait for its window (default 5000). For request_human: wait this long for the person to give control back (default 0, at most 600000). For shell_start: how long to wait for output." },
             "region": { "type": "array", "items": { "type": "number" }, "description": "For zoom: [left, top, right, bottom] in the pixels of the last picture." },
             "selection": { "type": "boolean", "default": false, "description": "For read: only what is selected in the control with the keyboard focus." },
+            "level": { "type": "string", "enum": ["info", "success", "attention"], "description": "For notify." },
             "mode": { "type": "string", "enum": ["host", "vdesktop", "sandbox", "hyperv"] },
             "prompt": { "type": "string", "description": "For request_human: what the user needs to do (optional; a generic prompt is used when omitted)." },
             "reason": { "type": "string" }
@@ -472,7 +474,7 @@ pub(super) fn build_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
 
     let mut defs = vec![
         winuse_super_tool_def(cfg),
-        // 18 GUI Computer Use tools
+        // 19 GUI Computer Use tools
         tool_def("desktop_status", "Inspect DeskUse engine state, isolation backends, monitor topology, capture timings, and recent actions.", json!({"type":"object","properties":{"recent_limit":{"type":"integer","minimum":1,"maximum":STATUS_RECENT_ACTIONS_MAX,"default":STATUS_RECENT_ACTIONS_DEFAULT,"description":"How many of the most recent actions to return."}}}), true, false),
         tool_def("desktop_list_windows", "List visible top-level windows with hwnd, title, process name, bounding rect, and responsiveness.", json!({"type":"object","properties":{"filter":{"type":"string","description":"Optional case-insensitive substring: only windows whose title or process name contains it are listed."}}}), true, false),
         tool_def("desktop_observe", "Screen/window capture (including popup/dropdown overlays) + UIA controls + optional offline WinRT OCR + PII redaction + Set-of-Mark numbered screenshot. Captures the whole monitor selected by monitor_index unless hwnd is given or a window is pinned with lock_target; target_window only brings that window to the foreground before the capture.", json!({"type":"object","properties":{"hwnd":{"type":"integer","description":"Capture only this window."},"target_window":{"type":"string","description":"Window title or process name substring to bring to the foreground before capturing. The screenshot still covers the whole monitor (monitor_index), not just that window."},"monitor_index":{"type":"integer","default":0,"description":"Monitor to capture when no hwnd is given (see desktop_status for the monitor list)."},"include_som":{"type":"boolean","default":true},"include_ocr":{"type":"boolean","description":include_ocr_description(cfg)},"draw_grid":{"type":"boolean","default":false}},"additionalProperties":false}), true, false),
@@ -538,10 +540,14 @@ pub(super) fn build_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
             "timeout_ms": { "type": "integer", "default": 8000, "maximum": 30000 },
             "return_screenshot": { "type": "boolean", "description": "Default true, false for a fixed time." }
         })], &[]), true, false),
+        tool_def("desktop_notify", "Show the person at the PC one short line in the status pill, for example how far a longer task is.", takes(&[json!({
+            "text": { "type": "string", "description": "One line, at most 90 characters are shown." },
+            "level": { "type": "string", "enum": ["info", "success", "attention"], "default": "info" }
+        })], &["text"]), false, false),
         tool_def("desktop_switch_mode", "Switch isolation mode between host, vdesktop, sandbox, and hyperv. A high-risk action: with strict approvals the person is asked every time. sandbox and hyperv are refused (POLICY_DENIED) unless the person configured a guest agent on another machine in config.json.", json!({"type":"object","properties":{"mode":{"type":"string","enum":["host","vdesktop","sandbox","hyperv"]},"reason":{"type":"string"}},"required":["mode"],"additionalProperties":false}), false, false),
         // Not read-only: the call starts a human takeover, which refuses every further action
         // until the person resumes and ends session grants.
-        tool_def("desktop_request_human", "Pause automation and hand control to the human user (for CAPTCHAs, passwords, 2FA, or payments). This starts a human takeover (a state change, not a read): the server refuses AI actions until the user resumes AI control.", json!({"type":"object","properties":{"prompt":{"type":"string","description":"What the user needs to do. Optional: a generic prompt is used when omitted."}},"additionalProperties":false}), false, false),
+        tool_def("desktop_request_human", "Pause automation and hand control to the human user (for CAPTCHAs, passwords, 2FA, or payments). This starts a human takeover (a state change, not a read): the server refuses AI actions until the user resumes AI control.", json!({"type":"object","properties":{"prompt":{"type":"string","description":"What the user needs to do; it is shown on their screen. Optional: a generic prompt is used when omitted."},"timeout_ms":{"type":"integer","default":0,"maximum":600000,"description":"Wait this long for the user to give control back; the answer is then RESUMED."}},"additionalProperties":false}), false, false),
     ];
 
     if cfg.system_tools.enable_shell {
