@@ -120,6 +120,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the AI begins to work and removed after a minute without an action. Every
   running server had them all day, also those of apps that did not use them, and
   each made every movement of the mouse a little slower.
+- Taking secrets out of the names of 200 controls takes 0.2 ms instead of 13.
+  The date of the policy file was read once for every name; now it is looked at
+  four times a second at most.
 - `control_guard.enable_amber_border` now switches the lit screen edges. The old
   border was on the main screen only, and so late that short actions ended before
   it appeared.

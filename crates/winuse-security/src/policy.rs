@@ -250,6 +250,8 @@ pub struct PolicyEngine {
     pinned_runtime_secrets: RwLock<Vec<String>>,
     runtime_secrets: RwLock<VecDeque<String>>,
     last_modified: RwLock<Option<SystemTime>>,
+    /// When the file was last looked at for `redact_text`.
+    last_looked: RwLock<Option<Instant>>,
     compiled: RwLock<CompiledPolicy>,
     action_timestamps: RwLock<VecDeque<Instant>>,
     allowed_roots: Vec<String>,
@@ -288,6 +290,7 @@ impl PolicyEngine {
             pinned_runtime_secrets: RwLock::new(Vec::new()),
             runtime_secrets: RwLock::new(VecDeque::new()),
             last_modified: RwLock::new(mtime),
+            last_looked: RwLock::new(None),
             compiled: RwLock::new(CompiledPolicy::compile(raw)),
             action_timestamps: RwLock::new(VecDeque::with_capacity(128)),
             allowed_roots: allowed_roots
@@ -311,6 +314,7 @@ impl PolicyEngine {
             pinned_runtime_secrets: RwLock::new(Vec::new()),
             runtime_secrets: RwLock::new(VecDeque::new()),
             last_modified: RwLock::new(None),
+            last_looked: RwLock::new(None),
             compiled: RwLock::new(CompiledPolicy::compile(PolicyFile::embedded_default())),
             action_timestamps: RwLock::new(VecDeque::with_capacity(128)),
             allowed_roots: Vec::new(),
@@ -465,6 +469,19 @@ impl PolicyEngine {
         }
     }
 
+    /// The same for what runs a few hundred times for one screenshot, once for every control in
+    /// it: the file is looked at four times a second at most.
+    fn reload_now_and_then(&self) {
+        const OFTEN_ENOUGH: Duration = Duration::from_millis(250);
+        let now = Instant::now();
+        let recently = |at: &Instant| now.saturating_duration_since(*at) < OFTEN_ENOUGH;
+        if self.last_looked.read().as_ref().is_some_and(recently) {
+            return;
+        }
+        *self.last_looked.write() = Some(now);
+        self.reload_if_changed();
+    }
+
     pub fn approval_timeout_sec(&self) -> u64 {
         self.reload_if_changed();
         self.compiled.read().raw.default_approval_timeout_sec
@@ -480,7 +497,7 @@ impl PolicyEngine {
     }
 
     pub fn redact_text(&self, text: &str) -> String {
-        self.reload_if_changed();
+        self.reload_now_and_then();
         let mut out = self.compiled.read().redactor.redact_text(text);
         let pinned = self.pinned_runtime_secrets.read();
         let ephemeral = self.runtime_secrets.read();
