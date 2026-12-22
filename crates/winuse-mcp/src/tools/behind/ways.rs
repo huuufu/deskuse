@@ -535,6 +535,12 @@ impl Typing {
             return Err(needs_the_front("Pressing Enter in this field"));
         }
         self.ensure_can_change(target)?;
+        if let Ok(position) = self.text.trim().parse() {
+            let slider = child_at(target.surface, target.point);
+            if move_slider(runtime, slider, position)? {
+                return self.done("bg_text");
+            }
+        }
         let how = match self.clear_first {
             true => Fill::Replace,
             false => Fill::Append,

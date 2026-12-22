@@ -258,6 +258,32 @@ pub fn put_text_in(runtime: &RuntimeState, field: isize, text: &str) -> WinUseRe
     }
 }
 
+/// Move a slider of Windows to a position, and tell its program as the slider itself does. False
+/// when the window is none, or does not go there.
+pub fn move_slider(runtime: &RuntimeState, slider: isize, to: i32) -> WinUseResult<bool> {
+    const TBM_GETPOS: u32 = 0x0400;
+    const TBM_SETPOS: u32 = 0x0405;
+    const TBS_VERT: u32 = 2;
+    const TB_THUMBPOSITION: usize = 4;
+    const TB_ENDTRACK: usize = 8;
+    let class = class_of(slider).to_ascii_lowercase();
+    if !class.contains("msctls_trackbar32") || !is_enabled(slider) {
+        return Ok(false);
+    }
+    runtime.ensure_may_go_on()?;
+    // SAFETY: a plain call; a window that is gone has no parent.
+    let parent = unsafe { GetAncestor(window(slider), GA_PARENT) }.0 as isize;
+    let scrolled = match style_of(slider) & TBS_VERT {
+        0 => WM_HSCROLL,
+        _ => WM_VSCROLL,
+    };
+    ask(slider, TBM_SETPOS, 1, to as isize);
+    let position = (to as u16 as usize) << 16;
+    ask(parent, scrolled, TB_THUMBPOSITION | position, slider);
+    ask(parent, scrolled, TB_ENDTRACK, slider);
+    Ok(ask(slider, TBM_GETPOS, 0, 0) == Some(to as usize))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

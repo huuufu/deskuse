@@ -18,6 +18,11 @@ const LOOKED_AT_MAX: usize = 3_000;
 /// Controls that text is typed into.
 const FIELDS: [&str; 4] = ["Edit", "ComboBox", "Document", "Spinner"];
 
+/// Whether a control takes what is typed. A slider takes a number.
+fn takes_text(kind: &str) -> bool {
+    FIELDS.contains(&kind) || kind == "Slider"
+}
+
 /// What a call looks for.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Wanted {
@@ -158,7 +163,7 @@ impl Wanted {
                     Some(anchors) => anchors.iter().map(|a| distance(*a, el.rect)).min()?,
                 };
                 let rank = Rank {
-                    no_field: self.for_text && !FIELDS.contains(&el.control_type.as_str()),
+                    no_field: self.for_text && !takes_text(&el.control_type),
                     likeness: likeness(&text, self.exact, el)?,
                     // What can be used goes before a plain text next to it, what is enabled
                     // before what is not.

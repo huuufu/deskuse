@@ -56,10 +56,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The action `find` lists what fits without touching anything. `scroll` with
   `find` scrolls until it is in view.
 - `type` takes more than text for a field: for a drop-down list the text of one of
-  its entries, which is clicked then, and for a date or a time `2026-12-24`,
-  `18:05` or `2026-12-24T18:05`. Each part of a date goes to where the field has
-  it, in the order of the country, in pages as well as in the fields of Windows
-  and of Qt.
+  its entries, which is clicked then, for a slider a number, and for a date or a
+  time `2026-12-24`, `18:05` or `2026-12-24T18:05`. Each part of a date goes to
+  where the field has it, in the order of the country, in pages as well as in the
+  fields of Windows and of Qt.
 - When a field shows something else than what was typed into it, because it has a
   limit, changes the text or did not take all of it, the answer says what it
   shows (`shows`).

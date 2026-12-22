@@ -29,10 +29,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WindowFromPoint, BM_CLICK, ES_MULTILINE, ES_NUMBER, ES_PASSWORD, ES_READONLY, GA_PARENT,
     GA_ROOT, GET_WINDOW_CMD, GUITHREADINFO, GWL_EXSTYLE, GWL_STYLE, GW_CHILD, GW_HWNDNEXT,
     HTTRANSPARENT, HWND_TOP, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SW_SHOWNOACTIVATE, WA_ACTIVE, WM_ACTIVATE, WM_CHAR, WM_GETTEXTLENGTH, WM_KEYDOWN, WM_KEYUP,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCHITTEST, WM_NULL, WM_SETFOCUS, WM_SYSKEYDOWN, WM_SYSKEYUP, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT,
+    SW_SHOWNOACTIVATE, WA_ACTIVE, WM_ACTIVATE, WM_CHAR, WM_GETTEXTLENGTH, WM_HSCROLL, WM_KEYDOWN,
+    WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_NCHITTEST, WM_NULL, WM_SETFOCUS, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_VSCROLL,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT,
 };
 use winuse_common::{ElementNode, Rect, RuntimeState, WinUseError, WinUseResult};
 
@@ -50,8 +50,8 @@ mod fields;
 mod front;
 
 pub use fields::{
-    ensure_takes, field_in, field_kind, has_lines, place_cursor, put_text_in, type_into,
-    wait_for_cursor, FieldKind, Into,
+    ensure_takes, field_in, field_kind, has_lines, move_slider, place_cursor, put_text_in,
+    type_into, wait_for_cursor, FieldKind, Into,
 };
 pub use front::{KeepsFront, KeysCome, WorksBehind};
 

@@ -22,7 +22,11 @@ pub(super) enum Wants {
 
 impl ToolRegistry {
     /// Look closer at the control that text is meant for, and turn to the field inside of it.
-    pub(super) async fn what_takes_text(&self, aimed: &mut Aimed) -> WinUseResult<Wants> {
+    pub(super) async fn what_takes_text(
+        &self,
+        aimed: &mut Aimed,
+        text: &str,
+    ) -> WinUseResult<Wants> {
         let target = aimed.known.as_ref().or(aimed.live.as_ref());
         let Some(el) = target.filter(|_| self.is_host_desktop()).cloned() else {
             return Ok(Wants::Text);
@@ -39,7 +43,7 @@ impl ToolRegistry {
                     .into(),
             ));
         }
-        let is_more = matches!(el.control_type.as_str(), "ComboBox" | "Spinner");
+        let is_more = matches!(el.control_type.as_str(), "ComboBox" | "Spinner" | "Slider");
         if !is_more || el.source == "ocr" {
             return Ok(Wants::Text);
         }
@@ -51,6 +55,15 @@ impl ToolRegistry {
         match answer.unwrap_or(ForText::Takes) {
             ForText::Takes => Ok(Wants::Text),
             ForText::Choose => Ok(Wants::Entry(Box::new(el))),
+            ForText::Number { least, most } => {
+                let number = text.trim().parse::<f64>().ok();
+                match number.filter(|number| (least..=most).contains(number)) {
+                    Some(_) => Ok(Wants::Text),
+                    None => Err(WinUseError::InvalidParams(format!(
+                        "This slider takes a number from {least} to {most}. Nothing was changed."
+                    ))),
+                }
+            }
             ForText::ReadOnly => Err(WinUseError::NotSupported(
                 "This field is read-only, so nothing was typed.".into(),
             )),

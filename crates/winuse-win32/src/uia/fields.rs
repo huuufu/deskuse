@@ -12,8 +12,8 @@ use windows::Win32::UI::Accessibility::{
     TreeScope_Descendants, UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId,
     UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_ExpandCollapsePatternId,
     UIA_HeaderItemControlTypeId, UIA_IsTextPatternAvailablePropertyId,
-    UIA_LegacyIAccessiblePatternId, UIA_RangeValuePatternId, UIA_SpinnerControlTypeId,
-    UIA_ValuePatternId, UIA_WindowControlTypeId,
+    UIA_LegacyIAccessiblePatternId, UIA_RangeValuePatternId, UIA_SliderControlTypeId,
+    UIA_SpinnerControlTypeId, UIA_ValuePatternId, UIA_WindowControlTypeId,
 };
 use winuse_common::{ElementNode, Rect};
 
@@ -31,6 +31,8 @@ pub enum ForText {
     ReadOnly,
     /// It is a list, and takes only one of its entries.
     Choose,
+    /// It is a slider, and takes a number between these two.
+    Number { least: f64, most: f64 },
 }
 
 /// Ask what a control does with text.
@@ -206,7 +208,15 @@ unsafe fn for_text(
         let node = describe(&inside, Some(control.hwnd))?;
         return Some(ForText::In(Box::new(node)));
     }
-    if el.CurrentControlType().ok()? == UIA_ComboBoxControlTypeId {
+    let kind = el.CurrentControlType().ok()?;
+    if kind == UIA_SliderControlTypeId {
+        let limits = pattern::<IUIAutomationRangeValuePattern>(&el, UIA_RangeValuePatternId)?;
+        return Some(ForText::Number {
+            least: limits.CurrentMinimum().ok()?,
+            most: limits.CurrentMaximum().ok()?,
+        });
+    }
+    if kind == UIA_ComboBoxControlTypeId {
         let takes = el.GetCurrentPropertyValue(UIA_IsTextPatternAvailablePropertyId);
         let takes = takes.ok().and_then(|it| bool::try_from(&it).ok());
         // A date is one for Windows Forms, and has neither text nor entries to tell of.

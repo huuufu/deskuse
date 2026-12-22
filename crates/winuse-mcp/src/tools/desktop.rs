@@ -1669,7 +1669,7 @@ impl ToolRegistry {
                 .aim_again(&aimed, &spot, Care::Text, LABEL, &shown)
                 .await?;
         }
-        if let Wants::Entry(list) = self.what_takes_text(&mut aimed).await? {
+        if let Wants::Entry(list) = self.what_takes_text(&mut aimed, text).await? {
             shown.done();
             return self.choose_entry(args, &aimed, *list, text).await;
         }

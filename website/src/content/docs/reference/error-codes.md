@@ -325,7 +325,7 @@ A control that the last picture does not show is listed without a place. In a ba
 
 - a required argument is missing (`missing 'text'`, `click requires 'find', 'element_id', 'menu' or both '(x, y)' coordinates`, `window_control requires 'window_action' …`);
 - `desktop_clipboard` called directly without a valid `action` (`missing 'action' for clipboard (expected "read" or "write")`, `unknown clipboard action '…' (expected "read" or "write")`);
-- `type` of something else than a date into a field for one (`This field takes a date, written like 2026-12-24. Nothing was typed.`; the same for a time and a month);
+- `type` of something else than a date into a field for one (`This field takes a date, written like 2026-12-24. Nothing was typed.`; the same for a time and a month), or of something else than a number between its limits into a slider;
 - a `filter` on `list_windows` or `browser_list_tabs` that is not a string (`'filter' must be a string`) or longer than 256 characters (`'filter' is too long (at most 256 characters)`);
 - an unknown tool or action (`unknown tool or action '<name>'. The actions are: …`), or an unknown operation of `window_control` (`unknown window action '<name>' (one of: …)`);
 - `find` without a text or with more than 200 characters, an empty `near`, or an unknown `role`;

@@ -8,10 +8,10 @@ use std::time::{Duration, Instant};
 use winuse_common::{ElementNode, Rect, RuntimeState, WinUseError, WinUseResult};
 use winuse_win32::{
     child_at, ensure_cursor_in_a_field, ensure_takes, field_kind, focus_window, has_lines, is_wpf,
-    page_at, place_cursor, post_text, put_text_in, send_hotkey, send_key_up, send_mouse_click,
-    send_unicode_text, uia_element_at_point_checked, uia_focused_element_checked, uia_for_text,
-    uia_set_value, wait_for_cursor, window_from_point, ClickStyle, ControlAt, FieldKind, Fill,
-    FocusProbe, ForText, Hands, Into, Moment, MomentField, UiaActionError,
+    move_slider, page_at, place_cursor, post_text, put_text_in, send_hotkey, send_key_up,
+    send_mouse_click, send_unicode_text, uia_element_at_point_checked, uia_focused_element_checked,
+    uia_for_text, uia_set_value, wait_for_cursor, window_from_point, ClickStyle, ControlAt,
+    FieldKind, Fill, FocusProbe, ForText, Hands, Into, Moment, MomentField, UiaActionError,
 };
 
 use crate::{ActionOutcome, TypeInput};
@@ -209,6 +209,11 @@ impl<'a> Field<'a> {
         else {
             return Ok(false);
         };
+        if let Some(position) = input.text.trim().parse().ok().filter(|_| slider) {
+            if move_slider(rt, self.window, position)? {
+                return Ok(true);
+            }
+        }
         let into = match slider || input.clear_first {
             true => Fill::Replace,
             false => Fill::OnlyIfEmpty,
