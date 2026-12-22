@@ -173,6 +173,13 @@ impl Questions {
             }
         }
     }
+
+    /// The next answer may take what is left until `deadline`, and no more than one question
+    /// may.
+    fn limit_until(&self, deadline: Instant) {
+        let left = deadline.saturating_duration_since(Instant::now());
+        self.limit(left.min(BULK_LIMIT).max(Duration::from_millis(100)));
+    }
 }
 
 thread_local! {
@@ -232,6 +239,10 @@ pub(super) unsafe fn collect(
             complete = false;
             break;
         }
+        // Whatever ran before may have left a much longer limit behind.
+        if let Some(questions) = questions {
+            questions.limit_until(deadline);
+        }
         let root = if hwnd == 0 {
             uia.GetRootElement()
         } else {
@@ -248,6 +259,9 @@ pub(super) unsafe fn collect(
             _ => false,
         };
         if !answered {
+            if let Some(questions) = questions {
+                questions.limit_until(deadline);
+            }
             complete &= walk(uia, root, hwnd, req, deadline, cancel, &mut found);
         }
     }
@@ -315,7 +329,7 @@ unsafe fn ask(
     };
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
-        questions.limit(left.min(BULK_LIMIT).max(Duration::from_millis(100)));
+        questions.limit_until(deadline);
         let answer = root
             .FindAllBuildCache(TreeScope_Subtree, &question, &questions.details)
             .and_then(|all| all.Length().map(|n| (all, n)));
@@ -496,20 +510,21 @@ unsafe fn walk(
         return false;
     };
     let window = req.hwnd.or((hwnd != 0).then_some(hwnd));
+    // Looked at between all questions: a program that hangs takes its time for every one.
+    let time_is_up = || cancel.load(Ordering::Acquire) || Instant::now() >= deadline;
     let mut visited = 0;
     let mut stack = vec![(root, 0u32)];
     while let Some((node, depth)) = stack.pop() {
-        if cancel.load(Ordering::Acquire)
-            || Instant::now() >= deadline
-            || visited >= MOST_VISITED
-            || found.elements.len() >= req.max_elements * 2
-        {
+        if time_is_up() || visited >= MOST_VISITED || found.elements.len() >= req.max_elements * 2 {
             return false;
         }
         visited += 1;
         let hidden = node.CurrentIsOffscreen().is_ok_and(|b| b.as_bool());
         if hidden && depth > 0 {
             continue;
+        }
+        if time_is_up() {
+            return false;
         }
         if let Some(described) = describe_live(&node, window) {
             found.add(described, req.capture_rect);
@@ -518,6 +533,9 @@ unsafe fn walk(
             let mut children = Vec::new();
             let mut next = walker.GetFirstChildElement(&node);
             while let Ok(child) = next {
+                if time_is_up() {
+                    return false;
+                }
                 next = walker.GetNextSiblingElement(&child);
                 children.push((child, depth + 1));
                 if children.len() >= MOST_CHILDREN {
