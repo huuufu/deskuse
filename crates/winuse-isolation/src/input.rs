@@ -60,7 +60,7 @@ impl ClickInput {
 pub struct TypeInput {
     /// The control the text goes to. Without it and without a place: where the focus is.
     pub element: Option<ElementNode>,
-    /// Click here first, in screen pixels.
+    /// Where it is clicked first, in screen pixels; the middle of the control without it.
     pub screen_xy: Option<(i32, i32)>,
     pub text: String,
     /// Replace what is there. Otherwise the text is added to it.
@@ -79,6 +79,13 @@ impl Default for TypeInput {
             press_enter: false,
             prefer_cursorless: true,
         }
+    }
+}
+
+impl TypeInput {
+    pub fn point(&self) -> Option<(i32, i32)> {
+        self.screen_xy
+            .or_else(|| self.element.as_ref().map(|e| e.rect.center()))
     }
 }
 

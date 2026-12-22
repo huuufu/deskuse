@@ -17,7 +17,7 @@ use winuse_win32::{
     observe_fast_visual, post_background_click, post_background_text, send_hotkey,
     send_mouse_click, send_mouse_drag, send_mouse_move, send_mouse_scroll, send_unicode_text,
     uia_invoke_element, uia_scroll_element, uia_set_value, virtual_screen_rect, wait_until_settled,
-    watch_from_now, ClickStyle, ObserveParams, Patience, UiaActionError,
+    watch_from_now, ClickStyle, ControlAt, ObserveParams, Patience, UiaActionError,
 };
 
 mod input;
@@ -183,7 +183,7 @@ impl IsolationDriver for HostDriver {
             // 1. Cursorless UIA Invoke/Toggle/Select for single left-click
             if input.prefer_cursorless && input.is_plain() {
                 if let Some(ref el) = input.element {
-                    match uia_invoke_element(el.hwnd, el.rect, &el.name) {
+                    match uia_invoke_element(ControlAt::new(el, input.screen_xy), &el.name) {
                         Ok(method) => {
                             return Ok(ActionOutcome::new(
                                 method.to_string(),
@@ -285,7 +285,11 @@ impl IsolationDriver for HostDriver {
             let mut to_the_end = false;
             if input.prefer_cursorless && !input.press_enter {
                 if let Some(ref el) = input.element {
-                    match uia_set_value(el.hwnd, el.rect, text, !input.clear_first) {
+                    match uia_set_value(
+                        ControlAt::new(el, input.screen_xy),
+                        text,
+                        !input.clear_first,
+                    ) {
                         Ok(method) => {
                             return Ok(ActionOutcome::new(
                                 method.to_string(),
@@ -315,12 +319,8 @@ impl IsolationDriver for HostDriver {
                 }
             }
 
-            let place = input
-                .element
-                .as_ref()
-                .map(|el| (el.rect.center(), el.hwnd))
-                .or_else(|| input.screen_xy.map(|at| (at, 0)));
-            if let Some(((x, y), hwnd)) = place {
+            if let Some((x, y)) = input.point() {
+                let hwnd = input.element.as_ref().map_or(0, |el| el.hwnd);
                 if hwnd != 0 {
                     let _ = focus_window(hwnd);
                 }
@@ -407,7 +407,9 @@ impl IsolationDriver for HostDriver {
                 .as_ref()
                 .filter(|_| input.modifiers.is_empty())
             {
-                if let Ok(method) = uia_scroll_element(el.hwnd, el.rect, dir, amount) {
+                if let Ok(method) =
+                    uia_scroll_element(ControlAt::new(el, input.screen_xy), dir, amount)
+                {
                     return Ok(ActionOutcome::new(
                         method.to_string(),
                         format!("Cursorless UIA scroll {dir} x{amount}"),

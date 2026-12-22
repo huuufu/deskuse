@@ -1262,7 +1262,7 @@ impl ToolRegistry {
 
         let input = TypeInput {
             element: aimed.element(),
-            screen_xy: aimed.point.filter(|_| clicks_first.is_some()),
+            screen_xy: aimed.point,
             text: text.to_string(),
             clear_first: arg_bool(args, "clear_first").unwrap_or(false),
             press_enter,

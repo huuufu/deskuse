@@ -153,6 +153,25 @@ impl std::fmt::Display for ProbeError {
     }
 }
 
+/// Where to look a control up again right before it is used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ControlAt {
+    pub hwnd: isize,
+    pub rect: Rect,
+    /// A point on it that nothing covers. That is not always its middle.
+    pub at: (i32, i32),
+}
+
+impl ControlAt {
+    pub fn new(control: &ElementNode, at: Option<(i32, i32)>) -> Self {
+        Self {
+            hwnd: control.hwnd,
+            rect: control.rect,
+            at: at.unwrap_or_else(|| control.rect.center()),
+        }
+    }
+}
+
 /// The control at a point of the screen; `Ok(None)` when UI Automation says there is none.
 pub type PointProbe = Result<Option<ElementNode>, ProbeError>;
 
@@ -163,23 +182,20 @@ enum UiaCommand {
         reply: mpsc::Sender<UiaCollectResponse>,
     },
     Invoke {
-        hwnd: isize,
-        rect: Rect,
+        control: ControlAt,
         name: String,
         exec_state: Arc<AtomicU8>,
         reply: mpsc::Sender<Result<&'static str, UiaActionError>>,
     },
     SetValue {
-        hwnd: isize,
-        rect: Rect,
+        control: ControlAt,
         text: String,
         only_if_empty: bool,
         exec_state: Arc<AtomicU8>,
         reply: mpsc::Sender<Result<&'static str, UiaActionError>>,
     },
     Scroll {
-        hwnd: isize,
-        rect: Rect,
+        control: ControlAt,
         direction: String,
         amount: i32,
         cancel: Arc<AtomicBool>,
@@ -367,18 +383,13 @@ pub fn collect_uia_elements(req: UiaCollectRequest) -> UiaCollectResponse {
 ///   `FallbackAllowed` is returned (physical SendInput fallback is safe).
 /// - If COM `Invoke()` ALREADY STARTED and blocks (e.g. opening a modal confirmation dialog),
 ///   `InFlightOrCommitted` is returned so the caller NEVER fires a duplicate physical click.
-pub fn uia_invoke_element(
-    hwnd: isize,
-    rect: Rect,
-    name: &str,
-) -> Result<&'static str, UiaActionError> {
+pub fn uia_invoke_element(control: ControlAt, name: &str) -> Result<&'static str, UiaActionError> {
     let exec_state = Arc::new(AtomicU8::new(UIA_STATE_PENDING));
     let (reply_tx, reply_rx) = mpsc::channel();
     worker()
         .tx
         .send(UiaCommand::Invoke {
-            hwnd,
-            rect,
+            control,
             name: name.to_string(),
             exec_state: Arc::clone(&exec_state),
             reply: reply_tx,
@@ -405,8 +416,7 @@ pub fn uia_invoke_element(
 /// Uses the same atomic Pending/Started/Cancelled state machine to prevent double typing when
 /// `SetValue()` already started before timeout.
 pub fn uia_set_value(
-    hwnd: isize,
-    rect: Rect,
+    control: ControlAt,
     text: &str,
     only_if_empty: bool,
 ) -> Result<&'static str, UiaActionError> {
@@ -415,8 +425,7 @@ pub fn uia_set_value(
     worker()
         .tx
         .send(UiaCommand::SetValue {
-            hwnd,
-            rect,
+            control,
             text: text.to_string(),
             only_if_empty,
             exec_state: Arc::clone(&exec_state),
@@ -507,8 +516,7 @@ pub fn uia_read_text(source: TextOf, max_chars: usize) -> TextAnswer {
 
 /// Attempt cursorless UIA ScrollPattern::Scroll on the target element.
 pub fn uia_scroll_element(
-    hwnd: isize,
-    rect: Rect,
+    control: ControlAt,
     direction: &str,
     amount: i32,
 ) -> Result<&'static str, String> {
@@ -517,8 +525,7 @@ pub fn uia_scroll_element(
     worker()
         .tx
         .send(UiaCommand::Scroll {
-            hwnd,
-            rect,
+            control,
             direction: direction.to_string(),
             amount,
             cancel: Arc::clone(&cancel),
@@ -838,8 +845,7 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                     let _ = reply.send(res);
                 }
                 UiaCommand::Invoke {
-                    hwnd,
-                    rect,
+                    control,
                     name,
                     exec_state,
                     reply,
@@ -848,11 +854,10 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                         continue;
                     }
                     limit(ACTION_LIMIT);
-                    let _ = reply.send(invoke_impl(uia, hwnd, rect, &name, &exec_state));
+                    let _ = reply.send(invoke_impl(uia, control, &name, &exec_state));
                 }
                 UiaCommand::SetValue {
-                    hwnd,
-                    rect,
+                    control,
                     text,
                     only_if_empty,
                     exec_state,
@@ -864,16 +869,14 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                     limit(ACTION_LIMIT);
                     let _ = reply.send(set_value_impl(
                         uia,
-                        hwnd,
-                        rect,
+                        control,
                         &text,
                         only_if_empty,
                         &exec_state,
                     ));
                 }
                 UiaCommand::Scroll {
-                    hwnd,
-                    rect,
+                    control,
                     direction,
                     amount,
                     cancel,
@@ -883,7 +886,7 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                         continue;
                     }
                     limit(ACTION_LIMIT);
-                    let _ = reply.send(scroll_impl(uia, hwnd, rect, &direction, amount, &cancel));
+                    let _ = reply.send(scroll_impl(uia, control, &direction, amount, &cancel));
                 }
                 UiaCommand::ElementAtPoint {
                     x,
@@ -965,11 +968,9 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
 #[cfg(windows)]
 unsafe fn find_element_at_rect(
     uia: &IUIAutomation,
-    hwnd: isize,
-    rect: Rect,
+    ControlAt { hwnd, rect, at }: ControlAt,
 ) -> Result<IUIAutomationElement, String> {
-    let (cx, cy) = rect.center();
-    if let Ok(el) = uia.ElementFromPoint(windows::Win32::Foundation::POINT { x: cx, y: cy }) {
+    if let Ok(el) = uia.ElementFromPoint(POINT { x: at.0, y: at.1 }) {
         return Ok(el);
     }
     if hwnd != 0 {
@@ -1000,8 +1001,7 @@ unsafe fn find_element_at_rect(
 #[cfg(windows)]
 unsafe fn invoke_impl(
     uia: &IUIAutomation,
-    hwnd: isize,
-    rect: Rect,
+    control: ControlAt,
     expected_name: &str,
     exec_state: &AtomicU8,
 ) -> Result<&'static str, UiaActionError> {
@@ -1010,7 +1010,7 @@ unsafe fn invoke_impl(
             "UIA invoke cancelled before lookup".into(),
         ));
     }
-    let el = find_element_at_rect(uia, hwnd, rect).map_err(UiaActionError::FallbackAllowed)?;
+    let el = find_element_at_rect(uia, control).map_err(UiaActionError::FallbackAllowed)?;
     if exec_state.load(Ordering::Acquire) == UIA_STATE_CANCELLED {
         return Err(UiaActionError::FallbackAllowed(
             "UIA invoke cancelled after lookup".into(),
@@ -1074,8 +1074,7 @@ unsafe fn invoke_impl(
 #[cfg(windows)]
 unsafe fn set_value_impl(
     uia: &IUIAutomation,
-    hwnd: isize,
-    rect: Rect,
+    control: ControlAt,
     text: &str,
     only_if_empty: bool,
     exec_state: &AtomicU8,
@@ -1085,7 +1084,7 @@ unsafe fn set_value_impl(
             "UIA set_value cancelled before lookup".into(),
         ));
     }
-    let el = find_element_at_rect(uia, hwnd, rect).map_err(UiaActionError::FallbackAllowed)?;
+    let el = find_element_at_rect(uia, control).map_err(UiaActionError::FallbackAllowed)?;
     if exec_state.load(Ordering::Acquire) == UIA_STATE_CANCELLED {
         return Err(UiaActionError::FallbackAllowed(
             "UIA set_value cancelled after lookup".into(),
@@ -1127,8 +1126,7 @@ fn scroll_position(at: f64, view: f64, length: i32, notches: i32, back: bool) ->
 #[cfg(windows)]
 unsafe fn scroll_impl(
     uia: &IUIAutomation,
-    hwnd: isize,
-    rect: Rect,
+    control: ControlAt,
     direction: &str,
     amount: i32,
     cancel: &AtomicBool,
@@ -1136,7 +1134,7 @@ unsafe fn scroll_impl(
     if cancel.load(Ordering::Acquire) {
         return Err("UIA scroll cancelled after timeout".into());
     }
-    let el = find_element_at_rect(uia, hwnd, rect)?;
+    let el = find_element_at_rect(uia, control)?;
     if cancel.load(Ordering::Acquire) {
         return Err("UIA scroll cancelled after timeout".into());
     }
@@ -1154,14 +1152,14 @@ unsafe fn scroll_impl(
             sp.CurrentHorizontallyScrollable(),
             sp.CurrentHorizontalViewSize(),
             sp.CurrentHorizontalScrollPercent(),
-            rect.width(),
+            control.rect.width(),
         )
     } else {
         (
             sp.CurrentVerticallyScrollable(),
             sp.CurrentVerticalViewSize(),
             sp.CurrentVerticalScrollPercent(),
-            rect.height(),
+            control.rect.height(),
         )
     };
     if !can.map_err(failed)?.as_bool() {
