@@ -269,6 +269,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of three or four, in a tab DeskUse knows already.
 - The extension is version 0.4.0. Run `deskuse chrome-install` once after the
   update; an older extension is refused with a message that says so.
+- `chrome_click` by reference scrolls the page only when the element cannot be
+  clicked where it is, and clicks a point where the element is really on top: a
+  link that wraps onto a second line used to be missed. When something covers the
+  element, the answer names it (`covered_by`).
+- `chrome_type` by reference refuses an element that does not take the keyboard
+  focus. The text used to go to whatever had the focus.
 - `chrome_open` and `chrome_navigate` return when Chrome reports that the page has
   loaded. They looked every 150 ms before. A "leave page?" dialog, or one that
   the new page opens, is reported at once; the call used to wait 20 seconds.
@@ -420,6 +426,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   popup now also end a call that is already running there. A click into an
   embedded frame of another site used to attach the debugger again after the
   stop and to go through.
+- Chrome extension: a click, text or a key reaches the element that was rated, or
+  nothing. If the page has put another element there, or given it another text,
+  the call ends with `STALE_ELEMENT` and nothing is pressed. A click by reference
+  follows an element that has moved.
+- Chrome extension: clicks into a frame of another site could be lost in a tab
+  behind another one, most of all right after the tab was opened. DeskUse now
+  waits until the frame has seen the mouse, and has Chrome draw the tab if it
+  does not.
 - Chrome extension: dragging a tab out of the DeskUse group detaches the debugger
   at once and ends a running call, instead of 20 seconds after the last action.
 

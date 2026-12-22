@@ -1387,7 +1387,10 @@ async function lookThroughFrames(tabId, op, point) {
     const res = out.result || {};
     const element = res.element ? withoutRef(res.element) : null;
     const around = urls.length ? { frames: [...urls] } : {};
-    if (!res.hop) return { element: element ? { ...element, ...around } : null };
+    if (!res.hop) {
+      const mouse = res.mouse_at === undefined ? {} : { mouse_at: res.mouse_at };
+      return { element: element ? { ...element, ...around } : null, ...mouse };
+    }
     const unresolved = (href) => ({
       element: {
         ...element, ...around, frame_unresolved: true, frame_src: res.hop.src || '',
@@ -1556,6 +1559,31 @@ function checkFrames(desc, expect, what) {
   }
 }
 
+// Refuse if `desc` (the element at the point, or with the focus, now) is another one than DeskUse
+// rated: `expect`, as it sends expect_element, has the tag, role, name and input type (null means
+// nothing was there; a name of null is not compared, see name_is_text in dom.js). A page can swap
+// the element or give it another text at any time, also while the person is asked about it.
+//
+// One change of the name is let through: when the very same element (`ref`) has more text than
+// before. Many buttons show a tooltip inside themselves when the mouse arrives, "Save" becomes
+// "Save Ctrl+S". An element without a name gets no such credit: a tooltip that says "Delete" is
+// news that DeskUse has to rate first.
+//
+// DeskUse 2.1 sends no expect_element.
+function checkElement(desc, expect, message) {
+  if (expect === undefined) return;
+  const text = (value) => String(value || '');
+  const sameName = () => {
+    if (expect.name === null) return true;
+    const [now, rated] = [text(desc.name), text(expect.name)];
+    return now === rated || (!!rated && !!desc.ref && desc.ref === expect.ref && now.includes(rated));
+  };
+  const same = desc && expect
+    ? ['tag', 'role', 'type'].every((key) => text(desc[key]) === text(expect[key])) && sameName()
+    : !desc && !expect;
+  if (!same) throw new BridgeError('ELEMENT_CHANGED', `${message} Look again (chrome_read_page or chrome_screenshot) and retry.`);
+}
+
 // Keys that only move the focus away or close something: allowed where typing is not.
 function isMoveAwayKeys(keys) {
   const k = keys.map((s) => String(s).trim().toLowerCase()).filter(Boolean);
@@ -1565,11 +1593,12 @@ function isMoveAwayKeys(keys) {
 
 // Right before text or a key goes to the focused element: refuse a password field and a frame
 // that cannot be looked into (unless the key only moves away), and focus that is now in other
-// frames than DeskUse checked. `done`: what was already done, for the message.
+// frames (`expect.frames`) or on another element (`expect.element`) than DeskUse checked. `done`:
+// what was already done, for the message.
 async function checkFocus(call, tabId, expect, moveAway, done) {
   const { element } = await focusNow(call, tabId);
   const el = element || {};
-  const already = done ? ` (${done} already done)` : '';
+  const already = done ? ` (${done} already)` : '';
   if (!moveAway && el.is_password) {
     throw new BridgeError(
       'PASSWORD_FIELD',
@@ -1585,7 +1614,8 @@ async function checkFocus(call, tabId, expect, moveAway, done) {
         'first (chrome_click), or ask the person.',
     );
   }
-  checkFrames(el, expect, `The keyboard focus${already}`);
+  checkFrames(el, expect.frames, `The keyboard focus${already}`);
+  checkElement(element, expect.element, `The keyboard focus is now on another element than the one DeskUse checked, or the page changed that element${already}.`);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1790,14 +1820,49 @@ const SETTLE_MS = 40;
 // A link that asks for a new tab gets one: how long to wait for it.
 const NEW_TAB_MS = 300;
 
-// Move to (x, y), let Chrome settle if `settle`, then run beforePress (the last check; it
-// returns the modifiers to press with) and click.
-async function clickAt(call, tabId, x, y, button, clickCount, modifiers, settle, beforePress) {
+// Have Chrome draw the tab with all of its frames: a capture does, and its picture is thrown away.
+const DRAW_MS = 1500;
+
+async function drawTab(tabId) {
+  try {
+    await captureScreenshot(tabId, { format: 'jpeg', quality: 1 }, { alone: true, timeoutMs: DRAW_MS });
+  } catch (_) {
+    // A minimized window is not drawn at all.
+  }
+}
+
+// How far an element may be from where the mouse has gone, in CSS pixels, and how long the mouse
+// follows one that moves (a menu that slides in, a page that jumps when a picture has loaded).
+const AIM_SLACK = 1;
+const AIM_STEP_MS = 30;
+const AIM_LIMIT_MS = 2500;
+
+// Move the mouse to `point`, let Chrome settle if `settle`, and look again: `look` answers the
+// point as it is now, or throws. The mouse follows until the point stays where it is, and until
+// a frame of another process at the point has seen it. (Chrome sends the mouse to such a frame
+// by where it last drew it. As long as it has not drawn the frame, in a tab behind, the page gets
+// the mouse instead, and a press would be lost.) Returns the last look, right after which the
+// button may be pressed.
+async function aimMouse(call, point, modifiers, settle, look) {
+  const started = Date.now();
+  let from = point;
+  for (;;) {
+    const sent = Date.now();
+    await moveTo(call, from.x, from.y, modifiers);
+    if (settle) await sleep(SETTLE_BEFORE_PRESS_MS);
+    const now = await look();
+    const still = Math.abs(now.x - from.x) <= AIM_SLACK && Math.abs(now.y - from.y) <= AIM_SLACK;
+    const arrived = now.mouse_at === undefined || now.mouse_at >= sent;
+    if ((still && arrived) || Date.now() - started >= AIM_LIMIT_MS) return now;
+    if (!arrived) await drawTab(call.tabId);
+    await sleep(AIM_STEP_MS);
+    from = now;
+  }
+}
+
+async function press(call, tabId, x, y, button, clickCount, mods) {
   const b = BUTTON_MASK[button] ? button : 'left';
   const n = Math.max(1, Math.min(3, Number(clickCount) || 1));
-  await moveTo(call, x, y, modifiers);
-  if (settle) await sleep(SETTLE_BEFORE_PRESS_MS);
-  const mods = await beforePress();
   for (let i = 1; i <= n; i++) {
     await act(call, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: b, buttons: BUTTON_MASK[b], clickCount: i, modifiers: mods });
     await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: b, buttons: 0, clickCount: i, modifiers: mods });
@@ -1818,7 +1883,7 @@ async function clickAt(call, tabId, x, y, button, clickCount, modifiers, settle,
 //
 // `alone`: answer only when no nudge is under way any more, so that the next capture cannot
 // be answered with the image of one of them.
-async function captureScreenshot(tabId, params, { alone = false } = {}) {
+async function captureScreenshot(tabId, params, { alone = false, timeoutMs = SCREENSHOT_TIMEOUT_MS } = {}) {
   let done = false;
   const main = cdp(tabId, 'Page.captureScreenshot', params).finally(() => {
     done = true;
@@ -1835,9 +1900,13 @@ async function captureScreenshot(tabId, params, { alone = false } = {}) {
       if (!done) await sleep(150);
     }
   })();
-  const shot = await withTimeout(main, SCREENSHOT_TIMEOUT_MS, () => new BridgeError('SCREENSHOT_TIMEOUT', 'Chrome did not draw the tab in time.'));
-  if (alone) await nudging;
-  return shot;
+  try {
+    const shot = await withTimeout(main, timeoutMs, () => new BridgeError('SCREENSHOT_TIMEOUT', 'Chrome did not draw the tab in time.'));
+    if (alone) await nudging;
+    return shot;
+  } finally {
+    done = true;
+  }
 }
 
 // For an answer that comes with a picture (`picture_follows`): let the page show what the input
@@ -2088,6 +2157,7 @@ const HANDLERS = {
         seen = await aimAt(call, tab.id, at);
       }
     }
+    delete seen.mouse_at;
     return { ...facts, ...seen, looked: true };
   },
 
@@ -2125,19 +2195,24 @@ const HANDLERS = {
 
   async click(params, call) {
     return actOnTab(params, call, (tab) => withDebugger(call, tab.id, async () => {
-      const x = Number(params.x);
-      const y = Number(params.y);
+      const point = { x: Number(params.x), y: Number(params.y) };
       const button = params.button || 'left';
       const modifiers = Number(params.modifiers) || 0;
       const settle = await hasClosedFrames(tab.id);
       if (!tab.active) await wakeTab(tab.id);
-      let opensTab = false;
       // After the move (the page sees the pointer arrive and may react) and right before the
-      // press: is the point still in the frames DeskUse checked?
-      const lastCheck = async () => {
+      // press: where is the element now, and is what lies there still what DeskUse rated, in the
+      // same frames?
+      const look = async () => {
         await recheckTab(tab.id, params);
-        const { element } = await hitAt(call, tab.id, x, y);
-        checkFrames(element, params.expect_frames, 'The point to click');
+        const now = await aimAt(call, tab.id, params.ref ? { ref: params.ref } : point);
+        checkFrames(now.element, params.expect_frames, 'The point to click');
+        checkElement(now.element, params.expect_element, 'The page has changed: another element is at the point to click than the one DeskUse checked. Nothing was clicked.');
+        return now;
+      };
+      let opensTab = false;
+      const r = await untilDialog(tab.id, (async () => {
+        const { x, y, element } = await aimMouse(call, point, modifiers, settle, look);
         const link = element && element.tag === 'a' && element.href && !/^javascript:/i.test(element.href);
         // A plain click on a link that opens a new tab makes Chrome bring its window to the
         // front. Ctrl+click opens the same link in a tab behind, without touching the window.
@@ -2145,12 +2220,9 @@ const HANDLERS = {
         const pressWith = plain && link && element.target ? 2 : modifiers;
         // Shift opens a window, not a tab.
         opensTab = !!link && !(pressWith & 8) && (button === 'middle' || (button === 'left' && (pressWith & (2 | 4)) !== 0));
-        return pressWith;
-      };
-      const r = await untilDialog(
-        tab.id,
-        clickAt(call, tab.id, x, y, button, params.click_count, modifiers, settle, lastCheck).then(() => sleep(SETTLE_MS)),
-      );
+        await press(call, tab.id, x, y, button, params.click_count, pressWith);
+        await sleep(SETTLE_MS);
+      })());
       if (opensTab && !r.dialog) await tabOpened(tab.id, NEW_TAB_MS);
       return { dialog: r.dialog || null };
     }));
@@ -2160,9 +2232,11 @@ const HANDLERS = {
     return actOnTab(params, call, (tab) => withDebugger(call, tab.id, async () => {
       // Every step checks, right before it, where the focus is now (see checkFocus). When a
       // dialog interrupts the typing, the call is answered and the steps left are dropped.
+      const expect = { frames: params.expect_frames, element: params.expect_element };
+      let done = '';
       const guard = async () => {
         await recheckTab(tab.id, params);
-        await checkFocus(call, tab.id, params.expect_frames, false, '');
+        await checkFocus(call, tab.id, expect, false, done);
       };
       // Focus after attaching: focus emulation makes a tab that is not in front take it.
       if (params.ref) await actInPage(call, 'focusRef', { ref: params.ref });
@@ -2177,12 +2251,14 @@ const HANDLERS = {
           }
         }
         await pressKeys(call, tab.id, ['Delete'], guard);
+        done = 'the old text was deleted';
       }
       const text = String(params.text || '');
       const r = await untilDialog(tab.id, (async () => {
         if (text) {
           await guard();
           await act(call, 'Input.insertText', { text });
+          done = 'the text was typed';
         }
         if (params.press_enter) await pressKeys(call, tab.id, ['Enter'], guard);
         await sleep(SETTLE_MS);
@@ -2204,7 +2280,10 @@ const HANDLERS = {
           await pressKeys(call, tab.id, keys, async () => {
             if (moveAway && i > 0) return;
             await recheckTab(tab.id, params);
-            await checkFocus(call, tab.id, params.expect_frames, moveAway, done ? `${done} of ${repeat} presses` : '');
+            // A key may move the focus on (arrow keys in a list): only the first one goes to the
+            // element DeskUse rated.
+            const expect = { frames: params.expect_frames, element: i === 0 ? params.expect_element : undefined };
+            await checkFocus(call, tab.id, expect, moveAway, done ? `${done} of ${repeat} presses were done` : '');
           });
           done++;
         }
@@ -2260,6 +2339,8 @@ const HANDLERS = {
 
   async form_input(params, call) {
     return actOnTab(params, call, (tab) => withDebugger(call, tab.id, async () => {
+      const { element } = await inPage(tab.id, 'elementOf', { ref: params.ref });
+      checkElement(element, params.expect_element, 'The page has changed this field since DeskUse checked it. Nothing was entered.');
       const r = await untilDialog(tab.id, actInPage(call, 'formInput', { ref: params.ref, value: params.value }));
       return r.dialog ? { element: null, dialog: r.dialog } : { ...r.value, dialog: null };
     }));

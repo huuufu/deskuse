@@ -461,11 +461,12 @@ the extension; that command sets `system_tools.enable_chrome_extension`, and
   chat pages can be read but not operated. Until the server has allowed a page
   for an action, the extension tells only its address and title: it does not
   look into it, scroll it or attach the debugger. Clicks, typing and keys are
-  rated like the desktop actions. Right before it acts, the extension checks that
-  the tab is still on the origin the server checked (for a tab that is not
-  `http(s)`, on the very same address) and refuses otherwise. After a read,
-  the server judges the address and title again, as the page and the tab
-  reported them together with the result.
+  rated like the desktop actions. Right before it acts, the extension checks
+  that the tab is still on the origin the server checked (for a tab that is not
+  `http(s)`, on the very same address), and that the element that was rated is
+  still there with the same tag, role, name and input type. It refuses
+  otherwise. After a read, the server judges the address and title again, as
+  the page and the tab reported them together with the result.
 - **Frames from other sites.** A click or a key can land in an embedded frame
   (a payment form, a sign-in box). For the point of a click and for the
   keyboard focus the extension reports the element inside such frames and the
@@ -684,12 +685,13 @@ item is removed when its fix is merged, and the fix is recorded in
   `chrome_upload` do not reach into them. The AI works in such frames with
   `chrome_screenshot` and x/y.
 - The element at a click point is rated before the click. Right before the
-  click the extension checks the tab's site and the frames around the point
-  again, not the element: a page that swaps the element inside the same frame
-  in between gets the click. A few milliseconds also pass between the
-  extension's last check and the input it sends, and between its search for
-  password fields and frames and the capture of a screenshot: a field that
-  appears in that moment is in the picture.
+  click the extension compares the element's tag, role, name and input type
+  again: a page that puts another element with the same four there gets the
+  click. For text and keys the element with the focus is compared the same way,
+  for repeated keys only before the first one. A few milliseconds also pass
+  between the extension's last check and the input it sends, and between its
+  search for password fields and frames and the capture of a screenshot: a field
+  that appears in that moment is in the picture.
 - A page with more than 200 frames cannot be captured (the screenshot fails),
   and a screenshot looks into at most 32 frames from other sites within 4
   seconds; the rest are blacked out. To find password fields it reads the

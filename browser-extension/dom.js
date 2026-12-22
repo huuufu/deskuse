@@ -292,6 +292,8 @@
     const editable = (el.tagName === 'INPUT' && !['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image', 'range', 'color'].includes(d.type)) ||
       el.tagName === 'TEXTAREA' || el.isContentEditable;
     if (editable) d.editable = true;
+    // A text area made of page content has its own text for a name, and typing changes it.
+    if (el.isContentEditable && !el.getAttribute('aria-label') && !el.getAttribute('aria-labelledby')) d.name_is_text = true;
     if ((el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') && !isPassword(el)) {
       const v = el.tagName === 'SELECT' ? (el.selectedOptions[0] ? el.selectedOptions[0].text : '') : el.value;
       if (v) d.value = clean(v, 200);
@@ -470,19 +472,68 @@
     };
   }
 
-  // Scroll an element into view and return the point to click, in viewport CSS pixels.
+  // Is `node` the element `el` or inside it, also across shadow roots and readable frames?
+  function isWithin(node, el) {
+    let cur = node;
+    while (cur && cur !== el) {
+      cur = cur.parentNode || cur.host || (cur.defaultView && cur.defaultView !== window && cur.defaultView.frameElement) || null;
+    }
+    return !!cur;
+  }
+
+  // Most boxes of one element that are tried for a point.
+  const MAX_BOXES = 12;
+
+  // Points of `el` to click, in this world's viewport: the middle of the element, then the middle
+  // of each of its boxes. (A link that wraps onto the next line has two, and the middle of both
+  // together lies beside them.) Each is the middle of the part that is in view.
+  function pointsOf(el) {
+    const off = frameOffset(el);
+    // A whole pixel, unless the box is too small to hold one.
+    const middle = (from, to) => {
+      const whole = Math.round((from + to) / 2);
+      return whole >= from && whole < to ? whole : (from + to) / 2;
+    };
+    const points = [];
+    for (const r of [el.getBoundingClientRect(), ...el.getClientRects()].slice(0, MAX_BOXES)) {
+      const left = Math.max(r.left + off.x, 0);
+      const top = Math.max(r.top + off.y, 0);
+      const right = Math.min(r.right + off.x, window.innerWidth);
+      const bottom = Math.min(r.bottom + off.y, window.innerHeight);
+      if (right > left && bottom > top) points.push({ x: middle(left, right), y: middle(top, bottom) });
+    }
+    return points;
+  }
+
+  // The first of them where the element itself is on top, or something in it, or its label (a
+  // click there is a click on the element).
+  function openPointOf(el) {
+    return pointsOf(el).find(({ x, y }) => {
+      const top = deepElementFromPoint(x, y);
+      return !!top && (isWithin(top, el) || Array.from(el.labels || []).some((label) => isWithin(top, label)));
+    });
+  }
+
+  // The point to click for an element, in viewport CSS pixels. The page is scrolled only if the
+  // element cannot be clicked where it is. `covered_by`: something else lies on top of it, and
+  // would get the click.
   function pointOf({ ref }) {
     const el = byRef(ref);
     if (!el) return { error: 'STALE_REF', message: `Element ${ref} is gone from the page; read the page again.` };
-    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-    const rect = viewportRect(el);
-    if (rect.width <= 0 || rect.height <= 0) return { error: 'NOT_VISIBLE', message: `Element ${ref} has no size on the page.` };
-    const x = Math.round(rect.x + rect.width / 2);
-    const y = Math.round(rect.y + rect.height / 2);
-    const result = { x, y, element: describe(el) };
-    const top = deepElementFromPoint(x, y);
-    if (top && top !== el && !el.contains(top) && !top.contains(el)) result.covered_by = describe(top);
-    return result;
+    let at = openPointOf(el);
+    if (!at) {
+      el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      at = openPointOf(el);
+    }
+    if (at) return { ...at, element: describe(el) };
+    const { width, height } = el.getBoundingClientRect();
+    if (width <= 0 || height <= 0) return { error: 'NOT_VISIBLE', message: `Element ${ref} has no size on the page.` };
+    [at] = pointsOf(el);
+    if (!at) return { error: 'NOT_VISIBLE', message: `Element ${ref} is outside the visible page, and scrolling does not bring it in.` };
+    const top = deepElementFromPoint(at.x, at.y);
+    // An element that lets clicks through to what it sits in is not covered.
+    const covered = top && !isWithin(el, top) ? { covered_by: describe(top) } : {};
+    return { ...at, element: describe(el), ...covered };
   }
 
   function viewport() {
@@ -562,11 +613,30 @@
     return { box, src: frameSrc(el), tag: el.tagName, pdf: isPdfEl(el) };
   }
 
+  // Where this frame has last seen the mouse, and when (Date.now). In a frame of another site it
+  // tells whether Chrome sends the mouse there yet: see aimMouse in background.js.
+  let mouse = null;
+
+  function mouseSeenAt(x, y) {
+    if (!mouse) {
+      mouse = { x: NaN, y: NaN, at: 0 };
+      window.addEventListener('mousemove', (e) => {
+        if (e.isTrusted) mouse = { x: e.clientX, y: e.clientY, at: Date.now() };
+      }, { capture: true, passive: true });
+    }
+    return Math.abs(mouse.x - x) <= 1 && Math.abs(mouse.y - y) <= 1 ? mouse.at : 0;
+  }
+
   // The element that a click at (x, y) would reach: the nearest interactive ancestor of the
   // topmost element there, or that element itself. If that is a frame this world cannot read,
   // the result carries `hop` (see background.js, "Frames from other sites"), and the frame
-  // element is kept under `slot`. `inFrame`: this world is in such a frame.
+  // element is kept under `slot`. `inFrame`: this world is in such a frame; `mouse_at` is then
+  // when the mouse was last at the point.
   function hitTest({ x, y, slot = '', inFrame = false }) {
+    return inFrame ? { ...elementFor(x, y, slot, true), mouse_at: mouseSeenAt(x, y) } : elementFor(x, y, slot, false);
+  }
+
+  function elementFor(x, y, slot, inFrame) {
     if (document.contentType === 'application/pdf') return { element: { ...PDF_DOCUMENT } };
     const hit = elementAt(x, y);
     let el = hit.el;
@@ -586,6 +656,11 @@
       cur = cur.parentElement || (cur.getRootNode && cur.getRootNode().host) || null;
     }
     return { element: describe(el) };
+  }
+
+  // A document that is one text area as a whole, as rich text editors have it in a frame.
+  function isEditor(doc) {
+    return doc.designMode === 'on' || (!!doc.body && doc.body.isContentEditable);
   }
 
   // The element with the keyboard focus. If the focus is in a frame this world cannot read,
@@ -610,8 +685,9 @@
           keep(slot, el);
           return { element: describe(el), hop: hopOf(el, frameBox(el)) };
         }
-        if (doc.activeElement && doc.activeElement !== doc.body && doc.activeElement !== doc.documentElement) {
-          el = doc.activeElement;
+        const inner = doc.activeElement;
+        if (inner && ((inner !== doc.body && inner !== doc.documentElement) || isEditor(doc))) {
+          el = inner;
           continue;
         }
       }
@@ -620,10 +696,10 @@
     // The innermost element reached, for the debugger to check for a closed shadow root.
     if (slot) keep(`${slot}i`, el || document.body);
     if (!el || el === document.body || el === document.documentElement) {
-      if (!inFrame) return { element: null };
+      if (!inFrame) return { element: el && isEditor(document) ? describe(el) : null };
       const body = document.body || document.documentElement;
       const d = { role: 'document', tag: body ? body.tagName.toLowerCase() : 'html', name: clean(document.title, 120) };
-      if (document.designMode === 'on' || (body && body.isContentEditable)) d.editable = true;
+      if (isEditor(document)) d.editable = true;
       return { element: d };
     }
     return { element: describe(el) };
@@ -634,6 +710,13 @@
     if (!el) return { error: 'STALE_REF', message: `Element ${ref} is gone from the page; read the page again.` };
     el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
     el.focus({ preventScroll: true });
+    if (el.getRootNode().activeElement !== el) {
+      return {
+        error: 'NOT_A_FIELD',
+        message: `Element ${ref} (${roleOf(el)}) does not take the keyboard focus, so nothing was typed. Pass the ref of the ` +
+          'field itself, or click it (chrome_click) and call chrome_type without ref.',
+      };
+    }
     return { element: describe(el) };
   }
 

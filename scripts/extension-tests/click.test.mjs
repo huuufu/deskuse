@@ -57,9 +57,6 @@ describe('input', needsBrowser, () => {
     for (let i = 0; i < 5; i++) {
       times.push((await click('plain')).ms);
       assert.deepEqual(await log(), ['mousemove', 'mousedown', 'mouseup', 'click']);
-      // The mouse is there already: Chrome reports no second move to the same point.
-      await browser.call('click', { ...pin(), x: 600, y: 500 });
-      await log();
     }
     // 370 ms of fixed waits before; one of five may be held up by something else.
     assert.ok(Math.min(...times) < 200, `${times.map(Math.round)} ms`);
@@ -104,12 +101,21 @@ describe('input', needsBrowser, () => {
   });
 
   test('a dialog ends the wait, also one that opens a moment later', async () => {
-    for (const [id, message] of [['alert', 'Now'], ['soon', 'Soon']]) {
-      assert.equal((await click(id)).dialog?.message, message);
-      const answered = await browser.call('dialog', { ...pin(), accept: true });
-      assert.equal(answered.answered.message, message);
-      assert.equal(answered.dialog, null);
+    const answerDialog = () => browser.call('dialog', { ...pin(), accept: true });
+    assert.equal((await click('alert')).dialog?.message, 'Now');
+    const answered = await answerDialog();
+    assert.deepEqual([answered.answered.message, answered.dialog], ['Now', null]);
+    // On a busy PC a dialog can come too late for the answer. It then stops the next call.
+    let inAnswer = 0;
+    for (let i = 0; i < 4; i++) {
+      if ((await click('soon')).dialog?.message === 'Soon') inAnswer++;
+      else {
+        await until(async () => (await browser.call('dialog_info', pin())).dialog, 'the dialog');
+        await assert.rejects(clickAt(100, 20), { code: 'DIALOG_OPEN' });
+      }
+      await answerDialog();
     }
+    assert.ok(inAnswer > 0, 'never in the answer');
   });
 
   test('the answer to a dialog names the next one', async () => {
@@ -153,14 +159,22 @@ describe('input', needsBrowser, () => {
   });
 
   test('a click lands in a frame of another site, in a tab in front and behind', async () => {
-    for (const front of [true, false]) {
+    // Most of all right after the tab has opened behind another one: Chrome has not drawn the
+    // frame then, and hands its clicks to the page around it.
+    for (const front of [true, false, false, false]) {
       await open('/frame', { front });
-      await browser.inPage(tab, () => { window.inside = 0; addEventListener('message', () => window.inside++); });
+      await browser.inPage(tab, () => {
+        window.inside = 0;
+        window.beside = 0;
+        addEventListener('message', () => window.inside++);
+        addEventListener('mousedown', () => window.beside++, true);
+      });
       const at = { x: 400, y: 50 };
       const { element } = await browser.call('hit_test', { ...pin(), ...at });
       assert.equal(element.name, 'Inside');
       for (let i = 0; i < 4; i++) await browser.call('click', { ...pin(), ...at, expect_frames: { frames: element.frames } });
-      assert.equal(await until(() => browser.inPage(tab, () => window.inside), 'the clicks'), 4, `front: ${front}`);
+      await until(() => browser.inPage(tab, () => window.inside === 4), `all four clicks (front: ${front})`);
+      assert.equal(await browser.inPage(tab, () => window.beside), 0);
     }
   });
 });

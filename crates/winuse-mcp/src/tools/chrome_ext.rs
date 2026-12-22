@@ -106,6 +106,8 @@ pub(super) fn chrome_ext_client_for(
 /// What the schemas say about `wait` (see [`load_wait`]).
 pub(super) const WAIT_DESCRIPTION: &str = "How far the page has to be when the call returns: complete (default) = loaded with its pictures and frames; interactive = the document is there and can be read and used, while the rest still loads.";
 
+const COVERED_NOTE: &str = "The element you named is covered by another one (covered_by), and the click went to what lies on top of it. If that was not what you meant, close or move the covering element first (a banner, a dialog, a menu) and click again.";
+
 const OPENED_TABS_NOTE: &str =
     "The page opened these tabs in the DeskUse group, behind; use their tab_id.";
 
@@ -319,6 +321,8 @@ fn extension_error(body: &BridgeErrorBody) -> WinUseError {
     match body.code.as_str() {
         // The point or the focus is now in other frames than when DeskUse checked it.
         "FRAME_CHANGED" => WinUseError::StaleElement(body.message.clone()),
+        // Another element is at the point, or has the focus, than the one that was rated.
+        "ELEMENT_CHANGED" => WinUseError::StaleElement(body.message.clone()),
         // The focus is in a frame the extension cannot look into.
         "FRAME_UNRESOLVED" => WinUseError::PolicyDenied(body.message.clone()),
         // This server asks for nothing that the extension of its version does not know.
@@ -463,6 +467,37 @@ fn frame_refusal(
 fn expect_frames(desc: &Value) -> Value {
     let path = frame_path(desc);
     json!({ "frames": path.urls, "unresolved": path.unresolved, "url": path.url, "src": path.src })
+}
+
+/// Which element the extension must still find there: the one that was rated, told by its tag,
+/// role, name and input type (null when nothing was there). A name that is the element's own
+/// editable text is left out: typing changes it. Its reference lets the extension accept more
+/// text in the same element, such as a tooltip that shows when the mouse arrives.
+fn expect_element(desc: &Value) -> Value {
+    if desc.is_null() {
+        return Value::Null;
+    }
+    let name = if desc["name_is_text"] == true {
+        Value::Null
+    } else {
+        json!(desc["name"].as_str().unwrap_or(""))
+    };
+    json!({
+        "ref": desc["ref"],
+        "tag": desc["tag"],
+        "role": desc["role"],
+        "type": desc["type"],
+        "name": name,
+    })
+}
+
+/// An element as the model gets to see it.
+fn element_for_model(desc: &Value) -> Value {
+    let mut shown = desc.clone();
+    if let Some(fields) = shown.as_object_mut() {
+        fields.remove("name_is_text");
+    }
+    shown
 }
 
 /// Keys that only move the focus away or close something: allowed where typing is not.
@@ -1447,26 +1482,21 @@ impl ToolRegistry {
         }
     }
 
-    /// Check the tab and find the point (in CSS pixels) for `use_`, a click or a scroll, and what
-    /// is there.
+    /// Check the tab and find the point for `use_`, a click or a scroll: `x` and `y` in CSS
+    /// pixels, the `element` there, and `covered_by` when it is not the one the call named.
     ///
     /// The input goes to the point, not to an element: what lies there is what is rated, even
     /// when the call named a ref (an overlay or an embedded frame from another site can cover
     /// it). The address rules apply to the frames at the point.
-    async fn chrome_point(
-        &self,
-        use_: &str,
-        args: &Value,
-    ) -> WinUseResult<(CheckedTab, f64, f64, Value)> {
+    async fn chrome_point(&self, use_: &str, args: &Value) -> WinUseResult<(CheckedTab, Value)> {
         let (tab, seen) = self.chrome_resolve(args, point_lookup(use_, args)?).await?;
-        let element = seen["element"].clone();
-        self.chrome_frame_guard(&element, Use::Act)?;
-        let (Some(x), Some(y)) = (seen["x"].as_f64(), seen["y"].as_f64()) else {
+        self.chrome_frame_guard(&seen["element"], Use::Act)?;
+        if seen["x"].as_f64().is_none() || seen["y"].as_f64().is_none() {
             return Err(WinUseError::Internal(
                 "the extension found no point on the page".into(),
             ));
-        };
-        Ok((tab, x, y, element))
+        }
+        Ok((tab, seen))
     }
 
     /// Check the tab and find what text would go into: the element `ref`, or without one the
@@ -1537,12 +1567,13 @@ impl ToolRegistry {
         if str_arg(args, "ref").is_none() && (args.get("x").is_none() || args.get("y").is_none()) {
             return Err(WinUseError::InvalidParams(NO_TARGET.into()));
         }
-        let (tab, x, y, element) = self.chrome_point("click", args).await?;
+        let (tab, seen) = self.chrome_point("click", args).await?;
+        let element = &seen["element"];
         let win = tab.as_window();
-        let el = element_node(&element);
+        let el = element_node(element);
         let decision = with_unresolved_frame(
             self.policy.evaluate_click(Some(&win), el.as_ref()),
-            &frame_path(&element),
+            &frame_path(element),
         );
         let name = el.as_ref().map(|e| e.name.clone()).unwrap_or_default();
         let risk = self
@@ -1567,25 +1598,29 @@ impl ToolRegistry {
             .chrome_call(
                 "click",
                 tab.params(json!({
-                    "x": x,
-                    "y": y,
+                    "x": seen["x"],
+                    "y": seen["y"],
+                    "ref": str_arg(args, "ref"),
                     "button": button,
                     "click_count": clicks,
                     "modifiers": modifier_bits(args),
-                    "expect_frames": expect_frames(&element),
+                    "expect_element": expect_element(element),
+                    "expect_frames": expect_frames(element),
                     "picture_follows": wants_picture(args),
                 })),
                 CALL_TIMEOUT,
             )
             .await?;
-        let content = self
-            .chrome_after_action(
-                &tab,
-                args,
-                &res,
-                json!({ "clicked": element, "css_x": x, "css_y": y }),
-            )
-            .await?;
+        let mut done = json!({
+            "clicked": element_for_model(element),
+            "css_x": seen["x"],
+            "css_y": seen["y"],
+        });
+        if !seen["covered_by"].is_null() {
+            done["covered_by"] = element_for_model(&seen["covered_by"]);
+            done["note"] = json!(COVERED_NOTE);
+        }
+        let content = self.chrome_after_action(&tab, args, &res, done).await?;
         Ok((content, format!("clicked in Chrome tab {}", tab.id), risk))
     }
 
@@ -1640,6 +1675,7 @@ impl ToolRegistry {
                     "ref": r,
                     "clear_first": args.get("clear_first").and_then(|v| v.as_bool()).unwrap_or(false),
                     "press_enter": press_enter,
+                    "expect_element": expect_element(&element),
                     "expect_frames": expect_frames(&element),
                     "picture_follows": wants_picture(args),
                 })),
@@ -1651,7 +1687,7 @@ impl ToolRegistry {
                 &tab,
                 args,
                 &res,
-                json!({ "typed_characters": text.chars().count(), "into": element }),
+                json!({ "typed_characters": text.chars().count(), "into": element_for_model(&element) }),
             )
             .await?;
         Ok((content, format!("typed in Chrome tab {}", tab.id), risk))
@@ -1706,6 +1742,7 @@ impl ToolRegistry {
                 tab.params(json!({
                     "keys": keys,
                     "repeat": repeat,
+                    "expect_element": expect_element(&focused),
                     "expect_frames": expect_frames(&focused),
                     "picture_follows": wants_picture(args),
                 })),
@@ -1724,7 +1761,7 @@ impl ToolRegistry {
     }
 
     async fn chrome_scroll(&self, args: &Value) -> WinUseResult<(Vec<Value>, String, RiskLevel)> {
-        let (tab, x, y, _) = self.chrome_point("scroll", args).await?;
+        let (tab, seen) = self.chrome_point("scroll", args).await?;
         self.chrome_rate_limit()?;
         let amount = args
             .get("amount")
@@ -1741,7 +1778,7 @@ impl ToolRegistry {
         let res = self
             .chrome_call(
                 "scroll",
-                tab.params(json!({ "x": x, "y": y, "delta_x": dx, "delta_y": dy })),
+                tab.params(json!({ "x": seen["x"], "y": seen["y"], "delta_x": dx, "delta_y": dy })),
                 CALL_TIMEOUT,
             )
             .await?;
@@ -1955,11 +1992,15 @@ impl ToolRegistry {
         let res = self
             .chrome_call(
                 "form_input",
-                tab.params(json!({ "ref": r, "value": value })),
+                tab.params(json!({
+                    "ref": r,
+                    "value": value,
+                    "expect_element": expect_element(&element),
+                })),
                 CALL_TIMEOUT,
             )
             .await?;
-        let mut payload = json!({ "ok": true, "element": res["element"] });
+        let mut payload = json!({ "ok": true, "element": element_for_model(&res["element"]) });
         if !res["dialog"].is_null() {
             payload["dialog_opened"] = res["dialog"].clone();
             payload["next"] = json!(DIALOG_NEXT);
@@ -2858,6 +2899,7 @@ mod tests {
             .to_string()
         };
         assert_eq!(e("FRAME_CHANGED"), "STALE_ELEMENT");
+        assert_eq!(e("ELEMENT_CHANGED"), "STALE_ELEMENT");
         assert_eq!(e("FRAME_UNRESOLVED"), "POLICY_DENIED");
         assert_eq!(e("UNKNOWN_METHOD"), "NOT_SUPPORTED");
         assert_eq!(e("PASSWORD_FIELD"), "POLICY_DENIED");
@@ -3087,7 +3129,7 @@ mod tests {
         assert_eq!(asked[2].1["expect_origin"], "https://example.com");
         assert_eq!(
             (&asked[2].1["x"], &asked[2].1["y"]),
-            (&json!(40.0), &json!(20.0))
+            (&json!(40), &json!(20))
         );
 
         reg.call("chrome_click", click).await;
@@ -3217,6 +3259,72 @@ mod tests {
             .await;
         assert_eq!(result_json(&res)["error"], "STALE_ELEMENT");
         assert_eq!(methods(&extension.asked()), ["resolve", "resolve"]);
+    }
+
+    /// What was rated is what the extension must find again, and the model hears when another
+    /// element got the click than the one it named.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn the_rated_element_goes_along_with_the_action() {
+        let (reg, _) = chrome_registry(|_| {});
+        let cover = json!({ "role": "button", "tag": "button", "name": "Accept all" });
+        let extension = careful_extension("https://example.com/", cover.clone());
+        let mut extension = FakeExtension::start(&reg, move |method, params| {
+            let answer = extension(method, params)?;
+            Ok(if method == "resolve" && params["use"] == "click" {
+                with(
+                    answer,
+                    json!({ "covered_by": { "role": "dialog", "tag": "div", "name": "Cookies" } }),
+                )
+            } else {
+                answer
+            })
+        })
+        .await;
+        let rated = json!({ "ref": null, "tag": "button", "role": "button", "type": null, "name": "Accept all" });
+        for (tool, args, action) in [
+            ("chrome_click", json!({ "ref": "e7" }), "click"),
+            ("chrome_type", json!({ "ref": "e7", "text": "a" }), "type"),
+            ("chrome_key", json!({ "keys": ["a"] }), "key"),
+            (
+                "chrome_form_input",
+                json!({ "ref": "e7", "value": "a" }),
+                "form_input",
+            ),
+        ] {
+            let res = reg.call(tool, with(args, json!({ "tab_id": 1 }))).await;
+            let asked = extension.asked();
+            let (method, params) = asked.last().unwrap();
+            assert_eq!(method, action);
+            assert_eq!(params["expect_element"], rated, "{tool}");
+            assert_eq!(params["ref"].is_null(), tool == "chrome_key", "{tool}");
+            if tool == "chrome_click" {
+                let done = &result_json(&res)["action"];
+                assert_eq!(done["clicked"], cover);
+                assert_eq!(done["covered_by"]["name"], "Cookies");
+                assert_eq!(done["note"], COVERED_NOTE);
+            }
+        }
+    }
+
+    #[test]
+    fn an_element_is_told_by_what_was_rated() {
+        let field = json!({ "ref": "e4", "tag": "input", "role": "textbox", "name": "City", "type": "text", "value": "Osaka", "editable": true });
+        assert_eq!(
+            expect_element(&field),
+            json!({ "ref": "e4", "tag": "input", "role": "textbox", "name": "City", "type": "text" })
+        );
+        // Nothing at the point, or no focus: that is what must still be so.
+        assert_eq!(expect_element(&Value::Null), Value::Null);
+        // The name of a text area made of page content is what is typed into it.
+        let editor =
+            json!({ "tag": "div", "role": "textbox", "name": "Dear", "name_is_text": true });
+        assert_eq!(expect_element(&editor)["name"], Value::Null);
+        assert_eq!(
+            element_for_model(&editor),
+            json!({ "tag": "div", "role": "textbox", "name": "Dear" })
+        );
+        assert_eq!(element_for_model(&Value::Null), Value::Null);
     }
 
     /// An extension of an older version does not know `resolve`, or answers without the number
