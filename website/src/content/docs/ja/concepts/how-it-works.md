@@ -20,7 +20,7 @@ DeskUse は Windows 向けの MCP サーバーです（MCP は、AI クライア
 3. **実行。** AI が `click`、`type`、`hotkey` などを呼び出すか、シェル、ファイル、文書、ブラウザーのアクションを呼び出します。サーバーはチェックを行ってから操作し、画面の動きが収まるのを待って、新しいスクリーンショットを添付します。
 4. **確認。** モデルは新しいスクリーンショットを見て次に進むか、もう一度観測します。
 
-複数のアクションを 1 回の呼び出しにまとめることもできます（`batch`、最大 50 ステップ）。ステップとステップの間では、画面が反応するのを少し待ちます。また使うステップは、[レシピ](../guides/recipes.md)として残しておけます。
+複数のアクションを 1 回の呼び出しにまとめることもできます（`batch`、最大 50 ステップ）。ステップとステップの間では、画面が反応するのを少し待ちます。ステップで指定されたものがまだなければ、現れるのを待ちます。また使うステップは、[レシピ](../guides/recipes.md)として残しておけます。
 
 既定では、AI クライアントに見えるのは統合ツール `deskuse` の 1 つだけで、アクション名（`action: "observe"`）を渡して使います。`--full-tools` を付けると、サーバーは 41 個のツール（`deskuse` と、40 個の個別のツール）を一覧に出します。どちらのモードでも同じコードが動きます。[ツールリファレンス](../reference/tools.md)を参照してください。
 
@@ -41,8 +41,9 @@ DeskUse は Windows 向けの MCP サーバーです（MCP は、AI クライア
 | 認証 | なし（クライアントがプロセスを起動したため） | ベアラートークン：OAuth のアクセストークン、またはループバックへの直接の接続ではローカルベアラートークン |
 | 公開アドレス | なし | 任意のトンネル：同梱の `deskuse-tsfunnel.exe` サイドカー（Tailscale Funnel）、インストール済みの Tailscale クライアント、または `cloudflared` |
 | コンソール、トレイ、ペアリングコード | なし | あり |
-| `--strict-approvals` での承認プロンプト | 応答できない。高リスクの操作は 60 秒後に失敗する | ネイティブのダイアログとコンソールのカード |
+| `--strict-approvals` での承認プロンプト | Windows ダイアログ | Windows ダイアログとコンソールのカード |
 | 複数の呼び出しが同時に来たとき | ツール呼び出しは 1 つずつ順に実行。その間も、ほかのリクエストには応答する | 並行して実行。デスクトップに対するアクションは互いに待つ |
+| 複数のサーバーの同時実行 | できる。サーバーを起動するアプリごとに 1 つ | `config.json` ごとに 1 つ |
 | 緊急停止のショートカットキー、あなたの入力による一時停止、ライブオーバーレイ | あり（`--no-guards` を付けた場合を除く） | あり（`--no-guards` を付けた場合を除く） |
 | コード | `crates/winuse-mcp/src/stdio.rs` | `crates/winuse-mcp/src/http_server.rs`、`tunnel.rs`。OAuth は `crates/winuse-security/src/oauth.rs` |
 
@@ -54,22 +55,22 @@ MCP プロトコルのバージョンは `2024-11-05`、`2025-03-26`、`2025-06-
 
 | # | チェック | 失敗したときのエラー | コード上の場所 |
 | --- | --- | --- | --- |
-| 0 | デスクトップに対するアクションは、同時に 1 つしか実行されない | （待機） | `ToolRegistry::desktop`、`crates/winuse-mcp/src/tools.rs` |
-| 1 | エンジンが停止中でも手動操作中でもない。自動的に終わる一時停止は、最大 45 秒待つ | `EMERGENCY_STOPPED`、`HUMAN_TAKEOVER`、`USER_CONTROL`、`CONTROL_RETURNED` | `RuntimeState::ensure_can_act`、`crates/winuse-common/src/state.rs`。`ToolRegistry::call`、`tools.rs` |
-| 2 | あなたが 1.5 秒間マウスやキーボードを使っていない。足りない時間は、最大約 4 秒まで待つ（`click`、`move`、`type`、`hotkey`、`scroll`、`drag` のみ） | `USER_CONTROL` | `wait_for_the_person`、`tools/desktop.rs` |
-| 3 | `observation_id` と `element_id` が存在し、新しい | `STALE_OBSERVATION_ID`、`ELEMENT_NOT_FOUND` | `aim`、`tools/aim.rs` |
-| 4 | `target_window` がちょうど 1 つのウィンドウに一致し、そのウィンドウが前面に出され、確認される。対象が指定されていない場合、AI チャットのブラウザータブへのキーボード入力は拒否される | `AMBIGUOUS`、`FOCUS_FAILED`、`WINDOW_NOT_FOUND` | `ensure_target_window_foreground`、`tools/desktop.rs`。`is_ai_host_browser_window`、`crates/winuse-win32/src/dpi.rs` |
-| 5 | `find` で指定されたコントロールがあり、最もよく当てはまるものがちょうど 1 つである | `ELEMENT_NOT_FOUND`、`AMBIGUOUS` | `find_one`、`tools/find.rs` |
-| 6 | 対象の位置が実在するモニター上にあり、ほかのウィンドウに覆われておらず、その位置にある現在の要素が番号付きの要素とまだ一致している。移動したコントロールは探し直され、一部が覆われているコントロールは見えている部分が使われる。その位置が、現在はサーバー自身のウィンドウか機密ウィンドウの中にある場合、呼び出しは現在の要素を比較する前に拒否される | `INVALID_PARAMS`、`STALE_ELEMENT`、`POLICY_DENIED` | `aim_at_control`、`tools/aim.rs`。`validate_element_freshness`、`tools/desktop.rs` |
-| 7 | 対象がサーバー自身のウィンドウ（コンソール、サインインページ、認可ページとエラーページ、承認ダイアログ、HTTP モードでのサーバーのターミナル、そのほかタイトルに `DeskUse · ` を含むすべてのウィンドウ。およびトレイ）ではない | `POLICY_DENIED` | `ensure_not_self_or_control_window`、`tools/desktop.rs` |
-| 8 | AI がデスクトップを見るだけでなく、操作してもよい設定になっている | `LOOK_ONLY` | `RuntimeState::ensure_may_touch`、`state.rs` |
+| 0 | デスクトップに対するアクションは、同時に 1 つしか実行されない。マウス、キーボード、ウィンドウ、クリップボードを使うアクションは、ほかのアプリの DeskUse サーバーが使い終わるのも最大 45 秒待つ（[一度に 1 つずつ](./human-control.md#in-stdio-mode-and-with-several-ai-apps)） | `TIMEOUT` | `ToolRegistry::desktop`、`crates/winuse-mcp/src/tools.rs`。`take_turn`、`crates/winuse-win32/src/neighbours.rs` |
+| 1 | AI が見るだけでなく、変更してもよい設定になっている | `LOOK_ONLY` | `only_reads`、`tools.rs`。`RuntimeState::ensure_may_touch`、`crates/winuse-common/src/state.rs` |
+| 2 | エンジンが停止中でも手動操作中でもない。自動的に終わる一時停止は、最大 45 秒待つ | `EMERGENCY_STOPPED`、`HUMAN_TAKEOVER`、`USER_CONTROL`、`CONTROL_RETURNED` | `RuntimeState::ensure_can_act`、`state.rs`。`ToolRegistry::call`、`tools.rs` |
+| 3 | あなたが 1.5 秒間マウスやキーボードを使っていない。足りない時間は、最大約 4 秒まで待つ（`click`、`move`、`type`、`hotkey`、`scroll`、`drag` のみ） | `USER_CONTROL` | `wait_for_the_person`、`tools/desktop.rs` |
+| 4 | `observation_id` と `element_id` が存在し、新しい | `STALE_OBSERVATION_ID`、`ELEMENT_NOT_FOUND` | `aim`、`tools/aim.rs` |
+| 5 | `target_window` がちょうど 1 つのウィンドウに一致し（直前の操作でまだ開いている途中のウィンドウは待つ）、そのウィンドウが前面に出され、確認される。対象が指定されていない場合、AI チャットのブラウザータブへのキーボード入力は拒否される | `AMBIGUOUS`、`FOCUS_FAILED`、`WINDOW_NOT_FOUND` | `ensure_target_window_foreground`、`tools/desktop.rs`。`is_ai_host_browser_window`、`crates/winuse-win32/src/dpi.rs` |
+| 6 | `find` で指定されたコントロールがあり、最もよく当てはまるものがちょうど 1 つである。直前の操作でこれから現れるかもしれないものや、まだ淡色表示のものは、その操作から 2.5 秒後まで待つ | `ELEMENT_NOT_FOUND`、`AMBIGUOUS` | `find_one`、`tools/find.rs` |
+| 7 | 対象の位置が実在するモニター上にあり、ほかのウィンドウに覆われておらず、その位置にある現在の要素が番号付きの要素とまだ一致している。移動したコントロールは探し直され、一部が覆われているコントロールは見えている部分が使われる。その位置が、現在はサーバー自身のウィンドウか機密ウィンドウの中にある場合、呼び出しは現在の要素を比較する前に拒否される | `INVALID_PARAMS`、`STALE_ELEMENT`、`POLICY_DENIED` | `aim_at_control`、`tools/aim.rs`。`validate_element_freshness`、`tools/desktop.rs` |
+| 8 | 対象がサーバー自身のウィンドウ（コンソール、サインインページ、認可ページとエラーページ、承認ダイアログ、HTTP モードでのサーバーのターミナル、そのほかタイトルに `DeskUse · ` を含むすべてのウィンドウ。およびトレイ）ではない | `POLICY_DENIED` | `ensure_not_self_or_control_window`、`tools/desktop.rs` |
 | 9 | ポリシーが判定する：許可、確認（高リスク）、拒否。厳格承認モードでは、Enter か Space を含むショートカットキーについて、まずキーボードフォーカスのあるコントロールを UI Automation に問い合わせ、そのコントロールをもとに判定する | `POLICY_DENIED` | `PolicyEngine::evaluate_*`、`crates/winuse-security/src/policy.rs` |
-| 10 | 「確認」と判定されたものは、既定では確認なしで実行される。厳格承認モードでは最大 60 秒あなたの応答を待ち、その後ステップ 1〜7 を繰り返す。対象があなたの承認したものでなくなっていれば、何も実行されない | `APPROVAL_DENIED`、`APPROVAL_TIMEOUT`、`STALE_ELEMENT` | `enforce_policy`、`tools.rs`。`aim_again`、`tools/aim.rs`。`ApprovalBroker`、`crates/winuse-security/src/approval.rs` |
+| 10 | 「確認」と判定されたものは、既定では確認なしで実行される。厳格承認モードでは最大 60 秒あなたの応答を待ち、その後チェック 2 と 4〜8 を繰り返す。対象があなたの承認したものでなくなっていれば、何も実行されない | `APPROVAL_DENIED`、`APPROVAL_TIMEOUT`、`STALE_ELEMENT` | `enforce_policy`、`tools.rs`。`aim_again`、`tools/aim.rs`。`ApprovalBroker`、`crates/winuse-security/src/approval.rs` |
 | 11 | Windows が実際のマウスとキーボードの入力を通す。管理者として実行中のプログラムが前面にあるときや、デスクトップがロックされているときは通さない | `INPUT_BLOCKED` | `crates/winuse-win32/src/rights.rs`、`input.rs` |
 
-シェル、ファイル、文書、ブラウザーのアクションは、ウィンドウのチェックを省略します。ステップ 1 を通過し、`config.json` でそのツールグループが有効になっていることを確認します。その後、ほとんどはポリシー（ステップ 9 と 10）に進みます。例外として、`fs_list`、`shell_read`、`shell_kill`、`sys_list_processes`、`browser_list_tabs`、`browser_dom_snapshot` はポリシーを呼び出さず（`browser_dom_snapshot` は、機密タイトルのタブを拒否します）、`browser_scrape` は決まった URL のチェック（`http` か `https` のみ、ループバックアドレスやループバックアドレスに解決されるホスト名は不可）だけを行います。`browser_navigate` は、同じ URL を `launch_app` で開く場合と同じようにポリシーが判定します。使えるのは `http` か `https` だけで、サーバー自身のコンソール、API、OAuth のページは開けず、ループバックアドレスや、ループバックアドレスに解決されるホスト名は高リスクと判定されます。ポリシーレベル L0〜L4 と、各アクションがどのレベルと判定されるかは、[セキュリティモデル](./security-model.md)と[ポリシーリファレンス](../reference/policy.md)にあります。
+シェル、ファイル、文書、ブラウザーのアクションは、ウィンドウのチェックを省略します。ステップ 1 と 2 を通過し、`config.json` でそのツールグループが有効になっていることを確認します。その後、ほとんどはポリシー（ステップ 9 と 10）に進みます。例外として、`fs_list`、`shell_read`、`shell_kill`、`sys_list_processes`、`browser_list_tabs`、`browser_dom_snapshot` はポリシーを呼び出さず（`browser_dom_snapshot` は、機密タイトルのタブを拒否します）、`browser_scrape` は決まった URL のチェック（`http` か `https` のみ、ループバックアドレスやループバックアドレスに解決されるホスト名は不可）だけを行います。`browser_navigate` は、同じ URL を `launch_app` で開く場合と同じようにポリシーが判定します。使えるのは `http` か `https` だけで、サーバー自身のコンソール、API、OAuth のページは開けず、ループバックアドレスや、ループバックアドレスに解決されるホスト名は高リスクと判定されます。ポリシーレベル L0〜L4 と、各アクションがどのレベルと判定されるかは、[セキュリティモデル](./security-model.md)と[ポリシーリファレンス](../reference/policy.md)にあります。
 
-入力操作の実行中は「制御セッション」が開いています。あなたが物理的なマウスやキーボードで入力すると、操作は終了し、制御が AI に戻るまで、エンジンは「一時停止（ユーザー操作優先）」の状態になります（[AI の操作の確認と停止](./human-control.md)）。これを監視するガードと、<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> の緊急停止ショートカットキーは、専用のスレッドで動きます（`DesktopGuardHandle`、`crates/winuse-win32/src/guards.rs`）。[ライブオーバーレイ](./human-control.md#the-live-overlay)は、別のスレッドで動きます。いま何が起きているかの短い通知（`LiveCue`、`crates/winuse-common/src/live.rs`）を受け取って描くだけで、オーバーレイを待つアクションはありません。
+入力操作の実行中は「制御セッション」が開いています。あなたが物理的なマウスやキーボードで入力すると、操作は終了し、制御が AI に戻るまで、エンジンは「一時停止（ユーザー操作優先）」の状態になります（[AI の操作の確認と停止](./human-control.md)）。これを監視するガードと、<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> の緊急停止ショートカットキーは、専用のスレッドで動きます（`DesktopGuardHandle`、`crates/winuse-win32/src/guards.rs`）。同じスレッドが、デスクトップ上のほかのサーバーから伝えられるもの（停止、再開、閲覧のみ、変更された設定）も受け取ります（`neighbours.rs`）。[ライブオーバーレイ](./human-control.md#the-live-overlay)は、別のスレッドで動きます。いま何が起きているかの短い通知（`LiveCue`、`crates/winuse-common/src/live.rs`）を受け取って描くだけで、オーバーレイを待つアクションはありません。
 
 クライアントは、実行中または待機中の[呼び出しを取り消す](./human-control.md#taking-a-call-back)ことができます。その場合、アクションはその時点で終了し、押しているキーとボタンをすべて離します。
 
@@ -79,7 +80,7 @@ GUI 操作は分離マネージャー（`crates/winuse-isolation/src/lib.rs`）�
 
 | アクション | 試す方法の順序 |
 | --- | --- |
-| 番号または名前で指定したコントロールのクリック（左クリック 1 回、`modifiers` と `hold_ms` なし、`prefer_cursorless` が有効。これが既定） | 1. UI Automation の `Invoke`、`Toggle`、`SelectionItem`（カーソルは動かない）。2. 独自のウィンドウハンドルを持つ Win32 のボタンの場合：バックグラウンドのクリックメッセージ。3. `SendInput` による実際のクリック。ステップ 1 がすでに始まってからタイムアウトした場合は、二重クリックを避けるため、フォールバックは試さない |
+| 番号または名前で指定したコントロールのクリック（左クリック 1 回、`modifiers` と `hold_ms` なし、`prefer_cursorless` が有効。これが既定） | 1. UI Automation の `Invoke`、`Toggle`、`SelectionItem`。サブメニューを持つメニュー項目は開き、すでに開いていれば閉じる（カーソルは動かない）。2. 独自のウィンドウハンドルを持つ Win32 のボタンの場合：バックグラウンドのクリックメッセージ。3. `SendInput` による実際のクリック。ステップ 1 がすでに始まってからタイムアウトした場合は、二重クリックを避けるため、フォールバックは試さない |
 | 座標によるクリックと、OCR で見つけたテキストのクリック。右クリック、中クリック、ダブルクリック。キーを押しながら、またはボタンを押し続けるクリック | `SendInput` による実際のクリック |
 | 番号または名前で指定したコントロールへの入力 | 1. UI Automation の `SetValue`（`press_enter` がなく、欄が空か、`clear_first` でテキストを置き換える場合のみ）。2. 独自のウィンドウハンドルを持つ Win32 の空の入力欄で、`clear_first` がない場合：バックグラウンドの文字メッセージ。3. ウィンドウにフォーカスを移し、コントロールをクリックし、キーボードフォーカスがパスワード欄にないことを確認する。`clear_first` があれば全選択して削除し、なければ末尾に移動してから、`SendInput` で入力する（Enter も） |
 | コントロールを指定しない入力 | `x` と `y` が指定されていれば、まずその位置を実際にクリックする。指定されていなければ、まずキーボードフォーカスのあるコントロールをチェックし、パスワード欄への入力は拒否する。その後、フォーカスのあるウィンドウに `SendInput` で入力する |
@@ -110,13 +111,13 @@ GUI 操作は分離マネージャー（`crates/winuse-isolation/src/lib.rs`）�
 
 `RuntimeState`（`crates/winuse-common/src/state.rs`）は、プロセスのすべての部分で共有されます。保持する内容は次のとおりです。
 
-- エンジンの状態（待機中、実行中、手動操作中、ユーザー操作優先による一時停止中、緊急停止中）と、AI が閲覧のみかどうか
+- エンジンの状態（待機中、実行中、手動操作中、ユーザー操作優先による一時停止中、緊急停止中）、停止がすべてのサーバーに向けたものだったかどうか、AI が閲覧のみかどうか
 - 直近 24 件の観測（`element_id` の有効期間は 60 秒）
 - 直近 300 件の操作（コンソールに表示される操作ログ）
 - 6 桁のペアリングコードとコンソールキー
 - トンネルの状態
 
-これらはディスクには書き込まれず、サーバーが停止すると失われます。サーバーのログは標準エラー出力に出ます。ディスク上にあるのは、データフォルダーの `config.json`、`policy.yaml`、OAuth ストア、トンネルの状態、保存した[レシピ](../guides/recipes.md)と、HTTP モードで書き出される `logs\mcp-http.log` だけです。このファイルには、MCP と OAuth のエンドポイントへのリクエストが 1 件につき 1 行記録され、引数や結果は含まれません（[設定リファレンス](../reference/config.md)）。
+これらはディスクには書き込まれず、サーバーが停止すると失われます。サーバーのログは標準エラー出力に出ます。ディスク上にあるのは、データフォルダーの `config.json`、`policy.yaml`、OAuth ストア、トンネルの状態、保存した[レシピ](../guides/recipes.md)と、HTTP モードで書き出される `logs\mcp-http.log` と `console-address.txt` だけです。`logs\mcp-http.log` には、MCP と OAuth のエンドポイントへのリクエストが 1 件につき 1 行記録され、引数や結果は含まれません。`console-address.txt` はコンソールのアドレスで、2 回目に起動したときに使われます（[設定リファレンス](../reference/config.md)）。
 
 ## クレート構成
 
@@ -126,7 +127,7 @@ GUI 操作は分離マネージャー（`crates/winuse-isolation/src/lib.rs`）�
 | --- | --- | --- |
 | `winuse-common` | 設定（`AppConfig`）、実行時の状態、データモデル、エラーコード、UI のテキスト、スキルバンドルのビルダー | ほかのクレートには依存しない |
 | `winuse-security` | ポリシーエンジン、承認ブローカー、OAuth 2.1 サーバーとペアリングコード、テキストのマスキング、信頼できない内容のマーカー | `winuse-common` |
-| `winuse-win32` | キャプチャ、UI Automation、OCR、番号マーク、入力、DPI とモニター、ガード（ショートカットキー、フック、承認ダイアログ）、ライブオーバーレイ、トレイ、自動起動、多重起動を防ぐロック | `winuse-common`、`winuse-security` |
+| `winuse-win32` | キャプチャ、UI Automation、OCR、番号マーク、入力、DPI とモニター、ガード（ショートカットキー、フック、承認ダイアログ）、1 つのデスクトップ上の複数のサーバーどうしの連絡、ライブオーバーレイ、トレイ、自動起動、多重起動を防ぐロック | `winuse-common`、`winuse-security` |
 | `winuse-sys` | シェルセッション、ファイルツール、Excel/Word/PDF/CSV | `winuse-common` |
 | `winuse-browser` | Chrome DevTools のクライアント、HTML スクレイパー | `winuse-common` |
 | `winuse-isolation` | `IsolationDriver` トレイト、ホストドライバー、ゲストエージェントのドライバー | `winuse-common`、`winuse-security`、`winuse-win32` |

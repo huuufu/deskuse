@@ -76,7 +76,7 @@ DeskUse は、プログラムとデータを別々の場所に置きます。
 | フォルダー | 中身 | 書き込むのは |
 |---|---|---|
 | プログラムフォルダー（例：`C:\Tools\deskuse`） | zip から展開したファイル | あなた自身（サーバーはここには書き込みません） |
-| データフォルダー（既定は `%LOCALAPPDATA%\DeskUse`） | `config.json`（設定とシークレット、平文）、`policy.yaml`（使用中のポリシー）、`oauth\store.json`（リモートクライアントとそのトークン、平文）、`tsnet_state\`（同梱の Tailscale ノードのサインイン情報）、そのほか `exports\`、`logs\`、`sandbox_share\`（あとから `recipes\` も） | サーバー（初回起動時） |
+| データフォルダー（既定は `%LOCALAPPDATA%\DeskUse`） | `config.json`（設定とシークレット、平文）、`policy.yaml`（使用中のポリシー）、`oauth\store.json`（リモートクライアントとそのトークン、平文）、`tsnet_state\`（同梱の Tailscale ノードのサインイン情報）、そのほか `exports\`、`logs\`、`sandbox_share\`。あとから `recipes\` と、ローカルコンソールのアドレスを記録した `console-address.txt` も作成されます | サーバー（初回起動時） |
 
 - プログラムをデータフォルダーに展開しないでください。サーバーはこのフォルダーを AI から保護しており、ここにはシークレットが保存されています。
 - データフォルダーは秘密情報として扱ってください。クラウドストレージと同期したり、Issue に添付したりしないでください。

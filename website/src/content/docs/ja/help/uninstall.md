@@ -84,6 +84,7 @@ Remove-Item -Recurse -Force "$env:LOCALAPPDATA\DeskUse"
 | `recipes\` | AI が残した[レシピ](../guides/recipes.md)（1 つにつき 1 ファイル） |
 | `tsnet_state\` | 同梱の Tailscale ノードのサインイン情報 |
 | `cf_quick_home\` | Cloudflare のクイックトンネルを使った場合のみ |
+| `console-address.txt` | ローカルコンソールのアドレス。2 回目に起動したときにコンソールを見つけるために使う |
 | `exports\`、`logs\`、`sandbox_share\` | スキルの ZIP をここに作成した場合はその ZIP、HTTP リクエストのログ `mcp-http.log`、空のフォルダー |
 
 ポリシーの変更内容を残したい場合は、先に `policy.yaml` をバックアップしてください。

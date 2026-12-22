@@ -75,7 +75,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### クライアントでツールの呼び出しがタイムアウトする
 
-**対処法：** AI が停止または一時停止していないか（[停止・一時停止・拒否](#stopped-paused-or-refused)を参照）、stdio モードで厳格承認モードが有効になっていないかを確認します。そのうえで、長いシェルコマンドのために必要なら、クライアント側のタイムアウトを延ばします。**原因：** stdio モードで `--strict-approvals` を付けていると、高リスクの操作はどれも 60 秒待ってから失敗します。シェルコマンドは、結果を返すまで最大で `timeout_ms`（既定は 30 秒）待ちます。`wait` には最大 30 秒かかることがあり、あなたがマウスで割り込んだ呼び出しは、制御が戻るまで最大 45 秒待ちます。stdio モードでは、そうした呼び出しが終わるまで、後続のツール呼び出しはすべて待たされます（[stdio モードの制限](../clients/index.md#limits-of-stdio-mode)）。さらに、クライアントごとに独自の制限があります。**詳細：** [Cursor の MCP タイムアウト](../clients/cursor.md#cursor-mcp-timeout-or-failed-tool-call)、[Codex](../clients/codex.md#tool-calls-time-out)、[Claude Code の制限](../clients/claude-code.md#claude-code-limits-that-matter-here)
+**対処法：** AI が停止または一時停止していないか（[停止・一時停止・拒否](#stopped-paused-or-refused)を参照）、パソコンに承認の確認が表示されたままになっていないか、別のアプリがデスクトップを使っていないかを確認します。そのうえで、長いシェルコマンドのために必要なら、クライアント側のタイムアウトを延ばします。**原因：** `--strict-approvals` を付けていると、高リスクの操作はあなたの回答を最大 60 秒待ちます。マウス、キーボード、ウィンドウを使う操作は、DeskUse を使う別のアプリがデスクトップで作業している間、最大 45 秒待ちます。シェルコマンドは、結果を返すまで最大で `timeout_ms`（既定は 30 秒）待ちます。`wait` には最大 30 秒かかることがあり、あなたがマウスで割り込んだ呼び出しは、制御が戻るまで最大 45 秒待ちます。stdio モードでは、そうした呼び出しが終わるまで、後続のツール呼び出しはすべて待たされます（[stdio モードの制限](../clients/index.md#limits-of-stdio-mode)）。さらに、クライアントごとに独自の制限があります。**詳細：** [Cursor の MCP タイムアウト](../clients/cursor.md#cursor-mcp-timeout-or-failed-tool-call)、[Codex](../clients/codex.md#tool-calls-time-out)、[Claude Code の制限](../clients/claude-code.md#claude-code-limits-that-matter-here)
 
 ### クライアントに表示されるツールが `deskuse` の 1 つだけ
 
@@ -143,7 +143,9 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### `TIMEOUT: Waited … s: …`
 
-**対処法：** モデルは、代わりに何が表示されているかを画面で確かめ、プログラムがまだ処理中の場合にだけ、より長く待つ必要があります（`timeout_ms`、最大 30 秒）。**原因：** `wait` が、待っていたものが現れないまま終わりました。バージョン 2.1.1 以前では、こうした呼び出しは `matched: false` の付いた成功として扱われていましたが、現在はエラーになり、バッチはそこで止まります。メッセージの続きが `The program did not answer, or its window is behind others …` の場合は、まずウィンドウを前面に出す必要があります。動画は動きが収まらないため、`until: "rest"` による待機は終わりません。**詳細：** [`TIMEOUT`](../reference/error-codes.md#timeout)
+**対処法：** モデルは、代わりに何が表示されているかを画面で確かめ、プログラムがまだ処理中の場合にだけ、より長く待つ必要があります（`timeout_ms`、最大 30 秒）。**原因：** `wait` が、待っていたものが現れないまま終わりました。バージョン 2.1.1 以前では、こうした呼び出しは `matched: false` の付いた成功として扱われていましたが、現在はエラーになり、バッチはそこで止まります。メッセージの続きが `The program did not answer, or its window is behind others …` の場合は、まずウィンドウを前面に出す必要があります。動画は動きが収まらないため、`until: "rest"` による待機は終わりません。
+
+`TIMEOUT: Another AI app has been using this desktop for 45 s, so nothing was done. …` は別のケースです。複数のアプリが DeskUse を使っていて、マウスとキーボードを使えるのは一度に 1 つだけです。もう一方のアプリが終わるまで待つか、そのタスクを止めてください。もう一方のアプリがあなたの承認を待っている場合は、その確認に答えてください。**詳細：** [`TIMEOUT`](../reference/error-codes.md#timeout)
 
 ### AI がプログラムを見ることはできるのに、クリックできない
 
@@ -163,33 +165,33 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 **対処法：** 何もする必要はありません。モデルが画面を見直して続ければ解決します。**原因：** あなたがアクションに割り込んだ後に入力をやめたため、制御が AI に戻りました。アクションは実行されなかったか、最後までは実行されていません。**詳細：** [`CONTROL_RETURNED`](../reference/error-codes.md#control_returned)
 
-### `LOOK_ONLY: The person lets the AI look at the desktop but not touch it …`
+### `LOOK_ONLY: The person lets the AI look, but not change anything …`
 
-**対処法：** AI に操作させたい場合は、`config.json` で `control_guard.look_only` を `false` にして、サーバーを再起動します。**原因：** この設定では、AI はデスクトップを見られますが、クリック、キー入力、ウィンドウの変更、プログラムの起動はすべて拒否されます。**詳細：** [閲覧のみ](../concepts/human-control.md#look-only)、[`LOOK_ONLY`](../reference/error-codes.md#look_only)
+**対処法：** AI に操作させたい場合は、トレイメニューか、コンソールの**設定**画面で**見るだけで操作しない**をオフにします。トレイアイコンがない場合は、`config.json` で `control_guard.look_only` を `false` にして、サーバーを再起動します。**原因：** この設定では、AI は画面を見て、ファイル、文書、ウェブページを読めますが、何かを変更する操作はすべて拒否されます。マウス、キーボード、ウィンドウ、プログラム、コマンド、ファイル、クリップボード、ブラウザーが対象です。オンにすると、デスクトップ上のすべての DeskUse で有効になります。オフにする操作が届くのは、同じ `deskuse.exe` ファイルから動いているサーバーだけです。あるアプリでまだこのエラーが出る場合は、そのアプリを再起動してください。**詳細：** [閲覧のみ](../concepts/human-control.md#look-only)、[`LOOK_ONLY`](../reference/error-codes.md#look_only)
 
 ### マウスを使っても AI が気づかない
 
-**対処法：** リモート操作ソフトや入力補助ツールを通じてパソコンを使っている場合は、`config.json` で `control_guard.count_remote_input` を `true` にして、サーバーを再起動します。**原因：** ほかのプログラムが送る入力は、既定ではあなたの入力と見なされません。また、AI が画面を見ているだけのときやシェルコマンドを実行しているときは、あなたの入力に効果はありません。<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> なら、それも止められます。`--no-guards` を付けている場合は、あなたの操作に気づくしくみがありません。**詳細：** [リモート操作ソフト](../concepts/human-control.md#remote-control-software-and-input-aids)
+**対処法：** リモート操作ソフトや入力補助ツールを通じてパソコンを使っている場合は、コンソールの**設定**画面で**リモート操作も自分の入力とみなす**をオンにします。すぐに有効になります。コンソールがない場合は、`config.json` で `control_guard.count_remote_input` を `true` にして、サーバーを再起動します。**原因：** ほかのプログラムが送る入力は、既定ではあなたの入力と見なされません。また、AI が画面を見ているだけのときやシェルコマンドを実行しているときは、あなたの入力に効果はありません。<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> なら、それも止められます。`--no-guards` を付けている場合は、あなたの操作に気づくしくみがありません。**詳細：** [リモート操作ソフト](../concepts/human-control.md#remote-control-software-and-input-aids)
 
 ### ポインター、光る縁、ステータス表示が見えない
 
-**対処法：** `config.json` の `control_guard.overlay` の各キーと `enable_amber_border`、そしてサーバーを `--no-guards` 付きで起動していないことを確認します。**原因：** オーバーレイが描かれるのは、AI がデスクトップを操作している間と、その後の 12 秒間だけです。シェル、ファイル、`browser_*` のアクションは表示されず、ゲストモードではゲストの中で起きていることも表示されません。画面の録画や共有した画面には、`control_guard.overlay.show_in_recordings` を有効にしないかぎり、意図的に写らないようになっています。**詳細：** [ライブオーバーレイ](../concepts/human-control.md#the-live-overlay)
+**対処法：** コンソールの**設定**画面の**デスクトップの表示**、または `config.json` の `control_guard.overlay` の各キーと `enable_amber_border`、そしてサーバーを `--no-guards` 付きで起動していないことを確認します。**原因：** オーバーレイが描かれるのは、AI がデスクトップを操作している間と、その後の 12 秒間だけです。シェル、ファイル、`browser_*` のアクションは表示されず、ゲストモードではゲストの中で起きていることも表示されません。画面の録画や共有した画面には、`control_guard.overlay.show_in_recordings` を有効にしないかぎり、意図的に写らないようになっています。**詳細：** [ライブオーバーレイ](../concepts/human-control.md#the-live-overlay)
 
 ### `EMERGENCY_STOPPED: Global kill switch is active. Reset emergency stop before resuming.`
 
-**対処法：** AI に続けさせたいときは、ステータス表示で**再開**を押すか、ローカルコンソールかトレイメニューで **AI 制御を再開**を選びます。ステータス表示は 30 秒後に消えますが、AI が何かをしようとするとまた現れます。stdio モードでステータス表示をオフにしている場合は、クライアントからサーバーを再起動します。**原因：** 誰かが <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> か <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd> を押したか、ステータス表示で**停止**を押したか、コンソールかトレイで**緊急停止**を選びました。`desktop_status`（`status` アクション）以外のすべてのツールが拒否され、AI のシェルセッションは終了しています。再開するためのショートカットキーはありません。**詳細：** [緊急停止](../concepts/human-control.md#emergency-stop)
+**対処法：** AI に続けさせたいときは、ステータス表示かローカルコンソールで**再開**を押すか、トレイメニューで **AI 制御を再開**を選びます。どれか 1 つで再開すれば、まとめて停止したすべてのアプリが再開します。ステータス表示は 30 秒後に消えますが、AI が何かをしようとするとまた現れます。ステータス表示をオフにしていて、トレイアイコンもない場合は、`deskuse.exe serve --tunnel none` を起動し、そのトレイメニューで **AI 制御を再開**を選びます。停止した DeskUse がほかに動いている間は、クライアントを再起動しただけでは再開しません。**原因：** 誰かが <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> か <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd> を押したか、コンソールの**停止**かトレイの**緊急停止**を選んだか（いずれもデスクトップ上のすべての DeskUse が止まります）、ステータス表示の**停止**を押しました（止まるのはその 1 つだけです）。停止中に起動したサーバーも、停止した状態になります。`desktop_status`（`status` アクション）以外のすべてのツールが拒否され、AI のシェルセッションは終了しています。再開するためのショートカットキーはありません。**詳細：** [緊急停止](../concepts/human-control.md#emergency-stop)
 
 ### `HUMAN_TAKEOVER: User manually took over desktop control.`
 
-**対処法：** 手作業で行う手順を済ませてから、ステータス表示で**再開**を押すか、ローカルコンソールかトレイメニューで **AI 制御を再開**を選びます。**原因：** あなたがコンソールかトレイで **AI を一時停止**を選んだか、AI が `request_human` で操作をあなたに引き渡しました（パスワード、CAPTCHA、支払いのため）。**詳細：** [手動操作への切り替え](../concepts/human-control.md#human-takeover)
+**対処法：** 手作業で行う手順を済ませてから、ステータス表示かローカルコンソールで**再開**を押すか、トレイメニューで **AI 制御を再開**を選びます。**原因：** あなたがコンソールで**一時停止**を選んだか、トレイで **AI を一時停止**を選んだか、AI が `request_human` で操作をあなたに引き渡しました（パスワード、CAPTCHA、支払いのため）。**詳細：** [手動操作への切り替え](../concepts/human-control.md#human-takeover)
 
 ### <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> を押しても何も起きない
 
-**対処法：** コンソールかトレイの停止ボタンを使うか、AI がクリックや入力をしている最中にマウスを動かして、現れたステータス表示の**停止**を押します。そのうえで、どのプログラムがこのショートカットキーを使っているかを調べます。DeskUse がもう 1 つ動いている場合は、不要なほうを終了します。**原因：** ショートカットキーは、サーバーの起動時に登録されます。ほかのプログラムや、もう 1 つの DeskUse（たとえばトレイで動いているものと、クライアントが起動した stdio のもの）がすでにこの組み合わせを登録していると、登録に失敗し、ログに `Global emergency stop hotkeys registered: F12=false, Pause=false` と記録されます。HTTP モードでは、コンソールに「緊急停止のホットキー Ctrl+Alt+F12 は有効になっていません」と表示され、起動時のバナーの `Emergency Stop` の行にも同じことが示される場合があります。stdio で動いているものは、ログに記録するだけで、ステータス表示にもショートカットキーは示されません。その場合、ショートカットキーで止まるのはもう一方で、こちらではありません。`--no-guards` または `control_guard.enable_global_hotkey: false` でも、ショートカットキーは無効になります。**詳細：** [緊急停止の制限](../concepts/human-control.md#emergency-stop)、[stdio モードの制限](../clients/index.md#limits-of-stdio-mode)
+**対処法：** コンソールの**停止**かトレイの**緊急停止**を使うか、AI がクリックや入力をしている最中にマウスを動かして、現れたステータス表示の**停止**を押します。そのうえで、どのプログラムがこのショートカットキーを使っているかを調べ、そのプログラムを閉じるか、別のキーを割り当てます。DeskUse は 5 秒ごとに、このショートカットキーを Windows に要求し直すため、再起動は不要です。**原因：** Windows は、1 つのショートカットキーを 1 つのプログラムにしか割り当てません。DeskUse が複数動いている場合は共有され、そのうち 1 つが受け取って停止をほかに伝えます。DeskUse 以外のプログラムや、バージョン 2.1.1 以前の DeskUse が使っている場合、このキーで AI を止められるのは、AI の作業中とその後の 1 分間だけです（`control_guard.enable_human_yield: false` の場合は、まったく止められません）。このとき、コンソールには「Ctrl+Alt+F12 は別のプログラムが使っています。ここでは AI の作業中だけ停止できます。」と表示され、起動時のバナーの `Emergency Stop` の行にも同じことが示されます。`control_guard.enable_global_hotkey: false` ではショートカットキーが無効になり、`--no-guards` を付けて起動したサーバーは、どのショートカットキーでも止まりません。**詳細：** [緊急停止の制限](../concepts/human-control.md#emergency-stop)、[stdio モードの制限](../clients/index.md#limits-of-stdio-mode)
 
 ### `APPROVAL_TIMEOUT: User approval timed out after 60s (fail-closed).`
 
-**対処法：** ダイアログまたはコンソールのカードに 60 秒以内に応答します。stdio モードでは、`--strict-approvals` を外すか、代わりにプロンプトに応答できる HTTP でクライアントを接続します。**原因：** 厳格承認モードでは、高リスクの操作は人の応答を待ち、`default_approval_timeout_sec`（60 秒）が過ぎると拒否されます。stdio モードにはダイアログもコンソールもないため、こうした操作はすべてこの結果になります。**詳細：** [厳格承認モード](../guides/strict-approvals.md#how-you-answer)、[`APPROVAL_TIMEOUT`](../reference/error-codes.md#approval_timeout)
+**対処法：** Windows ダイアログまたはコンソールのカードに 60 秒以内に応答します。DeskUse を stdio で起動するクライアントでダイアログがまったく表示されない場合は、引数から `--no-native-dialog` を取り除きます。**原因：** 厳格承認モードでは、高リスクの操作は人の応答を待ち、`default_approval_timeout_sec`（60 秒）が過ぎると拒否されます。stdio で起動したサーバーにはコンソールがないため、`--no-native-dialog` を付けていると、こうした操作はすべてこの結果になります。**詳細：** [厳格承認モード](../guides/strict-approvals.md#how-you-answer)、[`APPROVAL_TIMEOUT`](../reference/error-codes.md#approval_timeout)
 
 ### 厳格承認モードなのに確認が表示されない
 
@@ -214,7 +216,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### `policy.yaml` や `config.json` の変更が反映されない
 
-**対処法：** `config.json` を編集した後は、サーバーを再起動します。`policy.yaml` については、ファイルが正しい YAML であることと、`doctor` が `policy_path` として表示するファイルを編集したことを確認します。**原因：** `config.json` は起動時に 1 回だけ読み込まれます。`policy.yaml` は更新日時が変わると再読み込みされますが、解析に失敗したファイルはエラーを出さずに無視され、以前のポリシーが有効なままになります。それが報告されるのは再起動したときだけで、`failed parsing policy YAML at …` と表示されます。不正な正規表現は、ログに警告を出してスキップされます。一部の一覧にある同梱の項目は読み込みのたびに追加し直されるため、削除しても効果はありません。**詳細：** [変更が反映されるしくみ](../guides/customize-policy.md#how-changes-are-picked-up)、[削除できないもの](../guides/customize-policy.md#what-you-cannot-remove)
+**対処法：** `config.json` を編集した後は、サーバーを再起動します。または、コンソールで設定を変更します。再起動が必要な設定には、その旨が表示されます。`policy.yaml` については、ファイルが正しい YAML であることと、`doctor` が `policy_path` として表示するファイルを編集したことを確認します。**原因：** サーバーは `config.json` の変更を監視しておらず、起動時に読み込みます。`policy.yaml` は更新日時が変わると再読み込みされますが、解析に失敗したファイルはエラーを出さずに無視され、以前のポリシーが有効なままになります。それが報告されるのは再起動したときだけで、`failed parsing policy YAML at …` と表示されます。不正な正規表現は、ログに警告を出してスキップされます。一部の一覧にある同梱の項目は読み込みのたびに追加し直されるため、削除しても効果はありません。**詳細：** [変更が反映されるしくみ](../guides/customize-policy.md#how-changes-are-picked-up)、[削除できないもの](../guides/customize-policy.md#what-you-cannot-remove)
 
 ## トンネルとリモートアクセス
 

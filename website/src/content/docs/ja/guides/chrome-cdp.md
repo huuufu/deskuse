@@ -2,7 +2,7 @@
 title: "DeskUse で Chrome を使う：デバッグポートで動かす、サインイン済みの別プロファイル"
 description: "Chrome をリモートデバッグ用のポート付きで起動し、AI にタブの一覧取得、ページの移動、テキストの読み取りをさせます。何が公開されるかと、安全に使う方法も説明します。"
 sidebar:
-  label: Chrome（CDP）
+  label: Chrome（デバッグポート）
   order: 50
 ---
 
