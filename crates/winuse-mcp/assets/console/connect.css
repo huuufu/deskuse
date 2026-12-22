@@ -29,7 +29,7 @@
 .connect-cols { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); align-items: start; gap: var(--gwu-space-8); margin-top: var(--gwu-space-6); }
 .connect-cols:has(#connectSide[hidden]) { grid-template-columns: minmax(0, 44rem); }
 .connect-side { display: grid; gap: var(--gwu-space-3); min-width: 0; }
-.panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gwu-space-4); }
+.panel, #byHand { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gwu-space-4); }
 .panel:focus-visible { border-radius: var(--gwu-radius-sm); }
 .guide-steps { display: grid; gap: var(--gwu-space-4); list-style: none; counter-reset: step; line-height: 1.6; }
 .guide-steps li { position: relative; min-height: 1.6rem; padding-left: 2.35rem; counter-increment: step; }
@@ -54,7 +54,7 @@
 .client-list .grant-text { display: grid; }
 .client-list .muted { overflow-wrap: anywhere; }
 .client-list li[data-state="added"] .kind-ico { color: var(--gwu-success-text); }
-#localClients > .kv-label:last-child { margin-top: var(--gwu-space-5); }
+#byHandTitle { margin-top: var(--gwu-space-2); }
 .kv-value { flex: 1 1 12rem; min-width: 0; padding: 0; background: none; font-size: var(--gwu-text-md); overflow-wrap: anywhere; user-select: all; }
 .kv-note { margin-top: var(--gwu-space-3); color: var(--gwu-text-muted); }
 .pair-code { font-family: var(--gwu-font-mono); font-size: 1.875rem; font-weight: var(--gwu-weight-strong); font-variant-numeric: tabular-nums; letter-spacing: .05em; line-height: 1.2; white-space: nowrap; user-select: all; }

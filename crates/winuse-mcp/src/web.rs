@@ -1079,6 +1079,34 @@ mod tests {
         assert!(function_of(console_js("live.js"), "syncList").contains("[data-focus]"));
     }
 
+    /// What the server says about a client has words on the page. A folder that Windows empties
+    /// gets into no client from here.
+    #[test]
+    fn every_state_of_a_client_has_words() {
+        let connect = console_js("connect.js");
+        let row = function_of(connect, "clientRow");
+        for state in ["not_added", "added", "moved", "other", "unreadable"] {
+            assert!(row.contains(&format!("{state}: t(")), "{state}");
+        }
+        for problem in ["by_hand", "client_refused", "busy"] {
+            let words = format!("{problem}: 'web.clients.err_");
+            assert!(connect.contains(&words), "{problem}");
+        }
+        let (stays, goes) = row.split_once("if (temporary) return li;").unwrap();
+        assert!(stays.contains("t('web.clients.remove'), true"));
+        for adds in ["add", "use_this", "replace"] {
+            assert!(goes.contains(&format!("t('web.clients.{adds}'), false")));
+        }
+        assert!(!stays.contains(", false, true)"));
+        // The command of a client can take a minute, and the page does not give up on it.
+        let api = console_js("api.js");
+        assert!(api.contains("const TAKES_LONG = /\\/(tunnel|clients)\\//;"));
+        assert!(function_of(api, "post").contains("TAKES_LONG.test(path) ? null : "));
+        assert!(
+            function_of(connect, "connectClient").contains("if (!d) { loadClients(); return; }")
+        );
+    }
+
     /// The body of a function at the top level of a script.
     fn function_of<'a>(script: &'a str, name: &str) -> &'a str {
         script

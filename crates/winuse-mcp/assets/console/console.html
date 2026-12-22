@@ -312,18 +312,20 @@ try { if (sessionStorage.getItem('winuse_console_token')) document.documentEleme
         </div>
         <div class="panel" role="tabpanel" id="panelLocal" aria-labelledby="tabLocal" tabindex="0" hidden>
           <p class="panel-intro" data-i18n="web.guide.local.intro"></p>
+          <div class="note note--warn" id="temporaryNote" hidden><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><p class="small" data-i18n="web.clients.temporary"></p></div>
           <div id="localClients" hidden>
             <h3 class="kv-label" data-i18n="web.clients.title"></h3>
             <ul id="clientList" class="client-list"></ul>
             <p class="small muted" data-i18n="web.clients.note"></p>
-            <h3 class="kv-label" data-i18n="web.clients.by_hand"></h3>
           </div>
-          <ol class="guide-steps">
-            <li data-i18n-html="web.guide.local.step1"></li>
-            <li data-i18n-html="web.guide.local.step2"></li>
-          </ol>
-          <div class="snippet">
-            <pre id="stdioSnippet" tabindex="0">{
+          <div id="byHand">
+            <h3 class="kv-label" id="byHandTitle" data-i18n="web.clients.by_hand" hidden></h3>
+            <ol class="guide-steps">
+              <li data-i18n-html="web.guide.local.step1"></li>
+              <li data-i18n-html="web.guide.local.step2"></li>
+            </ol>
+            <div class="snippet">
+              <pre id="stdioSnippet" tabindex="0">{
   "mcpServers": {
     "deskuse": {
       "command": "C:\\Tools\\deskuse\\deskuse.exe",
@@ -331,7 +333,8 @@ try { if (sessionStorage.getItem('winuse_console_token')) document.documentEleme
     }
   }
 }</pre>
-            <button type="button" id="copyStdioBtn" class="btn btn--sm"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="web.copy"></span></button>
+              <button type="button" id="copyStdioBtn" class="btn btn--sm"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="web.copy"></span></button>
+            </div>
           </div>
           <div class="note"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><p class="small" data-i18n="web.guide.local.note"></p></div>
           <p class="panel-links"><a class="link-ext" data-doc="clients/" href="{{docs_url}}clients/" target="_blank" rel="noopener noreferrer"><span data-i18n="web.guide.local.link"></span><svg class="icon" aria-hidden="true"><use href="#i-ext"/></svg></a></p>

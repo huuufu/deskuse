@@ -173,19 +173,29 @@ function renderWaiting() {
 
 // The clients on this PC. DeskUse can write its entry into their files.
 let clients = [];
-const clientErrors = new Map(); // id -> why it did not work
+let temporary = false; // this program runs from a folder that Windows empties: no client may start it
+const clientTrouble = new Map(); // id -> why a change was not made, and the state it was left in
 const clientsNew = new Set(); // added on this page: they have to be started again
+const PROBLEM = { by_hand: 'web.clients.err_by_hand', client_refused: 'web.clients.err_refused', busy: 'web.clients.err_busy' };
+const PROBLEM_SAYS_ALL = ['by_hand', 'busy'];
 async function loadClients() {
   try { takeClients(await getJson('/api/local/clients')); } catch (_) {}
 }
 function takeClients(d) {
-  clients = (d && d.clients) || [];
-  if (d && d.command) setText($('stdioSnippet'), JSON.stringify({ mcpServers: { deskuse: { command: d.command, args: d.args } } }, null, 2));
+  if (!d) return;
+  clients = d.clients || [];
+  temporary = !!d.temporary;
+  if (d.command) setText($('stdioSnippet'), JSON.stringify({ mcpServers: { deskuse: { command: d.command, args: d.args } } }, null, 2));
+  // What went wrong is of no use any more when somebody has repaired it.
+  for (const c of clients) if (clientTrouble.has(c.id) && clientTrouble.get(c.id).state !== c.state) clientTrouble.delete(c.id);
   renderClients();
 }
 function renderClients() {
   show($('localClients'), clients.length > 0);
-  syncList($('clientList'), clients, (c) => c.id, (c) => JSON.stringify([c.state, c.command, clientErrors.get(c.id), clientsNew.has(c.id)]), clientRow);
+  show($('temporaryNote'), temporary);
+  show($('byHand'), !temporary);
+  show($('byHandTitle'), clients.length > 0);
+  syncList($('clientList'), clients, (c) => c.id, (c) => JSON.stringify([c.state, c.command, clientTrouble.get(c.id), clientsNew.has(c.id), temporary]), clientRow);
 }
 function clientRow(c) {
   const li = el('li');
@@ -195,22 +205,31 @@ function clientRow(c) {
   const text = el('span', 'grant-text');
   text.tabIndex = -1;
   text.dataset.focus = '';
-  const state = { not_added: t('web.clients.none'), added: t(clientsNew.has(c.id) ? 'web.clients.restart' : 'web.clients.added'), other: t('web.clients.other', { command: visible(c.command || '') }), unreadable: t('web.clients.unreadable') }[c.state] || '';
-  const about = el('span', 'small muted', clientErrors.get(c.id) || state);
-  about.title = c.file || '';
+  const command = { command: visible(c.command || '') };
+  const state = { not_added: t('web.clients.none'), added: t(clientsNew.has(c.id) ? 'web.clients.restart' : 'web.clients.added'), moved: t('web.clients.moved', command), other: t('web.clients.other', command), unreadable: t('web.clients.unreadable') }[c.state] || '';
+  const trouble = clientTrouble.get(c.id);
+  const about = el('span', 'small muted', trouble ? t(PROBLEM[trouble.problem] || 'web.clients.err_failed') : state);
+  about.title = [c.file, trouble ? trouble.detail : c.why].filter(Boolean).join('\n');
   text.append(el('b', '', c.name), about);
+  // The words of a program, which the text above is not enough for.
+  if (trouble && trouble.detail && !PROBLEM_SAYS_ALL.includes(trouble.problem)) { const why = el('span', 'small muted mono', visible(trouble.detail)); why.lang = 'en'; text.appendChild(why); }
   li.append(mark, text);
   const act = (label, remove, primary) => { const b = button('btn btn--sm' + (primary ? ' btn--primary' : ''), label, () => connectClient(c, remove, b)); b.setAttribute('aria-label', label + ' · ' + c.name); li.appendChild(b); };
-  if (c.state === 'not_added') act(t('web.clients.add'), false, true);
-  if (c.state === 'other') act(t('web.clients.use_this'), false, true);
   if (c.state === 'added') act(t('web.clients.remove'), true, false);
+  if (temporary) return li;
+  if (c.state === 'not_added') act(t('web.clients.add'), false, true);
+  if (c.state === 'moved') act(t('web.clients.use_this'), false, true);
+  if (c.state === 'other') act(t('web.clients.replace'), false, false);
   return li;
 }
 async function connectClient(c, remove, btn) {
   const d = await post('/api/local/clients/connect', { id: c.id, remove: remove }, btn);
-  if (!d) return;
-  if (d.error) clientErrors.set(c.id, String(d.error)); else clientErrors.delete(c.id);
-  if (remove || d.error) clientsNew.delete(c.id); else clientsNew.add(c.id);
+  if (!d) { loadClients(); return; } // it may have been done all the same
+  clientTrouble.delete(c.id);
+  const now = (d.clients || []).find((k) => k.id === c.id);
+  // The page says of a temporary folder what there is to say.
+  if (d.problem && d.problem !== 'temporary' && now) clientTrouble.set(c.id, { problem: d.problem, detail: String(d.detail || ''), state: now.state });
+  if (remove || d.problem) clientsNew.delete(c.id); else clientsNew.add(c.id);
   takeClients(d);
 }
 

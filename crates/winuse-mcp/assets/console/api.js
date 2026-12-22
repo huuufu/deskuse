@@ -7,7 +7,8 @@ const RECONNECT_GRACE_MS = 1200; // a stream that is back by then was never miss
 const HIDDEN_AFTER_MS = 5000;
 const HIDDEN_POLL_MS = 5000;
 const STREAMS = 3; // of all tabs together, see takePlace()
-const ANSWER_MS = 8000; // everything but starting the tunnel takes a moment
+const ANSWER_MS = 8000;
+const TAKES_LONG = /\/(tunnel|clients)\//; // it starts other programs, which take their time
 
 function getToken() {
   try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch (_) { return ''; }
@@ -49,7 +50,7 @@ async function post(path, body, busyBtn) {
   let answer = null;
   let failure = 'web.toast.failed';
   try {
-    const r = await fetch(path, { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body), signal: path.includes('/tunnel/') ? null : AbortSignal.timeout(ANSWER_MS) });
+    const r = await fetch(path, { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body), signal: TAKES_LONG.test(path) ? null : AbortSignal.timeout(ANSWER_MS) });
     if (r.status === 403) { setToken(''); showLock('web.lock.err_session_invalid'); return null; }
     if (r.ok) {
       answer = {};
