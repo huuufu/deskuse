@@ -85,10 +85,11 @@ fn what_controls_say(controls: &[ElementNode]) -> String {
         for el in row {
             let text = says(el);
             let (x, y) = el.rect.center();
-            let again = said.iter().rev().take(40).any(|(r, other)| {
-                let inside = x >= r.left && x < r.right && y >= r.top && y < r.bottom;
-                inside && other.contains(&text)
-            });
+            let again = said
+                .iter()
+                .rev()
+                .take(40)
+                .any(|(r, other)| r.contains(x, y) && other.contains(&text));
             if !text.is_empty() && !again {
                 said.push((el.rect, text.clone()));
                 line.push(text);
@@ -254,8 +255,8 @@ impl ToolRegistry {
     }
 
     /// The text of a program that has no document for UI Automation: the text its main control
-    /// tells Windows, else what all its controls say, else what can be read from the pixels.
-    /// Returns also how it was found.
+    /// tells Windows, else what its controls say (those in `place`), else what can be read from
+    /// the pixels. Returns also how it was found.
     async fn text_some_other_way(
         &self,
         window: &WindowInfo,
@@ -274,11 +275,19 @@ impl ToolRegistry {
             if let Some(text) = told.filter(|text| text.chars().count() >= ENOUGH) {
                 return Some((text, "window_text"));
             }
-            let controls = self.shown_names(self.controls_of(window, None).await.all);
-            let said = what_controls_say(&controls);
-            if said.chars().count() >= ENOUGH {
-                return Some((said, "controls"));
-            }
+        }
+        let mut controls = self.shown_names(self.controls_of(window, None).await.all);
+        if let Some(place) = place {
+            controls.retain(|el| {
+                let (x, y) = el.rect.center();
+                let inside = place.contains(x, y);
+                inside && el.rect.width() <= place.width() && el.rect.height() <= place.height()
+            });
+        }
+        let said = what_controls_say(&controls);
+        // A label is one word, and small letters are hard to read from pixels.
+        if said.chars().count() >= if place.is_some() { 1 } else { ENOUGH } {
+            return Some((said, "controls"));
         }
         if !in_front {
             return None;
@@ -335,7 +344,7 @@ impl ToolRegistry {
         let monitor = monitors
             .iter()
             .map(|m| m.rect)
-            .find(|m| x >= m.left && x < m.right && y >= m.top && y < m.bottom)
+            .find(|m| m.contains(x, y))
             .unwrap_or_else(virtual_screen_rect);
         let place = match &spot.at {
             _ if args.get("region").is_some_and(|v| !v.is_null()) => place.intersection(monitor),

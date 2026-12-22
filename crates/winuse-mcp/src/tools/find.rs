@@ -368,7 +368,7 @@ fn without_doubles<'a>(fits: Vec<(Rank, &'a ElementNode)>) -> Vec<(Rank, &'a Ele
         let name = plain(&el.name);
         let double = kept.iter().any(|(_, k)| {
             let r = k.rect;
-            let inside = x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+            let inside = r.contains(x, y);
             let other = plain(&k.name);
             inside && (other == name || other.contains(&name) || name.contains(&other))
         });
@@ -399,9 +399,9 @@ impl Floating {
     /// its own is reported with the window that was asked, so its place counts as well.
     fn hides(&self, el: &ElementNode) -> bool {
         let (x, y) = el.rect.center();
-        self.closed.iter().any(|(hwnd, r)| {
-            el.hwnd == *hwnd || (x >= r.left && x < r.right && y >= r.top && y < r.bottom)
-        })
+        self.closed
+            .iter()
+            .any(|(hwnd, r)| el.hwnd == *hwnd || r.contains(x, y))
     }
 }
 

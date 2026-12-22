@@ -173,9 +173,7 @@ impl Stage {
 
     fn screen_at(&self, p: (f32, f32)) -> Option<usize> {
         let (x, y) = (p.0 as i32, p.1 as i32);
-        self.screens.iter().position(|s| {
-            x >= s.rect.left && x < s.rect.right && y >= s.rect.top && y < s.rect.bottom
-        })
+        self.screens.iter().position(|s| s.rect.contains(x, y))
     }
 
     fn scale_at(&self, p: (f32, f32)) -> f32 {

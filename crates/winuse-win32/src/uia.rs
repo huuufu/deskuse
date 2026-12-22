@@ -90,13 +90,15 @@ use windows::Win32::System::Com::{
 };
 #[cfg(windows)]
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, CUIAutomation8, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
-    IUIAutomationScrollPattern, IUIAutomationSelectionItemPattern, IUIAutomationTextPattern,
-    IUIAutomationTogglePattern, IUIAutomationValuePattern, TreeScope_Descendants,
-    TreeScope_Subtree, UIA_BoundingRectanglePropertyId, UIA_InvokePatternId,
+    CUIAutomation, CUIAutomation8, ExpandCollapseState_Collapsed, ExpandCollapseState_Expanded,
+    ExpandCollapseState_PartiallyExpanded, IUIAutomation, IUIAutomationElement,
+    IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern, IUIAutomationScrollPattern,
+    IUIAutomationSelectionItemPattern, IUIAutomationTextPattern, IUIAutomationTogglePattern,
+    IUIAutomationValuePattern, TreeScope_Descendants, TreeScope_Subtree,
+    UIA_BoundingRectanglePropertyId, UIA_ExpandCollapsePatternId, UIA_InvokePatternId,
     UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_IsTextPatternAvailablePropertyId,
-    UIA_ScrollPatternId, UIA_ScrollPatternNoScroll, UIA_SelectionItemPatternId, UIA_TextPatternId,
-    UIA_TogglePatternId, UIA_ValuePatternId,
+    UIA_MenuItemControlTypeId, UIA_ScrollPatternId, UIA_ScrollPatternNoScroll,
+    UIA_SelectionItemPatternId, UIA_TextPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
 };
 
 #[derive(Debug, Clone)]
@@ -1050,39 +1052,56 @@ unsafe fn invoke_impl(
             }
         }
     }
+    // From here on it may happen, so nothing else may be tried after an error.
+    let begin = |what: &str| match try_claim_uia_start(exec_state) {
+        true => Ok(()),
+        false => Err(UiaActionError::FallbackAllowed(format!(
+            "UIA {what} cancelled before it began"
+        ))),
+    };
+    let went = |what: &'static str, how: windows::core::Result<()>| {
+        how.map_err(|e| classify_uia_com_error(what, e.code().0, e))
+    };
+    if el.CurrentControlType() == Ok(UIA_MenuItemControlTypeId) {
+        // Invoke opens a menu, closes it and mostly opens it again. Sometimes it stays closed.
+        let menu = el
+            .GetCurrentPattern(UIA_ExpandCollapsePatternId)
+            .and_then(|p| p.cast::<IUIAutomationExpandCollapsePattern>());
+        if let Ok(menu) = menu {
+            let state = menu.CurrentExpandCollapseState();
+            if state == Ok(ExpandCollapseState_Expanded) {
+                begin("collapse")?;
+                went("Collapse", menu.Collapse())?;
+                return Ok("uia_collapse");
+            }
+            // Any other state is that of an entry without a menu of its own.
+            if state == Ok(ExpandCollapseState_Collapsed)
+                || state == Ok(ExpandCollapseState_PartiallyExpanded)
+            {
+                begin("expand")?;
+                went("Expand", menu.Expand())?;
+                return Ok("uia_expand");
+            }
+        }
+    }
     if let Ok(unk) = el.GetCurrentPattern(UIA_InvokePatternId) {
         if let Ok(p) = unk.cast::<IUIAutomationInvokePattern>() {
-            if !try_claim_uia_start(exec_state) {
-                return Err(UiaActionError::FallbackAllowed(
-                    "UIA invoke cancelled before COM Invoke()".into(),
-                ));
-            }
-            p.Invoke()
-                .map_err(|e| classify_uia_com_error("Invoke", e.code().0, e))?;
+            begin("invoke")?;
+            went("Invoke", p.Invoke())?;
             return Ok("uia_invoke");
         }
     }
     if let Ok(unk) = el.GetCurrentPattern(UIA_TogglePatternId) {
         if let Ok(p) = unk.cast::<IUIAutomationTogglePattern>() {
-            if !try_claim_uia_start(exec_state) {
-                return Err(UiaActionError::FallbackAllowed(
-                    "UIA toggle cancelled before COM Toggle()".into(),
-                ));
-            }
-            p.Toggle()
-                .map_err(|e| classify_uia_com_error("Toggle", e.code().0, e))?;
+            begin("toggle")?;
+            went("Toggle", p.Toggle())?;
             return Ok("uia_toggle");
         }
     }
     if let Ok(unk) = el.GetCurrentPattern(UIA_SelectionItemPatternId) {
         if let Ok(p) = unk.cast::<IUIAutomationSelectionItemPattern>() {
-            if !try_claim_uia_start(exec_state) {
-                return Err(UiaActionError::FallbackAllowed(
-                    "UIA select cancelled before COM Select()".into(),
-                ));
-            }
-            p.Select()
-                .map_err(|e| classify_uia_com_error("Select", e.code().0, e))?;
+            begin("select")?;
+            went("Select", p.Select())?;
             return Ok("uia_select");
         }
     }

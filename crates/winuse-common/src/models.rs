@@ -52,6 +52,11 @@ impl Rect {
     }
 
     #[inline]
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        x >= self.left && x < self.right && y >= self.top && y < self.bottom
+    }
+
+    #[inline]
     pub fn area(&self) -> i64 {
         self.width() as i64 * self.height() as i64
     }

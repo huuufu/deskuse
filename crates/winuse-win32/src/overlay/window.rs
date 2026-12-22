@@ -325,7 +325,7 @@ impl Clicks {
     fn at(&self, x: i32, y: i32) -> Option<Button> {
         self.areas
             .iter()
-            .find(|(_, r)| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
+            .find(|(_, r)| r.contains(x, y))
             .map(|(b, _)| *b)
     }
 }

@@ -259,7 +259,7 @@ impl<'a> Concerned<'a> {
     /// not there before. Where the window itself was, or a dialog of it, any change counts: it
     /// may have been closed, and what was behind it shows.
     fn concerns(&self, (x, y): (i32, i32), there: isize, its_pid: u32, front: isize) -> bool {
-        let inside = |r: Rect| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+        let inside = |r: Rect| r.contains(x, y);
         let windows = &self.before.windows;
         there == 0
             || its_pid == self.pid
