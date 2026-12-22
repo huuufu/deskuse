@@ -111,6 +111,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The default of `max_actions_per_minute` is 300 instead of 120. It is there to
   stop a model that runs in circles, and batches of 50 steps reach 120 in normal
   work. A `policy.yaml` that already exists keeps its number.
+- The hooks that notice a person at the mouse or the keyboard are installed when
+  the AI begins to work and removed after a minute without an action. Every
+  running server had them all day, also those of apps that did not use them, and
+  each made every movement of the mouse a little slower.
 - `control_guard.enable_amber_border` now switches the lit screen edges. The old
   border was on the main screen only, and so late that short actions ended before
   it appeared.

@@ -23,13 +23,13 @@ use {
         MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, VK_F12, VK_PAUSE,
     },
     windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, MessageBoxW,
-        PostThreadMessageW, SetTimer, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
-        HHOOK, IDYES, KBDLLHOOKSTRUCT, MB_DEFBUTTON2, MB_ICONWARNING, MB_SETFOREGROUND,
-        MB_SYSTEMMODAL, MB_YESNO, MSG, MSLLHOOKSTRUCT, SM_REMOTESESSION, WH_KEYBOARD_LL,
-        WH_MOUSE_LL, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL,
-        WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_TIMER,
-        WM_XBUTTONDOWN,
+        CallNextHookEx, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, KillTimer,
+        MessageBoxW, PeekMessageW, PostThreadMessageW, SetTimer, SetWindowsHookExW,
+        TranslateMessage, UnhookWindowsHookEx, HHOOK, IDYES, KBDLLHOOKSTRUCT, MB_DEFBUTTON2,
+        MB_ICONWARNING, MB_SETFOREGROUND, MB_SYSTEMMODAL, MB_YESNO, MSG, MSLLHOOKSTRUCT,
+        PM_NOREMOVE, SM_REMOTESESSION, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_HOTKEY, WM_KEYDOWN,
+        WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT,
+        WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_TIMER, WM_XBUTTONDOWN,
     },
 };
 
@@ -47,6 +47,13 @@ const LLKHF_INJECTED: u32 = 0x0000_0010;
 const HOOK_CHECK_MS: u32 = 10_000;
 #[cfg(windows)]
 const HOOK_DEAF_MS: i32 = 2_000;
+
+/// The hooks are taken out when the AI has not used the desktop for this long.
+#[cfg(windows)]
+const HOOKS_REST: Duration = Duration::from_secs(60);
+/// Asks the guard thread to listen again.
+#[cfg(windows)]
+const WAKE: u32 = WM_APP + 1;
 
 /// Handle to the background guard thread: emergency-stop hotkeys and the hooks that notice a
 /// person at the mouse or the keyboard.
@@ -78,6 +85,10 @@ impl DesktopGuardHandle {
             start_live_overlay(&runtime, &cfg);
             let stop_flag = Arc::clone(&handle.stop_flag);
             let thread_id = Arc::clone(&handle.thread_id);
+            if cfg.enable_human_yield {
+                let thread_id = Arc::clone(&handle.thread_id);
+                runtime.install_guard_waker(move || post_to(&thread_id, WAKE));
+            }
             let _ = std::thread::Builder::new()
                 .name("winuse-win32-guards".into())
                 .spawn(move || {
@@ -89,16 +100,19 @@ impl DesktopGuardHandle {
 
     pub fn stop(&self) {
         self.stop_flag.store(true, Ordering::Release);
+        // The thread waits for a message and then looks at the flag.
         #[cfg(windows)]
-        {
-            let thread = self.thread_id.load(Ordering::Acquire);
-            if thread != 0 {
-                // SAFETY: only posts a message; the thread waits for one and then looks at
-                // the flag.
-                unsafe {
-                    let _ = PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0));
-                }
-            }
+        post_to(&self.thread_id, WM_QUIT);
+    }
+}
+
+#[cfg(windows)]
+fn post_to(thread_id: &AtomicU32, message: u32) {
+    let thread = thread_id.load(Ordering::Acquire);
+    if thread != 0 {
+        // SAFETY: only posts a message.
+        unsafe {
+            let _ = PostThreadMessageW(thread, message, WPARAM(0), LPARAM(0));
         }
     }
 }
@@ -269,7 +283,7 @@ impl Hooks {
                     .unwrap_or_default(),
             }
         };
-        tracing::info!(
+        tracing::debug!(
             "Human-yield LL hooks active: mouse={}, keyboard={}",
             !hooks.mouse.is_invalid(),
             !hooks.keyboard.is_invalid()
@@ -281,15 +295,22 @@ impl Hooks {
     /// few times, for example while the PC wakes up. There was input that they did not see
     /// then.
     fn deaf(&self) -> bool {
-        let mut last = LASTINPUTINFO {
-            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
-            dwTime: 0,
-        };
-        // SAFETY: fills in the structure.
-        let known = unsafe { GetLastInputInfo(&mut last) }.as_bool();
         let seen = LAST_HOOK_EVENT.load(Ordering::Acquire);
-        known && last.dwTime.wrapping_sub(seen) as i32 > HOOK_DEAF_MS
+        last_input().is_some_and(|last| last.wrapping_sub(seen) as i32 > HOOK_DEAF_MS)
     }
+}
+
+/// Tick count of the last input of this desktop, whoever it is from.
+#[cfg(windows)]
+fn last_input() -> Option<u32> {
+    let mut last = LASTINPUTINFO {
+        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: fills in the structure.
+    unsafe { GetLastInputInfo(&mut last) }
+        .as_bool()
+        .then_some(last.dwTime)
 }
 
 #[cfg(windows)]
@@ -315,6 +336,9 @@ fn run_win32_guard_loop(
 ) {
     // SAFETY: plain Win32 calls on objects of this thread; `msg` is valid for every call.
     unsafe {
+        let mut msg = MSG::default();
+        // Makes the message queue, so that nothing that is posted from now on gets lost.
+        let _ = PeekMessageW(&mut msg, HWND::default(), WM_APP, WM_APP, PM_NOREMOVE);
         thread_id.store(GetCurrentThreadId(), Ordering::Release);
         let mut registered_hotkeys = false;
         if cfg.enable_global_hotkey {
@@ -329,14 +353,10 @@ fn run_win32_guard_loop(
             runtime.report_emergency_hotkeys(false, false);
         }
 
-        let mut hooks = cfg.enable_human_yield.then(Hooks::install);
-        let check = if hooks.is_some() {
-            SetTimer(HWND::default(), 0, HOOK_CHECK_MS, None)
-        } else {
-            0
-        };
-
-        let mut msg = MSG::default();
+        // The hooks see every mouse movement of the whole PC and pass it on. They are there
+        // only while the AI works.
+        let mut hooks: Option<Hooks> = None;
+        let mut check = 0;
         while !stop_flag.load(Ordering::Acquire) {
             if GetMessageW(&mut msg, HWND::default(), 0, 0).0 <= 0 {
                 break;
@@ -349,14 +369,23 @@ fn run_win32_guard_loop(
                 release_held_input();
                 release_all_modifiers();
                 runtime.trigger_emergency_stop("Global hardware hotkey Ctrl+Alt+F12/Pause");
-            } else if msg.message == WM_TIMER
-                && id == check
-                && hooks.as_ref().is_some_and(Hooks::deaf)
-            {
-                tracing::warn!("Windows had removed the input hooks; installing them again");
-                // The old ones first: two sets would count everything twice.
-                hooks = None;
-                hooks.get_or_insert_with(Hooks::install);
+            } else if msg.message == WAKE {
+                let idle = last_input().map_or(0, |last| GetTickCount().wrapping_sub(last));
+                if hooks.is_none() {
+                    hooks = Some(Hooks::install());
+                    check = SetTimer(HWND::default(), 0, HOOK_CHECK_MS, None);
+                }
+                runtime.guards_woke_up(Duration::from_millis(u64::from(idle)));
+            } else if msg.message == WM_TIMER && id == check && hooks.is_some() {
+                if runtime.guards_may_sleep(HOOKS_REST) {
+                    hooks = None;
+                    let _ = KillTimer(HWND::default(), check);
+                } else if hooks.as_ref().is_some_and(Hooks::deaf) {
+                    tracing::warn!("Windows had removed the input hooks; installing them again");
+                    // The old ones first: two sets would count everything twice.
+                    drop(hooks.take());
+                    hooks = Some(Hooks::install());
+                }
             }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);

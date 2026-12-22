@@ -1,6 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, AtomicU8, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use parking_lot::{Mutex, RwLock};
@@ -149,6 +149,11 @@ pub struct RuntimeState {
     guards_enabled: AtomicBool,
     /// `GUARD_HOTKEY_*` bits, written by the guard thread after it tried to register.
     guard_hotkeys: AtomicU8,
+    /// See `wake_guards`.
+    guard_waker: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    guards_awake: AtomicBool,
+    /// When the AI last worked with the desktop (ms since `start_instant`; 0 = never).
+    desktop_used_ms: AtomicU64,
     ui_locale: RwLock<Locale>,
 }
 
@@ -199,6 +204,9 @@ impl RuntimeState {
             stop_generation: AtomicU64::new(0),
             guards_enabled: AtomicBool::new(false),
             guard_hotkeys: AtomicU8::new(0),
+            guard_waker: OnceLock::new(),
+            guards_awake: AtomicBool::new(false),
+            desktop_used_ms: AtomicU64::new(0),
             ui_locale: RwLock::new(Locale::EN),
         })
     }
@@ -333,6 +341,67 @@ impl RuntimeState {
             }
             EngineState::Ready | EngineState::Busy => Ok(()),
         }
+    }
+
+    /// The guard that notices a person's hands listens to every mouse movement of the whole
+    /// PC. It sleeps while the AI does nothing: a dozen idle servers would otherwise make the
+    /// mouse of the person slower all day. `wake` asks it to begin again and returns at once.
+    pub fn install_guard_waker(&self, wake: impl Fn() + Send + Sync + 'static) {
+        let _ = self.guard_waker.set(Box::new(wake));
+    }
+
+    /// The AI is about to work with the desktop. True when the guard listens, or when there is
+    /// none; else it has been woken, and [`Self::guards_are_awake`] says when it is ready.
+    pub fn wake_guards(&self) -> bool {
+        self.desktop_used_ms.store(self.now_ms(), Ordering::SeqCst);
+        match self.guard_waker.get() {
+            Some(wake) if !self.guards_are_awake() => {
+                wake();
+                false
+            }
+            _ => true,
+        }
+    }
+
+    pub fn guards_are_awake(&self) -> bool {
+        self.guards_awake.load(Ordering::SeqCst)
+    }
+
+    /// The guard listens now. `last_input` is how long ago the last input of this desktop was.
+    /// While the guard slept the AI did nothing, so it was the person's. When there is any
+    /// doubt about that it counts for nothing: input of the server itself must never pass for
+    /// a sign that a person is there (see `own_input_just_sent`).
+    pub fn guards_woke_up(&self, last_input: Duration) {
+        const MARGIN_MS: u64 = 500;
+        let at = self.now_ms().saturating_sub(last_input.as_millis() as u64);
+        let own = self.last_own_input_ms.load(Ordering::Acquire);
+        let no_doubt =
+            self.own_input_calls.load(Ordering::Acquire) == 0 && (own == 0 || at > own + MARGIN_MS);
+        if no_doubt {
+            self.last_human_input_ms.fetch_max(at, Ordering::AcqRel);
+        }
+        self.guards_awake.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether the guard may go to sleep: the AI has not used the desktop for `rest`, and
+    /// nobody waits for the person to take their hands off. After a true answer it has to
+    /// stop listening; an action that begins from then on wakes it.
+    pub fn guards_may_sleep(&self, rest: Duration) -> bool {
+        let unused = || {
+            let used = self.desktop_used_ms.load(Ordering::SeqCst);
+            self.now_ms().saturating_sub(used) >= rest.as_millis() as u64
+        };
+        if !unused() || self.is_control_active() || self.state() == EngineState::UserYielded {
+            return false;
+        }
+        self.guards_awake.store(false, Ordering::SeqCst);
+        // An action that began just now has either seen this and wakes the guard, or is seen
+        // here.
+        let sleep = unused();
+        if !sleep {
+            self.guards_awake.store(true, Ordering::SeqCst);
+        }
+        sleep
     }
 
     /// Let the AI look at the desktop but not touch it: input, window changes, program starts
@@ -622,7 +691,15 @@ impl RuntimeState {
 
     /// RAII guard marking an active AI desktop manipulation scope (triggers amber border + human yield).
     pub fn enter_control_session(self: &Arc<Self>) -> WinUseResult<ControlSessionGuard> {
+        /// Longest wait for the guard. It needs a millisecond or two.
+        const WAKING: Duration = Duration::from_millis(150);
         self.ensure_may_touch()?;
+        if !self.wake_guards() {
+            let until = Instant::now() + WAKING;
+            while !self.guards_are_awake() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
         self.ensure_can_act()?;
         self.active_control_sessions.fetch_add(1, Ordering::AcqRel);
         self.ai_control_epoch.fetch_add(1, Ordering::AcqRel);
@@ -1210,6 +1287,58 @@ mod tests {
             assert!(rt.ensure_can_act().is_err());
             rt.reset_emergency_stop();
         }
+    }
+
+    /// Every running server listened to every mouse movement of the PC, whether its AI did
+    /// anything or not.
+    #[test]
+    fn the_guard_sleeps_while_the_ai_does_nothing_and_misses_nothing() {
+        let mut rt = RuntimeState::new(IsolationMode::Host);
+        // This program has been running for ten minutes.
+        Arc::get_mut(&mut rt).unwrap().start_instant -= Duration::from_secs(600);
+        let rest = Duration::from_secs(60);
+        assert!(rt.wake_guards(), "nobody to wake");
+
+        let woken = Arc::new(AtomicU32::new(0));
+        let count = Arc::clone(&woken);
+        rt.install_guard_waker(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        });
+        assert!(!rt.wake_guards() && !rt.guards_are_awake());
+        assert_eq!(woken.load(Ordering::SeqCst), 1);
+        // The person pressed a key two seconds before the AI began: it still counts.
+        rt.guards_woke_up(Duration::from_secs(2));
+        let since = rt.millis_since_human_input().unwrap();
+        assert!((2_000..2_500).contains(&since), "{since}");
+        assert!(rt.wake_guards(), "awake already");
+        assert_eq!(woken.load(Ordering::SeqCst), 1);
+
+        assert!(!rt.guards_may_sleep(rest), "used a moment ago");
+        let unused_for = |ms: u64| {
+            rt.desktop_used_ms.store(rt.now_ms() - ms, Ordering::SeqCst);
+        };
+        unused_for(90_000);
+        let working = rt.enter_control_session().unwrap();
+        assert!(!rt.guards_may_sleep(rest), "in the middle of an action");
+        rt.notify_physical_human_input("mouse_move");
+        drop(working);
+        unused_for(90_000);
+        assert!(!rt.guards_may_sleep(rest), "the person's hands count now");
+        rt.clear_user_yield();
+        assert!(rt.guards_may_sleep(rest) && !rt.guards_are_awake());
+        assert!(!rt.wake_guards());
+        assert_eq!(woken.load(Ordering::SeqCst), 2);
+
+        // It wakes up late, when the server's own click is out already. That click is no sign
+        // of a person, or the AI could answer the approval dialog itself.
+        let person = rt.last_human_input_ms.load(Ordering::SeqCst);
+        let window = Duration::from_millis(1_500);
+        let click = rt.enter_own_input();
+        rt.guards_woke_up(Duration::ZERO);
+        drop(click);
+        rt.guards_woke_up(Duration::ZERO);
+        assert_eq!(rt.last_human_input_ms.load(Ordering::SeqCst), person);
+        assert!(rt.own_input_just_sent(window));
     }
 
     /// The console showed "Emergency stop from any window: Ctrl+Alt+F12" whatever the guards

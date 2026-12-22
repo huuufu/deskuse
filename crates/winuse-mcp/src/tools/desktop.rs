@@ -117,6 +117,13 @@ impl ToolRegistry {
         }
         let until = Instant::now() + LONGEST.max(Duration::from_millis(cooldown + 250));
         let _waiting = phase("person");
+        // The guard sleeps while the AI does nothing. It knows when the last input was.
+        if !self.runtime.wake_guards() {
+            let awake = Instant::now() + Duration::from_millis(150);
+            while !self.runtime.guards_are_awake() && Instant::now() < awake {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        }
         loop {
             let since = match self.runtime.millis_since_human_input() {
                 Some(ms) if ms < cooldown => ms,
