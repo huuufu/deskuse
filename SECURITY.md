@@ -465,11 +465,22 @@ the extension; that command sets `system_tools.enable_chrome_extension`, and
   for an action, the extension tells only its address and title: it does not
   look into it, scroll it or attach the debugger. Clicks, typing and keys are
   rated like the desktop actions. Right before it acts, the extension checks
-  that the tab is still on the origin the server checked (for a tab that is not
-  `http(s)`, on the very same address), and that the element that was rated is
-  still there with the same tag, role, name and input type. It refuses
-  otherwise. After a read, the server judges the address and title again, as
-  the page and the tab reported them together with the result.
+  that the tab is still on the origin the server checked (for a tab that is
+  not `http(s)`, on the very same address), and that the element that was
+  rated is still there with the same tag, role, name and input type. It
+  refuses otherwise. When the very same element has more text than before
+  (many buttons show their shortcut when the mouse arrives), the server rates
+  it once more with that text before anything is pressed. Once a call has put
+  text into a field, the field may have another name, because many pages count
+  the characters in the label, but it must be the same field (in a frame of
+  another site, where elements have no reference, one of the same kind). Enter
+  and Space press what has the focus, so the element is compared before each
+  of several presses; the other keys may move the focus on, and only the first
+  press is sure to go to the element that was rated. A dialog of the page is
+  answered only if it is the one that was rated, and a script runs in the
+  document that was checked or not at all. After a read, the server judges the
+  address and title again, as the page and the tab reported them together with
+  the result.
 - **Frames from other sites.** A click or a key can land in an embedded frame
   (a payment form, a sign-in box). For the point of a click and for the
   keyboard focus the extension reports the element inside such frames and the

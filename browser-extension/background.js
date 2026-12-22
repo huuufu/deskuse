@@ -33,9 +33,10 @@ const LOG_LIMIT = 500;
 const BRIDGE_PROTOCOL = 3;
 
 class BridgeError extends Error {
-  constructor(code, message) {
+  constructor(code, message, more = {}) {
     super(message);
     this.code = code;
+    Object.assign(this, more);
   }
 }
 
@@ -197,7 +198,7 @@ async function handleHostMessage(p, msg) {
   } catch (e) {
     const code = (e && e.code) || 'ERROR';
     const message = String((e && e.message) || e);
-    reply = { id, ok: false, error: { code, message } };
+    reply = { id, ok: false, error: { code, message, element: e && e.element } };
   }
   try {
     p.postMessage(reply);
@@ -332,9 +333,11 @@ chrome.tabGroups.onUpdated.addListener(() => {
 // address for any other page (expect_url). A navigation still under way counts too: the page it
 // goes to must pass as well.
 function checkExpected(tab, params) {
-  if (hasMoved(tab, params)) {
-    throw new BridgeError('TAB_CHANGED', 'The tab now shows another site than when DeskUse checked it. Check the tab again.');
-  }
+  if (hasMoved(tab, params)) throw anotherPageError();
+}
+
+function anotherPageError() {
+  return new BridgeError('TAB_CHANGED', 'The tab now shows another site than when DeskUse checked it. Check the tab again.');
 }
 
 function hasMoved(tab, params) {
@@ -772,6 +775,7 @@ async function openSession(call, tabId) {
     frameSessions: new Map(),
     // frame id of a frame in another process -> the id of the frame it is in
     frameParents: new Map(),
+    worlds: new Map(), // frame id -> the world of its page's scripts, see pageWorld
   };
   sessions.set(tabId, session);
   // Chrome reports the frames that already run in other processes before it answers.
@@ -978,6 +982,15 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   }
   if (method === 'Page.javascriptDialogClosed') {
     session.dialog = null;
+    return;
+  }
+  if (method === 'Page.frameNavigated') {
+    session.worlds.delete(params.frame.id);
+    return;
+  }
+  if (method === 'Runtime.executionContextCreated') {
+    const { uniqueId, auxData } = params.context;
+    if (auxData && auxData.isDefault) session.worlds.set(auxData.frameId, uniqueId);
     return;
   }
   if (session.tracking.console) {
@@ -1849,24 +1862,26 @@ function checkFrames(desc, expect, what) {
 // nothing was there; a name of null is not compared, see name_is_text in dom.js). A page can swap
 // the element or give it another text at any time, also while the person is asked about it.
 //
-// One change of the name is let through: when the very same element (`ref`) has more text than
-// before. Many buttons show a tooltip inside themselves when the mouse arrives, "Save" becomes
-// "Save Ctrl+S". An element without a name gets no such credit: a tooltip that says "Delete" is
-// news that DeskUse has to rate first.
+// * The very same element (`ref`) with more text than before is described in the error
+//   (ELEMENT_RENAMED), so that DeskUse can rate it once more and ask again. Many buttons show a
+//   tooltip inside themselves when the mouse arrives, "Save" becomes "Save Ctrl+S".
+// * `edited`: this call has already changed what is in the field. Many pages count the characters
+//   in the label, so the name of a field may then be another one, if it is still the same field. (In
+//   a frame of another site elements have no `ref`: there it has to be a field of the same kind.)
 //
 // DeskUse 2.1 sends no expect_element.
-function checkElement(desc, expect, message) {
+function checkElement(desc, expect, message, { edited = false } = {}) {
   if (expect === undefined) return;
-  const text = (value) => String(value || '');
-  const sameName = () => {
-    if (expect.name === null) return true;
-    const [now, rated] = [text(desc.name), text(expect.name)];
-    return now === rated || (!!rated && !!desc.ref && desc.ref === expect.ref && now.includes(rated));
-  };
-  const same = desc && expect
-    ? ['tag', 'role', 'type'].every((key) => text(desc[key]) === text(expect[key])) && sameName()
-    : !desc && !expect;
-  if (!same) throw new BridgeError('ELEMENT_CHANGED', `${message} Look again (chrome_read_page or chrome_screenshot) and retry.`);
+  const same = (key) => String(desc[key] || '') === String(expect[key] || '');
+  const kind = desc && expect ? ['tag', 'role', 'type'].every(same) : !desc && !expect;
+  if (kind && (!desc || expect.name === null || same('name'))) return;
+  const itself = kind && !!desc.ref && desc.ref === expect.ref;
+  if (kind && edited && desc.editable && (itself || !expect.ref)) return;
+  const again = 'Look again (chrome_read_page or chrome_screenshot) and retry.';
+  if (itself && expect.name && String(desc.name || '').includes(expect.name)) {
+    throw new BridgeError('ELEMENT_RENAMED', `${message} ${again}`, { element: desc });
+  }
+  throw new BridgeError('ELEMENT_CHANGED', `${message} ${again}`);
 }
 
 // Keys that only move the focus away or close something: allowed where typing is not.
@@ -1876,10 +1891,16 @@ function isMoveAwayKeys(keys) {
   return k.length === 2 && k[0] === 'shift' && k[1] === 'tab';
 }
 
+// Enter or Space, with or without modifiers: they press a button, a link or a box like a click.
+function isPressKeys(keys) {
+  const main = keys.map((s) => String(s).trim().toLowerCase()).filter((k) => k && !(k in MODIFIER_BITS));
+  return main.length === 1 && ['enter', 'return', 'space'].includes(main[0]);
+}
+
 // Right before text or a key goes to the focused element: refuse a password field and a frame
 // that cannot be looked into (unless the key only moves away), and focus that is now in other
-// frames (`expect.frames`) or on another element (`expect.element`) than DeskUse checked. `done`:
-// what was already done, for the message.
+// frames (`expect.frames`) or on another element (`expect.element`, `expect.edited`: see
+// checkElement) than DeskUse checked. `done`: what was already done, for the message.
 async function checkFocus(call, tabId, expect, moveAway, done) {
   const { element } = await focusNow(call, tabId);
   const el = element || {};
@@ -1900,7 +1921,7 @@ async function checkFocus(call, tabId, expect, moveAway, done) {
     );
   }
   checkFrames(el, expect.frames, `The keyboard focus${already}`);
-  checkElement(element, expect.element, `The keyboard focus is now on another element than the one DeskUse checked, or the page changed that element${already}.`);
+  checkElement(element, expect.element, `The keyboard focus is now on another element than the one DeskUse checked, or the page changed that element${already}.`, expect);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -2157,6 +2178,25 @@ async function press(call, tabId, x, y, button, clickCount, mods) {
     await act(call, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: b, buttons: BUTTON_MASK[b], clickCount: i, modifiers: mods });
     await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: b, buttons: 0, clickCount: i, modifiers: mods });
   }
+}
+
+// The world in which the scripts of the tab's own document run, by the id that no other world ever
+// has: not even that of the next page in this tab. Chrome tells the worlds that there are, and
+// every new one, once it has been asked to (Runtime.enable).
+const WORLD_WAIT_MS = 1000;
+
+async function pageWorld(tabId) {
+  const session = sessions.get(tabId);
+  const { frameTree } = await cdp(tabId, 'Page.getFrameTree');
+  await cdp(tabId, 'Runtime.enable');
+  // The console log keeps it on. Otherwise it goes off again: the log starts with what the page has
+  // said before, which Chrome tells only when it is turned on.
+  if (!session.tracking.console) cdp(tabId, 'Runtime.disable').catch(() => {});
+  for (const started = Date.now(); Date.now() - started < WORLD_WAIT_MS; await sleep(10)) {
+    const world = session.worlds.get(frameTree.frame.id);
+    if (world) return world;
+  }
+  throw anotherPageError();
 }
 
 // How long Chrome glides after one turn of the wheel, in a frame that cannot be watched.
@@ -2470,8 +2510,8 @@ const HANDLERS = {
   async resolve(params, call) {
     await ensureNotPaused();
     const tab = await ownTab(params.tab_id);
-    const facts = { ...summary(tab), bridge_protocol: BRIDGE_PROTOCOL, stops: call.stops, looked: false };
-    if (!showsJudgedPage(tab, params)) return facts;
+    const facts = (now) => ({ ...summary(now), bridge_protocol: BRIDGE_PROTOCOL, stops: call.stops });
+    if (!showsJudgedPage(tab, params)) return { ...facts(tab), looked: false };
     const { use, ref } = params;
     let seen;
     if (use === 'field') {
@@ -2484,6 +2524,8 @@ const HANDLERS = {
         // The debugger first: its bar moves the page.
         const barShows = sessions.size > 0;
         seen = await withDebugger(call, tab.id, async () => {
+          // Attaching takes a while, and the tab can be at a page by then that nobody has judged.
+          if (!showsJudgedPage(await ownTab(tab.id), params)) return null;
           // An element is found again right before the click, a point is not.
           if (!barShows && tab.active && !ref) await viewportAtRest(tab.id);
           return aimAt(call, tab.id, at);
@@ -2492,11 +2534,14 @@ const HANDLERS = {
         seen = await aimAt(call, tab.id, at);
       }
     }
+    // The same while the page was looked at: what was seen may then be of another page.
+    const now = await ownTab(tab.id);
+    if (!seen || hasMoved(now, params)) return { ...facts(now), looked: false };
     delete seen.mouse_at;
     const { element } = seen;
     // A scroll is shown once the wheel has turned: see there.
     if (use !== 'scroll') show(call, { do: 'aim', use, x: seen.x, y: seen.y, ref: element && element.ref, name: shortName(element) });
-    return { ...facts, ...seen, looked: true };
+    return { ...facts(now), ...seen, looked: true };
   },
 
   // DeskUse 2.1 asks for the parts of `resolve` one by one: screen_size, hit_test, ref_point and
@@ -2573,7 +2618,7 @@ const HANDLERS = {
     return actOnTab(params, call, cue, (tab) => withDebugger(call, tab.id, async () => {
       // Every step checks, right before it, where the focus is now (see checkFocus). When a
       // dialog interrupts the typing, the call is answered and the steps left are dropped.
-      const expect = { frames: params.expect_frames, element: params.expect_element };
+      const expect = { frames: params.expect_frames, element: params.expect_element, edited: false };
       let done = '';
       const guard = async () => {
         await recheckTab(tab.id, params);
@@ -2593,6 +2638,7 @@ const HANDLERS = {
         }
         await pressKeys(call, tab.id, ['Delete'], guard);
         done = 'the old text was deleted';
+        expect.edited = true;
       }
       const text = String(params.text || '');
       const r = await untilDialog(tab.id, (async () => {
@@ -2600,6 +2646,7 @@ const HANDLERS = {
           await guard();
           await act(call, 'Input.insertText', { text });
           done = 'the text was typed';
+          expect.edited = true;
         }
         if (params.press_enter) await pressKeys(call, tab.id, ['Enter'], guard);
         await sleep(SETTLE_MS);
@@ -2614,20 +2661,31 @@ const HANDLERS = {
     // Tab, Shift+Tab and Escape are pressed anywhere; when repeated, the focus they move is
     // checked only before the first press.
     const moveAway = isMoveAwayKeys(keys);
+    // Enter and Space press what has the focus. When the page moves the focus on, or makes another
+    // button of the one that has it, the next press would do something that nobody has rated.
+    const presses = isPressKeys(keys);
     const focus = params.expect_element || {};
     return actOnTab(params, call, { do: 'keys', keys: keys.map(String), ref: focus.ref }, (tab) => withDebugger(call, tab.id, async () => {
       let done = 0;
+      const check = async () => {
+        if (moveAway && done) return;
+        await recheckTab(tab.id, params);
+        // Another key may move the focus on (arrow keys in a list): only the first one goes to the
+        // element DeskUse rated.
+        const element = !done || presses ? params.expect_element : undefined;
+        await checkFocus(call, tab.id, { frames: params.expect_frames, element, edited: done > 0 }, moveAway, done ? `${done} of ${repeat} presses were done` : '');
+      };
       const r = await untilDialog(tab.id, (async () => {
-        for (let i = 0; i < repeat; i++) {
-          await pressKeys(call, tab.id, keys, async () => {
-            if (moveAway && i > 0) return;
-            await recheckTab(tab.id, params);
-            // A key may move the focus on (arrow keys in a list): only the first one goes to the
-            // element DeskUse rated.
-            const expect = { frames: params.expect_frames, element: i === 0 ? params.expect_element : undefined };
-            await checkFocus(call, tab.id, expect, moveAway, done ? `${done} of ${repeat} presses were done` : '');
-          });
-          done++;
+        while (done < repeat) {
+          try {
+            await pressKeys(call, tab.id, keys, async () => {
+              await check();
+              done++;
+            });
+          } catch (e) {
+            if (presses && done && /^(ELEMENT_CHANGED|ELEMENT_RENAMED|FRAME_CHANGED)$/.test(e.code)) break;
+            throw e;
+          }
         }
         await sleep(SETTLE_MS);
       })());
@@ -2735,13 +2793,24 @@ const HANDLERS = {
 
   async evaluate(params, call) {
     return actOnTab(params, call, { do: 'look', state: 'liveScript' }, (tab) => withDebugger(call, tab.id, async () => {
-      const run = await untilDialog(tab.id, act(call, 'Runtime.evaluate', {
-        expression: String(params.code || ''),
-        awaitPromise: true,
-        returnByValue: true,
-        userGesture: true,
-        replMode: true,
-      }));
+      // The person was asked about this site: the script runs in the document that shows it now, or
+      // not at all.
+      const uniqueContextId = await pageWorld(tab.id);
+      await recheckTab(tab.id, params);
+      let run;
+      try {
+        run = await untilDialog(tab.id, act(call, 'Runtime.evaluate', {
+          expression: String(params.code || ''),
+          uniqueContextId,
+          awaitPromise: true,
+          returnByValue: true,
+          userGesture: true,
+          replMode: true,
+        }));
+      } catch (e) {
+        if (/uniqueContextId not found/i.test(e.message)) throw anotherPageError();
+        throw e;
+      }
       if (run.dialog) return { type: 'dialog', value: null, dialog: run.dialog };
       const res = run.value;
       if (res.exceptionDetails) {
@@ -2871,6 +2940,12 @@ const HANDLERS = {
       const session = await attach(call, tab.id);
       const answered = session.dialog;
       if (!answered) throw new BridgeError('NO_DIALOG', 'The page shows no dialog.');
+      // OK is rated by what the dialog says. The person can have answered that one, and the page
+      // can show the next.
+      const rated = params.expect_dialog;
+      if (rated && ['type', 'message', 'url'].some((key) => answered[key] !== rated[key])) {
+        throw new BridgeError('ELEMENT_CHANGED', 'The page now shows another dialog than the one DeskUse checked. It was not answered. Read it and call chrome_dialog again.');
+      }
       const args = { accept: !!params.accept };
       if (params.prompt_text !== undefined && params.prompt_text !== null) args.promptText = String(params.prompt_text);
       await act(call, 'Page.handleJavaScriptDialog', args);

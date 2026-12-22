@@ -178,17 +178,17 @@ export async function start(pages, { framePages = {}, deviceScaleFactor = 1, lan
     func: (origin, a) => (location.origin === origin ? { value: (${fn})(...a) } : null),
   }).then((r) => r.map((x) => x.result).find(Boolean).value)`);
 
-  /** One request, as DeskUse sends it. Answers the result, or throws { code, message }. */
+  /** One request, as DeskUse sends it. Answers the result, or throws { code, message, element }. */
   const call = async (method, params = {}) => {
     const reply = await inWorker(async (m, p) => {
       try {
         return { ok: true, result: await handle(m, p) };
       } catch (e) {
-        return { ok: false, code: e.code || 'ERROR', message: String(e.message || e) };
+        return { ok: false, code: e.code || 'ERROR', message: String(e.message || e), element: e.element };
       }
     }, method, params);
     if (reply.ok) return reply.result;
-    throw Object.assign(new Error(`${reply.code}: ${reply.message}`), { code: reply.code });
+    throw Object.assign(new Error(`${reply.code}: ${reply.message}`), { code: reply.code, element: reply.element });
   };
 
   /** Open a page in a DeskUse tab, behind the others or in front. Answers its tab id. */

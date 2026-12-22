@@ -2695,7 +2695,8 @@ mod tests {
         }
     }
 
-    /// What a stand-in for the extension answers: a result, or an error code.
+    /// What a stand-in for the extension answers: a result, or an error code. A result with a field
+    /// `error` is sent as that error, for one that says more than its code.
     #[cfg(windows)]
     pub(super) type FakeAnswer = Result<Value, &'static str>;
 
@@ -2748,6 +2749,9 @@ mod tests {
                     let request = serde_json::from_str::<Value>(&line).unwrap_or_default();
                     let method = request["method"].as_str().unwrap_or("").to_string();
                     let reply = match answer(&method, &request["params"]) {
+                        Ok(result) if result["error"].is_object() => {
+                            json!({ "ok": false, "error": result["error"] })
+                        }
                         Ok(result) => json!({ "ok": true, "result": result }),
                         Err(code) => {
                             json!({ "ok": false, "error": { "code": code, "message": "m" } })

@@ -116,6 +116,8 @@ const COVERED_NOTE: &str = "The element you named is covered by another one (cov
 
 const NOT_SCROLLED_NOTE: &str = "Nothing scrolled: this is the end in that direction, or there is nothing to scroll at this point. (A page that uses the wheel for something else has got it.)";
 
+const PRESSES_ENDED_NOTE: &str = "After that press another control had the keyboard focus, or the page had made another one of it, so the remaining presses were not made. Look at the page before you go on.";
+
 const OPENED_TABS_NOTE: &str =
     "The page opened these tabs in the DeskUse group, behind; use their tab_id.";
 
@@ -337,7 +339,7 @@ fn extension_error(body: &BridgeErrorBody) -> WinUseError {
         // The point or the focus is now in other frames than when DeskUse checked it.
         "FRAME_CHANGED" => WinUseError::StaleElement(body.message.clone()),
         // Another element is at the point, or has the focus, than the one that was rated.
-        "ELEMENT_CHANGED" => WinUseError::StaleElement(body.message.clone()),
+        "ELEMENT_CHANGED" | "ELEMENT_RENAMED" => WinUseError::StaleElement(body.message.clone()),
         // The focus is in a frame the extension cannot look into.
         "FRAME_UNRESOLVED" => WinUseError::PolicyDenied(body.message.clone()),
         // This server asks for nothing that the extension of its version does not know.
@@ -486,8 +488,8 @@ fn expect_frames(desc: &Value) -> Value {
 
 /// Which element the extension must still find there: the one that was rated, told by its tag,
 /// role, name and input type (null when nothing was there). A name that is the element's own
-/// editable text is left out: typing changes it. Its reference lets the extension accept more
-/// text in the same element, such as a tooltip that shows when the mouse arrives.
+/// editable text is left out: typing changes it. By its reference the extension can tell that it is
+/// the same element with more text (see [`Acted::Renamed`]).
 fn expect_element(desc: &Value) -> Value {
     if desc.is_null() {
         return Value::Null;
@@ -513,6 +515,15 @@ fn element_for_model(desc: &Value) -> Value {
         fields.remove("name_is_text");
     }
     shown
+}
+
+/// What became of an action on an element that was rated.
+enum Acted {
+    Done(Value),
+    /// Nothing was done, because the same element has more text now than when it was rated. Many
+    /// buttons show a tooltip inside themselves when the mouse arrives ("Save" becomes "Save
+    /// Ctrl+S"). This is the element as it is now, to be rated and named once more.
+    Renamed(Value),
 }
 
 /// Keys that only move the focus away or close something: allowed where typing is not.
@@ -1014,31 +1025,65 @@ impl ToolRegistry {
 
     /// One request to the extension. A tool call takes several, and waits between them (for the
     /// person's approval, for a page): a stop in the meantime ends it here.
+    async fn chrome_request(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> WinUseResult<Result<Value, BridgeErrorBody>> {
+        self.chrome_ensure_not_stopped()?;
+        let reply = self.chrome.call_raw(method, params, timeout).await?;
+        if reply.ok {
+            return Ok(Ok(reply.result));
+        }
+        Ok(Err(reply.error.unwrap_or(BridgeErrorBody {
+            code: "ERROR".into(),
+            message: "the extension reported an error without details".into(),
+            element: None,
+        })))
+    }
+
+    /// An error the extension answered with, as the tool returns it.
+    fn chrome_error(&self, error: &BridgeErrorBody) -> WinUseError {
+        if error.code != "STOPPED" {
+            return extension_error(error);
+        }
+        // A stop ended the call: say what stopped DeskUse, as the calls after it are told. The
+        // person can have let DeskUse go on in the meantime.
+        self.chrome_ensure_not_stopped().err().unwrap_or_else(|| {
+            WinUseError::StaleElement(format!(
+                "{} Look at the page again before you go on.",
+                error.message
+            ))
+        })
+    }
+
     async fn chrome_call(
         &self,
         method: &str,
         params: Value,
         timeout: Duration,
     ) -> WinUseResult<Value> {
-        self.chrome_ensure_not_stopped()?;
-        let reply = self.chrome.call_raw(method, params, timeout).await?;
-        if reply.ok {
-            return Ok(reply.result);
+        self.chrome_request(method, params, timeout)
+            .await?
+            .map_err(|e| self.chrome_error(&e))
+    }
+
+    /// Carry out an action on an element that was rated. `again`: it is the second try. A page that
+    /// changes the text again by then does not come to rest, and the model has to look at it.
+    async fn chrome_act(&self, method: &str, params: Value, again: bool) -> WinUseResult<Acted> {
+        match self.chrome_request(method, params, CALL_TIMEOUT).await? {
+            Ok(res) => Ok(Acted::Done(res)),
+            Err(BridgeErrorBody {
+                code,
+                element: Some(now),
+                ..
+            }) if code == "ELEMENT_RENAMED" && !again => {
+                self.chrome_frame_guard(&now, Use::Act)?;
+                Ok(Acted::Renamed(now))
+            }
+            Err(error) => Err(self.chrome_error(&error)),
         }
-        let error = reply.error.unwrap_or(BridgeErrorBody {
-            code: "ERROR".into(),
-            message: "the extension reported an error without details".into(),
-        });
-        // A stop ended the call: say what stopped DeskUse, as the calls after it are told.
-        if error.code == "STOPPED" {
-            self.chrome_ensure_not_stopped()?;
-            // The person has let DeskUse go on in the meantime.
-            return Err(WinUseError::StaleElement(format!(
-                "{} Look at the page again before you go on.",
-                error.message
-            )));
-        }
-        Err(extension_error(&error))
     }
 
     /// Refuse a tab DeskUse must not use, given its current URL and title.
@@ -1587,51 +1632,35 @@ impl ToolRegistry {
             return Err(WinUseError::InvalidParams(NO_TARGET.into()));
         }
         let (tab, seen) = self.chrome_point("click", args).await?;
-        let element = &seen["element"];
-        let win = tab.as_window();
-        let el = element_node(element);
-        let decision = with_unresolved_frame(
-            self.policy.evaluate_click(Some(&win), el.as_ref()),
-            &frame_path(element),
-        );
-        let name = el.as_ref().map(|e| e.name.clone()).unwrap_or_default();
-        let risk = self
-            .enforce_policy(
-                decision,
-                "chrome_click",
-                &format!(
-                    "click '{}' in Chrome",
-                    truncate(&self.policy.redact_text(&name), 80)
-                ),
-                str_arg(args, "reason").unwrap_or("click in a Chrome tab"),
-                Some(&win),
-            )
-            .await?;
+        let mut element = seen["element"].clone();
         let button = str_arg(args, "button").unwrap_or("left");
         let clicks = args
             .get("clicks")
             .and_then(|v| v.as_u64())
             .unwrap_or(1)
             .clamp(1, 3);
-        let res = self
-            .chrome_call(
-                "click",
-                tab.params(json!({
-                    "x": seen["x"],
-                    "y": seen["y"],
-                    "ref": str_arg(args, "ref"),
-                    "button": button,
-                    "click_count": clicks,
-                    "modifiers": modifier_bits(args),
-                    "expect_element": expect_element(element),
-                    "expect_frames": expect_frames(element),
-                    "picture_follows": wants_picture(args),
-                })),
-                CALL_TIMEOUT,
-            )
-            .await?;
+        let mut again = false;
+        let (risk, res) = loop {
+            let risk = self.chrome_rate_click(&tab, &element, args).await?;
+            let params = tab.params(json!({
+                "x": seen["x"],
+                "y": seen["y"],
+                "ref": str_arg(args, "ref"),
+                "button": button,
+                "click_count": clicks,
+                "modifiers": modifier_bits(args),
+                "expect_element": expect_element(&element),
+                "expect_frames": expect_frames(&element),
+                "picture_follows": wants_picture(args),
+            }));
+            match self.chrome_act("click", params, again).await? {
+                Acted::Done(res) => break (risk, res),
+                Acted::Renamed(now) => element = now,
+            }
+            again = true;
+        };
         let mut done = json!({
-            "clicked": element_for_model(element),
+            "clicked": element_for_model(&element),
             "css_x": seen["x"],
             "css_y": seen["y"],
         });
@@ -1643,6 +1672,33 @@ impl ToolRegistry {
         Ok((content, format!("clicked in Chrome tab {}", tab.id), risk))
     }
 
+    /// Rate a click on `element`, and ask the person if it takes that.
+    async fn chrome_rate_click(
+        &self,
+        tab: &CheckedTab,
+        element: &Value,
+        args: &Value,
+    ) -> WinUseResult<RiskLevel> {
+        let win = tab.as_window();
+        let el = element_node(element);
+        let decision = with_unresolved_frame(
+            self.policy.evaluate_click(Some(&win), el.as_ref()),
+            &frame_path(element),
+        );
+        let name = el.map(|e| e.name).unwrap_or_default();
+        self.enforce_policy(
+            decision,
+            "chrome_click",
+            &format!(
+                "click '{}' in Chrome",
+                truncate(&self.policy.redact_text(&name), 80)
+            ),
+            str_arg(args, "reason").unwrap_or("click in a Chrome tab"),
+            Some(&win),
+        )
+        .await
+    }
+
     async fn chrome_type(&self, args: &Value) -> WinUseResult<(Vec<Value>, String, RiskLevel)> {
         let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("");
         let press_enter = args
@@ -1650,57 +1706,30 @@ impl ToolRegistry {
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
         let r = str_arg(args, "ref");
-        let (tab, element) = self.chrome_field(args).await?;
+        let (tab, mut element) = self.chrome_field(args).await?;
         if r.is_some() && element["cross_origin_frame"].as_bool() == Some(true) {
             return Err(WinUseError::PolicyDenied(REF_IS_FRAME.into()));
         }
-        if let Some(refusal) = input_refusal(&element, None) {
-            return Err(WinUseError::PolicyDenied(refusal.into()));
-        }
-        let win = tab.as_window();
-        let el = element_node(&element);
-        let reason = str_arg(args, "reason").unwrap_or("type in a Chrome tab");
-        let mut risk = self
-            .enforce_policy(
-                self.policy
-                    .evaluate_type(Some(&win), el.as_ref(), text, press_enter),
-                "chrome_type",
-                &format!("type {} characters in Chrome", text.chars().count()),
-                reason,
-                Some(&win),
-            )
-            .await?;
-        if press_enter {
-            if let Some(decision) = el
-                .as_ref()
-                .and_then(|e| self.policy.evaluate_activation_key(e))
-            {
-                risk = self
-                    .enforce_policy(
-                        decision,
-                        "chrome_type",
-                        "press Enter in Chrome",
-                        reason,
-                        Some(&win),
-                    )
-                    .await?;
+        let mut again = false;
+        let (risk, res) = loop {
+            let risk = self
+                .chrome_rate_type(&tab, &element, text, press_enter, args)
+                .await?;
+            let params = tab.params(json!({
+                "text": text,
+                "ref": r,
+                "clear_first": args.get("clear_first").and_then(|v| v.as_bool()).unwrap_or(false),
+                "press_enter": press_enter,
+                "expect_element": expect_element(&element),
+                "expect_frames": expect_frames(&element),
+                "picture_follows": wants_picture(args),
+            }));
+            match self.chrome_act("type", params, again).await? {
+                Acted::Done(res) => break (risk, res),
+                Acted::Renamed(now) => element = now,
             }
-        }
-        let res = self
-            .chrome_call(
-                "type",
-                tab.params(json!({
-                    "text": text,
-                    "ref": r,
-                    "clear_first": args.get("clear_first").and_then(|v| v.as_bool()).unwrap_or(false),
-                    "press_enter": press_enter,
-                    "expect_element": expect_element(&element),
-                    "expect_frames": expect_frames(&element),
-                    "picture_follows": wants_picture(args),
-                })),
-                CALL_TIMEOUT,
-            )
-            .await?;
+            again = true;
+        };
         let content = self
             .chrome_after_action(
                 &tab,
@@ -1712,71 +1741,111 @@ impl ToolRegistry {
         Ok((content, format!("typed in Chrome tab {}", tab.id), risk))
     }
 
+    /// Rate text for `element`, and Enter after it, and ask the person if it takes that.
+    async fn chrome_rate_type(
+        &self,
+        tab: &CheckedTab,
+        element: &Value,
+        text: &str,
+        press_enter: bool,
+        args: &Value,
+    ) -> WinUseResult<RiskLevel> {
+        if let Some(refusal) = input_refusal(element, None) {
+            return Err(WinUseError::PolicyDenied(refusal.into()));
+        }
+        let win = tab.as_window();
+        let el = element_node(element);
+        let reason = str_arg(args, "reason").unwrap_or("type in a Chrome tab");
+        let risk = self
+            .enforce_policy(
+                self.policy
+                    .evaluate_type(Some(&win), el.as_ref(), text, press_enter),
+                "chrome_type",
+                &format!("type {} characters in Chrome", text.chars().count()),
+                reason,
+                Some(&win),
+            )
+            .await?;
+        let activates = el
+            .filter(|_| press_enter)
+            .and_then(|e| self.policy.evaluate_activation_key(&e));
+        match activates {
+            Some(decision) => {
+                let summary = "press Enter in Chrome";
+                self.enforce_policy(decision, "chrome_type", summary, reason, Some(&win))
+                    .await
+            }
+            None => Ok(risk),
+        }
+    }
+
     async fn chrome_key(&self, args: &Value) -> WinUseResult<(Vec<Value>, String, RiskLevel)> {
         let keys = parse_keys_arg(args.get("keys"))?;
         // Every key press goes to the focused element: a single character, Ctrl+V or Enter in
         // a password field is input into it like typing.
         let (tab, seen) = self.chrome_resolve(args, json!({ "use": "focus" })).await?;
-        let focused = seen["element"].clone();
+        let mut focused = seen["element"].clone();
         self.chrome_frame_guard(&focused, Use::Act)?;
-        if let Some(refusal) = input_refusal(&focused, Some(&keys)) {
-            return Err(WinUseError::PolicyDenied(refusal.into()));
-        }
-        let win = tab.as_window();
-        let reason = str_arg(args, "reason").unwrap_or("press keys in a Chrome tab");
         let combo = keys.join("+");
-        let mut risk = self
-            .enforce_policy(
-                self.policy.evaluate_hotkey(Some(&win), &keys),
-                "chrome_key",
-                &format!("press {combo} in Chrome"),
-                reason,
-                Some(&win),
-            )
-            .await?;
-        // Enter or Space on a focused control activates it like a click, also with Shift.
-        if chord_activation(&keys).is_some() {
-            if let Some(decision) =
-                element_node(&focused).and_then(|e| self.policy.evaluate_activation_key(&e))
-            {
-                risk = self
-                    .enforce_policy(
-                        decision,
-                        "chrome_key",
-                        &format!("press {combo} in Chrome"),
-                        reason,
-                        Some(&win),
-                    )
-                    .await?;
-            }
-        }
         let repeat = args
             .get("amount")
             .and_then(|v| v.as_u64())
             .unwrap_or(1)
             .clamp(1, 20);
-        let res = self
-            .chrome_call(
-                "key",
-                tab.params(json!({
-                    "keys": keys,
-                    "repeat": repeat,
-                    "expect_element": expect_element(&focused),
-                    "expect_frames": expect_frames(&focused),
-                    "picture_follows": wants_picture(args),
-                })),
-                CALL_TIMEOUT,
-            )
-            .await?;
-        let content = self
-            .chrome_after_action(
-                &tab,
-                args,
-                &res,
-                json!({ "pressed": combo, "times": repeat }),
-            )
-            .await?;
+        let mut again = false;
+        let (risk, res) = loop {
+            let risk = self.chrome_rate_key(&tab, &focused, &keys, args).await?;
+            let params = tab.params(json!({
+                "keys": keys,
+                "repeat": repeat,
+                "expect_element": expect_element(&focused),
+                "expect_frames": expect_frames(&focused),
+                "picture_follows": wants_picture(args),
+            }));
+            match self.chrome_act("key", params, again).await? {
+                Acted::Done(res) => break (risk, res),
+                Acted::Renamed(now) => focused = now,
+            }
+            again = true;
+        };
+        let pressed = res["pressed"].as_u64().unwrap_or(repeat);
+        let mut done = json!({ "pressed": combo, "times": pressed });
+        if pressed < repeat && res["dialog"].is_null() {
+            done["note"] = json!(PRESSES_ENDED_NOTE);
+        }
+        let content = self.chrome_after_action(&tab, args, &res, done).await?;
         Ok((content, pressed_in_tab(&keys, tab.id), risk))
+    }
+
+    /// Rate `keys` for the element `focused`, and ask the person if it takes that.
+    async fn chrome_rate_key(
+        &self,
+        tab: &CheckedTab,
+        focused: &Value,
+        keys: &[String],
+        args: &Value,
+    ) -> WinUseResult<RiskLevel> {
+        if let Some(refusal) = input_refusal(focused, Some(keys)) {
+            return Err(WinUseError::PolicyDenied(refusal.into()));
+        }
+        let win = tab.as_window();
+        let reason = str_arg(args, "reason").unwrap_or("press keys in a Chrome tab");
+        let summary = format!("press {} in Chrome", keys.join("+"));
+        let decision = self.policy.evaluate_hotkey(Some(&win), keys);
+        let risk = self
+            .enforce_policy(decision, "chrome_key", &summary, reason, Some(&win))
+            .await?;
+        // Enter or Space presses a button, a link or a box like a click, in whatever chord.
+        let activates = element_node(focused)
+            .filter(|_| chord_activation(keys).is_some())
+            .and_then(|e| self.policy.evaluate_activation_key(&e));
+        match activates {
+            Some(decision) => {
+                self.enforce_policy(decision, "chrome_key", &summary, reason, Some(&win))
+                    .await
+            }
+            None => Ok(risk),
+        }
     }
 
     async fn chrome_scroll(&self, args: &Value) -> WinUseResult<(Vec<Value>, String, RiskLevel)> {
@@ -1981,54 +2050,23 @@ impl ToolRegistry {
                 ))
             }
         };
-        let (tab, element) = self.chrome_field(args).await?;
-        let win = tab.as_window();
-        let el = element_node(&element);
-        let reason = str_arg(args, "reason").unwrap_or("fill in a form field in Chrome");
-        let mut risk = self
-            .enforce_policy(
-                self.policy
-                    .evaluate_type(Some(&win), el.as_ref(), &value, false),
-                "chrome_form_input",
-                "set a form field in Chrome",
-                reason,
-                Some(&win),
-            )
-            .await?;
-        // Ticking a box is a click on it ("Delete my account").
-        if el
-            .as_ref()
-            .is_some_and(|e| matches!(e.control_type.as_str(), "checkbox" | "radio" | "switch"))
-        {
-            risk = self
-                .enforce_policy(
-                    self.policy.evaluate_click(Some(&win), el.as_ref()),
-                    "chrome_form_input",
-                    &format!(
-                        "tick '{}' in Chrome",
-                        truncate(
-                            &self.policy.redact_text(
-                                &el.as_ref().map(|e| e.name.clone()).unwrap_or_default()
-                            ),
-                            80
-                        )
-                    ),
-                    reason,
-                    Some(&win),
-                )
+        let (tab, mut element) = self.chrome_field(args).await?;
+        let mut again = false;
+        let (risk, res) = loop {
+            let risk = self
+                .chrome_rate_form_input(&tab, &element, &value, args)
                 .await?;
-        }
-        let res = self
-            .chrome_call(
-                "form_input",
-                tab.params(json!({
-                    "ref": r,
-                    "value": value,
-                    "expect_element": expect_element(&element),
-                })),
-                CALL_TIMEOUT,
-            )
-            .await?;
+            let params = tab.params(json!({
+                "ref": r,
+                "value": value,
+                "expect_element": expect_element(&element),
+            }));
+            match self.chrome_act("form_input", params, again).await? {
+                Acted::Done(res) => break (risk, res),
+                Acted::Renamed(now) => element = now,
+            }
+            again = true;
+        };
         let mut payload = json!({ "ok": true, "element": element_for_model(&res["element"]) });
         if !res["dialog"].is_null() {
             payload["dialog_opened"] = res["dialog"].clone();
@@ -2041,6 +2079,46 @@ impl ToolRegistry {
             format!("set a form field in Chrome tab {}", tab.id),
             risk,
         ))
+    }
+
+    /// Rate `value` for the form field `element`, and ask the person if it takes that.
+    async fn chrome_rate_form_input(
+        &self,
+        tab: &CheckedTab,
+        element: &Value,
+        value: &str,
+        args: &Value,
+    ) -> WinUseResult<RiskLevel> {
+        let win = tab.as_window();
+        let el = element_node(element);
+        let reason = str_arg(args, "reason").unwrap_or("fill in a form field in Chrome");
+        let risk = self
+            .enforce_policy(
+                self.policy
+                    .evaluate_type(Some(&win), el.as_ref(), value, false),
+                "chrome_form_input",
+                "set a form field in Chrome",
+                reason,
+                Some(&win),
+            )
+            .await?;
+        // Ticking a box is a click on it ("Delete my account").
+        let Some(box_) =
+            el.filter(|e| matches!(e.control_type.as_str(), "checkbox" | "radio" | "switch"))
+        else {
+            return Ok(risk);
+        };
+        self.enforce_policy(
+            self.policy.evaluate_click(Some(&win), Some(&box_)),
+            "chrome_form_input",
+            &format!(
+                "tick '{}' in Chrome",
+                truncate(&self.policy.redact_text(&box_.name), 80)
+            ),
+            reason,
+            Some(&win),
+        )
+        .await
     }
 
     async fn chrome_upload(&self, args: &Value) -> WinUseResult<(Vec<Value>, String, RiskLevel)> {
@@ -2254,6 +2332,11 @@ impl ToolRegistry {
                 "dialog",
                 tab.params(json!({
                     "accept": accept,
+                    "expect_dialog": {
+                        "type": dialog["type"],
+                        "message": dialog["message"],
+                        "url": dialog["url"],
+                    },
                     "prompt_text": args.get("text").and_then(|v| v.as_str()),
                     "picture_follows": wants_picture(args),
                 })),
@@ -2996,12 +3079,14 @@ mod tests {
             extension_error(&BridgeErrorBody {
                 code: code.into(),
                 message: "m".into(),
+                element: None,
             })
             .code()
             .to_string()
         };
         assert_eq!(e("FRAME_CHANGED"), "STALE_ELEMENT");
         assert_eq!(e("ELEMENT_CHANGED"), "STALE_ELEMENT");
+        assert_eq!(e("ELEMENT_RENAMED"), "STALE_ELEMENT");
         assert_eq!(e("FRAME_UNRESOLVED"), "POLICY_DENIED");
         assert_eq!(e("UNKNOWN_METHOD"), "NOT_SUPPORTED");
         assert_eq!(e("PASSWORD_FIELD"), "POLICY_DENIED");
@@ -3558,6 +3643,194 @@ mod tests {
                 assert_eq!(done["clicked"], cover);
                 assert_eq!(done["covered_by"]["name"], "Cookies");
                 assert_eq!(done["note"], COVERED_NOTE);
+            }
+        }
+    }
+
+    /// Buttons that show a tooltip inside themselves when the mouse arrives, as the extension
+    /// reports them: it finds `texts`, one after the other, in the element of each action.
+    #[cfg(windows)]
+    fn renaming_extension(
+        texts: &'static [&'static str],
+    ) -> impl Fn(&str, &Value) -> crate::tools::tests::FakeAnswer {
+        let shown = std::sync::atomic::AtomicUsize::new(0);
+        move |method, params| {
+            let tab = fake_tab("https://example.com/");
+            let element = |name: &str| json!({ "ref": "e1", "tag": "button", "role": "button", "name": name });
+            if method == "resolve" {
+                let found = json!({ "looked": true, "x": 1, "y": 1, "element": element(texts[0]) });
+                return Ok(with(tab, found));
+            }
+            let next = shown.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            let now = texts[next.min(texts.len() - 1)];
+            Ok(if params["expect_element"]["name"] == now {
+                tab
+            } else {
+                json!({ "error": { "code": "ELEMENT_RENAMED", "message": "m", "element": element(now) } })
+            })
+        }
+    }
+
+    /// An element with more text than before is rated once more, with that text, and then named so
+    /// to the extension. A page that goes on changing it is left alone.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn an_element_that_shows_more_text_is_rated_again() {
+        for (tool, args, action) in [
+            ("chrome_click", json!({ "ref": "e1" }), "click"),
+            ("chrome_type", json!({ "ref": "e1", "text": "a" }), "type"),
+            ("chrome_key", json!({ "keys": ["Enter"] }), "key"),
+            (
+                "chrome_form_input",
+                json!({ "ref": "e1", "value": "a" }),
+                "form_input",
+            ),
+        ] {
+            let call = with(args, json!({ "tab_id": 1 }));
+            let named = |asked: Vec<(String, Value)>| -> Vec<Value> {
+                asked
+                    .into_iter()
+                    .filter(|(method, _)| method == action)
+                    .map(|(_, params)| params["expect_element"]["name"].clone())
+                    .collect()
+            };
+            let (reg, _) = chrome_registry(|_| {});
+            let mut extension =
+                FakeExtension::start(&reg, renaming_extension(&["Save", "Save Ctrl+S"])).await;
+            let res = reg.call(tool, call.clone()).await;
+            assert_ne!(res["isError"], true, "{tool}: {res}");
+            assert_eq!(named(extension.asked()), ["Save", "Save Ctrl+S"], "{tool}");
+            if tool == "chrome_click" {
+                assert_eq!(
+                    result_json(&res)["action"]["clicked"]["name"],
+                    "Save Ctrl+S"
+                );
+            }
+
+            let (reg, _) = chrome_registry(|_| {});
+            let mut extension =
+                FakeExtension::start(&reg, renaming_extension(&["Save", "Save 1", "Save 12"]))
+                    .await;
+            let res = reg.call(tool, call.clone()).await;
+            assert_eq!(result_json(&res)["error"], "STALE_ELEMENT", "{tool}");
+            assert_eq!(named(extension.asked()), ["Save", "Save 1"], "{tool}");
+        }
+    }
+
+    /// Answers every approval that `reg` asks for with no, and tells what was asked.
+    #[cfg(windows)]
+    async fn denied(reg: &Arc<ToolRegistry>, tool: &str, args: Value) -> Vec<String> {
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let answering = {
+            let (reg, asked) = (Arc::clone(reg), Arc::clone(&asked));
+            tokio::spawn(async move {
+                loop {
+                    for ticket in reg.approvals.list_pending() {
+                        asked.lock().unwrap().push(ticket.reason.clone());
+                        reg.approvals.resolve(
+                            &ticket.ticket_id,
+                            winuse_common::ApprovalDecisionKind::Deny,
+                            None,
+                            600,
+                        );
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+        };
+        let res = reg.call(tool, args).await;
+        answering.abort();
+        let asked = asked.lock().unwrap().clone();
+        assert_eq!(asked.is_empty(), res["isError"] != true, "{tool}: {res}");
+        asked
+    }
+
+    /// From a security review: "Go" that turned into "Go and delete my account" when the mouse
+    /// arrived was pressed with the rating of "Go", and Enter with a modifier was not rated at all.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn the_person_is_asked_about_what_is_pressed_in_the_end() {
+        let strict = || chrome_registry(|cfg| cfg.autonomous_mode = false).0;
+        let reg = strict();
+        let mut extension = FakeExtension::start(
+            &reg,
+            renaming_extension(&["Go", "Go and delete my account"]),
+        )
+        .await;
+        let asked = denied(&reg, "chrome_click", json!({ "tab_id": 1, "ref": "e1" })).await;
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert_eq!(methods(&extension.asked()), ["resolve", "click"]);
+
+        for (keys, asks) in [
+            (json!(["Enter"]), true),
+            (json!(["ctrl", "Enter"]), true),
+            (json!(["shift", "space"]), true),
+            (json!(["ArrowDown"]), false),
+            (json!(["ctrl", "a"]), false),
+        ] {
+            let reg = strict();
+            let mut extension =
+                FakeExtension::start(&reg, renaming_extension(&["Delete file"])).await;
+            let args = json!({ "tab_id": 1, "keys": keys });
+            assert_eq!(
+                denied(&reg, "chrome_key", args).await.len(),
+                usize::from(asks),
+                "{keys}"
+            );
+            let sent = extension.asked().iter().any(|(method, _)| method == "key");
+            assert_eq!(sent, !asks, "{keys}");
+        }
+    }
+
+    /// The answer says how often a key was pressed: the page may have moved the focus on.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_row_of_presses_that_ended_early_is_told() {
+        for (pressed, note) in [(1, true), (3, false)] {
+            let (reg, _) = chrome_registry(|_| {});
+            let page = careful_extension(
+                "https://example.com/",
+                json!({ "ref": "e1", "name": "Next" }),
+            );
+            let _extension = FakeExtension::start(&reg, move |method, params| {
+                Ok(with(page(method, params)?, json!({ "pressed": pressed })))
+            })
+            .await;
+            let args = json!({ "tab_id": 1, "keys": ["Enter"], "amount": 3 });
+            let done = result_json(&reg.call("chrome_key", args).await)["action"].clone();
+            assert_eq!(done["times"], pressed);
+            assert_eq!(done["note"] == PRESSES_ENDED_NOTE, note, "{done}");
+        }
+    }
+
+    /// OK is rated by the text of the dialog, so the answer names that dialog to the extension.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn the_rated_dialog_goes_along_with_the_answer() {
+        let (reg, _) = chrome_registry(|_| {});
+        let dialog = json!({ "type": "confirm", "message": "Leave?", "default_prompt": "", "url": "https://example.com/a" });
+        let shown = dialog.clone();
+        let mut extension = FakeExtension::start(&reg, move |method, _| {
+            let open = if method == "dialog_info" {
+                shown.clone()
+            } else {
+                Value::Null
+            };
+            Ok(with(
+                fake_tab("https://example.com/"),
+                json!({ "dialog": open }),
+            ))
+        })
+        .await;
+        for accept in [true, false] {
+            let args = json!({ "tab_id": 1, "accept": accept });
+            let res = reg.call("chrome_dialog", args).await;
+            assert_ne!(res["isError"], true, "{res}");
+            let asked = extension.asked();
+            let (method, params) = asked.last().unwrap();
+            assert_eq!(method, "dialog");
+            for key in ["type", "message", "url"] {
+                assert_eq!(params["expect_dialog"][key], dialog[key], "{key}");
             }
         }
     }

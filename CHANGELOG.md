@@ -463,7 +463,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Chrome extension: a click, text or a key reaches the element that was rated, or
   nothing. If the page has put another element there, or given it another text,
   the call ends with `STALE_ELEMENT` and nothing is pressed. A click by reference
-  follows an element that has moved.
+  follows an element that has moved. A button that shows more text when the mouse
+  arrives is rated once more with that text.
+- Chrome extension: `chrome_key` with Enter or Space and an `amount` above 1
+  stops when another control has the focus, or when the page has made another one
+  of it. The remaining presses used to go to whatever came next, such as the
+  button of a question that the first press had opened. `times` in the answer
+  says how many presses were made.
+- With strict approvals, Enter and Space together with a modifier (Shift+Enter,
+  Ctrl+Enter) are rated in Chrome like Enter and Space alone.
+- Chrome extension: `chrome_dialog` answers the dialog that was rated, or none.
+  The page could have opened its next one in the meantime.
+- Chrome extension: `chrome_javascript` runs in the page that was checked, or not
+  at all. The tab could have gone to another site while the debugger was being
+  attached.
 - Chrome extension: clicks into a frame of another site could be lost in a tab
   behind another one, most of all right after the tab was opened. DeskUse now
   waits until the frame has seen the mouse, and has Chrome draw the tab if it

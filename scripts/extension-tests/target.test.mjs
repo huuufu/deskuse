@@ -24,6 +24,8 @@ describe('exact targets', needsBrowser, () => {
         <button id="save" style="${at(600, 480)}">Save<i class="tip">Ctrl+S</i></button><button id="icon" style="${at(800, 480)}" onmouseenter="this.textContent = 'Delete'"></button>
         <style>.tip { display: none } button:hover .tip { display: inline }</style>
         <iframe id="mail" srcdoc="<body contenteditable>Hi" style="${at(600, 300, 300, 150)};border:0"></iframe>
+        <label style="${at(20, 600)}"><span id="count">Message (11/100)</span><textarea id="message">hello world</textarea></label>
+        <form id="form" style="${at(300, 600)}"><button id="del">Delete file</button></form><button id="more" style="${at(500, 600)}">More</button>
         <button id="far" style="${at(20, 2000)}">Far</button>
         <iframe src="${other}/" style="${at(600, 20, 300, 200)};border:0"></iframe>
         <script>
@@ -31,6 +33,7 @@ describe('exact targets', needsBrowser, () => {
           for (const t of ['mousedown', 'click', 'keydown', 'input'])
             addEventListener(t, (e) => log.push(t + ' ' + (e.target.closest('[id]')?.id || e.target.tagName)), true);
           host.attachShadow({ mode: 'open' }).innerHTML = '<button style="width:160px;height:40px"><b>Deep</b></button>';
+          message.addEventListener('input', () => { count.textContent = 'Message (' + message.value.length + '/100)'; });
           list.addEventListener('keydown', (e) => { if (e.key === 'ArrowDown') document.activeElement.nextElementSibling?.focus(); });
         </script>`,
     }), { framePages: { '/': '<button style="position:fixed;left:0;top:0;width:200px;height:100px" onclick="this.textContent = \'Clicked\'">Inside</button>' } });
@@ -145,9 +148,15 @@ describe('exact targets', needsBrowser, () => {
   test('a tooltip that a button shows inside itself does not make it another button', async () => {
     const save = await resolve({ use: 'click', x: 680, y: 500 });
     assert.equal(save.element.name, 'Save');
-    await click(save);
+    // Nothing is pressed with text that was not rated: DeskUse is told what the button says now,
+    // rates that, and names it.
+    const renamed = await click(save).catch((e) => e);
+    assert.equal(renamed.code, 'ELEMENT_RENAMED');
+    assert.deepEqual([renamed.element.name, renamed.element.ref], ['SaveCtrl+S', save.element.ref]);
+    assert.deepEqual(await log(), []);
+    await click({ ...save, element: renamed.element });
     assert.deepEqual(await log(), ['mousedown save', 'click save']);
-    // The tooltip tells what an icon does: that has to be rated first.
+    // The tooltip tells what an icon does: the model did not know it when it chose the icon.
     const icon = await resolve({ use: 'click', x: 880, y: 500 });
     assert.equal(icon.element.name, '');
     assert.equal(await code(click(icon)), 'ELEMENT_CHANGED');
@@ -196,6 +205,21 @@ describe('exact targets', needsBrowser, () => {
     assert.match(await page(() => document.getElementById('editor').innerText), /^Hello\n/);
   });
 
+  test('a label that counts the characters does not stop the typing half way', async () => {
+    const seen = await resolve({ use: 'field', ref: await ref('textbox Message') });
+    assert.equal(seen.element.name, 'Message (11/100)');
+    const typed = { ...pin(), ref: seen.element.ref, text: 'Bye', clear_first: true, press_enter: true, ...rated(seen) };
+    assert.equal(await code(browser.call('type', typed)), 'done');
+    assert.equal(await page(() => document.getElementById('message').value), 'Bye\n');
+    // Another text before anything was done is still another field.
+    assert.equal(await code(browser.call('type', typed)), 'ELEMENT_CHANGED');
+    // And so is another element after the first step: nothing is typed into it.
+    const next = await resolve({ use: 'field', ref: seen.element.ref });
+    await page(() => document.getElementById('message').addEventListener('input', () => document.getElementById('other').focus(), { once: true }));
+    assert.equal(await code(browser.call('type', { ...typed, ...rated(next) })), 'ELEMENT_CHANGED');
+    assert.equal(await page(() => document.getElementById('other').value), '');
+  });
+
   test('a reference that takes no text is refused instead of typing elsewhere', async () => {
     await page(() => document.getElementById('other').focus());
     const label = await browser.inWorker(async (id) => (await inPage(id, 'find', { query: 'label I agree' })).matches[0].match(/e\d+/)[0], tab);
@@ -213,6 +237,35 @@ describe('exact targets', needsBrowser, () => {
     assert.equal((await browser.call('key', keys)).pressed, 2);
     assert.equal(await page(() => document.activeElement.textContent), 'Three');
     assert.equal(await code(browser.call('key', keys)), 'ELEMENT_CHANGED');
+  });
+
+  test('Enter and Space press only the control that was rated, however often', async () => {
+    const press = async (id, keys, repeat = 3) => {
+      await page((i) => document.getElementById(i).focus(), id);
+      await log();
+      const seen = await resolve({ use: 'focus' });
+      const { pressed } = await browser.call('key', { ...pin(), keys, repeat, ...rated(seen) });
+      return [pressed, (await log()).filter((e) => e.startsWith('click'))];
+    };
+    // The same button again and again: a list that grows, a page that is turned.
+    assert.deepEqual(await press('more', ['Enter']), [3, ['click more', 'click more', 'click more']]);
+    // A press opens a question, and the focus is on its button.
+    await page(() => document.getElementById('form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      document.body.insertAdjacentHTML('beforeend', '<dialog id="ask"><button id="sure">Delete all files for ever</button></dialog>');
+      document.getElementById('ask').showModal();
+    }));
+    for (const keys of [['Enter'], ['shift', 'Enter'], ['Space']]) {
+      assert.deepEqual(await press('del', keys), [1, ['click del']], keys.join('+'));
+      await page(() => document.getElementById('ask').remove());
+    }
+    // The button becomes another one.
+    await page(() => document.getElementById('more').addEventListener('click', (e) => { e.target.textContent += ' and delete everything'; }));
+    assert.deepEqual(await press('more', ['Enter']), [1, ['click more']]);
+    // New lines in a text are no presses of a control, even if the page counts them in the label.
+    await page(() => { document.getElementById('message').value = ''; });
+    assert.equal((await press('message', ['Enter']))[0], 3);
+    assert.equal(await page(() => document.getElementById('message').value), '\n\n\n');
   });
 
   test('a form field that has become another one is not set', async () => {

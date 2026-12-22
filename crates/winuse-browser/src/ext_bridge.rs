@@ -213,6 +213,9 @@ pub struct BridgeReply {
 pub struct BridgeErrorBody {
     pub code: String,
     pub message: String,
+    /// With `ELEMENT_RENAMED`: the element as the extension found it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub element: Option<Value>,
 }
 
 impl BridgeReply {
@@ -223,6 +226,7 @@ impl BridgeReply {
             error: Some(BridgeErrorBody {
                 code: code.to_string(),
                 message: message.into(),
+                element: None,
             }),
         }
     }
@@ -311,6 +315,7 @@ impl ChromeExtClient {
             Err(bridge_error(&reply.error.unwrap_or(BridgeErrorBody {
                 code: "ERROR".into(),
                 message: "the extension reported an error without details".into(),
+                element: None,
             })))
         }
     }
@@ -1207,6 +1212,7 @@ mod tests {
             bridge_error(&BridgeErrorBody {
                 code: code.into(),
                 message: "m".into(),
+                element: None,
             })
         };
         assert_eq!(e("PAUSED").code(), "POLICY_DENIED");
