@@ -671,7 +671,12 @@ impl ToolRegistry {
         if let Some(window) = window.filter(|_| wants_picture) {
             if self.runtime.ensure_may_go_on().is_ok() {
                 let seeing = phase("screenshot");
-                let seen = self.picture_behind(window, None).await;
+                // It can be one that nobody has asked the policy about: of a program that has
+                // just been started, or one that has come in the place of another.
+                let seen = match self.window_to_search(Some(&window)) {
+                    Ok(whole) => self.picture_behind(whole, None).await,
+                    Err(why) => Err(why),
+                };
                 drop(seeing);
                 if let Ok(obs) = seen {
                     let obs = Arc::new(obs);

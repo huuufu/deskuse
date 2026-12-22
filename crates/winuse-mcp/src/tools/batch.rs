@@ -77,7 +77,8 @@ pub(super) fn note_step(tool: &str, args: &Value, behind: bool) {
     let action = tool.strip_prefix("desktop_").unwrap_or(tool);
     place.only_looks = match action {
         "find" | "read" | "zoom" | "point" | "wait" => true,
-        "observe" => place.called.is_none(),
+        // Without a window it is a look at the whole screen.
+        "observe" => place.called.is_none() && place.hwnd.is_some(),
         _ => false,
     };
     let shows = match action {
@@ -117,6 +118,8 @@ impl Place {
         match step {
             // Nothing is to be seen of it: there is no such window, or the person was typing.
             Some(step) if !worked && !step.reached => self,
+            // Without a window of its own it has looked at the one in front, or at the last one.
+            Some(step) if step.only_looks && step.hwnd.is_none() && step.called.is_none() => self,
             // To look at a window does not bring it out from behind the others.
             Some(step) if step.only_looks => Self {
                 behind: step.behind || self.behind,
@@ -681,6 +684,19 @@ mod tests {
             assert_eq!((place.behind, place.hwnd), (true, Some(8)), "{tool}");
             assert!(!of(false, 7).then(looked, true).behind, "{tool}");
         }
+        // One that names no window has none to show. But a look at the whole screen shows that.
+        for tool in [
+            "desktop_find",
+            "desktop_read",
+            "desktop_zoom",
+            "desktop_point",
+        ] {
+            let looked = noted(&|| note_step(tool, &json!({"find": "Saved"}), false));
+            assert_eq!(of(true, 7).then(looked, true), of(true, 7), "{tool}");
+        }
+        let screen = noted(&|| note_step("desktop_observe", &json!({}), false));
+        let place = of(true, 7).then(screen, true);
+        assert_eq!((place.behind, place.hwnd), (false, None));
         let comes = json!({"target_window": "Ledger"});
         let comes = noted(&|| note_step("desktop_observe", &comes, false));
         assert!(!of(true, 7).then(comes, true).behind);
