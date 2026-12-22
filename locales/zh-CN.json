@@ -673,6 +673,7 @@
   "ask.run": "在 {folder} 中运行 {shell} 命令",
   "ask.stdin": "向正在运行的命令{what}发送输入",
   "ask.write": "写入文件 {what}",
+  "ask.append": "在文件 {what} 末尾追加",
   "ask.edit": "修改文件 {what}",
   "ask.open": "在 Chrome 中打开 {what}",
   "ask.mode": "将桌面模式从 {a} 改为 {b}",

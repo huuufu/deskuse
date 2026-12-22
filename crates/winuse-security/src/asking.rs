@@ -261,12 +261,22 @@ fn forms() -> &'static [Form] {
         add(r"^cwd: (.+)$", None, |w, m| {
             w.say("ask.folder", &[("what", &&m[1])])
         });
-        add(r"^write(?: xlsx| docx)? '(.+)'$", None, |w, m| {
+        add(r"^write (?:xlsx|docx) '(.+)'$", None, |w, m| {
             w.say("ask.write", &[("what", &&m[1])])
         });
-        add(r"^edit '(.+)'$", None, |w, m| {
-            w.say("ask.edit", &[("what", &&m[1])])
-        });
+        // No file has a line break in its name.
+        add(
+            r"^(write|append to|edit) '([^\r\n]+)':\n(.*)$",
+            Some(3),
+            |w, m| {
+                let key = match &m[1] {
+                    "write" => "ask.write",
+                    "edit" => "ask.edit",
+                    _ => "ask.append",
+                };
+                w.say(key, &[("what", &&m[2])])
+            },
+        );
         add(
             r"^(?:open|navigate Chrome to) '(.+?)'(?: in Chrome)?$",
             None,
@@ -393,11 +403,7 @@ mod tests {
             ("launch 'C:\\a.exe'", "Start C:\\a.exe"),
             ("launch 'cmd' /c dir", "Start 'cmd' /c dir"),
             ("cwd: D:\\x", "Run a command in the folder D:\\x"),
-            (
-                "write 'D:\\it's\\mcp.json'",
-                "Write the file D:\\it's\\mcp.json",
-            ),
-            ("edit 'D:\\x\\mcp.json'", "Change the file D:\\x\\mcp.json"),
+            ("write xlsx 'D:\\a.xlsx'", "Write the file D:\\a.xlsx"),
             (
                 "navigate Chrome to 'https://a.b'",
                 "Open https://a.b in Chrome",
@@ -494,6 +500,21 @@ mod tests {
                 "upload 1 file(s) to a.b:\na.txt".into(),
                 "Upload a file to a.b",
                 "a.txt",
+            ),
+            (
+                "write 'D:\\it's\\mcp.json':\n{\n':\n}".into(),
+                "Write the file D:\\it's\\mcp.json",
+                "{\n':\n}",
+            ),
+            (
+                "append to 'D:\\x\\config.toml':\n[a]".into(),
+                "Add to the file D:\\x\\config.toml",
+                "[a]",
+            ),
+            (
+                "edit 'D:\\x\\mcp.json':\n- a\n+ b".into(),
+                "Change the file D:\\x\\mcp.json",
+                "- a\n+ b",
             ),
         ] {
             let (said, quote) = action_in_words(&asked("a tool", &summary));

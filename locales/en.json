@@ -673,6 +673,7 @@
   "ask.run": "Run a {shell} command in {folder}",
   "ask.stdin": "Send input to the running command {what}",
   "ask.write": "Write the file {what}",
+  "ask.append": "Add to the file {what}",
   "ask.edit": "Change the file {what}",
   "ask.open": "Open {what} in Chrome",
   "ask.mode": "Change the desktop mode from {a} to {b}",

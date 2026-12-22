@@ -1290,14 +1290,11 @@ impl ToolRegistry {
                     .unwrap_or("write file");
                 let target = Path::new(path_str);
                 let dec = self.policy.evaluate_fs_write(target);
+                let verb = if append { "append to" } else { "write" };
+                // What is written is what the person decides about.
+                let summary = format!("{verb} '{path_str}':\n{content}");
                 let risk = self
-                    .enforce_policy(
-                        dec,
-                        "fs_write",
-                        &format!("write '{path_str}'"),
-                        reason,
-                        None,
-                    )
+                    .enforce_policy(dec, "fs_write", &summary, reason, None)
                     .await?;
                 let bytes = fs_write(target, content, append)?;
                 Ok((
@@ -1332,8 +1329,14 @@ impl ToolRegistry {
                     .unwrap_or("edit file");
                 let target = Path::new(path_str);
                 let dec = self.policy.evaluate_fs_write(target);
+                let marked = |sign: &'static str, text: &'_ str| {
+                    let lines = text.lines().map(|line| format!("{sign} {line}"));
+                    lines.collect::<Vec<_>>()
+                };
+                let change = [marked("-", old_text), marked("+", new_text)].concat();
+                let summary = format!("edit '{path_str}':\n{}", change.join("\n"));
                 let risk = self
-                    .enforce_policy(dec, "fs_edit", &format!("edit '{path_str}'"), reason, None)
+                    .enforce_policy(dec, "fs_edit", &summary, reason, None)
                     .await?;
                 let mut res = fs_edit(target, old_text, new_text, replace_all)?;
                 // The preview quotes the changed lines of the file: scrub it like the
@@ -4811,6 +4814,62 @@ mod tests {
         let (answer, ()) = tokio::join!(reg.call("deskuse", stopped), stop);
         let answer = result_json(&answer);
         assert_eq!(answer["ok"], false, "{answer}");
+    }
+
+    /// What stands in the file of an AI client is started by it later on. Its name alone tells
+    /// the person nothing about that.
+    #[tokio::test]
+    async fn whoever_allows_a_write_for_an_ai_client_sees_what_is_written() {
+        let cfg = AppConfig {
+            autonomous_mode: false,
+            ..Default::default()
+        };
+        let (reg, _) = make_registry_with(cfg);
+        let dir = std::env::temp_dir().join(format!("deskuse-ask-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(".mcp.json");
+        let calls = [
+            (
+                json!({"action": "fs_write", "content": "{\"a\": 1}\n"}),
+                "Write the file",
+                "{\"a\": 1}\n",
+            ),
+            (
+                json!({"action": "fs_write", "content": "// b\n", "append": true}),
+                "Add to the file",
+                "// b\n",
+            ),
+            (
+                json!({"action": "fs_edit", "old_text": "1", "new_text": "2\n3"}),
+                "Change the file",
+                "- 1\n+ 2\n+ 3",
+            ),
+        ];
+        for (mut call, said, quote) in calls {
+            call["path"] = json!(file);
+            let asked = tokio::spawn({
+                let reg = Arc::clone(&reg);
+                async move { reg.call("deskuse", call).await }
+            });
+            let ticket = loop {
+                assert!(!asked.is_finished(), "nobody was asked");
+                match reg.approvals.list_pending().into_iter().next() {
+                    Some(ticket) => break ticket,
+                    None => tokio::time::sleep(Duration::from_millis(5)).await,
+                }
+            };
+            let sentence = format!("{said} {}", file.display());
+            assert_eq!(ticket.said.english(), Some(sentence.as_str()));
+            assert_eq!(ticket.quote, quote);
+            assert!(ticket.grant_scope_key.is_none());
+            let yes = winuse_common::ApprovalDecisionKind::ApproveOnce;
+            assert!(reg.approvals.resolve(&ticket.ticket_id, yes, None, 600));
+            let done = asked.await.unwrap();
+            assert_eq!(done["isError"], false, "{done}");
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(text, "{\"a\": 2\n3}\n// b\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The question stayed open, and "Allow" ran the command although the AI could only look by

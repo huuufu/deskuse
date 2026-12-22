@@ -673,6 +673,7 @@
   "ask.run": "{folder} で {shell} のコマンドを実行",
   "ask.stdin": "実行中のコマンド{what}に入力を送る",
   "ask.write": "ファイル {what} に書き込み",
+  "ask.append": "ファイル {what} に追記",
   "ask.edit": "ファイル {what} を変更",
   "ask.open": "Chrome で {what} を開く",
   "ask.mode": "デスクトップのモードを {a} から {b} に変更",
