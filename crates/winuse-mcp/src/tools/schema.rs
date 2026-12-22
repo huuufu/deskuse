@@ -48,9 +48,9 @@ pub(super) fn window_actions() -> Vec<&'static str> {
 }
 
 /// Kinds of control a call can ask for. More names are understood, these are enough.
-const ROLES: [&str; 11] = [
+const ROLES: [&str; 12] = [
     "button", "link", "field", "checkbox", "radio", "combobox", "tab", "menuitem", "item",
-    "slider", "text",
+    "header", "slider", "text",
 ];
 
 /// Several groups of properties as one.

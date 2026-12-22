@@ -49,6 +49,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are opened and clicked one after the other. `menu: "File"` tells what is in
   the menu, with the shortcuts and what is gray, and `find` says so when what it
   looks for is in a menu.
+- What tells no name is called by what a person reads on it: a button by the word
+  next to its picture or by its tool tip, a row of a list by its texts when its
+  name is only the class of its data. The policy looks at these words as well.
+- The heads of columns are listed, found and clicked like other controls (`role:
+  "header"`), and a date field of Windows is a field with its date.
 - What a call names is waited for when the action before it may only be about to
   bring it: a menu, a dialog, the next page, a button that is still grey. The
   steps of a batch need no `wait` in between. When nothing was done in the last

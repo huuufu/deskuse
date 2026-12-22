@@ -181,15 +181,11 @@ impl Default for ObserveParams {
 /// Whether an observation runs offline OCR. An explicit `include_ocr` always wins. When the
 /// caller leaves it out, OCR runs only as a fallback: the fallback must be enabled and UI
 /// Automation must have found fewer than `ocr_min_uia_elements` elements that tell something
-/// ([`controls_that_tell`]). The tool schema describes exactly this rule to the model.
-pub fn should_run_ocr(
-    include_ocr: Option<bool>,
-    cfg: &CaptureConfig,
-    controls_that_tell: usize,
-) -> bool {
+/// (`told` in [`UiaCollectResponse`]). The tool schema describes exactly this rule to the model.
+pub fn should_run_ocr(include_ocr: Option<bool>, cfg: &CaptureConfig, told: usize) -> bool {
     match include_ocr {
         Some(flag) => flag,
-        None => cfg.enable_ocr_fallback && controls_that_tell < cfg.ocr_min_uia_elements,
+        None => cfg.enable_ocr_fallback && told < cfg.ocr_min_uia_elements,
     }
 }
 
@@ -203,18 +199,6 @@ pub fn is_of_the_frame(control: &ElementNode) -> bool {
 pub fn is_in_the_title_bar(control: &ElementNode) -> bool {
     const IDS: [&str; 3] = ["Minimize-Restore", "Maximize-Restore", "Close"];
     control.control_type == "Button" && IDS.contains(&control.automation_id.as_str())
-}
-
-/// How many controls of a window have a name or a value that says something about it: none when
-/// only its frame has. Without either a control is just a place.
-pub fn controls_that_tell(controls: &[ElementNode]) -> usize {
-    let has_text = |text: &str| !text.trim().is_empty();
-    let tells = |el: &&ElementNode| has_text(&el.name) || el.value.as_deref().is_some_and(has_text);
-    let telling = || controls.iter().filter(tells);
-    match telling().all(is_of_the_frame) {
-        true => 0,
-        false => telling().count(),
-    }
 }
 
 /// Programs whose windows told UI Automation next to nothing the last time, so that text
@@ -443,9 +427,8 @@ pub fn observe_desktop(
         let reading = ocr_likely.then(|| scope.spawn(read_text));
         let picture = Picture::of(&raw, cfg.max_image_edge);
         let controls = collecting.wait();
-        let telling = controls_that_tell(&controls.elements);
         let text: Option<OcrOutcome> =
-            should_run_ocr(params.include_ocr, cfg, telling).then(|| {
+            should_run_ocr(params.include_ocr, cfg, controls.told).then(|| {
                 reading
                     .and_then(|reading| reading.join().ok())
                     .unwrap_or_else(read_text)
@@ -533,8 +516,12 @@ pub fn observe_desktop(
         if el.is_password {
             el.value = None;
             el.name = "[PASSWORD_FIELD]".to_string();
+            el.words.clear();
         } else {
             el.name = policy.redact_text(&el.name);
+            for word in &mut el.words {
+                *word = policy.redact_text(word);
+            }
             if let Some(ref v) = el.value {
                 el.value = Some(policy.redact_text(v));
             }
@@ -1123,38 +1110,6 @@ mod tests {
                 elapsed.as_secs_f64() * 1000.0
             );
         }
-    }
-
-    /// A window of Tk tells eight buttons, none of which says anything, and nobody read the words
-    /// that it shows.
-    #[test]
-    fn only_controls_that_say_something_tell_what_is_in_a_window() {
-        let control = |kind: &str, name: &str, id: &str, value: Option<&str>| ElementNode {
-            control_type: kind.into(),
-            name: name.into(),
-            automation_id: id.into(),
-            value: value.map(String::from),
-            ..Default::default()
-        };
-        let frame = [
-            control("MenuItem", "System", "", None),
-            control("Button", "Minimize", "Minimize-Restore", None),
-            control("Button", "Close", "Close", None),
-            control("MenuItem", "File", "", None),
-        ];
-        let nameless = vec![control("Button", " ", "send", None); 20];
-        assert_eq!(controls_that_tell(&[]), 0);
-        assert_eq!(controls_that_tell(&frame), 0);
-        assert_eq!(controls_that_tell(&nameless), 0);
-        let all = |more: &[ElementNode]| [&frame[..], &nameless, more].concat();
-        assert_eq!(controls_that_tell(&all(&[])), 0);
-        // One that says what it does is enough for the frame to count as well.
-        let save = control("Button", "Save", "", None);
-        assert_eq!(controls_that_tell(&all(&[save])), 5);
-        let filled = control("Edit", "", "city", Some("Bonn"));
-        assert_eq!(controls_that_tell(&all(&[filled])), 5);
-        let empty = control("Edit", "", "city", Some(""));
-        assert_eq!(controls_that_tell(&all(&[empty])), 0);
     }
 
     #[test]

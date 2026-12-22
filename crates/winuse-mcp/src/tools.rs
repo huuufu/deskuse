@@ -33,7 +33,7 @@ use winuse_sys::{
 use winuse_win32::{
     bring_to_front, can_be_hit, changes_can_be_watched, child_at, choose_from_menu,
     chord_activation, clipboard_number, clipboard_read, clipboard_write_files, close_open_menu,
-    collect_uia_elements, controls_that_tell, desktop_out_of_use, double_click_time, encode_image,
+    collect_uia_elements, desktop_out_of_use, double_click_time, encode_image,
     ensure_cursor_in_a_field, ensure_input_arrives, ensure_takes, entries_of_menus, field_in,
     field_kind, find_in_page, find_window_candidates_hiding_titles, find_window_candidates_in_list,
     fit, floating_popups, follow_menus, get_foreground_window_info, get_root_owner_window_hwnd,

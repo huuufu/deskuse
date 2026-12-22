@@ -41,7 +41,7 @@ This list describes version 2.2.0. Each item links to the page with the details.
 
 **Menus.** With `menu` an entry is chosen in one call. In programs that draw their menus themselves, the menus are opened and clicked one after the other for that, and `find` sees only what is open. See [entries of menus](../reference/tools.md#entries-of-menus).
 
-**Finding a control by name.** `find` needs a name. A button that shows only an icon and tells UI Automation nothing cannot be named; the model has to use a number or a position. Names are compared as they are written on the screen, so the model has to use the language of the program. When several controls fit equally well, nothing is clicked and the model has to say which one. See [naming a control](../concepts/observation.md#naming-a-control-instead).
+**Finding a control by name.** `find` needs a name. A button that shows only an icon and tells UI Automation neither a name nor a tool tip cannot be named; the model has to use a number or a position. Names are compared as they are written on the screen, so the model has to use the language of the program. When several controls fit equally well, nothing is clicked and the model has to say which one. See [naming a control](../concepts/observation.md#naming-a-control-instead).
 
 **Text that only pixels show.** `read` asks a program for its text in several ways. When only the pixels are left, it returns what is visible, not what is scrolled out of sight, and it can misread characters. See [reading text](../concepts/observation.md#reading-text-and-enlarging-details).
 

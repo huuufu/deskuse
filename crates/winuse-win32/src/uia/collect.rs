@@ -14,7 +14,7 @@ use windows::core::{Interface, BSTR, VARIANT};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetAncestor, GetForegroundWindow, WindowFromPoint, GA_ROOT,
+    GetAncestor, GetForegroundWindow, GetWindow, WindowFromPoint, GA_ROOT, GW_HWNDPREV,
 };
 use winuse_common::{ElementNode, Rect};
 
@@ -22,6 +22,8 @@ use super::lists::{List, Rows};
 use super::parts::{find_all, remember_slow, Care, Part};
 use super::{Only, UiaCollectRequest, UiaCollectResponse};
 use crate::dpi::{has_title_bar, is_window_answering, read_window_class, read_window_rect};
+use crate::observe::is_of_the_frame;
+use crate::page::is_page;
 
 /// How long the big question may take before the walk takes over.
 const BULK_LIMIT: Duration = Duration::from_millis(1_200);
@@ -44,7 +46,7 @@ const VALUE_MAX_CHARS: usize = 200;
 pub(super) const SMALLEST: i32 = 6;
 
 /// Control types a person can click, type into or choose, and their names for the model.
-const INTERACTIVE: [(UIA_CONTROLTYPE_ID, &str); 15] = [
+const INTERACTIVE: [(UIA_CONTROLTYPE_ID, &str); 17] = [
     (UIA_ButtonControlTypeId, "Button"),
     (UIA_CheckBoxControlTypeId, "CheckBox"),
     (UIA_ComboBoxControlTypeId, "ComboBox"),
@@ -60,7 +62,16 @@ const INTERACTIVE: [(UIA_CONTROLTYPE_ID, &str); 15] = [
     (UIA_TreeItemControlTypeId, "TreeItem"),
     (UIA_DataItemControlTypeId, "DataItem"),
     (UIA_DocumentControlTypeId, "Document"),
+    (UIA_HeaderItemControlTypeId, HEAD),
+    (UIA_HeaderControlTypeId, HEAD),
 ];
+
+/// The head of a column. Some programs use the kind that is meant for all of them together.
+const HEAD: &str = "Header";
+/// The class that a head in a table of Windows Forms gets here. It has none of its own.
+const HEAD_OF_A_TABLE: &str = "DataGridView";
+/// The date field of Windows, which UI Automation calls a surface.
+const DATE: &str = "DatePicker";
 
 pub(super) fn is_interactive_control_type(id: i32) -> bool {
     INTERACTIVE.iter().any(|(t, _)| t.0 == id)
@@ -76,8 +87,23 @@ pub(super) fn control_type_name(id: i32) -> &'static str {
         .map_or("Control", |(_, name)| name)
 }
 
-/// The opposite of [`control_type_name`]; 0 for a name that several types share.
-pub(super) fn control_type_id(name: &str) -> i32 {
+/// The type that a control is looked up by when it is asked to act.
+pub(super) fn type_to_ask(control: &ElementNode) -> i32 {
+    /// Stands for no type, so that nothing is found, and the control is clicked instead.
+    const NONE: i32 = -1;
+    if control.control_type != HEAD {
+        return control_type_id(&control.control_type);
+    }
+    match control.class_name.as_str() {
+        HEAD_OF_A_TABLE => UIA_HeaderControlTypeId.0,
+        // The heads of a list of Windows, and those of Qt, say that they can act and do not.
+        "" => NONE,
+        _ => UIA_HeaderItemControlTypeId.0,
+    }
+}
+
+/// The opposite of [`control_type_name`]; 0 for a name that stands for no type.
+fn control_type_id(name: &str) -> i32 {
     if name == "Text" {
         return UIA_TextControlTypeId.0;
     }
@@ -134,15 +160,19 @@ impl Questions {
             UIA_IsOffscreenPropertyId,
             UIA_AutomationIdPropertyId,
             UIA_ClassNamePropertyId,
+            UIA_FrameworkIdPropertyId,
             UIA_NativeWindowHandlePropertyId,
             UIA_ValueValuePropertyId,
             UIA_ExpandCollapseExpandCollapseStatePropertyId,
+            UIA_HelpTextPropertyId,
         ]
         .into_iter()
         .chain(PATTERNS.map(|(id, _)| id))
         {
             details.AddProperty(property)?;
         }
+        // Older versions of Windows do not know it.
+        let _ = details.AddProperty(UIA_FullDescriptionPropertyId);
         // Only the answers, no connection to the control that would have to be kept.
         details.SetAutomationElementMode(AutomationElementMode_None)?;
         let control_view = uia.ControlViewCondition()?;
@@ -197,8 +227,8 @@ impl Questions {
         &self.out_of_sight
     }
 
-    /// `question`, only for controls whose name contains `text` or whose id is `text`. The
-    /// program sorts out the others itself, which takes about half the time.
+    /// `question`, only for controls whose name or tool tip contains `text` or whose id is `text`.
+    /// The program sorts out the others itself, which takes about half the time.
     pub unsafe fn only(
         uia: &IUIAutomation,
         question: &IUIAutomationCondition,
@@ -208,14 +238,17 @@ impl Questions {
             PropertyConditionFlags_IgnoreCase.0 | PropertyConditionFlags_MatchSubstring.0,
         );
         let text = VARIANT::from(text);
-        let name = uia.CreatePropertyConditionEx(UIA_NamePropertyId, &text, part)?;
-        let id = uia.CreatePropertyConditionEx(
-            UIA_AutomationIdPropertyId,
-            &text,
-            PropertyConditionFlags_IgnoreCase,
-        )?;
+        let says = |property| uia.CreatePropertyConditionEx(property, &text, part);
+        let id = PropertyConditionFlags_IgnoreCase;
+        let id = uia.CreatePropertyConditionEx(UIA_AutomationIdPropertyId, &text, id)?;
+        let mut ways = vec![
+            Some(says(UIA_NamePropertyId)?),
+            Some(id),
+            Some(says(UIA_HelpTextPropertyId)?),
+        ];
+        ways.extend(says(UIA_FullDescriptionPropertyId).ok().map(Some));
         // First what rules out the most.
-        uia.CreateAndCondition(&uia.CreateOrCondition(&name, &id)?, question)
+        uia.CreateAndCondition(&uia.CreateOrConditionFromNativeArray(&ways)?, question)
     }
 
     /// Whether a control gets the keyboard focus before it is asked to do something. That is how
@@ -338,6 +371,12 @@ pub(super) unsafe fn collect(
             None => walk(uia, root.clone(), hwnd, req, deadline, cancel, &mut found),
         };
         complete &= told_all;
+        // In a page the words are the better target: they are clicked where they are, and a page
+        // that names its rows after their class is a rare one.
+        if hwnd == 0 || !is_page(hwnd) {
+            name_by_words(&mut found.elements, found.before);
+        }
+        leave_out_heads_of_rows(&mut found.elements, found.before);
         let told_nothing = told_all && found.elements.len() == found.before;
         if hwnd != main && told_nothing && has_nothing_in_it(uia, &root, hwnd) {
             let place = read_window_rect(HWND(hwnd as *mut std::ffi::c_void));
@@ -345,6 +384,7 @@ pub(super) unsafe fn collect(
         }
     }
     UiaCollectResponse {
+        told: found.told(),
         elements: choose(found.elements, req.max_elements),
         password_rects: found.password_rects,
         complete,
@@ -371,12 +411,45 @@ struct Found {
     silent: Vec<(isize, Rect)>,
     /// So many of the elements were told by the windows before this one.
     before: usize,
+    /// So many times something is said about what is in the windows, also by controls that are
+    /// left out later.
+    said: usize,
+    /// The same for the frames of the windows.
+    said_by_frames: usize,
 }
 
 impl Found {
+    /// How much the windows have told: nothing when only their frames say something. Windows
+    /// tells those of every program, also of one that is silent about the rest.
+    fn told(&self) -> usize {
+        match self.said {
+            0 => 0,
+            said => said + self.said_by_frames,
+        }
+    }
+
     fn add_all(&mut self, nodes: impl IntoIterator<Item = ElementNode>, capture: Rect) {
         for node in nodes {
             self.add(node, capture);
+        }
+    }
+
+    /// Add a date field behind the text in window `label`. In some programs it is that which
+    /// says what the date is about, and the name of the field is only the date.
+    fn add_date(&mut self, date: Option<ElementNode>, label: isize, capture: Rect) {
+        let Some(mut date) = date else {
+            return;
+        };
+        let is_label = |el: &ElementNode| label != 0 && el.native_hwnd == label;
+        let label = self.elements.iter().rposition(is_label);
+        if date.value.as_ref() == Some(&date.name) {
+            date.words
+                .extend(label.map(|n| self.elements[n].name.clone()));
+        }
+        let end = self.elements.len();
+        self.add(date, capture);
+        if let Some(label) = label.filter(|_| self.elements.len() > end) {
+            self.elements[label + 1..].rotate_right(1);
         }
     }
 
@@ -389,8 +462,11 @@ impl Found {
         if node.is_password {
             self.password_rects.push(r);
         }
-        let said = !node.name.is_empty();
-        let useful = if node.is_interactive {
+        let said = !node.label().trim().is_empty();
+        let useful = if node.control_type == HEAD {
+            // A window around all heads is none itself.
+            said && node.native_hwnd == 0
+        } else if node.is_interactive {
             said || !node.automation_id.is_empty() || !node.patterns.is_empty()
         } else {
             said && node.control_type == "Text"
@@ -405,6 +481,13 @@ impl Found {
             // An entry is as wide as its menu. A button of the tool bar under it is not.
             let (x, y) = r.center();
             let is_entry = node.control_type == "MenuItem";
+            // The row of a list tells its other columns as well. A control with neither a name
+            // nor a value is just a place.
+            let says = usize::from(said) + usize::from(node.value.is_some());
+            match is_of_the_frame(&node) {
+                true => self.said_by_frames += says,
+                false => self.said += says,
+            }
             let menu = self.silent.iter().find(|(_, menu)| {
                 is_entry && menu.contains(x, y) && r.width() * 4 >= menu.width() * 3
             });
@@ -414,6 +497,111 @@ impl Found {
             });
         }
     }
+}
+
+/// The window before another one in the same surface. When it is a text, it says what that is.
+unsafe fn label_of(hwnd: isize) -> isize {
+    let before = GetWindow(HWND(hwnd as *mut std::ffi::c_void), GW_HWNDPREV);
+    before.map_or(0, |before| before.0 as isize)
+}
+
+/// Most words that stand for a control, and the longest one of them.
+const WORDS_MAX: usize = 8;
+const WORD_MAX_CHARS: usize = 80;
+
+/// Give what is told of a window from `from` on the names that a person reads. The parts of a
+/// control come right after it.
+fn name_by_words(elements: &mut Vec<ElementNode>, from: usize) {
+    let mut around: Vec<usize> = Vec::new();
+    // Each text with the control that it is a part of.
+    let mut parts: Vec<(usize, usize)> = Vec::new();
+    for n in from..elements.len() {
+        let (x, y) = elements[n].rect.center();
+        while around
+            .last()
+            .is_some_and(|&outer| !elements[outer].rect.contains(x, y))
+        {
+            around.pop();
+        }
+        if elements[n].is_interactive {
+            if elements[n].control_type != "Document" {
+                around.push(n);
+            }
+        } else if let Some(&outer) = around.last() {
+            parts.push((outer, n));
+        }
+    }
+    parts.sort_by_key(|&(outer, _)| outer);
+    // A sign from a font of pictures is no word.
+    let is_word = |text: &str| text.contains(char::is_alphanumeric);
+    // How WPF writes the letter to press with Alt.
+    let bare = |text: &str| text.replace('_', "").to_lowercase();
+    let mut doubles = Vec::new();
+    for parts in parts.chunk_by(|(a, _), (b, _)| a == b) {
+        let outer = parts[0].0;
+        let texts = parts.iter().map(|&(_, n)| elements[n].name.clone());
+        let words: Vec<String> = texts.filter(|text| is_word(text)).collect();
+        let el = &mut elements[outer];
+        let holds_words = match el.control_type.as_str() {
+            "ListItem" | "DataItem" | "TreeItem" | "TabItem" => true,
+            "Button" | "SplitButton" | "CheckBox" | "RadioButton" | "MenuItem" | "Link" | HEAD => {
+                el.name.is_empty()
+            }
+            _ => false,
+        };
+        if holds_words && !words.is_empty() {
+            let short = |word: &String| word.chars().take(WORD_MAX_CHARS).collect();
+            el.words = words.iter().take(WORDS_MAX).map(short).collect();
+        }
+        let label = bare(&el.label());
+        let is_named_by_words = label != bare(&el.name);
+        let says_all = !label.is_empty() && words.iter().all(|word| label.contains(&bare(word)));
+        // The cells of a table are worth a line of their own: each of them can be edited.
+        let is_row = el.class_name == "DataGridRow";
+        if says_all && !is_row && (is_named_by_words || words.len() <= 1) {
+            doubles.extend(parts.iter().map(|&(_, n)| n));
+        }
+    }
+    let mut n = 0;
+    elements.retain(|_| {
+        n += 1;
+        !doubles.contains(&(n - 1))
+    });
+}
+
+/// The head of a row only counts the rows, or says again what each cell of its row says.
+fn leave_out_heads_of_rows(elements: &mut Vec<ElementNode>, from: usize) {
+    /// Programs count the line between two rows to one of them or to the other.
+    const SAME: i32 = 2;
+    let is_head = |el: &ElementNode| el.control_type == HEAD;
+    let heads_a_row = |n: usize| {
+        let (head, next) = (&elements[n], elements.get(n + 1));
+        is_head(head)
+            && next.is_some_and(|next| {
+                !is_head(next)
+                    && (next.rect.top - head.rect.top).abs() <= SAME
+                    && next.rect.left + SAME >= head.rect.right
+            })
+    };
+    let heads: Vec<usize> = (from..elements.len()).filter(|&n| heads_a_row(n)).collect();
+    // The corner of a table stands above them.
+    let stands_above = |n: usize| {
+        let corner = &elements[n];
+        is_head(corner)
+            && heads.iter().any(|&head| {
+                let head = elements[head].rect;
+                (head.left - corner.rect.left).abs() <= SAME
+                    && (head.right - corner.rect.right).abs() <= SAME
+            })
+    };
+    let heads: Vec<usize> = (from..elements.len())
+        .filter(|&n| heads.binary_search(&n).is_ok() || stands_above(n))
+        .collect();
+    let mut n = 0;
+    elements.retain(|_| {
+        n += 1;
+        heads.binary_search(&(n - 1)).is_err()
+    });
 }
 
 /// One look into one window.
@@ -451,7 +639,7 @@ impl<'a> Look<'a> {
         };
         let question = match &req.only {
             None => question.clone(),
-            Some(Only::Named(text)) => Questions::only(uia, question, text)?,
+            Some(Only::Named(text) | Only::Around(text)) => Questions::only(uia, question, text)?,
             Some(Only::Entries) => questions.entries.clone(),
         };
         Ok(Self {
@@ -529,7 +717,32 @@ impl<'a> Look<'a> {
                 return Some(false);
             }
         }
+        if self.req.only != Some(Only::Entries) {
+            for &hwnd in &care.dates {
+                found.add_date(self.date_field(hwnd), label_of(hwnd), self.req.capture_rect);
+            }
+        }
         Some(all)
+    }
+
+    /// A date field of Windows. UI Automation tells of it as a surface without a content.
+    unsafe fn date_field(&self, hwnd: isize) -> Option<ElementNode> {
+        let control = self
+            .uia
+            .ElementFromHandle(HWND(hwnd as *mut std::ffi::c_void));
+        let control = control
+            .ok()?
+            .BuildUpdatedCache(&self.questions.with_controls)
+            .ok()?;
+        let node = self.seen(&control).filter(|node| !node.is_interactive)?;
+        let value = control.GetCurrentPropertyValue(UIA_LegacyIAccessibleValuePropertyId);
+        let value = value.ok().and_then(|v| BSTR::try_from(&v).ok());
+        Some(ElementNode {
+            control_type: DATE.to_string(),
+            is_interactive: true,
+            value: value.and_then(|v| cut(&v.to_string())),
+            ..node
+        })
     }
 
     /// The rows of a list, one by one.
@@ -545,6 +758,31 @@ impl<'a> Look<'a> {
             }
             Rows::NotTold => false,
         }
+    }
+
+    /// What a text is a part of, a row or a button, with everything in it.
+    unsafe fn around(&self, text: &IUIAutomationElement) -> Option<Vec<ElementNode>> {
+        /// There can be a cell between a text and its row.
+        const STEPS: usize = 3;
+        let walker = self.uia.ControlViewWalker().ok()?;
+        let details = &self.questions.with_controls;
+        let mut at = text.clone();
+        for _ in 0..STEPS {
+            at = walker.GetParentElementBuildCache(&at, details).ok()?;
+            let Some(outer) = self.seen(&at).filter(|outer| outer.is_interactive) else {
+                continue;
+            };
+            if outer.control_type == "Document" {
+                return None;
+            }
+            let wanted = &self.questions.wanted;
+            let inside = at.FindAllBuildCache(TreeScope_Descendants, wanted, details);
+            let inside = inside.ok()?;
+            let inside = (0..inside.Length().ok()?).filter_map(|n| inside.GetElement(n).ok());
+            let inside: Vec<_> = inside.filter_map(|part| self.seen(&part)).collect();
+            return Some([outer].into_iter().chain(inside).collect());
+        }
+        None
     }
 
     /// A control as an answer describes it, when it can be seen.
@@ -586,7 +824,11 @@ impl<'a> Look<'a> {
                 false => PART_LIMIT,
             };
             self.questions.limit_until(self.deadline, most);
-            let details = &self.questions.details;
+            let looks_around = matches!(self.req.only, Some(Only::Around(_))) && !is_page(window);
+            let details = match looks_around {
+                true => &self.questions.with_controls,
+                false => &self.questions.details,
+            };
             let answer = control
                 .FindAllBuildCache(TreeScope_Subtree, &self.question, details)
                 .and_then(|all| all.Length().map(|n| (all, n)));
@@ -600,9 +842,21 @@ impl<'a> Look<'a> {
                     return None;
                 }
             };
-            let nodes: Vec<ElementNode> = (0..count)
-                .filter_map(|n| self.seen(&all.GetElement(n).ok()?))
-                .collect();
+            let mut nodes: Vec<ElementNode> = Vec::new();
+            for n in 0..count {
+                let Ok(control) = all.GetElement(n) else {
+                    continue;
+                };
+                let Some(node) = self.seen(&control) else {
+                    continue;
+                };
+                let is_text = looks_around && node.control_type == "Text";
+                match is_text.then(|| self.around(&control)).flatten() {
+                    Some(whole) if !nodes.contains(&whole[0]) => nodes.extend(whole),
+                    Some(_) => {}
+                    None => nodes.push(node),
+                }
+            }
             // One control with the right name is an answer.
             let ready = match self.req.only {
                 Some(_) => !nodes.is_empty(),
@@ -696,6 +950,15 @@ pub(super) fn cut(value: &str) -> Option<String> {
     fits.then(|| value.to_string())
 }
 
+/// The tool tip of a control that has no name, as its words.
+fn tool_tip(tips: impl Iterator<Item = BSTR>) -> Vec<String> {
+    let mut tips = tips.map(|tip| tip.to_string().trim().to_string());
+    let tip = tips.find(|tip| !tip.is_empty());
+    tip.map(|tip| tip.chars().take(VALUE_MAX_CHARS).collect())
+        .into_iter()
+        .collect()
+}
+
 /// A control as an answer describes it. Nothing is asked again. `None` when the answer lacks
 /// what matters most.
 pub(super) unsafe fn describe(
@@ -745,12 +1008,29 @@ pub(super) unsafe fn describe(
     let value = (is_interactive && !is_password)
         .then(|| value_of(el))
         .flatten();
+    let name = text(el.CachedName());
+    let property = |id| {
+        let told = el.GetCachedPropertyValue(id).ok();
+        told.and_then(|v| BSTR::try_from(&v).ok())
+    };
+    let tips = [UIA_HelpTextPropertyId, UIA_FullDescriptionPropertyId];
+    let nameless = is_interactive && name.is_empty();
     Some(ElementNode {
         element_id: 0,
-        name: text(el.CachedName()),
+        words: tool_tip(tips.into_iter().filter(|_| nameless).filter_map(property)),
+        name,
         control_type: control_type_name(kind).to_string(),
         automation_id: text(el.CachedAutomationId()),
-        class_name: text(el.CachedClassName()),
+        class_name: match text(el.CachedClassName()) {
+            class
+                if class.is_empty()
+                    && kind == UIA_HeaderControlTypeId.0
+                    && text(el.CachedFrameworkId()).is_empty() =>
+            {
+                HEAD_OF_A_TABLE.to_string()
+            }
+            class => class,
+        },
         value,
         rect,
         image_rect: rect,
@@ -889,9 +1169,17 @@ pub(super) unsafe fn describe_live(
         .flatten()
         .and_then(|v| BSTR::try_from(&v).ok())
         .and_then(|v| cut(&v.to_string()));
+    let name = text(el.CurrentName());
+    let property = |id| {
+        let told = el.GetCurrentPropertyValue(id).ok();
+        told.and_then(|v| BSTR::try_from(&v).ok())
+    };
+    let tips = [UIA_HelpTextPropertyId, UIA_FullDescriptionPropertyId];
+    let nameless = is_interactive && name.is_empty();
     Some(ElementNode {
         element_id: 0,
-        name: text(el.CurrentName()),
+        words: tool_tip(tips.into_iter().filter(|_| nameless).filter_map(property)),
+        name,
         control_type: control_type_name(kind).to_string(),
         automation_id: text(el.CurrentAutomationId()),
         class_name: text(el.CurrentClassName()),
@@ -946,6 +1234,45 @@ mod tests {
         }
     }
 
+    /// A window of Tk tells eight buttons, none of which says anything, and nobody read the words
+    /// that it shows.
+    #[test]
+    fn only_controls_that_say_something_tell_what_is_in_a_window() {
+        let control = |kind: &str, name: &str, id: &str, value: Option<&str>| ElementNode {
+            control_type: kind.into(),
+            name: name.into(),
+            automation_id: id.into(),
+            value: value.map(String::from),
+            is_interactive: true,
+            rect: Rect::new(10, 10, 90, 30),
+            ..Default::default()
+        };
+        let frame = [
+            control("MenuItem", "System", "", None),
+            control("Button", "Minimize", "Minimize-Restore", None),
+            control("Button", "Close", "Close", None),
+            control("MenuItem", "File", "", None),
+        ];
+        let nameless = vec![control("Button", " ", "send", None); 20];
+        let told = |nodes: &[ElementNode]| {
+            let mut found = Found::default();
+            found.add_all(nodes.to_vec(), Rect::new(0, 0, 800, 600));
+            found.told()
+        };
+        assert_eq!(told(&[]), 0);
+        assert_eq!(told(&frame), 0);
+        assert_eq!(told(&nameless), 0);
+        let all = |more: &[ElementNode]| [&frame[..], &nameless, more].concat();
+        assert_eq!(told(&all(&[])), 0);
+        // One that says what it does is enough for the frame to count as well.
+        let save = control("Button", "Save", "", None);
+        assert_eq!(told(&all(&[save])), 5);
+        let filled = control("Edit", "", "city", Some("Bonn"));
+        assert_eq!(told(&all(&[filled])), 5);
+        let empty = control("Edit", "", "city", None);
+        assert_eq!(told(&all(&[empty])), 0);
+    }
+
     #[test]
     fn a_dialog_that_two_windows_tell_about_is_there_once() {
         let screen = Rect::new(0, 0, 1920, 1080);
@@ -975,6 +1302,133 @@ mod tests {
         }
         found.add(node("Edit", "MenuItem", Rect::new(40, 20, 80, 40)), screen);
         assert_eq!(found.elements.last().unwrap().told_by, 7);
+    }
+
+    fn labels(elements: &[ElementNode]) -> Vec<String> {
+        let said = elements
+            .iter()
+            .map(|el| format!("{} {}", el.control_type, el.label()));
+        said.collect()
+    }
+
+    /// A row was named after the class of what it stands for, and a click on its words did
+    /// nothing. The words that a button shows were listed a second time.
+    #[test]
+    fn a_control_is_called_by_the_words_in_it() {
+        let place = |left: i32, line: i32, width: i32| {
+            Rect::new(left, line * 20, left + width, line * 20 + 18)
+        };
+        let row = |name: &str, line: i32| node(name, "DataItem", place(0, line, 300));
+        let cell = |name: &str, line: i32, left: i32| node(name, "Text", place(left, line, 40));
+        let mut all = vec![
+            node("Before", "Text", place(0, 0, 50)),
+            row("Shop.Plain", 1),
+            cell("File 3", 1, 10),
+            cell("9 KB", 1, 100),
+            // Each cell can be edited, so it stays.
+            row("ROW Nails", 2),
+            cell("Nails", 2, 10),
+            cell("4", 2, 100),
+            // The cross belongs to its button, and not to the tab.
+            node("TabItem Header: text", "TabItem", place(0, 3, 90)),
+            cell("Report.txt", 3, 5),
+            node("Close", "Button", place(50, 3, 30)),
+            node("x", "Text", place(60, 3, 10)),
+            node("", "Button", place(0, 4, 90)),
+            node("\u{e74d}", "Text", place(2, 4, 12)),
+            cell("Delete row", 4, 30),
+            node("Save", "Button", place(100, 4, 50)),
+            node("_Save", "Text", place(105, 4, 30)),
+            node("After", "Text", place(0, 5, 50)),
+        ];
+        name_by_words(&mut all, 1);
+        let told = [
+            "Text Before",
+            "DataItem File 3, 9 KB",
+            "DataItem ROW Nails",
+            "Text Nails",
+            "Text 4",
+            "TabItem Report.txt",
+            "Button Close",
+            "Text x",
+            "Button Delete row",
+            "Button Save",
+            "Text After",
+        ];
+        assert_eq!(labels(&all), told);
+        assert_eq!(all[2].words, ["Nails", "4"], "for whoever looks for them");
+    }
+
+    #[test]
+    fn the_heads_of_columns_are_told_and_those_of_rows_are_not() {
+        let head = |name: &str, left: i32, top: i32| {
+            node(name, HEAD, Rect::new(left, top, left + 50, top + 20))
+        };
+        let cell = |name: &str, left: i32, top: i32| ElementNode {
+            control_type: "DataItem".into(),
+            ..head(name, left, top)
+        };
+        let mut table = vec![
+            head("Corner", 0, 0),
+            head("Name", 50, 0),
+            head("Sum", 100, 0),
+            head("1", 0, 20),
+            cell("Bolts", 50, 21),
+            cell("12", 100, 21),
+            head("2", 0, 40),
+            cell("Nails", 50, 41),
+            // Another table, whose heads stand below those of the first.
+            head("Name", 50, 90),
+            head("Price", 100, 90),
+            cell("Glue", 50, 110),
+        ];
+        leave_out_heads_of_rows(&mut table, 0);
+        let names: Vec<&str> = table.iter().map(|el| el.name.as_str()).collect();
+        let told = [
+            "Name", "Sum", "Bolts", "12", "Nails", "Name", "Price", "Glue",
+        ];
+        assert_eq!(names, told);
+    }
+
+    /// In some programs only the text in front of a date field says what the date is about.
+    #[test]
+    fn a_date_field_is_called_by_the_text_in_front_of_it() {
+        let screen = Rect::new(0, 0, 1920, 1080);
+        let place = |line: i32| Rect::new(10, line * 30, 200, line * 30 + 20);
+        let mut found = Found::default();
+        let mut label = node("Due", "Text", place(1));
+        label.native_hwnd = 7;
+        found.add_all([label, node("Save", "Button", place(3))], screen);
+        let mut date = node("2026/03/15", DATE, place(2));
+        date.is_interactive = true;
+        date.value = Some("2026/03/15".into());
+        found.add_date(Some(date.clone()), 7, screen);
+        // One that has a name keeps it, and one without a text in front comes last.
+        date.name = "Until".into();
+        found.add_date(Some(date), 8, screen);
+        let told = [
+            "Text Due",
+            "DatePicker Due",
+            "Button Save",
+            "DatePicker Until",
+        ];
+        assert_eq!(labels(&found.elements), told);
+    }
+
+    #[test]
+    fn a_head_is_only_asked_to_act_when_it_does() {
+        let head = |class: &str| {
+            type_to_ask(&ElementNode {
+                class_name: class.into(),
+                ..node("Sum", HEAD, Rect::default())
+            })
+        };
+        assert_eq!(head("DataGridColumnHeader"), UIA_HeaderItemControlTypeId.0);
+        assert_eq!(head(HEAD_OF_A_TABLE), UIA_HeaderControlTypeId.0);
+        assert_eq!(head(""), -1);
+        let button = node("Sum", "Button", Rect::default());
+        assert_eq!(type_to_ask(&button), UIA_ButtonControlTypeId.0);
+        assert_eq!(type_to_ask(&node("", DATE, Rect::default())), 0, "any type");
     }
 
     #[test]

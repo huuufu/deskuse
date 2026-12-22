@@ -164,6 +164,11 @@ fn click_in_wpf(
         return Err(needs_the_front("A double click there"));
     }
     let has_focus = kind != "MenuItem" && uia_give_focus(at);
+    if has_focus && matches!(kind, "Edit" | "Document") {
+        // The mouse would do nothing else there.
+        let what = format!("Put the cursor into '{}' in the background", el.label());
+        return Ok(ActionOutcome::new("uia_focus", what));
+    }
     // To be asked only sets these, and the program never hears of a click.
     let is_set = matches!(kind, "CheckBox" | "RadioButton")
         || kind == "Button" && el.patterns.iter().any(|p| p == "Toggle");
@@ -559,7 +564,7 @@ impl Typing {
         let writes = editor != target.surface && !is_classic_control(editor);
         if !writes || !matches!(el.control_type.as_str(), "Edit" | "Document") {
             return Err(WinUseError::NotSupported(
-                "This control takes no text in the background, so nothing was typed. For a list click it and then the entry; for a slider use the arrow keys (hotkey). Or call it again with background=false."
+                "This control takes no text in the background, so nothing was typed. Name the field itself, with role='field' when a label has the same name, or say where it is with 'x' and 'y'. Or call it again with background=false."
                     .into(),
             ));
         }

@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -144,6 +146,10 @@ pub struct ElementNode {
     /// Background `PostMessage` MUST ONLY target a non-zero child `native_hwnd`, never a top-level root `hwnd`.
     #[serde(default)]
     pub native_hwnd: isize,
+    /// What it shows when its name does not say it: the texts in a row of a list, the word on a
+    /// button that tells no name. For a button with only a picture it is the tool tip.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<String>,
     /// The top-level window that has told it: the one that was asked, or one that floats above
     /// that, such as an open menu. 0 when that is not known.
     #[serde(skip)]
@@ -152,6 +158,21 @@ pub struct ElementNode {
 }
 
 impl ElementNode {
+    /// What a person would call it: its name, or what it shows when it has none. The rows of
+    /// some programs are named like the kind of thing that they stand for, all of them alike.
+    /// Such a name says nothing, and none of the words that can be read is in it.
+    pub fn label(&self) -> Cow<'_, str> {
+        let name = self.name.to_lowercase();
+        // A single letter is in many names.
+        let is_one = |word: &String| word.chars().count() > 1 || self.words.len() == 1;
+        let says_a_word = |word: &String| is_one(word) && name.contains(&word.to_lowercase());
+        if self.words.is_empty() || (!name.is_empty() && self.words.iter().any(says_a_word)) {
+            Cow::Borrowed(&self.name)
+        } else {
+            Cow::Owned(self.words.join(", "))
+        }
+    }
+
     /// What the model gets to know about a control. Every character of it is read by the
     /// model again and again, so it holds what is needed to choose and use the control:
     /// number, kind, name, what is in it, where it is. The id of its programmer is added
@@ -160,13 +181,14 @@ impl ElementNode {
         let mut map = serde_json::Map::new();
         map.insert("id".into(), Value::from(self.element_id));
         map.insert("type".into(), Value::from(self.control_type.as_str()));
-        if !self.name.is_empty() {
-            map.insert("name".into(), Value::from(self.name.as_str()));
+        let label = self.label();
+        if !label.is_empty() {
+            map.insert("name".into(), Value::from(label.as_ref()));
         } else if !self.automation_id.is_empty() {
             map.insert("aid".into(), Value::from(self.automation_id.as_str()));
         }
         let value = self.value.as_deref().unwrap_or("");
-        if !value.is_empty() && value != self.name && !self.is_password {
+        if !value.is_empty() && value != label && !self.is_password {
             map.insert("value".into(), Value::from(value));
         }
         if !self.is_enabled {
@@ -610,6 +632,27 @@ mod tests {
         el.name = "[PASSWORD_FIELD]".into();
         el.is_password = true;
         assert!(el.to_compact_json().get("value").is_none());
+    }
+
+    /// Every row of a list was called "Plain", which is the class of what it stands for.
+    #[test]
+    fn a_control_is_called_by_what_it_shows_when_its_name_does_not_say_it() {
+        let called = |name: &str, words: &[&str]| {
+            let el = ElementNode {
+                name: name.into(),
+                words: words.iter().map(|word| (*word).to_string()).collect(),
+                ..Default::default()
+            };
+            el.label().into_owned()
+        };
+        assert_eq!(called("Shop.Plain", &["File 3", "9 KB"]), "File 3, 9 KB");
+        assert_eq!(called("", &["Print the page"]), "Print the page");
+        assert_eq!(called("ROW Nails", &["nails", "4"]), "ROW Nails");
+        assert_eq!(
+            called("Controls.TabItem", &["Report", "x", "b"]),
+            "Report, x, b"
+        );
+        assert_eq!(called("Save", &[]), "Save");
     }
 
     #[test]

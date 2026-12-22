@@ -143,6 +143,8 @@ use crate::window_text::{document_of, main_control};
 pub enum Only {
     /// Those whose name contains this, in capitals or not, or whose id it is.
     Named(String),
+    /// The same, and for a mere text what it is a part of: a row of a list, a button.
+    Around(String),
     /// The entries of menus.
     Entries,
 }
@@ -165,6 +167,9 @@ pub struct UiaCollectRequest {
 #[derive(Debug, Clone)]
 pub struct UiaCollectResponse {
     pub elements: Vec<ElementNode>,
+    /// How much the program has told, texts that say the same as their button among it. Next to
+    /// nothing means that the pixels have to be read.
+    pub told: usize,
     pub password_rects: Vec<Rect>,
     /// Everything was looked at. When it is false there may be password fields that are not
     /// in `password_rects`.
@@ -176,6 +181,7 @@ impl UiaCollectResponse {
     fn nothing(elapsed_ms: f64) -> Self {
         Self {
             elements: Vec::new(),
+            told: 0,
             password_rects: Vec::new(),
             complete: false,
             elapsed_ms,
@@ -246,7 +252,7 @@ impl ControlAt {
             rect: control.rect,
             at: None,
             #[cfg(windows)]
-            kind: collect::control_type_id(&control.control_type),
+            kind: collect::type_to_ask(control),
             #[cfg(not(windows))]
             kind: 0,
         }

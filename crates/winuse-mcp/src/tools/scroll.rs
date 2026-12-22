@@ -678,14 +678,13 @@ impl ToolRegistry {
             });
         }
         let told = self.controls_of(window, None).await;
-        let controls = self.shown_names(told.all);
         let enough = self.cfg.capture.ocr_min_uia_elements.max(1);
-        let lines = match read || controls_that_tell(&controls) < enough {
+        let lines = match read || told.told < enough {
             true => Some(self.read_window(window).await.unwrap_or_default()),
             false => None,
         };
         Ok(Shows {
-            controls,
+            controls: self.shown_names(told.all),
             lines,
             complete: told.complete,
         })

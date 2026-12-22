@@ -71,11 +71,13 @@ pub(super) enum Part {
     Slow(IUIAutomationElement),
 }
 
-/// What must not be asked as a whole in a window.
+/// What must not be asked as a whole in a window, or needs a question of its own.
 #[derive(Debug, Default)]
 pub(super) struct Care {
     lists: Vec<List>,
     slow: Vec<isize>,
+    /// The date fields of Windows, which UI Automation does not tell as fields.
+    pub dates: Vec<isize>,
 }
 
 fn window(hwnd: isize) -> HWND {
@@ -93,8 +95,14 @@ impl Care {
         // SAFETY: a plain call.
         let is_there = |hwnd: isize| unsafe { IsWindow(window(hwnd)) }.as_bool();
         slow.retain(|slow| is_there(slow.hwnd));
+        let windows = windows_inside(hwnd);
         Self {
-            lists: List::all_in(hwnd),
+            lists: List::all_of(hwnd, &windows),
+            dates: windows
+                .iter()
+                .copied()
+                .filter(|&w| is_date_field(w))
+                .collect(),
             slow: still_slow(&slow, Instant::now())
                 .filter(|&slow| is_in(slow, hwnd))
                 .collect(),
@@ -179,6 +187,12 @@ impl Care {
         }
         Ok(())
     }
+}
+
+fn is_date_field(hwnd: isize) -> bool {
+    // SAFETY: a window that is gone has no class.
+    let class = unsafe { read_window_class(window(hwnd)) };
+    class.to_ascii_lowercase().contains("sysdatetimepick32")
 }
 
 /// Whether a window is a control with nothing in it, so that there is no need to ask.

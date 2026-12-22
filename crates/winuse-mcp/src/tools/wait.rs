@@ -548,7 +548,7 @@ impl Check {
     fn of(fits: find::Fits, gone: bool) -> Self {
         match (fits.all.into_iter().next(), gone) {
             (Some(el), false) => Self::Yes(json!({
-                "hit": { "type": el.control_type, "name": truncate(&el.name, 80) }
+                "hit": { "type": el.control_type, "name": truncate(&el.label(), 80) }
             })),
             (None, true) if fits.sure => Self::Yes(json!({})),
             (None, _) if !fits.sure => Self::CannotTell,

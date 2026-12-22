@@ -88,7 +88,7 @@ fn surroundings(place: Rect, monitor: Rect) -> Option<Rect> {
 /// What a control says: its name, and what is in it.
 fn says(el: &ElementNode) -> String {
     let value = el.value.as_deref().unwrap_or("").trim();
-    match el.name.trim() {
+    match el.label().trim() {
         "" => value.to_string(),
         name if value.is_empty() || value == name => name.to_string(),
         name if name.ends_with([':', '\u{FF1A}']) => format!("{name} {value}"),
@@ -132,7 +132,7 @@ fn what_controls_say(controls: &[ElementNode]) -> String {
                 "Edit" | "Document" | "ComboBox" | "Spinner" | "Slider"
             )
         });
-        let named: Vec<String> = fields.map(|el| find::plain(&el.name)).collect();
+        let named: Vec<String> = fields.map(|el| find::plain(&el.label())).collect();
         row.retain(|el| el.control_type != "Text" || !named.contains(&find::plain(&el.name)));
         let mut line: Vec<String> = Vec::new();
         for el in row {
@@ -395,11 +395,10 @@ impl ToolRegistry {
                 ..Reading::new(self.under_what_is_open(window, above, text), method)
             });
         }
-        let controls = self.shown_names(self.controls_of(window, None).await.all);
-        let (own, above): (Vec<_>, Vec<_>) =
-            controls.into_iter().partition(|el| el.told_by == hwnd);
-        let everything = own.iter().chain(&above).cloned().collect::<Vec<_>>();
-        let tells = !told.fields.is_empty() || controls_that_tell(&everything) > 0;
+        let all = self.controls_of(window, None).await;
+        let tells = !told.fields.is_empty() || all.told > 0;
+        let controls = self.shown_names(all.all).into_iter();
+        let (own, above): (Vec<_>, Vec<_>) = controls.partition(|el| el.told_by == hwnd);
         let said = what_a_window_says(own, told.fields);
         let said = self.under_what_is_open(window, above, said);
         let mut found = Reading::new(said, "controls");

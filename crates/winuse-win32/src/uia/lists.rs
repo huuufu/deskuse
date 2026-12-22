@@ -211,9 +211,13 @@ impl List {
 
     /// The lists in a window, and the window itself when it is one.
     pub fn all_in(hwnd: isize) -> Vec<Self> {
-        let windows = windows_inside(hwnd);
+        Self::all_of(hwnd, &windows_inside(hwnd))
+    }
+
+    /// The same when the windows inside of it are known.
+    pub fn all_of(hwnd: isize, windows: &[isize]) -> Vec<Self> {
         let lists = windows.iter().chain([&hwnd]);
-        lists.filter_map(|&hwnd| Self::at(hwnd, &windows)).collect()
+        lists.filter_map(|&hwnd| Self::at(hwnd, windows)).collect()
     }
 
     /// The rows that can be seen, from the top.

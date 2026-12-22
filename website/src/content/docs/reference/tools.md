@@ -261,7 +261,7 @@ Run them again for another month:
 
 **Where DeskUse looks.** In the window given by `target_window` or `hwnd`, else in the window pinned with `lock_target`, else in the window in front. Menus, lists and dialogs that float above that window belong to it. Sensitive windows and the server's own windows are refused with `POLICY_DENIED`.
 
-**How names are compared.** Without regard to capitals, extra spaces, full-width letters, an ellipsis or colon at the end, the letter for the <kbd>Alt</kbd> key (`&Save`, `Save(S)`) and a shortcut behind a tab. "save as" therefore finds the menu entry "Save As…".
+**How names are compared.** Without regard to capitals, extra spaces, full-width letters, an ellipsis or colon at the end, the letter for the <kbd>Alt</kbd> key (`&Save`, `Save(S)`) and a shortcut behind a tab. "save as" therefore finds the menu entry "Save As…". Dashes, apostrophes and quotes of any kind are alike: "Don't save" finds "Don’t save". When two names differ only in such things, the one that is written like the text is taken.
 
 **Which one is taken.** The best fit, in this order:
 
@@ -273,6 +273,8 @@ Run them again for another month:
 6. the content of a field.
 
 If two fit equally well, a control that can be used goes before plain text, and an enabled one before a disabled one. For `type`, a field goes before any other control, so the label next to it is not taken. An entry of a list and the text inside of it count as one.
+
+**A control without a name** is found by the words in it, or by its tool tip: a button with a picture, for example. So is a row, a tab or a button whose name says something else than what can be read on it. In the background such words stand for the row or the button around them. With the mouse they are clicked where they are.
 
 **When several are equal**, the call fails with [`AMBIGUOUS`](./error-codes.md#ambiguous) and lists them. Repeat it with `nth`, `near`, `role`, or more of the name.
 
@@ -295,13 +297,14 @@ In a guest mode the controls and the text are looked up in an observation of the
 | --- | --- |
 | `button` | Buttons, also those with a menu |
 | `link` | Links |
-| `field` | Text fields, combo boxes, documents, number fields |
+| `field` | Text fields, combo boxes, documents, number fields, date fields |
 | `checkbox` | Check boxes, and buttons, because many programs draw a switch as a button |
 | `radio` | Radio buttons |
 | `combobox` | Combo boxes |
 | `tab` | Tabs |
 | `menuitem` | Menu entries |
 | `item` | Entries of lists, tables and trees |
+| `header` | Heads of columns |
 | `slider` | Sliders |
 | `text` | Plain text, also text read from pixels |
 
@@ -379,7 +382,7 @@ With `background: true` an action uses a window where it is, behind the one the 
 
 | `method` | How |
 | --- | --- |
-| `uia_…` | The control did it itself, through UI Automation. An entry of a list is selected, and opened by a double click. |
+| `uia_…` | The control did it itself, through UI Automation. An entry of a list is selected, and opened by a double click. In a program made with WPF a field gets the cursor (`uia_focus`). |
 | `bg_postmessage` | A click, as window messages |
 | `bg_text`, `bg_wm_char` | Text put into a classic field, or sent character by character |
 | `bg_keys` | A shortcut or a key |
@@ -548,7 +551,7 @@ Each entry of `elements` holds what is needed to choose and use the control:
 | --- | --- |
 | `id` | The number, for `element_id`. |
 | `type` | The kind of control, for example `Button`, `Edit` or `OcrText` (text read from pixels). |
-| `name` | What it says. A password field is called `[PASSWORD_FIELD]`. |
+| `name` | What it says: its name, else the words in it, else its tool tip. A password field is called `[PASSWORD_FIELD]`. |
 | `aid` | The automation ID; only when there is no name. |
 | `value` | Its content, when it has any that differs from the name. For a row of a list with columns, what stands in the other columns. Never for a password field. |
 | `enabled` | `false` for a disabled control. Otherwise missing. |

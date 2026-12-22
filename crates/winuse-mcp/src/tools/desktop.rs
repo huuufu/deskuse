@@ -41,7 +41,7 @@ impl Allowed {
         let control = aimed.known.as_ref()?;
         Some(Self {
             window: get_root_window_hwnd(aimed.hwnd()?),
-            name: control.name.clone(),
+            name: control.label().into_owned(),
             kind: control.control_type.clone(),
             risk: RiskLevel::L1Low,
         })
@@ -150,8 +150,8 @@ fn click_summary(
 
 /// The control in the words of a summary, for example ` on 'Delete'`.
 fn named(how: &str, control: Option<&ElementNode>) -> String {
-    let name = control.map_or("", |control| control.name.trim());
-    match name {
+    let name = control.map(ElementNode::label).unwrap_or_default();
+    match name.trim() {
         "" => String::new(),
         name => format!(" {how} '{name}'"),
     }
@@ -1429,8 +1429,9 @@ impl ToolRegistry {
         let mut payload = json!({ "ok": true, "method": out.method, "detail": out.detail });
         if let Some(hit) = aimed.live.as_ref().or(aimed.known.as_ref()) {
             let mut target = json!({ "type": hit.control_type });
-            if !hit.name.is_empty() && !hit.is_password {
-                target["name"] = json!(truncate(&self.policy.redact_text(&hit.name), 80));
+            let name = hit.label();
+            if !name.is_empty() && !hit.is_password {
+                target["name"] = json!(truncate(&self.policy.redact_text(&name), 80));
             }
             if !hit.is_enabled {
                 target["enabled"] = json!(false);
@@ -2397,12 +2398,15 @@ fn may_be_the_same(seen: &ElementNode, now: &ElementNode) -> bool {
         seen.name.trim().to_lowercase(),
         now.name.trim().to_lowercase(),
     );
-    // The middle of a row can lie on another column, which the row has as its value.
+    // The middle of a row can lie on another column, which the row has as its value, and on a
+    // text that is not in its name.
     let columns = seen.value.as_deref().unwrap_or("").to_lowercase();
+    let is_word = seen.words.iter().any(|word| word.to_lowercase() == is);
     was.is_empty()
         || is.is_empty()
         || is.contains(&was)
         || was.contains(&is)
+        || is_word
         || (seen.control_type == "ListItem" && columns.contains(&is))
 }
 
@@ -2569,6 +2573,10 @@ mod tests {
             assert!(may_be_the_same(&row, &cell(name)), "{name}");
         }
         assert!(!may_be_the_same(&row, &cell("Order 102")));
+        let mut plain = control("Shop.Plain", "DataItem", None);
+        assert!(!may_be_the_same(&plain, &cell("File 3")));
+        plain.words = vec!["File 3".into()];
+        assert!(may_be_the_same(&plain, &cell("File 3")));
         // What is typed into a field does not make another control the same.
         let field = control("Name", "Edit", Some("Miller"));
         assert!(!may_be_the_same(&field, &cell("Miller")));

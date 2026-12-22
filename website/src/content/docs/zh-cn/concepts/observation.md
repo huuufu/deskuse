@@ -77,8 +77,9 @@ UI Automation 是 Windows 的无障碍接口，用来描述按钮、输入框和
   | 访问的节点 | 1,400 个（固定），仅用于逐个遍历 |
   | 每个节点读取的子元素 | 120 个（固定），仅用于逐个遍历 |
 
-- **保留哪些元素。** 属于以下控件类型之一的元素会被保留：Button、CheckBox、ComboBox、DataItem、Document、Edit、Hyperlink（报告为 `Link`）、ListItem、MenuItem、RadioButton、Slider、Spinner、SplitButton、TabItem、TreeItem；或者是有名称的 Text 元素。它还必须至少有 6 × 6 像素，与截取区域有重叠，覆盖面积小于截取区域的 90%，并且具有名称、自动化 ID，或某个受支持的、对应操作的控件模式。
-- **跳过。** 不在屏幕上的控件，例如列表中滚动到可见范围之外的条目。[用名称指定](#naming-a-control-instead)这类控件的操作，会先让它进入可见范围。
+- **保留哪些元素。** 属于以下控件类型之一的元素会被保留：Button、CheckBox、ComboBox、DataItem、Document、Edit、HeaderItem（列标题，报告为 `Header`）、Hyperlink（报告为 `Link`）、ListItem、MenuItem、RadioButton、Slider、Spinner、SplitButton、TabItem、TreeItem；Windows 的日期字段（报告为 `DatePicker`）；或者是有名称的 Text 元素。它还必须至少有 6 × 6 像素，与截取区域有重叠，覆盖面积小于截取区域的 90%，并且具有名称、自动化 ID，或某个受支持的、对应操作的控件模式。
+- **跳过。** 不在屏幕上的控件，例如列表中滚动到可见范围之外的条目。[用名称指定](#naming-a-control-instead)这类控件的操作，会先让它进入可见范围。按钮上与按钮名称相同的文字，以及只用来计数的行标题，也会跳过。
+- **名称。** 没有名称的控件，用它里面的文字或它的工具提示来称呼。如果一行或一个选项卡的名称与它显示的内容无关，也是如此：WPF 会用数据的类名来称呼许多列表中的行。
 - **值。** 对于有值的非密码元素，读取不超过 200 个字符的值。密码框的值从不读取；只记录它们的矩形区域，用于遮蔽。
 
 通过 UI Automation 暴露信息很少的应用（游戏、一些基于画布或自绘界面的应用）只会返回很少的元素。这时就要靠 OCR。
@@ -159,7 +160,7 @@ AI 客户端如何处理图像，由客户端决定。有些客户端可能不�
 服务器会在指定的窗口中查找，未指定时在最前面的窗口中查找，然后点击匹配的控件。这适用于 `click`、`move`、`type`、`scroll`、`wait`、`read`、`zoom` 和 `point`，也适用于 `drag` 的两端（`start_find`、`end_find`）。返回结果中的 `hit` 会说明用到了哪个控件。
 
 - **名称如何比较。** 大小写、末尾的“...”、Alt 键的字母标记（“(S)”“&”）和名称后面的快捷键都不影响匹配。先看完全相同的名称，再依次看自动化 ID、整个单词、单词的一部分，最后看输入框里的内容。可用的控件优先于纯文本，已启用的优先于已禁用的；输入文字时，输入框优先于它的标签。`exact: true` 只接受完整的名称。
-- **同名控件。** `role` 把查找限定为一种控件（`button`、`link`、`field`、`checkbox`、`radio`、`combobox`、`tab`、`menuitem`、`item`、`slider`、`text`）。`near` 选出离另一段文字最近的那个，例如“Invoice 42”旁边的“Delete”。`nth` 按序号选择。
+- **同名控件。** `role` 把查找限定为一种控件（`button`、`link`、`field`、`checkbox`、`radio`、`combobox`、`tab`、`menuitem`、`item`、`header`、`slider`、`text`）。`near` 选出离另一段文字最近的那个，例如“Invoice 42”旁边的“Delete”。`nth` 按序号选择。
 - **有几个同样匹配。** 调用以 `AMBIGUOUS` 结束，并列出它们和各自的序号。不会点击任何东西。如果没有匹配的，错误为 `ELEMENT_NOT_FOUND`。
 - **还没有出现。** 上一个操作可能还会带来的东西，会等它出现：正在打开的菜单、对话框、下一个页面、仍是灰色的按钮。最多等到上一个操作之后 2.5 秒；如果最近没有操作，会立即返回结果。
 - **不在可见范围内。** 程序知道、但没有显示出来的控件，例如在列表更下方的条目，会先滚动到可见范围。有些列表只在条目进入可见范围时才生成它们，`scroll` 加上 `find` 会逐段查看这样的列表。

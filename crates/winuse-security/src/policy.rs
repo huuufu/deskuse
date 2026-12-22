@@ -650,8 +650,8 @@ impl PolicyEngine {
             if element_matches_high_risk_keyword(&g.high_risk_element_re, el) {
                 return PolicyDecision::approve(
                     "high_risk_element_click",
-                    format!("Element '{}' matches high-risk action keyword.", el.name),
-                    Some(format!("click_el:{}", el.name.to_ascii_lowercase())),
+                    format!("Element '{}' matches high-risk action keyword.", el.label()),
+                    Some(format!("click_el:{}", el.label().to_ascii_lowercase())),
                 );
             }
         }
@@ -806,9 +806,9 @@ impl PolicyEngine {
                 "high_risk_element_key",
                 format!(
                     "Element '{}' matches a high-risk action keyword; this call would activate it (Enter, Space or the click that focuses it).",
-                    focused.name
+                    focused.label()
                 ),
-                Some(format!("click_el:{}", focused.name.to_ascii_lowercase())),
+                Some(format!("click_el:{}", focused.label().to_ascii_lowercase())),
             )
         })
     }
@@ -1765,9 +1765,11 @@ pub fn args_contain_executable_or_script(args: &[String]) -> bool {
 /// button had an id, which web buttons usually do.
 fn element_matches_high_risk_keyword(patterns: &[Regex], el: &ElementNode) -> bool {
     let combined = format!("{} {}", el.name, el.automation_id);
-    patterns
-        .iter()
-        .any(|r| r.is_match(&el.name) || r.is_match(&el.automation_id) || r.is_match(&combined))
+    let said = [&el.name, &el.automation_id, &combined];
+    // What a person reads on it counts as much as what the program calls it.
+    let said = said.into_iter().chain(&el.words);
+    let mut said = said.map(String::as_str);
+    said.any(|said| patterns.iter().any(|r| r.is_match(said)))
 }
 
 /// The running program, as registered with `PolicyEngine::set_own_executable_path`.
@@ -5906,6 +5908,25 @@ pii_regex_rules:
                 assert!(engine.is_whitelisted_app(app), "{lang}: {app}");
             }
             let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// A button with a picture and the word "Delete" tells no name. The person is asked about
+    /// what they can read on it.
+    #[test]
+    fn a_button_is_rated_by_the_words_on_it() {
+        let engine = PolicyEngine::from_default();
+        let button = |name: &str, words: &[&str]| ElementNode {
+            name: name.into(),
+            words: words.iter().map(|word| (*word).to_string()).collect(),
+            ..Default::default()
+        };
+        let rate = |el: &ElementNode| engine.evaluate_click(None, Some(el));
+        assert_eq!(rate(&button("", &["Open"])).action, PolicyAction::Allow);
+        for el in [button("", &["Delete"]), button("Shop.Plain", &["Delete"])] {
+            let decision = rate(&el);
+            assert_eq!(decision.action, PolicyAction::Approve);
+            assert!(decision.reason.contains("'Delete'"), "{}", decision.reason);
         }
     }
 

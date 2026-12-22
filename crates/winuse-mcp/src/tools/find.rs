@@ -23,7 +23,7 @@ pub(super) const IN_ALL_ROWS: Duration = Duration::from_secs(3);
 const IN_SOME_ROWS: Duration = Duration::from_millis(250);
 
 /// Controls that text is typed into.
-const FIELDS: [&str; 4] = ["Edit", "ComboBox", "Document", "Spinner"];
+const FIELDS: [&str; 5] = ["Edit", "ComboBox", "Document", "Spinner", "DatePicker"];
 
 /// Whether a control takes what is typed. A slider takes a number.
 fn takes_text(kind: &str) -> bool {
@@ -44,6 +44,9 @@ pub(super) struct Wanted {
     near: Option<String>,
     /// Text is going to be typed: a field goes before the label next to it.
     for_text: bool,
+    /// The window stays behind others. Without the mouse some words do nothing when they are
+    /// clicked, only the row or the button around them.
+    behind: bool,
     /// What stands in front of the parameters: `start_` and `end_` for a drag.
     prefix: String,
 }
@@ -85,7 +88,7 @@ impl Wanted {
             None | Some("") => Vec::new(),
             Some(role) => kinds(role).ok_or_else(|| {
                 WinUseError::InvalidParams(format!(
-                    "unknown role '{}' (one of: button, link, field, checkbox, radio, combobox, tab, menuitem, item, slider, text)",
+                    "unknown role '{}' (one of: button, link, field, checkbox, radio, combobox, tab, menuitem, item, header, slider, text)",
                     truncate(role, 40)
                 ))
             })?,
@@ -100,6 +103,7 @@ impl Wanted {
                 .filter(|&n| n > 0)
                 .map(|n| n as usize),
             for_text: false,
+            behind: args.get("background").and_then(Value::as_bool) == Some(true),
             prefix: prefix.to_string(),
         }))
     }
@@ -113,6 +117,7 @@ impl Wanted {
             nth: None,
             near: None,
             for_text: false,
+            behind: false,
             prefix: String::new(),
         }
     }
@@ -138,6 +143,12 @@ impl Wanted {
     /// Whether an entry of a menu can be meant.
     pub fn may_be_in_a_menu(&self) -> bool {
         self.near.is_none() && (self.role.is_empty() || self.role.contains(&"MenuItem"))
+    }
+
+    /// Whether UI Automation may not find what has just this name. It compares the signs as they
+    /// are, and many programs set a nice dash or apostrophe where a person types the plain one.
+    fn may_be_set_nicely(&self) -> bool {
+        self.text.contains(['-', '\'', '"'])
     }
 
     /// Whether text that was read from pixels can be meant: it has no type.
@@ -169,14 +180,18 @@ impl Wanted {
                     // Nothing says what it has to be near to: nothing fits.
                     Some(anchors) => anchors.iter().map(|a| distance(*a, el.rect)).min()?,
                 };
+                let (likeness, by_words) = likeness_by(&text, self.exact, el)?;
                 let rank = Rank {
                     no_field: self.for_text && !takes_text(&el.control_type),
-                    likeness: likeness(&text, self.exact, el)?,
+                    likeness,
+                    // With the mouse the words themselves are the better place.
+                    by_words: by_words && !self.behind,
                     // What can be used goes before a plain text next to it, what is enabled
                     // before what is not.
                     only_text: !el.is_interactive,
                     disabled: !el.is_enabled,
                     far,
+                    written_otherwise: likeness == 0 && el.label() != self.text,
                 };
                 Some((rank, el))
             })
@@ -229,9 +244,13 @@ impl Fits {
 struct Rank {
     no_field: bool,
     likeness: u8,
+    by_words: bool,
     only_text: bool,
     disabled: bool,
     far: i64,
+    /// Two names can be the same but for a sign or the capitals. The one that is written like the
+    /// text is meant then.
+    written_otherwise: bool,
 }
 
 /// What was found for a name.
@@ -257,6 +276,7 @@ fn kinds(role: &str) -> Option<Vec<&'static str>> {
         "item" | "listitem" | "option" | "row" => vec!["ListItem", "DataItem", "TreeItem"],
         "treeitem" => vec!["TreeItem"],
         "dataitem" | "cell" => vec!["DataItem"],
+        "header" | "columnheader" | "column" => vec!["Header"],
         // A switch is a button with two states in many programs.
         "checkbox" | "switch" | "toggle" => vec!["CheckBox", "Button"],
         "radio" | "radiobutton" => vec!["RadioButton"],
@@ -284,6 +304,10 @@ pub(super) fn plain(name: &str) -> String {
             '&' if chars.peek().is_some_and(|n| n.is_alphanumeric()) => continue,
             // Full-width letters and signs, as East Asian programs like to use them.
             '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+            // The signs that a program sets nicely, and that everybody else types plain.
+            '\u{2010}'..='\u{2015}' | '\u{2212}' => '-',
+            '\u{2018}'..='\u{201B}' | '\u{2032}' => '\'',
+            '\u{201C}'..='\u{201F}' | '\u{2033}' => '"',
             // Marks for the direction of the text, which nobody sees.
             '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{FEFF}' => continue,
             c => c,
@@ -342,6 +366,26 @@ pub(super) fn likeness_of_text(wanted: &str, name: &str) -> Option<u8> {
 
 /// How much what a control says is like `wanted` (without decoration); smaller is better.
 fn likeness(wanted: &str, exact: bool, el: &ElementNode) -> Option<u8> {
+    likeness_by(wanted, exact, el).map(|(how, _)| how)
+}
+
+/// The same, and whether that is because of the words in it, which its program does not tell as
+/// its name.
+fn likeness_by(wanted: &str, exact: bool, el: &ElementNode) -> Option<(u8, bool)> {
+    let by_name = likeness_of_name(wanted, exact, el);
+    let words = el
+        .words
+        .iter()
+        .filter_map(|word| likeness_of_text(wanted, word));
+    let by_words = words.filter(|&how| how == 0 || !exact).min();
+    match (by_name, by_words) {
+        (Some(name), Some(words)) if words < name => Some((words, true)),
+        (None, Some(words)) => Some((words, true)),
+        (name, _) => name.map(|how| (how, false)),
+    }
+}
+
+fn likeness_of_name(wanted: &str, exact: bool, el: &ElementNode) -> Option<u8> {
     let name = likeness_of_text(wanted, &el.name);
     if name == Some(0) {
         return name;
@@ -407,11 +451,11 @@ fn without_doubles<'a>(fits: Vec<(Rank, &'a ElementNode)>) -> Vec<(Rank, &'a Ele
     let mut kept: Vec<(Rank, &'a ElementNode)> = Vec::new();
     for (rank, el) in fits {
         let (x, y) = el.rect.center();
-        let name = plain(&el.name);
+        let name = plain(&el.label());
         let double = kept.iter().any(|(_, k)| {
             let r = k.rect;
             let inside = r.contains(x, y);
-            let other = plain(&k.name);
+            let other = plain(&k.label());
             inside && (other == name || other.contains(&name) || name.contains(&other))
         });
         if !double {
@@ -450,6 +494,8 @@ impl Floating {
 /// Controls that were found, and whether these are all there are.
 pub(super) struct Controls {
     pub all: Vec<ElementNode>,
+    /// How much the program has told, see `UiaCollectResponse`.
+    pub told: usize,
     pub complete: bool,
 }
 
@@ -489,6 +535,9 @@ pub(super) fn shown_names(
 ) -> Vec<ElementNode> {
     for el in &mut controls {
         el.name = policy.redact_text(&el.name);
+        for word in &mut el.words {
+            *word = policy.redact_text(word);
+        }
         // A password field can be found like any other control, so that an action on it is
         // refused by the policy. What is in it is never known here.
         let value = el.value.take().filter(|_| !el.is_password);
@@ -519,10 +568,16 @@ impl ToolRegistry {
         }
         // What is asked for by its neighbour needs all of them.
         if wanted.near.is_none() {
-            let named = Only::Named(wanted.text.clone());
+            // A mere text is not enough for one that means a row, or may not use the mouse.
+            let named = match wanted.behind || !wanted.may_be_text() {
+                true => Only::Around(wanted.text.clone()),
+                false => Only::Named(wanted.text.clone()),
+            };
             let some = self.controls_of(window, Some(named)).await;
             let fits = wanted.fits(&self.shown_names(some.all));
-            if !fits.none() {
+            let says_it = |el: &ElementNode| likeness_of_text(&plain(&wanted.text), &el.label());
+            let is_it = fits.all.first().and_then(says_it) == Some(0);
+            if !fits.none() && (is_it || !wanted.may_be_set_nicely()) {
                 return Ok(fits);
             }
         }
@@ -535,7 +590,7 @@ impl ToolRegistry {
         }
         // A program that tells its controls tells its text, too. Where it tells next to
         // nothing, only the pixels can say what is there.
-        let tells = controls_that_tell(&all) >= self.cfg.capture.ocr_min_uia_elements;
+        let tells = found.told >= self.cfg.capture.ocr_min_uia_elements;
         let read = self.text_in_pixels(window, wanted).await;
         let sure = found.complete && (tells || read.is_some());
         let mut read = self.shown_names(read.unwrap_or_default());
@@ -599,12 +654,14 @@ impl ToolRegistry {
         let Ok(mut found) = found else {
             return Controls {
                 all: Vec::new(),
+                told: 0,
                 complete: false,
             };
         };
         found.elements.retain(|el| !floating.hides(el));
         Controls {
             all: found.elements,
+            told: found.told,
             complete: found.complete,
         }
     }
@@ -812,7 +869,7 @@ impl ToolRegistry {
                 if n > 0 { "; " } else { "" },
                 n + 1,
                 el.control_type,
-                truncate(&el.name, 80)
+                truncate(&el.label(), 80)
             ));
             if let Some([left, top, right, bottom]) = self.in_picture(el.rect) {
                 out.push_str(&format!(" at [{left}, {top}, {right}, {bottom}]"));
@@ -876,7 +933,7 @@ impl ToolRegistry {
                 let mut out = json!({
                     "nth": n + 1,
                     "type": el.control_type,
-                    "name": truncate(&el.name, 200)
+                    "name": truncate(&el.label(), 200)
                 });
                 match self.in_picture(el.rect) {
                     Some(place) => out["bbox"] = json!(place),
@@ -991,11 +1048,29 @@ mod tests {
             ("R&&D", "r&d"),
             ("Tom & Jerry", "tom & jerry"),
             ("\u{ff2f}\u{ff2b}", "ok"),
+            ("Report \u{2013} 2026", "report - 2026"),
+            ("Don\u{2019}t \u{201c}save\u{201d}", "don't \"save\""),
             ("(S)", "(s)"),
             ("", ""),
         ] {
             assert_eq!(plain(shown), meant, "{shown}");
         }
+    }
+
+    #[test]
+    fn of_two_names_that_differ_only_in_signs_the_written_one_is_meant() {
+        let nice = "Don\u{2019}t ask \u{2013} ever";
+        let all = [
+            control(nice, "CheckBox", 0),
+            control("Don't ask - ever", "CheckBox", 100),
+            control("Save", "Button", 200),
+            control("SAVE", "Button", 300),
+        ];
+        assert_eq!(found(json!({"find": "Don't ask - ever"}), &all), [100]);
+        assert_eq!(found(json!({"find": nice}), &all), [0]);
+        assert_eq!(found(json!({"find": "SAVE", "exact": true}), &all), [300]);
+        // Neither is written like this.
+        assert_eq!(found(json!({"find": "save"}), &all), [200, 300]);
     }
 
     #[test]
@@ -1173,6 +1248,47 @@ mod tests {
         field.value = Some("invoice 2026".into());
         assert_eq!(found(json!({"find": "txtquery"}), &[field.clone()]), [5]);
         assert_eq!(found(json!({"find": "invoice"}), &[field]), [5]);
+    }
+
+    /// The words of a row did nothing when they were clicked behind other windows. With the mouse
+    /// they are the better place: in the middle of the row there can be a button.
+    #[test]
+    fn words_stand_for_the_row_that_they_are_in() {
+        let mut row = placed("Shop.Plain", "ListItem", Rect::new(0, 0, 300, 20));
+        row.words = vec!["File 3".into(), "9 KB".into()];
+        let words = placed("File 3", "Text", Rect::new(10, 2, 60, 18));
+        let first = |args: Value| {
+            let wanted = wanted(args);
+            let fits = wanted.fits(&[row.clone(), words.clone()]);
+            assert_eq!(fits.equals, 1, "{}", wanted.describe());
+            fits.all[0].control_type.clone()
+        };
+        assert_eq!(first(json!({"find": "file 3"})), "Text");
+        assert_eq!(
+            first(json!({"find": "file 3", "background": true})),
+            "ListItem"
+        );
+        assert_eq!(
+            first(json!({"find": "file 3", "exact": true, "background": true})),
+            "ListItem"
+        );
+        assert_eq!(first(json!({"find": "file 3", "role": "item"})), "ListItem");
+        assert_eq!(first(json!({"find": "9 kb", "exact": true})), "ListItem");
+        // Each word is compared, not all of them together.
+        assert_eq!(found(json!({"find": "3, 9"}), &[row.clone()]), NOTHING);
+    }
+
+    #[test]
+    fn the_head_of_a_column_and_a_date_have_their_roles() {
+        let all = [
+            control("Sum", "Header", 0),
+            control("Sum", "DatePicker", 100),
+            control("Sum", "DataItem", 200),
+        ];
+        assert_eq!(found(json!({"find": "sum", "role": "header"}), &all), [0]);
+        assert_eq!(found(json!({"find": "sum", "role": "field"}), &all), [100]);
+        let typing = wanted(json!({"find": "sum"})).for_text();
+        assert_eq!(typing.fits(&all).all[0].rect.left, 100);
     }
 
     #[test]
