@@ -10,10 +10,10 @@ use winuse_browser::{
     ChromeTab,
 };
 use winuse_common::{
-    clamp_drag_duration_ms, is_protected_control_window_title, AppConfig, ElementNode, EngineState,
-    IsolationMode, LiveAction, ObservationResult, PointerButton, PolicyAction, PolicyDecision,
-    Rect, RiskLevel, RuntimeEvent, RuntimeState, UtcTimestamp, WinUseError, WinUseResult,
-    WindowInfo, DRAG_DURATION_MS_DEFAULT, DRAG_DURATION_MS_MAX, DRAG_DURATION_MS_MIN,
+    clamp_drag_duration_ms, is_protected_control_window_title, AppConfig, CallSwitch, ElementNode,
+    EngineState, IsolationMode, LiveAction, ObservationResult, PointerButton, PolicyAction,
+    PolicyDecision, Rect, RiskLevel, RuntimeEvent, RuntimeState, UtcTimestamp, WinUseError,
+    WinUseResult, WindowInfo, DRAG_DURATION_MS_DEFAULT, DRAG_DURATION_MS_MAX, DRAG_DURATION_MS_MIN,
     SOM_OBSERVATION_TTL_SEC,
 };
 use winuse_isolation::{
@@ -63,6 +63,11 @@ use trace::{action_name, phase, Trace};
 /// For the model, after the person has used the PC for a while and stopped.
 const CONTROL_RETURNED_HINT: &str = "The person used the mouse or the keyboard and has stopped; control is back. The screen may have changed: call observe, then go on with the task.";
 
+tokio::task_local! {
+    /// The switch of the call that this task works for, when the client can take it back.
+    static CALL: Arc<CallSwitch>;
+}
+
 struct DispatchOutput {
     content: Vec<Value>,
     summary: String,
@@ -95,6 +100,18 @@ impl DispatchOutput {
             is_error: true,
             error_detail: Some(error_detail),
         }
+    }
+}
+
+/// While it lives, its call has the desktop for itself.
+struct Desktop<'a> {
+    runtime: &'a RuntimeState,
+    _turn: tokio::sync::MutexGuard<'a, ()>,
+}
+
+impl Drop for Desktop<'_> {
+    fn drop(&mut self) {
+        self.runtime.set_call_on_desktop(None);
     }
 }
 
@@ -249,6 +266,46 @@ impl ToolRegistry {
 
     pub fn definitions(&self) -> &[Value] {
         &self.definitions
+    }
+
+    /// Like [`Self::call`], for a call that the client can take back. `None` when it did:
+    /// nobody waits for the answer then.
+    pub async fn call_with(
+        &self,
+        name: &str,
+        args: Value,
+        switch: Arc<CallSwitch>,
+    ) -> Option<Value> {
+        /// An action on the desktop ends by itself within this time: it lets go of every key
+        /// and button it holds. After that it is dropped, whatever it waits for. Any other
+        /// call is dropped at once.
+        const GRACE: Duration = Duration::from_millis(400);
+        if switch.is_off() {
+            return None;
+        }
+        let call = CALL.scope(Arc::clone(&switch), self.call(name, args));
+        let off = async {
+            switch.called_off().await;
+            if self.runtime.is_on_desktop(&switch) {
+                tokio::time::sleep(GRACE).await;
+            }
+        };
+        tokio::select! {
+            biased;
+            answer = call => (!switch.is_off()).then_some(answer),
+            () = off => None,
+        }
+    }
+
+    /// The desktop, for one action at a time. The others wait in line.
+    async fn desktop(&self) -> Desktop<'_> {
+        let turn = self.gui_lock.lock().await;
+        let call = CALL.try_with(Arc::clone).ok();
+        self.runtime.set_call_on_desktop(call);
+        Desktop {
+            runtime: &self.runtime,
+            _turn: turn,
+        }
     }
 
     pub async fn call(&self, name: &str, args: Value) -> Value {
@@ -525,8 +582,8 @@ impl ToolRegistry {
         if name == "deskuse" || name == "winuse" {
             return self.dispatch_unified(args, holding_gui_lock).await;
         }
-        let _gui_guard = if !holding_gui_lock && needs_gui_lock(name) {
-            Some(self.gui_lock.lock().await)
+        let _desktop = if !holding_gui_lock && needs_gui_lock(name) {
+            Some(self.desktop().await)
         } else {
             None
         };
@@ -557,8 +614,8 @@ impl ToolRegistry {
         }
 
         if action.eq_ignore_ascii_case("focus_window") || action.eq_ignore_ascii_case("focus") {
-            let _gui_guard = if !holding_gui_lock {
-                Some(self.gui_lock.lock().await)
+            let _desktop = if !holding_gui_lock {
+                Some(self.desktop().await)
             } else {
                 None
             };
@@ -581,8 +638,8 @@ impl ToolRegistry {
                 route_unified_clipboard_action(obj);
             }
         }
-        let _gui_guard = if !holding_gui_lock && needs_gui_lock(mapped) {
-            Some(self.gui_lock.lock().await)
+        let _desktop = if !holding_gui_lock && needs_gui_lock(mapped) {
+            Some(self.desktop().await)
         } else {
             None
         };

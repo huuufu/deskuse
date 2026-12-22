@@ -1,3 +1,4 @@
+pub mod calls;
 pub mod clock;
 pub mod config;
 pub mod error;
@@ -7,6 +8,7 @@ pub mod models;
 pub mod skill;
 pub mod state;
 
+pub use calls::*;
 pub use clock::*;
 pub use config::*;
 pub use error::*;

@@ -338,14 +338,14 @@ impl IsolationDriver for HostDriver {
                             virtual_screen_rect(),
                             Patience::BetweenSteps,
                             || is_window_busy(hwnd),
-                            || rt.ensure_can_act().is_ok(),
+                            || rt.ensure_may_go_on().is_ok(),
                         )
                     })
                     .flatten();
                 if settled.is_none() {
                     std::thread::sleep(Duration::from_millis(55));
                 }
-                rt.ensure_can_act()?;
+                rt.ensure_may_go_on()?;
             }
             let press = |keys: &[&str]| -> WinUseResult<()> {
                 let keys: Vec<String> = keys.iter().map(|k| (*k).to_string()).collect();

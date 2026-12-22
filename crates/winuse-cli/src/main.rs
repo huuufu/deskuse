@@ -26,7 +26,7 @@ use winuse_win32::{
     autostart_status, init_dpi_awareness, is_process_elevated, is_winrt_ocr_available,
     list_monitors, list_windows, native_dialog_answer, observe_desktop, set_autostart_enabled,
     show_native_approval_dialog, try_acquire_single_instance, DesktopGuardHandle, ObserveParams,
-    SystemTrayHandle, TrayCallbacks,
+    ParentProcess, SystemTrayHandle, TrayCallbacks,
 };
 
 #[derive(Parser, Debug)]
@@ -437,7 +437,10 @@ async fn main() -> Result<()> {
 
             if stdio || is_stdio {
                 tracing::info!("Starting DeskUse in stdio MCP mode ({tool_count} tools)");
-                let stdio_res = run_stdio_server(dispatcher).await;
+                // An app that is closed takes its actions with it.
+                let client = ParentProcess::find();
+                let client_is_gone = || client.as_ref().is_some_and(ParentProcess::has_ended);
+                let stdio_res = run_stdio_server(dispatcher, client_is_gone).await;
                 let _ = shell_for_shutdown.kill_all_sessions().await;
                 stdio_res?;
                 return Ok(());

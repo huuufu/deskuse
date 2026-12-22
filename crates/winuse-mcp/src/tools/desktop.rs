@@ -778,7 +778,7 @@ impl ToolRegistry {
                     region,
                     patience,
                     || is_window_busy(hwnd.unwrap_or(0)),
-                    || runtime.ensure_can_act().is_ok(),
+                    || runtime.ensure_may_go_on().is_ok(),
                 )
             })
             .await
@@ -834,7 +834,7 @@ impl ToolRegistry {
         }
         // Checked after the wait: a stop or a takeover that came meanwhile still prevents a
         // picture of what the person does now.
-        let return_screenshot = wants_picture && self.runtime.ensure_can_act().is_ok();
+        let return_screenshot = wants_picture && self.runtime.ensure_may_go_on().is_ok();
 
         let fg_now = if self.is_host_desktop() {
             self.refresh_last_target_from_foreground();

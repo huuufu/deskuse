@@ -33,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   how far a longer task is.
 - `request_human` shows on the screen what the person is asked to do, next to
   the button that gives control back, and can wait for that (`timeout_ms`).
+- A client can take a call back (`notifications/cancelled`; Esc in Claude Code).
+  Input that is under way ends within a few milliseconds and lets go of every
+  key and button. Before, the action was carried out to its end.
 - Live overlay: while the AI works, DeskUse draws a pointer of its own that flies
   to where the AI acts, with a soft light around it and the words "Controlling
   the pointer". Clicks, drags, scrolling, typing and shortcuts each have their
@@ -128,6 +131,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with `STALE_ELEMENT`.
 - An approval question goes away when the client has given up on the call. It
   stayed on the screen, and approving it had no effect.
+- In stdio mode the server answers while an action runs. A client that asked
+  whether it was still there got no answer until the action was over.
+- When the app that started the server is closed in the middle of an action, the
+  action ends too.
+- A line that is not valid UTF-8 no longer ends a server in stdio mode, and
+  neither does an internal error in one tool call.
 - The emergency-stop hotkey could fail while an action was running. The keyboard
   hook answered every key press of the person by releasing the modifier keys, and
   so took Ctrl and Alt out of Ctrl+Alt+F12.

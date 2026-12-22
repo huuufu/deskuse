@@ -10,6 +10,8 @@ pub mod observe;
 pub mod ocr;
 pub mod overlay;
 #[cfg(windows)]
+pub mod parent;
+#[cfg(windows)]
 pub mod rights;
 #[cfg(windows)]
 pub mod settle;
@@ -27,6 +29,8 @@ pub use input::*;
 pub use locale::*;
 pub use observe::*;
 pub use ocr::*;
+#[cfg(windows)]
+pub use parent::*;
 #[cfg(windows)]
 pub use rights::*;
 #[cfg(windows)]

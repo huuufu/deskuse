@@ -20,6 +20,9 @@ pub enum WinUseError {
     #[error("LOOK_ONLY: The person lets the AI look at the desktop but not touch it: no mouse, no keyboard, no windows, no programs. Nothing was done. Tell them what you would do, or ask them to turn off \"look only\" in the DeskUse console.")]
     LookOnly,
 
+    #[error("CANCELLED: The client took this call back; it was ended where it was.")]
+    Cancelled,
+
     #[error("POLICY_DENIED: {0}")]
     PolicyDenied(String),
 
@@ -83,6 +86,7 @@ impl WinUseError {
             Self::UserControlYielded { .. } => "USER_CONTROL",
             Self::ControlReturned { .. } => "CONTROL_RETURNED",
             Self::LookOnly => "LOOK_ONLY",
+            Self::Cancelled => "CANCELLED",
             Self::PolicyDenied(_) => "POLICY_DENIED",
             Self::ApprovalDenied(_) => "APPROVAL_DENIED",
             Self::ApprovalTimeout { .. } => "APPROVAL_TIMEOUT",

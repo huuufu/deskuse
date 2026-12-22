@@ -1188,7 +1188,7 @@ async fn h_mcp_post(
             }
             match serde_json::from_value::<JsonRpcRequest>(item.clone()) {
                 Ok(req) => {
-                    if let Some(resp) = st.dispatcher.handle(req).await {
+                    if let Some(resp) = st.dispatcher.handle(&session_id, req).await {
                         results.push(serde_json::to_value(resp).unwrap_or(Value::Null));
                     }
                 }
@@ -1224,7 +1224,7 @@ async fn h_mcp_post(
     } else {
         let req_id = payload.get("id").cloned();
         match serde_json::from_value::<JsonRpcRequest>(payload) {
-            Ok(req) => match st.dispatcher.handle(req).await {
+            Ok(req) => match st.dispatcher.handle(&session_id, req).await {
                 Some(resp) => serde_json::to_value(resp).unwrap_or(Value::Null),
                 None => {
                     let mut resp = StatusCode::ACCEPTED.into_response();

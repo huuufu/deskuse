@@ -5,6 +5,7 @@
 //! say "this part was waiting for the focus" without everything in between passing it on.
 
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -19,6 +20,9 @@ tokio::task_local! {
 }
 
 pub(super) struct Trace {
+    runtime: Arc<RuntimeState>,
+    /// The record is in the log.
+    over: AtomicBool,
     id: u64,
     batch: Option<u64>,
     action: String,
@@ -28,9 +32,11 @@ pub(super) struct Trace {
 
 impl Trace {
     /// Give the action a number and announce it. Inside a batch it becomes a step of it.
-    pub fn begin(runtime: &RuntimeState, action: String) -> Arc<Self> {
+    pub fn begin(runtime: &Arc<RuntimeState>, action: String) -> Arc<Self> {
         let batch = CURRENT.try_with(|outer| outer.id).ok();
         Arc::new(Self {
+            runtime: Arc::clone(runtime),
+            over: AtomicBool::new(false),
             id: runtime.begin_action(&action, batch),
             batch,
             action,
@@ -57,6 +63,7 @@ impl Trace {
         risk_level: Option<RiskLevel>,
         detail: Option<String>,
     ) -> ActionLogEntry {
+        self.over.store(true, Ordering::Release);
         ActionLogEntry {
             timestamp: UtcTimestamp::now(),
             tool: tool.into(),
@@ -69,6 +76,18 @@ impl Trace {
             batch: self.batch,
             action: Some(self.action.clone()),
             phases: std::mem::take(&mut *self.phases.lock()),
+        }
+    }
+}
+
+/// A call that its client has taken back is dropped where it is. It began, so the log has to
+/// say that it is over.
+impl Drop for Trace {
+    fn drop(&mut self) {
+        if !self.over.load(Ordering::Acquire) {
+            let name = self.action.clone();
+            let entry = self.entry(name, "taken back by the client".into(), false, None, None);
+            self.runtime.log_action(entry);
         }
     }
 }
@@ -180,6 +199,12 @@ mod tests {
         assert_eq!(names, ["focus", "settle"]);
         assert!(step.phases[0].ms >= 4.0, "{:?}", step.phases);
         assert!(whole.phases.is_empty(), "a step's parts are its own");
+
+        // Dropped in the middle: the log says so.
+        drop(Trace::begin(&runtime, "drag".into()));
+        let last = runtime.snapshot(1).recent_actions.pop().unwrap();
+        assert_eq!((last.id, last.status.as_str()), (3, "error"));
+        assert_eq!(last.summary, "taken back by the client");
 
         let started = |event| match event {
             RuntimeEvent::ActionStarted { id, batch, action } => (id, batch, action),

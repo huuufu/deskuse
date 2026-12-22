@@ -107,7 +107,7 @@ fn send(runtime: &Arc<RuntimeState>, inputs: &[INPUT]) -> WinUseResult<()> {
 /// since it began, even if control has come back in the meantime.
 #[cfg(windows)]
 fn still_in_control(runtime: &RuntimeState, generation: u64) -> WinUseResult<()> {
-    runtime.ensure_can_act()?;
+    runtime.ensure_may_go_on()?;
     if runtime.stop_generation() != generation {
         return Err(WinUseError::UserControlYielded {
             reason: "the person stopped the AI in the middle of this action".into(),
@@ -457,7 +457,7 @@ pub fn send_mouse_click(
     y: i32,
     style: ClickStyle<'_>,
 ) -> WinUseResult<()> {
-    runtime.ensure_can_act()?;
+    runtime.ensure_may_go_on()?;
     ensure_input_arrives()?;
     let keys = modifier_keys(style.modifiers)?;
     if style.give_back {
@@ -475,7 +475,7 @@ pub fn send_mouse_click(
         for n in 0..clicks {
             if n > 0 {
                 thread::sleep(Duration::from_millis(25));
-                runtime.ensure_can_act()?;
+                runtime.ensure_may_go_on()?;
             }
             send(runtime, &click)?;
         }
@@ -498,7 +498,7 @@ pub fn send_mouse_click(
 /// Move the pointer and leave it there, for what appears when the mouse rests on something.
 #[cfg(windows)]
 pub fn send_mouse_move(runtime: &Arc<RuntimeState>, x: i32, y: i32) -> WinUseResult<()> {
-    runtime.ensure_can_act()?;
+    runtime.ensure_may_go_on()?;
     ensure_input_arrives()?;
     *BORROWED.lock() = None;
     // Programs notice a movement, not a position: come from next to it.
@@ -558,7 +558,7 @@ pub fn send_unicode_text(
     text: &str,
     press_enter: bool,
 ) -> WinUseResult<()> {
-    runtime.ensure_can_act()?;
+    runtime.ensure_may_go_on()?;
     ensure_input_arrives()?;
     let generation = runtime.stop_generation();
     let unit = |unit: u16, up: bool| INPUT {
@@ -636,7 +636,7 @@ pub fn send_hotkey(
     repeat: u32,
     hold: Duration,
 ) -> WinUseResult<()> {
-    runtime.ensure_can_act()?;
+    runtime.ensure_may_go_on()?;
     ensure_input_arrives()?;
     let mut vks: Vec<VIRTUAL_KEY> = Vec::with_capacity(keys.len());
     for k in keys {
@@ -675,7 +675,7 @@ pub fn send_mouse_scroll(
     modifiers: &[String],
     restore_cursor: bool,
 ) -> WinUseResult<()> {
-    runtime.ensure_can_act()?;
+    runtime.ensure_may_go_on()?;
     ensure_input_arrives()?;
     let keys = modifier_keys(modifiers)?;
     let at = x.zip(y);
@@ -742,7 +742,7 @@ pub fn send_mouse_drag(
             "a drag needs a start and an end".into(),
         ));
     };
-    runtime.ensure_can_act()?;
+    runtime.ensure_may_go_on()?;
     ensure_input_arrives()?;
     let keys = modifier_keys(modifiers)?;
     let generation = runtime.stop_generation();

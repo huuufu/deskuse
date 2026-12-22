@@ -53,7 +53,7 @@ impl OnFail {
 
 impl ToolRegistry {
     pub(super) async fn dispatch_batch(&self, args: &Value) -> WinUseResult<DispatchOutput> {
-        let _gui_guard = self.gui_lock.lock().await;
+        let _desktop = self.desktop().await;
         self.runtime.ensure_can_act()?;
         let steps = check_steps(args)?;
         // Stopping and resuming between two steps voids the rest: the person did not stop
@@ -101,7 +101,7 @@ impl ToolRegistry {
 
             let trace = Trace::begin(&self.runtime, action.clone());
             let run = async {
-                self.runtime.ensure_can_act()?;
+                self.runtime.ensure_may_go_on()?;
                 if self.runtime.stop_generation() != generation {
                     return Err(WinUseError::UserControlYielded {
                         reason: "the person stopped the AI during this batch".into(),
@@ -148,7 +148,7 @@ impl ToolRegistry {
                 report.push(entry);
                 failures += 1;
                 // Whoever is in control now decides; no step may go on against that.
-                let still_in_control = self.runtime.ensure_can_act().is_ok()
+                let still_in_control = self.runtime.ensure_may_go_on().is_ok()
                     && self.runtime.stop_generation() == generation;
                 if still_in_control && OnFail::of(&step)? == OnFail::Continue {
                     continue;

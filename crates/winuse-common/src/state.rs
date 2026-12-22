@@ -8,6 +8,7 @@ use rand::Rng;
 use serde::Serialize;
 use tokio::sync::broadcast;
 
+use crate::calls::CallSwitch;
 use crate::clock::UtcTimestamp;
 use crate::config::random_token;
 use crate::error::{WinUseError, WinUseResult};
@@ -117,6 +118,8 @@ pub struct RuntimeState {
     last_own_input_ms: AtomicU64,
     /// See `set_look_only`.
     look_only: AtomicBool,
+    /// See `set_call_on_desktop`.
+    on_desktop: RwLock<Option<Arc<CallSwitch>>>,
     /// See `set_resume_after_idle` (ms; 0 = never).
     resume_after_ms: AtomicU64,
     /// When control last returned to the AI by itself (ms since `start_instant`; 0 = never).
@@ -165,6 +168,7 @@ impl RuntimeState {
             own_input_calls: AtomicU32::new(0),
             last_own_input_ms: AtomicU64::new(0),
             look_only: AtomicBool::new(false),
+            on_desktop: RwLock::new(None),
             resume_after_ms: AtomicU64::new(0),
             self_resumed_ms: AtomicU64::new(0),
             yield_held: AtomicBool::new(false),
@@ -346,7 +350,7 @@ impl RuntimeState {
         if self.is_look_only() {
             return Err(WinUseError::LookOnly);
         }
-        Ok(())
+        self.ensure_still_wanted()
     }
 
     /// Called where the desktop guards are installed, before their thread starts.
@@ -394,6 +398,32 @@ impl RuntimeState {
     /// is void once it has changed; resuming does not bring such grants back.
     pub fn stop_generation(&self) -> u64 {
         self.stop_generation.load(Ordering::Acquire)
+    }
+
+    /// Which call works with the desktop now, if it is one that can be taken back.
+    pub fn set_call_on_desktop(&self, call: Option<Arc<CallSwitch>>) {
+        *self.on_desktop.write() = call;
+    }
+
+    /// Whether this call works with the desktop now, so that it may hold a key or a button.
+    pub fn is_on_desktop(&self, call: &Arc<CallSwitch>) -> bool {
+        let now = self.on_desktop.read();
+        now.as_ref().is_some_and(|other| Arc::ptr_eq(other, call))
+    }
+
+    fn ensure_still_wanted(&self) -> WinUseResult<()> {
+        match &*self.on_desktop.read() {
+            Some(call) if call.is_off() => Err(WinUseError::Cancelled),
+            _ => Ok(()),
+        }
+    }
+
+    /// Asked before every part of an input: whether the AI may act, and whether the call it
+    /// acts for is still wanted. Only for code that works for the call on the desktop; other
+    /// calls have to look at their own switch.
+    pub fn ensure_may_go_on(&self) -> WinUseResult<()> {
+        self.ensure_can_act()?;
+        self.ensure_still_wanted()
     }
 
     pub fn trigger_emergency_stop(&self, reason: impl Into<String>) {
