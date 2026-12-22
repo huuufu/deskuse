@@ -174,6 +174,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   percentile, for each kind of action) and the codes of the last errors. It holds
   no window titles, paths, addresses or texts of errors, so it can be pasted into
   an issue.
+- The Chrome extension shows in the page what DeskUse does there, while the tab
+  is in front: a pointer that flies to where DeskUse acts, a ring for a click,
+  arrows for the wheel, a frame around the button or field, light along the edges
+  of the page, and a pill that says what is going on, in the eight languages of
+  the extension. It is not in the AI's screenshots or in what the AI reads, lets
+  clicks through and leaves when DeskUse lets go of the tab. With animation
+  effects off in Windows nothing flies.
+- That pill has a Stop button. It can only stop: Resume stays in the extension's
+  popup, where no web page can press it.
 - `wait` for `chrome_open` and `chrome_navigate`: `interactive` returns when the
   page can be read and used, while pictures and frames still load; `complete`,
   the default, waits for those too.
@@ -269,6 +278,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of three or four, in a tab DeskUse knows already.
 - The extension is version 0.4.0. Run `deskuse chrome-install` once after the
   update; an older extension is refused with a message that says so.
+- The extension's popup shows whether DeskUse is ready, working, stopped or not
+  connected, the tabs of the DeskUse group (a click goes to the tab), which of
+  them are in use, and how long ago the last action was. It follows the light or
+  dark theme and links to the guide. The badge on the icon is amber while DeskUse
+  works and red after a stop.
+- A Chrome screenshot of a tab in front takes a frame or two longer (about 40 ms
+  on the one PC it was measured on), because Chrome draws the page without the
+  pointer first. If it cannot be hidden, there is no screenshot.
 - `chrome_click` by reference scrolls the page only when the element cannot be
   clicked where it is, and clicks a point where the element is really on top: a
   link that wraps onto a second line used to be missed. When something covers the

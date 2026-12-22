@@ -6,11 +6,11 @@ sidebar:
   order: 49
 ---
 
-With the DeskUse extension, the AI works in your everyday Chrome profile, signed in to your sites, but only in tabs of a tab group named **DeskUse**. It works there in the background: your mouse pointer does not move, the keyboard stays with the window you are using, and the DeskUse tabs do not come to the front.
+With the DeskUse extension, the AI works in your everyday Chrome profile, signed in to your sites, but only in tabs of a tab group named **DeskUse**. It works there in the background: your mouse pointer does not move, the keyboard stays with the window you are using, and the DeskUse tabs do not come to the front. When you look at one of these tabs, the page [shows what the AI is doing](#what-you-see-in-the-page).
 
 This is different from [Chrome through the debugging port](./chrome-cdp.md), which needs a separate Chrome profile and cannot click or type.
 
-The extension and the `chrome-install` command need DeskUse 2.1.0 or later. From 2.1.1 on, the extension shows its name and popup in the language of Chrome's interface when that is English, Simplified or Traditional Chinese, Japanese, Korean, Spanish, Brazilian Portuguese or German, and in English otherwise.
+The extension and the `chrome-install` command need DeskUse 2.1.0 or later. From 2.1.1 on, the extension shows its texts in the language of Chrome's interface when that is English, Simplified or Traditional Chinese, Japanese, Korean, Spanish, Brazilian Portuguese or German, and in English otherwise.
 
 :::caution[Your signed-in sites]
 Every AI client connected to DeskUse can act on the sites your Chrome profile is signed in to, in the DeskUse tabs. That includes clients that connect from outside the PC through a tunnel. The tools are off until you install the extension, and the safeguards below apply, but read them before you turn this on.
@@ -76,10 +76,27 @@ When a page opens a dialog while text is being typed, the rest of that call (for
 
 With `return_screenshot`, a click, text or a key waits before the picture is taken: until the page has stopped changing, at most 0.4 seconds, or until the page it leads to can be read, at most 3 seconds.
 
+## What you see in the page
+
+While DeskUse works in a tab that is in front, the page shows it, much like the overlay that DeskUse draws over the desktop. This needs version 0.4.0 of the extension; `chrome://extensions` shows the version under **Details**.
+
+![A web shop's order page with a lit amber edge, an orange pointer on the button "Continue to payment", and at the top a dark pill that says what is clicked, with a Stop button](../../../assets/docs/guides/chrome-page.png "frame-ai")
+
+*DeskUse clicks a button. Only you see the light, the pointer and the pill: they are not in the screenshots that the AI gets.*
+
+- **Light along the edges.** DeskUse is working in this tab. The light is weaker while it has only read or looked, and a few seconds after its last action.
+- **A pointer of its own.** It flies to where DeskUse acts and says "Controlling the pointer"; while DeskUse types, "Typing"; for a shortcut, the keys. A ring marks a click (two rings: the right button), arrows show which way the wheel turns, and a frame marks the button or the field. It is a picture in the page: your own mouse pointer stays where it is.
+- **A pill** at the top, or at the bottom when DeskUse needs that place. It says what is going on, with the name that the button or field has on the page, never with the text that is typed. Its **Stop** button is described below.
+
+Clicks go through all of this, except on Stop. It goes away when DeskUse lets go of the tab, 20 seconds after its last action (12 seconds after it has only read the page), and at once when you stop DeskUse or drag the tab out of the group. A tab behind another one shows nothing, and gets the picture when you bring it to the front.
+
+If animation effects are off in Windows (**Settings > Accessibility > Visual effects**), nothing flies or grows. Windows also turns them off in many remote desktop sessions.
+
 ## Stay in control
 
 - **Only the DeskUse group.** Drag a tab into the group to let the AI use it; drag it out to take it back: DeskUse lets go of it at once, also in the middle of an action. A tab that a DeskUse tab opens (a link with `target=_blank`) joins the group and is put behind your tab again.
-- **Stop.** Click **Cancel** on Chrome's debugging bar, or **Stop** in the extension's popup. Nothing is done in Chrome until you press **Resume** in the popup. DeskUse's emergency stop and **Pause AI** also stop the Chrome actions and detach the debugger. Each of these also ends an action that is already running.
+- **Stop.** Click **Stop** in the page or in the extension's popup, or **Cancel** on Chrome's debugging bar. Nothing is done in Chrome until you press **Resume** in the popup. There is no Resume in the page, so that no web page can press it. DeskUse's own clicks never land on Stop: the pill moves out of the way first. DeskUse's emergency stop and **Pause AI** also stop the Chrome actions and detach the debugger. Each of these also ends an action that is already running.
+- **The popup.** Click the DeskUse icon in Chrome's toolbar (pin it with the puzzle-piece button) to see whether DeskUse is ready, working or stopped, which tabs it has and when it last did something. A click on a tab in the list goes there. The icon carries an amber "AI" while DeskUse works, a red square after a stop, and "!" when it is not connected.
 - **Pages the AI may not use.** DeskUse's own console and sign-in pages, banking, payment and crypto-exchange sites (`system_tools.chrome_blocked_sites` in `config.json`: `paypal.com` covers that host and its subdomains, `*bank*` any host that contains "bank"; edit the list to change it), and tabs whose title marks them as sensitive (the `sensitive_window_title_patterns` of the policy) are refused. AI chat pages (Gemini, AI Studio, Claude, ChatGPT, Copilot) can be read but not operated, so the AI cannot answer its own approval prompts there.
 - **Embedded frames.** A page can embed a frame from another site (a payment form, a sign-in box). The rules above apply to such a frame as well: before a click or a key, DeskUse finds the frames at the click point or around the keyboard focus, refuses when one of them shows a page the AI may not use, and the extension refuses to act if the point or the focus is in other frames by the time it acts. Where DeskUse cannot look into a frame, it does not type or press keys there (except Tab, Shift+Tab and Escape), and a click there asks first with strict approvals.
 - **Policy.** Opening a URL is rated like `browser_navigate`. Clicks, typing and keys are rated like the desktop actions, by the element's name: with strict approvals, a "Send" or "Delete" button asks first. Password fields get no text and no keys. With strict approvals, `chrome_upload` and `chrome_javascript` ask every time, with the files or the script in the prompt and without "allow similar". A file the AI may not read cannot be uploaded.
@@ -103,11 +120,14 @@ A script in a signed-in page can read password fields (also what Chrome filled i
 
 ## Privacy
 
-The extension sends nothing to the DeskUse project or to any other server: it has no analytics and makes no network requests of its own. It talks only to `deskuse.exe` on the same PC, through Chrome's native messaging. What it reads from a page (text, element lists, screenshots, console and network records) goes to the DeskUse server on this PC when an AI client asks for it, and from there to that client, which may send it on to its provider. The only thing the extension stores is whether you pressed **Stop**. See also [what leaves your PC](../concepts/privacy.md).
+The extension sends nothing to the DeskUse project or to any other server: it has no analytics and makes no network requests of its own. It talks only to `deskuse.exe` on the same PC, through Chrome's native messaging. What it reads from a page (text, element lists, screenshots, console and network records) goes to the DeskUse server on this PC when an AI client asks for it, and from there to that client, which may send it on to its provider. The only thing the extension stores on disk is whether you pressed **Stop**; when it last did something, which the popup shows, stays in memory until Chrome closes. What it draws in a page is made in that page and sent nowhere. See also [what leaves your PC](../concepts/privacy.md).
 
 ## Limits
 
 - Chrome draws a tab behind another tab or window only now and then. DeskUse makes it draw for a screenshot, which still takes longer than one of a tab in front. If such a tab shows frames from other sites, DeskUse captures it twice and returns the second picture: in the first one those frames can still look as they did before the last input. A minimized window is not drawn at all: screenshots fail there, while reading and clicking still work.
+- The pointer and the pill are drawn in the page, so they are missing where that is not possible: while the page shows an alert or confirm dialog, and in documents that are not HTML, such as an SVG picture. Over a frame from another site the pointer shows, but no frame around the button or the field.
+- For a screenshot of a tab in front, Chrome first draws the page once without the pointer and the pill. That makes it a frame or two slower. If the page cannot hide them, there is no screenshot.
+- A page can notice that something was added to it, though not what, and it could cover the pill or draw one that looks the same. When in doubt, look at the popup.
 - A page that opens a popup window (`window.open` with a size) shows it on the screen. DeskUse gives the keyboard focus back, but the popup stays visible, and the AI cannot work in popup windows, only in tabs of the DeskUse group.
 - By default DeskUse does not ask before high-risk actions, in Chrome either: a click on "Pay", an upload, or `chrome_javascript` once you turned it on runs at once. See [strict approvals](./strict-approvals.md).
 - `chrome_read_page`, `chrome_find` and `chrome_get_text` do not read frames from other sites, and element references, `chrome_form_input` and `chrome_upload` do not reach into them. The AI works in such frames with a screenshot and x/y. A frame that DeskUse cannot look into (rotated or scaled, still loading, nested more than four deep) is blacked out in screenshots when it shows a web page.

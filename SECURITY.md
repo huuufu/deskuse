@@ -447,8 +447,8 @@ the extension; that command sets `system_tools.enable_chrome_extension`, and
 `chrome-uninstall` turns it off again.
 
 - **Where the tools work.** Only in tabs of the tab group named "DeskUse".
-  Cancel on Chrome's debugging bar or Stop in the extension's popup stops
-  everything until you press Resume. Emergency stop and human takeover stop
+  Cancel on Chrome's debugging bar, Stop in the extension's popup or Stop in
+  the page stops everything until you press Resume in the popup. Emergency stop and human takeover stop
   the Chrome tools too and detach the debugger; a yield to physical input does
   not, because these tools do not use the mouse or the keyboard. Each of these
   stops also ends a call that is already running, before its next input.
@@ -483,6 +483,19 @@ the extension; that command sets `system_tools.enable_chrome_extension`, and
   fields are blacked out, also inside frames from other sites; a frame that
   shows a refused page, or a web page the extension could not look into, is
   blacked out whole, and the result says what was hidden.
+- **What the page shows.** In a tab that is in front the extension draws what
+  DeskUse does: a pointer, a frame around the element, and a pill that names
+  the action and the element, with a Stop button. It never shows text that is
+  typed. The drawing sits in a closed shadow root and is made by the
+  extension's own script, which the scripts of the page cannot call or read.
+  The extension trusts that script with one thing: a message from a tab can
+  stop DeskUse, and gets no answer. Resume, reconnecting and the state are
+  only for the extension's popup, so a page cannot make DeskUse go on. Stop
+  takes real clicks only, not ones that a script makes up, and DeskUse's own
+  clicks cannot land on it: before a click the pill moves to the other end of
+  the page or lets clicks through. The drawing is hidden while a screenshot is
+  taken; if that fails, no screenshot is taken. It is not in what the AI reads
+  from the page either.
 - **`chrome_javascript` is off** unless you set
   `system_tools.chrome_allow_javascript` to `true`. A script in a signed-in
   page can read password fields, tokens in the page's storage and the cookies
@@ -704,6 +717,13 @@ item is removed when its fix is merged, and the fix is recorded in
 - The risk keywords are the same list the desktop actions use, read from the
   page's element names: a button whose label is an icon, an image or a word in
   another language is not rated high.
+- The pointer and the pill in a page are for your information, not proof. The
+  page cannot read them, but it can see that an element was added, cover it,
+  take it away (it comes back within a second) or draw a pill of its own that
+  looks the same and does nothing. The extension's popup and Chrome's debugging
+  bar are out of a page's reach. On a page that swallows every mouse event, a
+  press on Stop that ends before Chrome has drawn the next frame is missed;
+  press again.
 - `chrome_network` returns the full address of each request, and
   `chrome_console` what the page logged. Both are scrubbed with the same
   patterns as other text; a token of an unknown format in an address or a log
