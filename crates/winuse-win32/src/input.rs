@@ -1,5 +1,6 @@
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -156,10 +157,62 @@ fn let_go(runtime: &Arc<RuntimeState>, held: Held, at: Option<(i32, i32)>) -> Wi
         all.retain(|h| *h != held);
         all.len() != before
     };
-    if was_held {
-        send(runtime, &[held.input(true, at)])?;
+    if !was_held {
+        return Ok(());
     }
-    Ok(())
+    let released = send(runtime, &[held.input(true, at)]).and_then(|()| ensure_input_arrives());
+    if released.is_err() {
+        HELD.lock().push(held);
+        release_later();
+    }
+    released
+}
+
+/// Windows did not take the release: a UAC prompt has come up, somebody has locked the PC, or a
+/// program with administrator rights has come to the front. The key or the button is still down
+/// for the programs that saw it go down, so it is released as soon as that is possible.
+#[cfg(windows)]
+fn release_later() {
+    static TRYING: AtomicBool = AtomicBool::new(false);
+    if TRYING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let again = || loop {
+        thread::sleep(Duration::from_millis(200));
+        if let_go_of_all(&HELD, release_now) {
+            TRYING.store(false, Ordering::Release);
+            // Something may have been added while this was decided.
+            if HELD.lock().is_empty() || TRYING.swap(true, Ordering::AcqRel) {
+                return;
+            }
+        }
+    };
+    let started = thread::Builder::new()
+        .name("deskuse-release".into())
+        .spawn(again);
+    if started.is_err() {
+        TRYING.store(false, Ordering::Release);
+    }
+}
+
+/// True when nothing is held any more. What `release` cannot let go of stays in the list.
+fn let_go_of_all(all: &Mutex<Vec<Held>>, release: impl FnOnce(&[Held]) -> bool) -> bool {
+    // The lock is never kept while input is sent, see `hold`.
+    let held = std::mem::take(&mut *all.lock());
+    if held.is_empty() || release(&held) {
+        return true;
+    }
+    all.lock().extend(held);
+    false
+}
+
+/// Whether Windows took it.
+#[cfg(windows)]
+fn release_now(held: &[Held]) -> bool {
+    let ups: Vec<INPUT> = held.iter().rev().map(|h| h.input(true, None)).collect();
+    // SAFETY: a valid slice of INPUT structures and their size.
+    let sent = unsafe { SendInput(&ups, std::mem::size_of::<INPUT>() as i32) };
+    sent as usize == ups.len() && ensure_input_arrives().is_ok()
 }
 
 /// Wait with something held down. Ends early when the person takes over or stops the AI.
@@ -231,14 +284,8 @@ fn with_keys_held(
 /// stop; costs nothing when nothing is held.
 #[cfg(windows)]
 pub fn release_held_input() {
-    let held = std::mem::take(&mut *HELD.lock());
-    if held.is_empty() {
-        return;
-    }
-    let ups: Vec<INPUT> = held.iter().rev().map(|h| h.input(true, None)).collect();
-    // SAFETY: a valid slice of INPUT structures and their size.
-    unsafe {
-        SendInput(&ups, std::mem::size_of::<INPUT>() as i32);
+    if !let_go_of_all(&HELD, release_now) {
+        release_later();
     }
 }
 
@@ -1437,6 +1484,19 @@ mod tests {
 
     /// 2.1.1 lost a pixel near the left and the top edge of the desktop: Windows cuts the
     /// fraction off when it turns the absolute position back into a pixel.
+    /// While a UAC prompt is on the screen, Windows takes no input. A button that was down then
+    /// stayed down for good, because the list had already forgotten it.
+    #[test]
+    fn what_could_not_be_released_is_not_forgotten() {
+        let button = Held::Button(PointerButton::Left);
+        let all = Mutex::new(vec![button]);
+        assert!(!let_go_of_all(&all, |_| false));
+        assert_eq!(*all.lock(), [button]);
+        assert!(let_go_of_all(&all, |held| held == [button]));
+        assert!(all.lock().is_empty());
+        assert!(let_go_of_all(&all, |_| unreachable!("nothing is held")));
+    }
+
     #[test]
     fn an_absolute_position_lands_on_its_own_pixel_on_every_desktop_size() {
         let sizes = [

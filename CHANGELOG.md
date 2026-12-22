@@ -190,6 +190,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   know. It would type into the field that happens to have the focus instead of
   the one at the given place, and click without the keys that are to be held,
   and report success.
+- A key or a mouse button that the server holds, for a drag for example, no
+  longer stays down when a UAC prompt or the lock screen comes up in between.
 - The emergency-stop hotkey could fail while an action was running. The keyboard
   hook answered every key press of the person by releasing the modifier keys, and
   so took Ctrl and Alt out of Ctrl+Alt+F12.
