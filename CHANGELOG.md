@@ -126,6 +126,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Text that was read from pixels can be clicked in programs that draw everything
   themselves. It was compared with the name of the window behind it and refused
   with `STALE_ELEMENT`.
+- An approval question goes away when the client has given up on the call. It
+  stayed on the screen, and approving it had no effect.
 - The emergency-stop hotkey could fail while an action was running. The keyboard
   hook answered every key press of the person by releasing the modifier keys, and
   so took Ctrl and Alt out of Ctrl+Alt+F12.

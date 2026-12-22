@@ -32,6 +32,28 @@ struct SessionGrant {
     stop_generation: u64,
 }
 
+/// A question that somebody waits for. When nobody does any more, because the client has
+/// taken the call back, it goes away everywhere it is shown: an answer would change nothing.
+struct Asked<'a> {
+    broker: &'a ApprovalBroker,
+    ticket_id: String,
+}
+
+impl Drop for Asked<'_> {
+    fn drop(&mut self) {
+        if self.broker.pending.remove(&self.ticket_id).is_some() {
+            let gone = ApprovalResolution {
+                ticket_id: self.ticket_id.clone(),
+                decision: ApprovalDecisionKind::Deny,
+                user_feedback: Some("The client took this action back.".to_string()),
+            };
+            self.broker
+                .runtime
+                .emit(RuntimeEvent::ApprovalResolved(gone));
+        }
+    }
+}
+
 /// Asynchronous multi-channel approval broker with session grants & fail-closed timeout.
 pub struct ApprovalBroker {
     runtime: Arc<RuntimeState>,
@@ -239,6 +261,10 @@ impl ApprovalBroker {
                 stop_generation: opened_generation,
             },
         );
+        let _asked = Asked {
+            broker: self,
+            ticket_id: ticket_id.clone(),
+        };
         self.runtime
             .emit(RuntimeEvent::ApprovalRequested(ticket.clone()));
 
@@ -346,6 +372,33 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res2.ticket_id, "session-grant");
+    }
+
+    /// The client gave up on a call that waited for approval. The question stayed on the
+    /// screen, and an approval had no effect any more.
+    #[tokio::test]
+    async fn a_question_goes_away_with_the_call_it_belongs_to() {
+        let rt = RuntimeState::new(IsolationMode::Host);
+        let mut events = rt.subscribe();
+        let broker = ApprovalBroker::new(rt);
+        let asking = broker.request_approval("t", "s", "r", "rule", "p", "w", None, 60, None);
+        let given_up = tokio::time::timeout(Duration::from_millis(30), asking).await;
+        assert!(given_up.is_err());
+        assert!(broker.list_pending().is_empty());
+        let RuntimeEvent::ApprovalRequested(ticket) = events.try_recv().unwrap() else {
+            panic!("the question comes first");
+        };
+        let RuntimeEvent::ApprovalResolved(gone) = events.try_recv().unwrap() else {
+            panic!("then it is taken back");
+        };
+        assert_eq!(gone.ticket_id, ticket.ticket_id);
+        assert_eq!(gone.decision, ApprovalDecisionKind::Deny);
+        assert!(!broker.resolve(
+            &ticket.ticket_id,
+            ApprovalDecisionKind::ApproveOnce,
+            None,
+            60
+        ));
     }
 
     /// Request approval for `scope` and answer it with "allow similar for N minutes".
