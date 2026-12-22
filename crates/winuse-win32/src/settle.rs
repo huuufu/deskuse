@@ -108,9 +108,8 @@ impl Judge {
     }
 
     fn change(&mut self, now: f64, place: Rect) {
-        let caret = place.width() <= CARET_WIDTH && place.height() <= CARET_HEIGHT;
         let known = self.animated.is_some_and(|a| contains(a, place));
-        if caret || known {
+        if is_caret(place) || known {
             return;
         }
         self.changed = Some(self.changed.map_or(place, |c| c.union(place)));
@@ -228,6 +227,25 @@ pub fn wait_until_settled(
         at_rest,
         waited: started.elapsed(),
     })
+}
+
+/// Wait at most `limit` for something in `region` to look different. What has changed since
+/// [`watch_from_now`] or the last wait counts, so nothing is missed in between. A text cursor
+/// does not count. `None` when the changes on this screen cannot be watched.
+pub fn wait_for_change(region: Rect, limit: Duration, carry_on: impl Fn() -> bool) -> Option<bool> {
+    let until = Instant::now() + limit;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        match next_change(region, left.min(Duration::from_millis(40)))? {
+            Change::At(place) if !is_caret(place) => return Some(true),
+            _ if left.is_zero() || !carry_on() => return Some(false),
+            _ => {}
+        }
+    }
+}
+
+fn is_caret(place: Rect) -> bool {
+    place.width() <= CARET_WIDTH && place.height() <= CARET_HEIGHT
 }
 
 /// Whether the program of window `hwnd` is still working: its window does not answer, or the

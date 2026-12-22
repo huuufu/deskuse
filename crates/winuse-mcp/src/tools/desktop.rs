@@ -749,7 +749,7 @@ impl ToolRegistry {
     }
 
     /// The part of the screen in which the effect of an action on window `hwnd` shows.
-    fn region_of(&self, hwnd: Option<isize>) -> Rect {
+    pub(super) fn region_of(&self, hwnd: Option<isize>) -> Rect {
         let pinned = self.runtime.locked_hwnd().and_then(get_window_info);
         if let Some(window) = pinned {
             return window.rect;
@@ -1857,76 +1857,6 @@ impl ToolRegistry {
                 RiskLevel::L0ReadOnly,
             ))
         }
-    }
-
-    /// Wait for a time or for a window.
-    pub(super) async fn wait(&self, args: &Value) -> WinUseResult<Done> {
-        let shown = Shown::start(&self.runtime, LiveAction::Wait);
-        let ms = args
-            .get("ms")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(800)
-            .clamp(50, 15_000);
-        if let Some(title_sub) = args.get("wait_for_window_title").and_then(|v| v.as_str()) {
-            let needle = title_sub.to_ascii_lowercase();
-            let timeout_ms = args
-                .get("timeout_ms")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(8000)
-                .clamp(300, 30_000);
-            let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-            while Instant::now() < deadline {
-                self.runtime.ensure_can_act()?;
-                let wins = self.isolation.active().list_windows().await?;
-                // Matched against what the result shows: a sensitive window has no
-                // title for this purpose, and other titles are matched after
-                // scrubbing. Otherwise "matched: true" would confirm a guess about
-                // a title that is masked everywhere else.
-                if let Some(found) = wins
-                    .into_iter()
-                    .find(|w| self.wait_title_matches(w, &needle))
-                {
-                    shown.done();
-                    let safe_title = self.safe_window_title(&found);
-                    let wrapped = wrap_untrusted_screen_text(
-                        &serde_json::to_string(&json!({
-                            "matched": true,
-                            "hwnd": found.hwnd,
-                            "title": safe_title,
-                            "process_name": found.process_name,
-                            "is_responding": found.is_responding
-                        }))
-                        .unwrap_or_default(),
-                    );
-                    return Ok((
-                        vec![raw_text_content(wrapped)],
-                        format!("matched window '{safe_title}'"),
-                        RiskLevel::L0ReadOnly,
-                    ));
-                }
-                tokio::time::sleep(Duration::from_millis(180)).await;
-            }
-            return Ok((
-                vec![text_content(
-                    json!({ "matched": false, "timeout_ms": timeout_ms }),
-                )],
-                format!("wait_for_window_title '{title_sub}' timed out"),
-                RiskLevel::L0ReadOnly,
-            ));
-        }
-        let mut remaining = ms;
-        while remaining > 0 {
-            self.runtime.ensure_can_act()?;
-            let step = remaining.min(100);
-            tokio::time::sleep(Duration::from_millis(step)).await;
-            remaining -= step;
-        }
-        self.runtime.ensure_can_act()?;
-        let content = self
-            .finalize_gui_result(args, json!({ "waited_ms": ms }), None, None, None, false)
-            .await;
-        shown.done();
-        Ok((content, format!("waited {ms}ms"), RiskLevel::L0ReadOnly))
     }
 }
 

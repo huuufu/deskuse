@@ -410,6 +410,30 @@ async fn quietly_something_out_of_sight_is_scrolled_into_view() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "shows a window on the real desktop"]
+async fn quietly_waiting_ends_with_what_was_waited_for() {
+    let tools = tools(false);
+    let there = json!({"action": "wait", "find": "Nothing yet", "return_screenshot": false});
+    assert_eq!(tools.ok(there).await["matched"], true);
+    let gone = json!({
+        "action": "wait", "find": "no such thing", "gone": true, "return_screenshot": false
+    });
+    assert_eq!(tools.ok(gone).await["matched"], true);
+    let late = json!({"action": "wait", "find": "no such thing", "timeout_ms": 700});
+    let (answer, why, took) = tools.call(late).await;
+    assert_eq!(answer["isError"], true);
+    assert!(
+        why.contains("TIMEOUT") && why.contains("nothing says 'no such thing'"),
+        "{why}"
+    );
+    assert!((650.0..2_500.0).contains(&took), "{took}");
+    let title = json!({
+        "action": "wait", "wait_for_window_title": "test form for", "return_screenshot": false
+    });
+    assert_eq!(tools.ok(title).await["hwnd"], tools.form.hwnd);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 #[ignore = "uses the mouse and the keyboard of the real desktop"]
 async fn controls_are_used_by_name() {
     let tools = tools(true);
@@ -464,9 +488,18 @@ async fn controls_are_used_by_name() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "uses the mouse and the keyboard of the real desktop"]
-async fn words_that_only_the_pixels_show_are_hit() {
+async fn the_screen_is_waited_for_and_read() {
     let tools = tools(true);
     let form = &tools.form;
+    let steps = json!({"action": "batch", "steps": [
+        {"action": "click", "find": "start"},
+        {"action": "wait", "find": "finished"}
+    ]});
+    let (answer, text, took) = tools.call(steps).await;
+    assert_eq!(answer["isError"], false, "{text}");
+    form.says("finished");
+    assert!((700.0..2_000.0).contains(&took), "{took}");
+
     // Words that no control knows about are read from the pixels, and hit.
     let done = tools
         .ok(json!({"action": "click", "find": "painted settings"}))

@@ -185,7 +185,8 @@ Key rules for reliable GUI control: \
 (2) Every GUI action automatically returns a fresh composited screenshot with an observation_id, taken when the screen has come to rest; do not observe or wait after it. 'screen' says whether anything changed and where, 'hit' what was hit. Numbers of the last observe stay valid; pass observation_id to use coordinates or element_id of an earlier picture. \
 (3) Use action='batch' with steps:[...] to execute multi-step sequences (focus -> hotkey -> type -> wait) in a single call and receive the updated screenshot at the end. Between steps the screen is waited for. \
 (4) observe captures the whole monitor selected by monitor_index; target_window only brings that window to the foreground first. To capture a single window, pass hwnd or pin it with window_control lock_target. \
-(5) If you know what a control says, name it instead of observing first: click with find='Save'. role, near ('Delete' near 'Invoice 42') and nth tell twins apart; AMBIGUOUS lists them. scroll with find scrolls until it is in view.",
+(5) If you know what a control says, name it instead of observing first: click with find='Save'. role, near ('Delete' near 'Invoice 42') and nth tell twins apart; AMBIGUOUS lists them. scroll with find scrolls until it is in view. \
+(6) Wait for what you expect, not for a time: wait with find, with wait_for_window_title, or until='rest' (gone=true: until it is gone).",
         groups.join(" | "),
         approval_mode_description(cfg)
     );
@@ -238,6 +239,8 @@ Key rules for reliable GUI control: \
             "args": { "type": "array", "items": { "type": "string" } },
             "ms": { "type": "integer" },
             "wait_for_window_title": { "type": "string" },
+            "until": { "type": "string", "enum": ["change", "rest"] },
+            "gone": { "type": "boolean" },
             "timeout_ms": { "type": "integer" },
             "return_screenshot": { "type": "boolean" },
             "wait_after_ms": { "type": "integer" }
@@ -284,7 +287,7 @@ Key rules for reliable GUI control: \
                 "description": "For action='batch': ordered list of up to 50 sub-actions, e.g. [{\"action\":\"focus_window\",\"target_window\":\"WeChat\"},{\"action\":\"hotkey\",\"keys\":[\"ctrl\",\"f\"]},{\"action\":\"type\",\"text\":\"Alice\"},{\"action\":\"click\",\"find\":\"Alice\",\"role\":\"item\"}].",
                 "items": step_item_schema
             },
-            "find": { "type": "string", "description": "What a control says (name, label or text), instead of element_id or x and y. Capitals, '...' and shortcuts do not matter. For click, move, type, scroll (until it is in view) and find." },
+            "find": { "type": "string", "description": "What a control says (name, label or text), instead of element_id or x and y. Capitals, '...' and shortcuts do not matter. For click, move, type, scroll (until it is in view), wait and find." },
             "role": { "type": "string", "enum": ROLES, "description": "With find: only this kind of control." },
             "near": { "type": "string", "description": "With find: text next to the wanted control, e.g. find='Delete', near='Invoice 42'." },
             "nth": { "type": "integer", "minimum": 1, "description": "With find: which one of several, in the order AMBIGUOUS and the find action list them." },
@@ -328,9 +331,11 @@ Key rules for reliable GUI control: \
             "draw_grid": { "type": "boolean", "default": false },
             "return_screenshot": { "type": "boolean", "description": "Attach fresh composited screenshot after GUI action (default true; false for the steps of a batch, for clipboard, and for a wait of a fixed time)." },
             "wait_after_ms": { "type": "integer", "description": "Take the screenshot after exactly this many ms instead of when the screen has come to rest." },
-            "ms": { "type": "integer", "default": 800 },
-            "wait_for_window_title": { "type": "string" },
-            "timeout_ms": { "type": "integer" },
+            "ms": { "type": "integer", "description": "For wait: a fixed time (default 800, at most 15000). With until='rest': how long nothing may change (default 600)." },
+            "wait_for_window_title": { "type": "string", "description": "For wait: until a window with this in its title is open." },
+            "until": { "type": "string", "enum": ["change", "rest"], "description": "For wait: until something on the screen changes, or until nothing does any more." },
+            "gone": { "type": "boolean", "default": false, "description": "For wait: until what find or wait_for_window_title names is no longer there." },
+            "timeout_ms": { "type": "integer", "description": "For wait: give up with TIMEOUT after this (default 8000, at most 30000). For shell_start: how long to wait for output." },
             "mode": { "type": "string", "enum": ["host", "vdesktop", "sandbox", "hyperv"] },
             "prompt": { "type": "string", "description": "For request_human: what the user needs to do (optional; a generic prompt is used when omitted)." },
             "reason": { "type": "string" }
@@ -492,7 +497,14 @@ pub(super) fn build_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
         tool_def("desktop_window_control", "Control a window by hwnd or target_window: focus, minimize, maximize, restore, close, move_resize, lock_target, unlock_target.", json!({"type":"object","properties":{"hwnd":{"type":"integer"},"target_window":{"type":"string"},"action":{"type":"string","enum":["focus","minimize","maximize","restore","close","move_resize","lock_target","unlock_target"]},"x":{"type":"integer"},"y":{"type":"integer"},"width":{"type":"integer"},"height":{"type":"integer"},"return_screenshot":{"type":"boolean"},"wait_after_ms":{"type":"integer"},"reason":{"type":"string"}},"required":["action"],"additionalProperties":false}), false, false),
         tool_def("desktop_launch_app", "Launch a Windows app (MSIX-safe de-elevated launch via explorer.exe when needed) or open an https:// URL.", json!({"type":"object","properties":{"target":{"type":"string"},"args":{"type":"array","items":{"type":"string"}},"return_screenshot":{"type":"boolean","default":false},"wait_after_ms":{"type":"integer"},"reason":{"type":"string"}},"required":["target"],"additionalProperties":false}), false, false),
         tool_def("desktop_clipboard", "Read (PII-redacted) or write text to the Windows clipboard.", json!({"type":"object","properties":{"action":{"type":"string","enum":["read","write"]},"text":{"type":"string"},"reason":{"type":"string"}},"required":["action"],"additionalProperties":false}), false, false),
-        tool_def("desktop_wait", "Sleep for ms or poll until a window matching wait_for_window_title appears.", json!({"type":"object","properties":{"ms":{"type":"integer","default":800},"wait_for_window_title":{"type":"string"},"timeout_ms":{"type":"integer","default":8000},"return_screenshot":{"type":"boolean","default":false}},"additionalProperties":false}), true, false),
+        tool_def("desktop_wait", "Wait until something is there (find), until a window is open (wait_for_window_title), until the screen changes or is at rest (until), or for a fixed time (ms). With gone, until it is no longer there. Ends with TIMEOUT when it does not happen.", takes(&[target_args(), window_args(), json!({
+            "wait_for_window_title": { "type": "string" },
+            "until": { "type": "string", "enum": ["change", "rest"] },
+            "gone": { "type": "boolean", "default": false },
+            "ms": { "type": "integer", "description": "A fixed time (default 800, at most 15000). With until='rest': how long nothing may change (default 600)." },
+            "timeout_ms": { "type": "integer", "default": 8000, "maximum": 30000 },
+            "return_screenshot": { "type": "boolean", "description": "Default true, false for a fixed time." }
+        })], &[]), true, false),
         tool_def("desktop_switch_mode", "Switch isolation mode between host, vdesktop, sandbox, and hyperv. A high-risk action: with strict approvals the person is asked every time. sandbox and hyperv are refused (POLICY_DENIED) unless the person configured a guest agent on another machine in config.json.", json!({"type":"object","properties":{"mode":{"type":"string","enum":["host","vdesktop","sandbox","hyperv"]},"reason":{"type":"string"}},"required":["mode"],"additionalProperties":false}), false, false),
         // Not read-only: the call starts a human takeover, which refuses every further action
         // until the person resumes and ends session grants.

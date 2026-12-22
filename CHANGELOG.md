@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   into view first, and words that only the pixels show are read.
 - The action `find` lists what fits without touching anything. `scroll` with
   `find` scrolls until it is in view.
+- `wait` waits for what is expected: with `find` until a control or a text is
+  there, with `until: "change"` or `until: "rest"` until the screen changes or
+  no longer does. `gone: true` waits until something has disappeared, which also
+  works for windows.
 - Live overlay: while the AI works, DeskUse draws a pointer of its own that flies
   to where the AI acts, with a soft light around it and the words "Controlling
   the pointer". Clicks, drags, scrolling, typing and shortcuts each have their
@@ -81,6 +85,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   table used to be one numbered line, and a click on its number hit whatever was
   in the middle. Chinese and Japanese text no longer has a space after every
   character.
+- A `wait` that ends without what it waited for fails with `TIMEOUT`, so a batch
+  stops there. It used to answer `matched: false` and to count as a success.
 - `control_guard.enable_amber_border` now switches the lit screen edges. The old
   border was on the main screen only, and so late that short actions ended before
   it appeared.

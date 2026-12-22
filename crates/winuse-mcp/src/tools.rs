@@ -37,8 +37,8 @@ use winuse_win32::{
     is_ai_host_browser_window, is_hwnd_owned_by_or_same, is_point_on_any_monitor, is_window_busy,
     is_window_same_app_foreground, list_monitors, monitor_index_for_hwnd, read_place,
     uia_element_at_point_checked, uia_focused_element_checked, uia_scroll_into_view,
-    virtual_screen_rect, wait_until_settled, watch_from_now, window_from_point, ChordActivation,
-    Patience, PointProbe, ProbeError, Settled, TextLine, UiaCollectRequest,
+    virtual_screen_rect, wait_for_change, wait_until_settled, watch_from_now, window_from_point,
+    ChordActivation, Patience, PointProbe, ProbeError, Settled, TextLine, UiaCollectRequest,
 };
 
 mod aim;
@@ -49,6 +49,7 @@ mod find;
 mod live;
 mod schema;
 mod trace;
+mod wait;
 
 use aim::arg_hwnd;
 use live::Shown;
@@ -1646,7 +1647,7 @@ fn is_readonly_tool_call(name: &str, _args: &Value) -> bool {
 
 /// Actions that change nothing: after a pause of the person they can simply be done again.
 fn only_looks(action: &str) -> bool {
-    matches!(action, "observe" | "list_windows" | "find")
+    matches!(action, "observe" | "list_windows" | "find" | "wait")
 }
 
 fn ensure_enabled(flag: bool, group: &str) -> WinUseResult<()> {
@@ -1740,7 +1741,7 @@ fn map_unified_action_name(action: &str) -> &str {
         "window_control" | "window" | "desktop_window_control" => "desktop_window_control",
         "launch_app" | "launch" | "open_app" | "desktop_launch_app" => "desktop_launch_app",
         "clipboard" | "desktop_clipboard" => "desktop_clipboard",
-        "wait" | "sleep" | "desktop_wait" => "desktop_wait",
+        "wait" | "sleep" | "wait_for" | "desktop_wait" => "desktop_wait",
         "find" | "desktop_find" => "desktop_find",
         "switch_mode" | "desktop_switch_mode" => "desktop_switch_mode",
         "request_human" | "desktop_request_human" => "desktop_request_human",
@@ -1904,6 +1905,7 @@ mod tests {
                     "(3) Use action='batch' with steps:[...]",
                     "(4) observe captures the whole monitor selected by monitor_index",
                     "(5) If you know what a control says, name it instead of observing first",
+                    "(6) Wait for what you expect, not for a time",
                 ] {
                     assert!(text.contains(rule), "missing: {rule}");
                 }
