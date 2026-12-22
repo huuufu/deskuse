@@ -3252,6 +3252,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "dashmap",
+ "futures-util",
  "image",
  "parking_lot",
  "regex",

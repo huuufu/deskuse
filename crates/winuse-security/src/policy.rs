@@ -2979,7 +2979,7 @@ fn matches_builtin_l4_destructive(text: &str) -> Option<&'static str> {
                 "Catastrophic recursive force deletion (rm -rf) is strictly forbidden.",
             ),
             (
-                Regex::new(r"(?i)/api/local/(?:control|approvals|pairing|autostart|tunnel|status|latest-frame)\b").unwrap(),
+                Regex::new(r"(?i)/api/local/(?:control|approvals|pairing|autostart|tunnel|status|latest-frame|events|frames|actions|settings|diagnostics|grants)\b").unwrap(),
                 "Accessing the local WinUse control plane API from shell/scripts is strictly forbidden.",
             ),
             (
@@ -4440,6 +4440,23 @@ mod tests {
                 PolicyAction::Deny,
                 "expected L4 deny for: {bad}"
             );
+        }
+        // The host is put together at run time, and the command may reach a shell through a
+        // terminal or the clipboard: the path alone gives it away.
+        for bad in [
+            "irm ($base + '/api/local/settings') -Method Post -Body $body",
+            "irm \"$base/api/local/grants/revoke\" -Method Post",
+            "curl.exe -N $base/api/local/events",
+            "irm $base/api/local/frames/obs-1 -OutFile a.jpg",
+            "irm $base/api/local/actions?limit=200",
+            "irm $base/API/Local/Diagnostics",
+        ] {
+            for decision in [
+                engine.evaluate_shell_command(bad),
+                engine.evaluate_clipboard_write(bad),
+            ] {
+                assert_eq!(decision.action, PolicyAction::Deny, "{bad}");
+            }
         }
 
         // FS self-protection & UNC/ADS normalization

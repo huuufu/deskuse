@@ -11,7 +11,9 @@ use tower::ServiceExt;
 use uuid::Uuid;
 use winuse_common::{AppConfig, IsolationMode, RuntimeState};
 use winuse_isolation::IsolationManager;
-use winuse_mcp::{build_http_router, HttpAppState, McpDispatcher, ToolRegistry};
+use winuse_mcp::{
+    build_http_router, ConsoleContext, HttpAppState, McpDispatcher, SettingsStore, ToolRegistry,
+};
 use winuse_security::{ApprovalBroker, OAuthServer, PolicyEngine};
 use winuse_sys::ShellManager;
 
@@ -56,6 +58,7 @@ fn make_test_app() -> (
         dispatcher,
         sessions: DashMap::new(),
         tunnel: None,
+        console: ConsoleContext::new(SettingsStore::new(&cfg)),
     });
     (build_http_router(state), cfg, runtime, tmp)
 }

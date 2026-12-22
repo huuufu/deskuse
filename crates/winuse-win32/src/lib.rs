@@ -22,6 +22,7 @@ pub mod rights;
 pub mod settle;
 pub mod single_instance;
 pub mod som;
+pub mod system;
 mod takeover;
 pub mod tray;
 pub mod uia;
@@ -47,6 +48,7 @@ pub use rights::*;
 pub use settle::*;
 pub use single_instance::*;
 pub use som::*;
+pub use system::*;
 pub use tray::*;
 pub use uia::*;
 #[cfg(windows)]

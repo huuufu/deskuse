@@ -24,6 +24,7 @@ use winuse_security::{
     ClientRegistrationRequest, OAuthServer, PolicyEngine, RegisterError, TokenRequest,
 };
 
+use crate::console_api::{self, ConsoleContext, Frame, LocalRoutes};
 use crate::protocol::{
     negotiate_protocol_version, JsonRpcRequest, JsonRpcResponse, McpDispatcher,
     MCP_PROTOCOL_VERSION,
@@ -43,7 +44,8 @@ pub struct McpSession {
     pub ended: bool,
 }
 
-struct OptionalPeer(Option<SocketAddr>);
+/// Address of the other end of the connection, when the request came over one.
+pub(crate) struct OptionalPeer(pub(crate) Option<SocketAddr>);
 
 impl<S> FromRequestParts<S> for OptionalPeer
 where
@@ -69,6 +71,7 @@ pub struct HttpAppState {
     pub dispatcher: Arc<McpDispatcher>,
     pub sessions: DashMap<String, McpSession>,
     pub tunnel: Option<Arc<TunnelManager>>,
+    pub console: ConsoleContext,
 }
 
 async fn add_console_security_headers(mut resp: Response) -> Response {
@@ -402,6 +405,19 @@ pub fn build_http_router(state: Arc<HttpAppState>) -> Router {
         .route("/", get(h_root_redirect))
         .route("/ui", get(h_ui_dashboard))
         .route("/ui/auth", get(h_ui_auth_get).post(h_ui_auth_post))
+        .merge(local_routes().into_router())
+        .layer(middleware::map_response(add_console_security_headers));
+
+    Router::new()
+        .merge(public_api_router)
+        .merge(protected_ui_router)
+        .layer(DefaultBodyLimit::max(MAX_HTTP_BODY_BYTES))
+        .with_state(state)
+}
+
+/// Everything under `/api/local/`: strictly loopback, the console's key, and a CSRF header.
+pub(crate) fn local_routes() -> LocalRoutes {
+    console_api::routes()
         .route("/api/local/status", get(h_local_status))
         .route(
             "/api/local/autostart",
@@ -418,13 +434,6 @@ pub fn build_http_router(state: Arc<HttpAppState>) -> Router {
             "/api/local/approvals/{ticket_id}",
             post(h_local_resolve_approval),
         )
-        .layer(middleware::map_response(add_console_security_headers));
-
-    Router::new()
-        .merge(public_api_router)
-        .merge(protected_ui_router)
-        .layer(DefaultBodyLimit::max(MAX_HTTP_BODY_BYTES))
-        .with_state(state)
 }
 
 pub async fn bind_http_listener(cfg: &AppConfig) -> Result<tokio::net::TcpListener> {
@@ -442,7 +451,12 @@ pub async fn serve_http_listener_with_shutdown<F>(
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
-    let app = build_http_router(state);
+    let app = build_http_router(Arc::clone(&state));
+    let shutdown = async move {
+        shutdown.await;
+        // The server now waits for the open responses, and a stream has no end of its own.
+        state.console.end_streams();
+    };
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
@@ -1295,7 +1309,7 @@ fn is_exact_loopback_host(host_lower: &str, port: u16) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LocalAccessLevel {
+pub(crate) enum LocalAccessLevel {
     /// Loopback + anti-proxy + anti-DNS-rebinding + anti-CSRF checks only (used for `/`, static `/ui`, `/ui/auth`).
     PublicLoopback,
     /// Requires EITHER the ephemeral in-memory `X-WinUse-Console-Token` header OR `Authorization: Bearer <local_bearer_token>`.
@@ -1343,7 +1357,7 @@ fn has_valid_local_bearer(headers: &HeaderMap, state: &HttpAppState) -> bool {
 /// Strictly gate `/ui` and `/api/local/*` against external proxy traffic, LAN clients when bound
 /// to `0.0.0.0`, DNS rebinding, cross-site reads, CSRF simple POSTs, cross-port localhost cookie
 /// leakage, and unauthenticated local processes.
-fn ensure_local_console_access(
+pub(crate) fn ensure_local_console_access(
     headers: &HeaderMap,
     peer: Option<SocketAddr>,
     state: &HttpAppState,
@@ -1452,6 +1466,11 @@ async fn h_local_status(
     headers: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {
     ensure_local_console_access(&headers, peer, &st, LocalAccessLevel::AuthenticatedRead)?;
+    Ok(Json(local_status(&st)))
+}
+
+/// Everything the console shows, as it is now.
+pub(crate) fn local_status(st: &HttpAppState) -> Value {
     let snap = st.runtime.snapshot(30);
     let pairing = st.runtime.current_pairing_code();
     let pending = st.approvals.list_pending();
@@ -1460,21 +1479,15 @@ async fn h_local_status(
         .as_ref()
         .map(|u| format!("{}/mcp", u.trim_end_matches('/')))
         .unwrap_or_else(|| format!("http://{}:{}/mcp", st.cfg.server.host, st.cfg.server.port));
-    // Read-only: seconds since the newest authenticated MCP request of a live session (`null`
-    // when no session exists). Deliberately not a client count: a request without
-    // `Mcp-Session-Id` opens a session of its own, so the number of sessions means little.
-    let last_mcp_request_sec = st
-        .sessions
-        .iter()
-        .map(|s| s.last_seen)
-        .max()
-        .map(|seen| seen.elapsed().as_secs());
     // Read-only: what the desktop guards reported. The console names the emergency-stop
     // hotkey only when it is registered (`hotkey_registered` is null until the guard
     // thread has asked Windows).
     let guards = st.runtime.guard_status();
+    let resumes = st.runtime.resumes_in();
+    let seen = st.runtime.recent_observations();
+    let frames: Vec<Frame> = seen.iter().map(|o| Frame::from(&**o)).collect();
 
-    Ok(Json(json!({
+    json!({
         "runtime": snap,
         "pairing": pairing,
         "mcp_url": mcp_url,
@@ -1486,13 +1499,28 @@ async fn h_local_status(
         "autostart": winuse_win32::autostart_status(),
         "ui_lang": st.runtime.locale().tag(),
         "version": env!("CARGO_PKG_VERSION"),
-        "last_mcp_request_sec": last_mcp_request_sec,
+        "last_mcp_request_sec": last_mcp_request_sec(st),
         "session_grant_ttl_sec": st.policy.session_grant_ttl_sec(),
         "require_auth": st.oauth.require_auth(),
         "require_pairing_code": st.oauth.require_pairing_code(),
         "guards_enabled": guards.guards_enabled,
-        "hotkey_registered": guards.hotkey_registered
-    })))
+        "hotkey_registered": guards.hotkey_registered,
+        // While the person's input has paused the AI: the time until it goes on by itself,
+        // and the whole wait.
+        "resumes_in_ms": resumes.map(|(left, _)| left.as_millis() as u64),
+        "resumes_after_ms": resumes.map(|(_, whole)| whole.as_millis() as u64),
+        // What runs now, and the pictures that can be read, both with the oldest first.
+        "running": st.runtime.running_actions(),
+        "frames": frames
+    })
+}
+
+/// Seconds since the newest authenticated MCP request of a live session (`None` when no session
+/// exists). Deliberately not a client count: a request without `Mcp-Session-Id` opens a session
+/// of its own, so the number of sessions means little.
+pub(crate) fn last_mcp_request_sec(st: &HttpAppState) -> Option<u64> {
+    let newest = st.sessions.iter().map(|s| s.last_seen).max();
+    newest.map(|seen| seen.elapsed().as_secs())
 }
 
 #[derive(Deserialize)]
@@ -1539,12 +1567,7 @@ async fn h_local_latest_frame(
     let Some(obs) = st.runtime.latest_observation() else {
         return Err(StatusCode::NOT_FOUND);
     };
-    Ok(Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, obs.mime_type.as_str())
-        .header(header::CACHE_CONTROL, "no-store")
-        .body(Body::from(obs.image_bytes.clone()))
-        .unwrap())
+    console_api::image_response(&obs)
 }
 
 async fn h_local_rotate_pairing(
@@ -1570,6 +1593,10 @@ async fn h_local_takeover(
     Json(req): Json<TakeoverReq>,
 ) -> Result<Json<Value>, StatusCode> {
     ensure_local_console_access(&headers, peer, &st, LocalAccessLevel::HumanControlOnly)?;
+    // Taking control is always possible. Ending a takeover gives control back, like a resume.
+    if !req.active && refused_after_own_input(&st, "to give control back to the AI") {
+        return Ok(own_input_resume_refused(&st));
+    }
     st.runtime.set_human_takeover(req.active);
     Ok(Json(json!({ "ok": true, "state": st.runtime.state() })))
 }
@@ -1587,12 +1614,34 @@ async fn h_local_estop(
     Ok(Json(json!({ "ok": true, "state": st.runtime.state() })))
 }
 
+/// The console's answers that give the AI more room are taken from a person only: not while,
+/// or right after, this server sent input of its own, which may have pressed the button. The
+/// tray icon, the pill on the desktop and the Windows dialog ask the same.
+pub(crate) fn refused_after_own_input(st: &HttpAppState, what: &str) -> bool {
+    let refused = st
+        .runtime
+        .own_input_just_sent(winuse_common::OWN_INPUT_GUARD_WINDOW);
+    if refused {
+        tracing::warn!(
+            "Refused a request of the console {what}: it arrived while or right after this server sent mouse or keyboard input, and no physical input was seen in between."
+        );
+    }
+    refused
+}
+
+fn own_input_resume_refused(st: &HttpAppState) -> Json<Value> {
+    Json(json!({ "ok": false, "refused": "own_input", "state": st.runtime.state() }))
+}
+
 async fn h_local_resume(
     State(st): State<Arc<HttpAppState>>,
     OptionalPeer(peer): OptionalPeer,
     headers: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {
     ensure_local_console_access(&headers, peer, &st, LocalAccessLevel::HumanControlOnly)?;
+    if refused_after_own_input(&st, "to give control back to the AI") {
+        return Ok(own_input_resume_refused(&st));
+    }
     st.runtime.reset_emergency_stop();
     st.runtime.clear_user_yield();
     Ok(Json(json!({ "ok": true, "state": st.runtime.state() })))
@@ -1658,6 +1707,16 @@ async fn h_local_resolve_approval(
     Json(req): Json<ApprovalDecisionReq>,
 ) -> Result<Json<Value>, StatusCode> {
     ensure_local_console_access(&headers, peer, &st, LocalAccessLevel::HumanControlOnly)?;
+    let allows = matches!(
+        req.decision,
+        ApprovalDecisionKind::ApproveOnce | ApprovalDecisionKind::ApproveSession
+    );
+    if allows && refused_after_own_input(&st, "to allow an action") {
+        // The request still waits. A No is always taken.
+        return Ok(Json(
+            json!({ "ok": false, "refused": "own_input", "ticket_id": ticket_id }),
+        ));
+    }
     let ok = st.approvals.resolve(
         &ticket_id,
         req.decision,
@@ -1745,17 +1804,27 @@ async fn h_ui_auth_post(
     }
 }
 
+#[derive(Deserialize)]
+struct UiQuery {
+    lang: Option<String>,
+}
+
 async fn h_ui_dashboard(
     State(st): State<Arc<HttpAppState>>,
     OptionalPeer(peer): OptionalPeer,
     headers: HeaderMap,
+    Query(query): Query<UiQuery>,
 ) -> Result<Html<&'static str>, StatusCode> {
     ensure_local_console_access(&headers, peer, &st, LocalAccessLevel::PublicLoopback)?;
     // Always serve static, token-free console HTML. The frontend reads its ephemeral token
     // strictly from origin-isolated `sessionStorage` and presents it via `X-WinUse-Console-Token`.
-    // The page is pre-rendered in the server's resolved UI locale; the visitor can switch
-    // language in the browser (kept in localStorage), which never involves the server.
-    Ok(Html(web::console_page(st.runtime.locale())))
+    // The page is pre-rendered in the server's resolved UI locale. Its language switcher reads
+    // the texts of another language from the page in that language; the choice is kept in the
+    // browser (localStorage) and changes nothing here.
+    let asked = query.lang.as_deref().and_then(Locale::from_tag);
+    Ok(Html(web::console_page(
+        asked.unwrap_or_else(|| st.runtime.locale()),
+    )))
 }
 
 fn parse_basic_auth(headers: &HeaderMap) -> Option<(String, String)> {
@@ -1881,6 +1950,7 @@ mod tests {
             shell,
         );
         let dispatcher = McpDispatcher::new(tools);
+        let console = ConsoleContext::new(crate::SettingsStore::new(&cfg));
         let state = Arc::new(HttpAppState {
             cfg: cfg.clone(),
             runtime: Arc::clone(&runtime),
@@ -1890,6 +1960,7 @@ mod tests {
             dispatcher,
             sessions: DashMap::new(),
             tunnel: None,
+            console,
         });
         let console_token = state.runtime.console_token().to_string();
         let app = build_http_router(state);
@@ -2215,7 +2286,7 @@ mod tests {
             "CSP img-src must allow blob: for header-authenticated frame preview"
         );
         let ui_html = String::from_utf8(
-            to_bytes(ui_res.into_body(), 1024 * 256)
+            to_bytes(ui_res.into_body(), 1024 * 512)
                 .await
                 .unwrap()
                 .to_vec(),
@@ -2968,6 +3039,19 @@ mod tests {
                 }
             };
             let lang_attr = format!("<html lang=\"{}\"", loc.tag());
+
+            // The language switcher reads another language from the page in that language. The
+            // server's own language does not change by it, and an unknown one is ignored.
+            for other in Locale::all() {
+                let (status, html) = fetch_html(format!("/ui?lang={}", other.tag())).await;
+                assert_eq!(status, StatusCode::OK);
+                assert!(html.contains(&format!("<html lang=\"{}\"", other.tag())));
+                assert!(html.contains(&format!("<title>{}</title>", other.t("title.console"))));
+                assert!(!html.contains(&console_token));
+            }
+            let (status, html) = fetch_html("/ui?lang=tlh%22%3E".to_string()).await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(html.contains(&lang_attr), "{loc}: unknown language");
 
             let (status, html) = fetch_html("/ui".to_string()).await;
             assert_eq!(status, StatusCode::OK);

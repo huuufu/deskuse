@@ -365,5 +365,16 @@
   "overlay.status.resumes_in": "{sec} 秒後に再開",
   "overlay.status.stopped": "緊急停止中",
   "overlay.resume": "再開",
-  "overlay.stop": "停止"
+  "overlay.stop": "停止",
+  "settings.err.unknown": "この設定はありません。",
+  "settings.err.command_line": "DeskUse の起動時にオプションで指定されています。実行中は変更できません。",
+  "settings.err.environment": "環境変数で指定されています。環境変数は設定より優先されます。",
+  "settings.err.not_on_or_off": "オンかオフのどちらかを指定してください。",
+  "settings.err.range": "{min} から {max} までの整数を指定してください。",
+  "settings.err.choice": "次のいずれかを指定してください: {choices}",
+  "settings.err.not_a_list": "サイトのリストを指定してください。",
+  "settings.err.too_many": "リストに入れられるのは {max} 件までです。",
+  "settings.err.not_a_site": "「{entry}」はサイト名ではありません。example.com、*.example.com、*word* の形で入力してください。",
+  "settings.err.own_input": "保存していません。DeskUse 自身がマウスまたはキーボードを使っていたところでした。もう一度お試しください。",
+  "settings.err.file": "設定ファイルを読み書きできませんでした: {why}"
 }

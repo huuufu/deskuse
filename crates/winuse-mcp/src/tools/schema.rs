@@ -1,5 +1,7 @@
 //! What the model is told about the tools: names, descriptions and parameters.
 
+use std::sync::OnceLock;
+
 use super::*;
 
 /// Model-facing description of `include_ocr`. It must say what happens when the parameter is
@@ -132,9 +134,10 @@ fn hold_arg() -> Value {
     json!({ "type": "integer", "minimum": 0, "maximum": HOLD_MS_MAX, "description": "Hold the button or the keys this long." })
 }
 
-pub(super) fn winuse_super_tool_def(cfg: &AppConfig) -> Value {
-    let mut groups = vec!["GUI Computer Use (observe/find/focus_window/click/move/type/hotkey/scroll/drag/window_control/launch_app/clipboard/wait/read/zoom/point/notify/batch)"];
-    let mut allowed_actions: Vec<&'static str> = vec![
+/// The actions of the unified tool that this configuration offers. One that is turned off is
+/// neither listed nor named.
+pub(super) fn allowed_actions(cfg: &AppConfig) -> Vec<&'static str> {
+    let mut all = vec![
         "observe",
         "list_windows",
         "find",
@@ -158,11 +161,9 @@ pub(super) fn winuse_super_tool_def(cfg: &AppConfig) -> Value {
         "switch_mode",
         "request_human",
     ];
-    if cfg.system_tools.enable_shell {
-        groups.push(
-            "Shell & Processes (shell_start/shell_read/shell_input/shell_kill/sys_list_processes)",
-        );
-        allowed_actions.extend([
+    let tools = &cfg.system_tools;
+    if tools.enable_shell {
+        all.extend([
             "shell_start",
             "shell_read",
             "shell_input",
@@ -170,13 +171,11 @@ pub(super) fn winuse_super_tool_def(cfg: &AppConfig) -> Value {
             "sys_list_processes",
         ]);
     }
-    if cfg.system_tools.enable_filesystem {
-        groups.push("Filesystem (fs_list/fs_read/fs_write/fs_edit/fs_search)");
-        allowed_actions.extend(["fs_list", "fs_read", "fs_write", "fs_edit", "fs_search"]);
+    if tools.enable_filesystem {
+        all.extend(["fs_list", "fs_read", "fs_write", "fs_edit", "fs_search"]);
     }
-    if cfg.system_tools.enable_documents {
-        groups.push("Native Office/PDF/CSV (doc_excel_read/doc_excel_write/doc_word_read/doc_word_write/doc_pdf_read/doc_csv_query)");
-        allowed_actions.extend([
+    if tools.enable_documents {
+        all.extend([
             "doc_excel_read",
             "doc_excel_write",
             "doc_word_read",
@@ -185,31 +184,71 @@ pub(super) fn winuse_super_tool_def(cfg: &AppConfig) -> Value {
             "doc_csv_query",
         ]);
     }
-    if cfg.system_tools.enable_browser {
-        groups.push(if cfg.system_tools.enable_chrome_extension {
-            "Chrome CDP & Web Scrape (browser_list_tabs/browser_navigate/browser_dom_snapshot/browser_scrape; the first three only reach a separate Chrome started with --remote-debugging-port: for the person's own Chrome use the chrome_* actions)"
-        } else {
-            "Chrome CDP & Web Scrape (browser_list_tabs/browser_navigate/browser_dom_snapshot/browser_scrape)"
-        });
-        allowed_actions.extend([
+    if tools.enable_browser {
+        all.extend([
             "browser_list_tabs",
             "browser_navigate",
             "browser_dom_snapshot",
             "browser_scrape",
         ]);
     }
-    // Built from the actions this configuration offers: an action that is turned off is
-    // neither listed nor named.
-    let chrome_actions = chrome_ext::chrome_actions(cfg);
+    if tools.enable_chrome_extension {
+        all.extend(chrome_ext::chrome_actions(cfg));
+    }
+    all
+}
+
+/// Whether an action in the log has a name of this program, in whatever configuration. A client
+/// can ask for an action of any name, and the log keeps the word it used.
+pub(crate) fn is_known_action(name: &str) -> bool {
+    static KNOWN: OnceLock<Vec<&'static str>> = OnceLock::new();
+    let known = KNOWN.get_or_init(|| {
+        let mut everything = AppConfig::default();
+        let tools = &mut everything.system_tools;
+        tools.enable_shell = true;
+        tools.enable_filesystem = true;
+        tools.enable_documents = true;
+        tools.enable_browser = true;
+        tools.enable_chrome_extension = true;
+        tools.chrome_allow_javascript = true;
+        let mut all = allowed_actions(&everything);
+        // The short name of focus_window.
+        all.push("focus");
+        all
+    });
+    known.contains(&name)
+}
+
+pub(super) fn winuse_super_tool_def(cfg: &AppConfig) -> Value {
+    let mut groups = vec!["GUI Computer Use (observe/find/focus_window/click/move/type/hotkey/scroll/drag/window_control/launch_app/clipboard/wait/read/zoom/point/notify/batch)"];
+    if cfg.system_tools.enable_shell {
+        groups.push(
+            "Shell & Processes (shell_start/shell_read/shell_input/shell_kill/sys_list_processes)",
+        );
+    }
+    if cfg.system_tools.enable_filesystem {
+        groups.push("Filesystem (fs_list/fs_read/fs_write/fs_edit/fs_search)");
+    }
+    if cfg.system_tools.enable_documents {
+        groups.push("Native Office/PDF/CSV (doc_excel_read/doc_excel_write/doc_word_read/doc_word_write/doc_pdf_read/doc_csv_query)");
+    }
+    if cfg.system_tools.enable_browser {
+        groups.push(if cfg.system_tools.enable_chrome_extension {
+            "Chrome CDP & Web Scrape (browser_list_tabs/browser_navigate/browser_dom_snapshot/browser_scrape; the first three only reach a separate Chrome started with --remote-debugging-port: for the person's own Chrome use the chrome_* actions)"
+        } else {
+            "Chrome CDP & Web Scrape (browser_list_tabs/browser_navigate/browser_dom_snapshot/browser_scrape)"
+        });
+    }
     let chrome_group = format!(
         "Person's own Chrome via the DeskUse extension, in the background without touching mouse or keyboard, only in tabs of the \"DeskUse\" tab group ({}; refs like e12 come from chrome_read_page/chrome_find, x/y from chrome_screenshot)",
-        chrome_actions.join("/")
+        chrome_ext::chrome_actions(cfg).join("/")
     );
     if cfg.system_tools.enable_chrome_extension {
         groups.push(&chrome_group);
-        allowed_actions.extend(chrome_actions.iter().copied());
     }
 
+    let chrome_actions = chrome_ext::chrome_actions(cfg);
+    let allowed_actions = allowed_actions(cfg);
     // Batch steps are desktop actions; the chrome_* tools are called one by one.
     let step_actions: Vec<&'static str> = allowed_actions
         .iter()

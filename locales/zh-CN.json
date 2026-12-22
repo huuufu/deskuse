@@ -365,5 +365,16 @@
   "overlay.status.resumes_in": "{sec} 秒后恢复",
   "overlay.status.stopped": "已紧急停止",
   "overlay.resume": "恢复",
-  "overlay.stop": "停止"
+  "overlay.stop": "停止",
+  "settings.err.unknown": "没有这项设置。",
+  "settings.err.command_line": "这一项在启动 DeskUse 时用命令行选项指定了，运行期间不能更改。",
+  "settings.err.environment": "这一项由环境变量指定，环境变量优先于设置。",
+  "settings.err.not_on_or_off": "只能是开或关。",
+  "settings.err.range": "必须是 {min} 到 {max} 之间的整数。",
+  "settings.err.choice": "必须是以下之一：{choices}。",
+  "settings.err.not_a_list": "必须是网站列表。",
+  "settings.err.too_many": "列表最多 {max} 项。",
+  "settings.err.not_a_site": "“{entry}”不是网站名。请写成 example.com、*.example.com 或 *word*。",
+  "settings.err.own_input": "没有保存：当时 DeskUse 自己正在使用鼠标或键盘。请再试一次。",
+  "settings.err.file": "无法读取或写入设置文件：{why}"
 }

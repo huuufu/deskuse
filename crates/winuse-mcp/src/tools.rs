@@ -61,6 +61,7 @@ mod wait;
 
 use aim::arg_hwnd;
 use live::Shown;
+pub(crate) use schema::is_known_action;
 use schema::*;
 use trace::{action_name, phase, Trace};
 

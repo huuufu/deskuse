@@ -75,7 +75,7 @@ impl DesktopGuardHandle {
             stop_flag: Arc::new(AtomicBool::new(false)),
             thread_id: Arc::new(AtomicU32::new(0)),
         };
-        runtime.set_resume_after_idle(resume_after_idle(&cfg));
+        apply_live_settings(&runtime, &cfg);
         // The status API and the banner read this; the hotkey result follows from the thread.
         runtime.mark_guards_enabled();
         #[cfg(not(windows))]
@@ -84,8 +84,6 @@ impl DesktopGuardHandle {
         #[cfg(windows)]
         {
             let _ = HOOK_RUNTIME.set(Arc::clone(&runtime));
-            COUNT_REMOTE.store(cfg.count_remote_input, Ordering::Release);
-            start_live_overlay(&runtime, &cfg);
             let stop_flag = Arc::clone(&handle.stop_flag);
             let thread_id = Arc::clone(&handle.thread_id);
             if cfg.enable_human_yield {
@@ -121,6 +119,19 @@ fn post_to(thread_id: &AtomicU32, message: u32) {
 impl Drop for DesktopGuardHandle {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// Put the settings in force that can change while the server runs: whether the AI may touch
+/// anything, whose input interrupts it, the wait before control returns by itself, and what the
+/// overlay draws. The hooks and the hotkeys are set up once, when the guards start.
+pub fn apply_live_settings(runtime: &Arc<RuntimeState>, cfg: &ControlGuardConfig) {
+    runtime.set_look_only(cfg.look_only);
+    runtime.set_resume_after_idle(resume_after_idle(cfg));
+    #[cfg(windows)]
+    {
+        COUNT_REMOTE.store(cfg.count_remote_input, Ordering::Release);
+        start_live_overlay(runtime, cfg);
     }
 }
 

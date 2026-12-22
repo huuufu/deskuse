@@ -103,6 +103,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `motion` (`auto`, `full`, `reduced`) and `show_in_recordings`. The overlay lets
   every click through, never takes the focus and is left out of screenshots and
   screen recordings.
+- The console's API tells the page what happens as it happens
+  (`GET /api/local/events`, server-sent events): actions when they begin and when
+  they end, what is drawn on the desktop, new pictures, the state, approvals and
+  the tunnel. The page had to ask every 1.5 seconds and missed what was shorter.
+- The last 24 pictures the AI saw can be read by their ID
+  (`GET /api/local/frames/<id>`), and the action log page by page
+  (`GET /api/local/actions`, up to 300 entries; the status has the last 30, the
+  actions that run now and the list of the pictures).
+- 24 settings can be read and changed through the console's API
+  (`/api/local/settings`) and no longer only in `config.json`: the overlay, how a
+  person takes over, the picture, the tool groups, approvals and the language.
+  The overlay and the wait before control returns change at once, the rest at the
+  next start. Only a person can change them: the server refuses a change that
+  comes with the token stored on disk, or right after its own mouse or keyboard
+  input. Options of the command line are never written to the file.
+- "Allow similar for 10 minutes" can be taken back. The console's API lists the
+  grants that are in force and ends one of them, or all (`/api/local/grants`);
+  before, only an emergency stop or a takeover ended them early.
+- A diagnostics report (`GET /api/local/diagnostics`): Windows build, screens,
+  guards and hotkeys, the tunnel, the times of the last actions (median and 95th
+  percentile, for each kind of action) and the codes of the last errors. It holds
+  no window titles, paths, addresses or texts of errors, so it can be pasted into
+  an issue.
 
 ### Changed
 
@@ -164,6 +187,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to happen, counts down the time for the answer, and closes itself when the
   question was answered in the console or nobody waits for it any more. Enter,
   Esc and closing it still deny.
+- "Allow once", "Allow similar" and "Resume" in the console are refused while
+  DeskUse sends mouse or keyboard input, and for 1.5 seconds after it unless
+  physical input came in between; the request goes on waiting. The tray icon and
+  the Windows dialog had this rule already. Pause, Stop and Deny always work.
 - An approval says so when the AI gave no reason. It used to show a sentence that
   DeskUse had made up.
 - `control_guard.enable_amber_border` now switches the lit screen edges. The old

@@ -10,23 +10,24 @@ use dashmap::DashMap;
 use serde_json::json;
 use tracing_subscriber::EnvFilter;
 use winuse_common::{
-    build_skill_zip, resolve_locale, AppConfig, Locale, LocaleRequest, RuntimeState, TunnelMode,
-    TunnelStateSnapshot, UiMessage, LANG_AUTO, LANG_ENV_VAR, LEGACY_LANG_ENV_VAR,
+    build_skill_zip, resolve_locale, AppConfig, Locale, LocaleRequest, LocaleSource, RuntimeState,
+    TunnelMode, TunnelStateSnapshot, UiMessage, LANG_AUTO, LANG_ENV_VAR, LEGACY_LANG_ENV_VAR,
 };
 use winuse_isolation::IsolationManager;
 use winuse_mcp::{
     bind_http_listener, detect_tailscale_dns_name, is_system_tailscale_running,
     resolve_cloudflared_exe, resolve_tailscale_exe, resolve_tsnet_exe, run_guest_agent_server,
-    run_stdio_server, serve_http_listener_with_shutdown, HttpAppState, McpDispatcher, ToolRegistry,
-    TunnelManager,
+    run_stdio_server, serve_http_listener_with_shutdown, ConsoleContext, HttpAppState, LockedBy,
+    McpDispatcher, SettingsStore, ToolRegistry, TunnelManager,
 };
 use winuse_security::{ApprovalBroker, OAuthServer, PolicyEngine};
 use winuse_sys::{fs_search, ShellManager};
 use winuse_win32::{
-    autostart_status, init_dpi_awareness, is_process_elevated, is_winrt_ocr_available,
-    list_monitors, list_windows, native_dialog_answer, observe_desktop, set_autostart_enabled,
-    show_native_approval_dialog, try_acquire_single_instance, ApprovalQuestion, DesktopGuardHandle,
-    ObserveParams, ParentProcess, SystemTrayHandle, TrayCallbacks,
+    apply_live_settings, autostart_status, init_dpi_awareness, is_process_elevated,
+    is_winrt_ocr_available, list_monitors, list_windows, native_dialog_answer, observe_desktop,
+    set_autostart_enabled, show_native_approval_dialog, try_acquire_single_instance,
+    ApprovalQuestion, DesktopGuardHandle, ObserveParams, ParentProcess, SystemTrayHandle,
+    TrayCallbacks,
 };
 
 #[derive(Parser, Debug)]
@@ -212,6 +213,49 @@ fn is_console_of_this_pc(address: &str) -> bool {
     host_and_port.is_some_and(|(host, port)| {
         matches!(host, "127.0.0.1" | "localhost" | "[::1]") && port.parse::<u16>().is_ok()
     })
+}
+
+/// Options that stand above `config.json` for this run.
+struct StartOptions {
+    strict_approvals: bool,
+    no_guards: bool,
+    /// What decided the language.
+    language: LocaleSource,
+}
+
+/// The settings the console offers. What an option decided cannot be changed there while the
+/// server runs, and what the desktop guards do with the rest is applied at once.
+fn console_settings(
+    cfg: &AppConfig,
+    runtime: &Arc<RuntimeState>,
+    options: &StartOptions,
+) -> SettingsStore {
+    let language_from = match options.language {
+        LocaleSource::CliFlag => Some(LockedBy::CommandLine),
+        LocaleSource::EnvVar => Some(LockedBy::Environment),
+        LocaleSource::Config | LocaleSource::System | LocaleSource::Fallback => None,
+    };
+    let mut running = cfg.clone();
+    if language_from.is_some() {
+        running.language = runtime.locale().tag().to_string();
+    }
+    let mut settings = SettingsStore::new(&running);
+    if let Some(by) = language_from {
+        settings = settings.locked("language", by);
+    }
+    if options.strict_approvals {
+        settings = settings.locked("autonomous_mode", LockedBy::CommandLine);
+    }
+    let runtime = Arc::clone(runtime);
+    if options.no_guards {
+        // No overlay, no hooks and no hotkeys in this run, whatever the file says. That the AI
+        // may only look does not depend on them.
+        return settings
+            .locked("control_guard", LockedBy::CommandLine)
+            .open("control_guard.look_only")
+            .applied_with(move |guards| runtime.set_look_only(guards.look_only));
+    }
+    settings.applied_with(move |guards| apply_live_settings(&runtime, guards))
 }
 
 fn custom_config_mutex_scope(
@@ -517,6 +561,15 @@ async fn main() -> Result<()> {
             // `tailscale funnel` or sidecar startup.
             let listener = bind_http_listener(&cfg).await?;
             let tunnel_mgr = TunnelManager::new(cfg.clone(), Arc::clone(&runtime));
+            let settings = console_settings(
+                &cfg,
+                &runtime,
+                &StartOptions {
+                    strict_approvals,
+                    no_guards,
+                    language: resolved_locale.source,
+                },
+            );
             let state = Arc::new(HttpAppState {
                 cfg: cfg.clone(),
                 runtime: Arc::clone(&runtime),
@@ -526,6 +579,7 @@ async fn main() -> Result<()> {
                 dispatcher,
                 sessions: DashMap::new(),
                 tunnel: Some(Arc::clone(&tunnel_mgr)),
+                console: ConsoleContext::new(settings),
             });
 
             let http_shutdown = Arc::new(tokio::sync::Notify::new());
@@ -938,7 +992,50 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use winuse_common::GuardStatus;
+    use winuse_common::{GuardStatus, IsolationMode};
+
+    /// An option stands above the file for this run. The console must say so instead of taking a
+    /// change that does nothing the person can see, or that undoes a stricter start.
+    #[test]
+    fn what_an_option_decided_is_locked_in_the_console() {
+        let runtime = RuntimeState::new(IsolationMode::Host);
+        let locks = |strict_approvals, no_guards, language| {
+            let options = StartOptions {
+                strict_approvals,
+                no_guards,
+                language,
+            };
+            let settings = console_settings(&AppConfig::default(), &runtime, &options);
+            [
+                "autonomous_mode",
+                "control_guard.enable_human_yield",
+                "control_guard.overlay.pointer",
+                "language",
+                "system_tools.enable_shell",
+                // Needs no guards.
+                "control_guard.look_only",
+            ]
+            .map(|key| settings.locked_by(key))
+        };
+        let flag = Some(LockedBy::CommandLine);
+        assert_eq!(locks(false, false, LocaleSource::Config), [None; 6]);
+        assert_eq!(
+            locks(true, false, LocaleSource::System),
+            [flag, None, None, None, None, None]
+        );
+        assert_eq!(
+            locks(false, true, LocaleSource::Fallback),
+            [None, flag, flag, None, None, None]
+        );
+        assert_eq!(
+            locks(true, true, LocaleSource::CliFlag),
+            [flag, flag, flag, flag, None, None]
+        );
+        assert_eq!(
+            locks(false, false, LocaleSource::EnvVar)[3],
+            Some(LockedBy::Environment)
+        );
+    }
 
     /// `deskuse serve --port 9000`, started a second time without the option, opened the page
     /// of a port nobody listens on.

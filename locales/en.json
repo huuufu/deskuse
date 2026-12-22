@@ -365,5 +365,16 @@
   "overlay.status.resumes_in": "resumes in {sec} s",
   "overlay.status.stopped": "Emergency stop",
   "overlay.resume": "Resume",
-  "overlay.stop": "Stop"
+  "overlay.stop": "Stop",
+  "settings.err.unknown": "There is no such setting.",
+  "settings.err.command_line": "This was set with an option when DeskUse was started. It cannot be changed while it runs.",
+  "settings.err.environment": "This is set by an environment variable, which stands above the settings.",
+  "settings.err.not_on_or_off": "This can only be on or off.",
+  "settings.err.range": "This has to be a whole number from {min} to {max}.",
+  "settings.err.choice": "This has to be one of: {choices}.",
+  "settings.err.not_a_list": "This has to be a list of sites.",
+  "settings.err.too_many": "This list can have {max} entries at most.",
+  "settings.err.not_a_site": "“{entry}” is not the name of a site. Write example.com, *.example.com or *word*.",
+  "settings.err.own_input": "Not saved: DeskUse itself was using the mouse or the keyboard at that moment. Try again.",
+  "settings.err.file": "The settings file could not be read or written: {why}"
 }
