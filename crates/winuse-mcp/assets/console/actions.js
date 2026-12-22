@@ -108,7 +108,7 @@ const DOING = {
 const DOING_ELSEWHERE = { shell: 'web.now.shell', files: 'web.now.files', web: 'web.now.web' };
 function nowText(now) {
   if (!now) return '';
-  if (now.text) return now.text;
+  if (now.text) return t('overlay.status.notice', { text: now.text }); // the AI's words, not DeskUse's
   const says = DOING[now.kind];
   if (says) return now.name && says.named ? t(says.named, { name: now.name }) : t(says.plain);
   if (!now.action) return '';
@@ -135,28 +135,36 @@ function subject(entry) {
   if (entry.status !== 'ok') return { text: entry.seen || called.text, mono: !entry.seen && called.mono, full: entry.seen || called.full, why: errorText(entry) };
   if (called.text && (called.mono || name === 'launch_app') && name !== 'fs_search') return called;
   const quoted = /'(.*)'/s.exec(text);
+  // What the call names: a control, and only then the window it is in.
+  const named = entry.seen || (entry.in_window ? '' : called.text);
+  const about = (more) => ({ text: named || more || called.text || text, full: text });
   let m;
   switch (name) {
     case 'status':
       return { text: '', full: text };
     case 'click':
-      if (entry.seen) return { text: entry.seen, full: text };
-      if (quoted && quoted[1]) return { text: quoted[1], full: text };
       m = /\((-?\d+),\s*(-?\d+)\)/.exec(text);
-      return { text: m ? m[1] + ', ' + m[2] : text, full: text };
+      return about((quoted && quoted[1]) || called.text || (m ? m[1] + ', ' + m[2] : ''));
     case 'type':
       m = /(\d+) chars/.exec(text);
-      if (entry.seen) return { text: entry.seen, full: text };
-      return { text: m ? t('web.act.chars', { n: numberText(m[1]) }) : text.replace(/^Cursorless UIA SetValue into element /, ''), full: text };
+      return about(m ? t('web.act.chars', { n: numberText(m[1]) }) : '');
+    case 'drag': case 'focus_window':
+      return about(quoted && quoted[1]);
+    case 'window_control':
+      m = /action='(\w+)'/.exec(text);
+      return { text: [called.text, m ? m[1].replace(/_/g, ' ') : ''].filter(Boolean).join(' · ') || text, full: text };
     case 'hotkey':
-      m = /hotkey (.+)$/.exec(text);
-      return { text: m ? m[1] : t('web.act.chars', { n: 1 }), full: text }; // a character is not named
+      m = /^hotkey (.+)$/.exec(text);
+      if (m) return { text: m[1], full: text };
+      m = /^Held (.+) for (\d+) ms$/.exec(text);
+      if (m) return { text: m[1] + ' · ' + msText(m[2]), full: text };
+      return { text: /types a character/.test(text) ? t('web.act.chars', { n: 1 }) : text, full: text }; // which one is not said
     case 'observe':
       m = /(\d+)x(\d+) \((\d+) elements/.exec(text);
       return { text: m ? m[1] + ' × ' + m[2] : text, full: text };
     case 'scroll':
       m = /(up|down|left|right) x(\d+)/.exec(text);
-      return { text: entry.seen || (m ? { up: '↑', down: '↓', left: '←', right: '→' }[m[1]] + ' ' + m[2] : text), full: text };
+      return about(m ? { up: '↑', down: '↓', left: '←', right: '→' }[m[1]] + ' ' + m[2] : '');
     case 'find': case 'read': case 'zoom': case 'move': case 'point': case 'notify':
       return { text: called.text || entry.seen || '', full: text };
     case 'wait':
@@ -164,7 +172,7 @@ function subject(entry) {
       return { text: called.text || (m ? msText(m[1]) : text), full: text };
     case 'batch':
       m = /executed (\d+) steps/.exec(text);
-      return { text: m ? t('web.act.steps', { n: numberText(m[1]) }) : text, full: text };
+      return about(m ? t('web.act.steps', { n: numberText(m[1]) }) : '');
     default:
   }
   m = /^listed (\d+) /.exec(text);
@@ -203,9 +211,10 @@ const PHASES = [
   { id: 'find', name: 'web.part.find' },
   { id: 'act', name: 'web.part.act' },
   { id: 'settle', name: 'web.part.settle' },
+  { id: 'turn', name: 'web.part.turn' },
   { id: 'shot', name: 'web.part.shot' }
 ];
-const PHASE_OF = { approval: 'approval', person: 'approval', focus: 'focus', find: 'find', read: 'act', settle: 'settle', open: 'settle', screenshot: 'shot' };
+const PHASE_OF = { approval: 'approval', person: 'approval', turn: 'turn', focus: 'focus', find: 'find', read: 'act', settle: 'settle', open: 'settle', screenshot: 'shot' };
 function phasesOf(entry) {
   const sum = {};
   let known = 0;
@@ -331,7 +340,8 @@ function takeState(state, reason, inMs, wholeMs) {
   S.resumesWhole = Number(wholeMs) || 0;
   if (state !== 'ready' && state !== 'busy') {
     S.now = null;
-    S.running.clear();
+    // Only what waits for the person goes on.
+    for (const [id, run] of S.running) if (run.action !== 'request_human') S.running.delete(id);
   } else if (state === 'busy') {
     S.touched = Date.now(); // the end of it is not announced
   }
@@ -425,7 +435,7 @@ function takeCue(cue, at) {
       }
       if (cue.point || cue.name) S.aim = { action: cue.action, point: cue.point || (again && S.aim ? S.aim.point : null), target: cue.target || null, name: cue.name || '', at: at };
     } else if (cue.cue === 'point') {
-      S.now = { kind: 'point', name: '', at: at };
+      S.now = { kind: 'point', name: '', at: at, over: at + cue.duration_ms };
     } else if (cue.cue === 'press') {
       markFrame(cue.point);
     } else if (cue.cue === 'typing' && S.now) {

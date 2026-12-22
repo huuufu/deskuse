@@ -102,6 +102,7 @@
 .phase-fill i, .phase-bar--tall i { flex: 1 1 0; min-width: 1px; background: var(--gwu-phase-other); }
 i[data-phase="approval"] { background: var(--gwu-phase-approval) !important; }
 i[data-phase="focus"] { background: var(--gwu-phase-focus) !important; }
+i[data-phase="turn"] { background: var(--gwu-phase-turn) !important; }
 i[data-phase="find"] { background: var(--gwu-phase-find) !important; }
 i[data-phase="act"] { background: var(--gwu-phase-act) !important; }
 i[data-phase="settle"] { background: var(--gwu-phase-settle) !important; }

@@ -380,7 +380,7 @@ impl ToolRegistry {
         let mut outcome = trace.run(self.dispatch(name, &args)).await;
         if let Err(WinUseError::UserControlYielded { reason }) = &outcome {
             let reason = reason.clone();
-            if self.wait_until_control_returns().await {
+            if trace.run(self.wait_until_control_returns()).await {
                 outcome = if only_looks(trace.action()) {
                     trace.run(self.dispatch(name, &args)).await
                 } else {
@@ -445,6 +445,7 @@ impl ToolRegistry {
             return false;
         }
         self.runtime.show_refusal();
+        let _waiting = phase("person");
         let until = Instant::now() + LONGEST;
         loop {
             if self.runtime.ensure_can_act().is_ok() {

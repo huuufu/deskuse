@@ -1523,8 +1523,8 @@ mod tests {
         ] {
             let code = source.split("\nmod tests {").next().unwrap();
             for name in part.captures_iter(code).map(|c| c[1].to_string()) {
-                // Checks, and waiting for another server, are "the rest".
-                let rest = matches!(name.as_str(), "check" | "turn");
+                // Checks are "the rest".
+                let rest = name == "check";
                 assert_eq!(known.contains(&format!(" {name}: ")), !rest, "{name}");
             }
         }

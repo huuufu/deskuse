@@ -213,6 +213,7 @@
   "web.part.find": "查找目标",
   "web.part.act": "操作本身",
   "web.part.settle": "等画面稳定",
+  "web.part.turn": "等其他 AI",
   "web.part.shot": "截取画面",
   "web.part.sum": "合计",
 
@@ -377,7 +378,7 @@
   "web.guide.gemini.link": "Gemini 应用指南",
   "web.guide.local.intro": "智能体会自己启动 DeskUse，不需要地址、隧道和配对码。",
   "web.guide.local.step1": "把下面的内容加入智能体的 MCP 配置。不同智能体的配置文件和格式不一样。",
-  "web.guide.local.note": "由智能体启动的 DeskUse 没有控制台，也没有托盘图标。屏幕顶部的状态条会显示它在做什么，也可以在那里停止它。",
+  "web.guide.local.note": "由智能体启动的 DeskUse 没有控制台，也没有托盘图标。屏幕顶部的状态条会显示它在做什么，按 Ctrl+Alt+F12 可以停止它。它操作时你一动鼠标或键盘，它就会暂停，状态条上会出现“恢复”和“停止”按钮。",
   "web.guide.local.link": "各客户端的配置方法",
   "web.guide.sub_gemini": "网页版和手机版",
   "web.guide.sub_remote": "支持远程 MCP 服务器的应用",

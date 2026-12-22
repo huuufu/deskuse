@@ -213,6 +213,7 @@
   "web.part.find": "対象を探す",
   "web.part.act": "操作そのもの",
   "web.part.settle": "画面の安定待ち",
+  "web.part.turn": "ほかの AI 待ち",
   "web.part.shot": "画像の取得",
   "web.part.sum": "合計",
 
@@ -377,7 +378,7 @@
   "web.guide.gemini.link": "Gemini アプリのガイド",
   "web.guide.local.intro": "エージェントが自分で DeskUse を起動します。アドレスもトンネルもペアリングコードも不要です。",
   "web.guide.local.step1": "次の内容をエージェントの MCP 設定に追加します。ファイルと書式はエージェントによって異なります。",
-  "web.guide.local.note": "エージェントが起動した DeskUse には、コンソールもトレイアイコンもありません。画面上部の表示で、動作の確認と停止ができます。",
+  "web.guide.local.note": "エージェントが起動した DeskUse には、コンソールもトレイアイコンもありません。画面上部の表示で動作を確認でき、Ctrl+Alt+F12 で停止できます。操作中にマウスやキーボードを使うと一時停止し、「再開」と「停止」のボタンが現れます。",
   "web.guide.local.link": "クライアント別の設定",
   "web.guide.sub_gemini": "ウェブとスマートフォン",
   "web.guide.sub_remote": "リモート MCP サーバーに対応するもの",

@@ -213,6 +213,7 @@
   "web.part.find": "Finding the target",
   "web.part.act": "The action",
   "web.part.settle": "Screen settling",
+  "web.part.turn": "Another AI app",
   "web.part.shot": "Picture",
   "web.part.sum": "Total",
 
@@ -377,7 +378,7 @@
   "web.guide.gemini.link": "Gemini app guide",
   "web.guide.local.intro": "The agent starts DeskUse itself. It needs no address, no tunnel and no pairing code.",
   "web.guide.local.step1": "Add this to the MCP configuration of your agent. The file and its format differ from agent to agent.",
-  "web.guide.local.note": "A DeskUse that an agent starts has no console and no tray icon. The pill at the top of the screen shows what it does and stops it.",
+  "web.guide.local.note": "A DeskUse that an agent starts has no console and no tray icon. The pill at the top of the screen shows what it does, and Ctrl+Alt+F12 stops it. When you use your mouse or keyboard while it acts, it pauses, and the pill gets the buttons Resume and Stop.",
   "web.guide.local.link": "Setup for each client",
   "web.guide.sub_gemini": "On the web and on your phone",
   "web.guide.sub_remote": "Anything that takes a remote MCP server",

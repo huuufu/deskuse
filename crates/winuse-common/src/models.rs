@@ -478,6 +478,9 @@ pub struct ActionLogEntry {
     /// The summary of an action that failed says only why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    /// The target is only the window in which it was done: the call named nothing in it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_window: bool,
     /// The picture that was taken at the end of the action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observation_id: Option<String>,
@@ -501,6 +504,7 @@ impl ActionLogEntry {
             batch: None,
             action: None,
             target: None,
+            in_window: false,
             observation_id: None,
             phases: Vec::new(),
         }

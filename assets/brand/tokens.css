@@ -125,6 +125,7 @@
   --gwu-phase-approval: #8b7cf0;
   --gwu-phase-focus: #12a594;
   --gwu-phase-find: #6aa84f;
+  --gwu-phase-turn: #c9853f;
   --gwu-phase-act: #338ced;
   --gwu-phase-settle: #5f6f86; /* waiting, so grey */
   --gwu-phase-shot: #e24d8b;
@@ -182,6 +183,7 @@
     --gwu-phase-approval: #7c3aed;
     --gwu-phase-focus: #0d9488;
     --gwu-phase-find: #4d7c0f;
+    --gwu-phase-turn: #a85b14;
     --gwu-phase-act: #2563eb;
     --gwu-phase-settle: #8292a8; /* waiting, so grey */
     --gwu-phase-shot: #c2378f;
@@ -237,6 +239,7 @@
   --gwu-phase-approval: #7c3aed;
   --gwu-phase-focus: #0d9488;
   --gwu-phase-find: #4d7c0f;
+  --gwu-phase-turn: #a85b14;
   --gwu-phase-act: #2563eb;
   --gwu-phase-settle: #8292a8;
   --gwu-phase-shot: #c2378f;

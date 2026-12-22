@@ -334,12 +334,12 @@ function createScene(host) {
         fly(c.point);
         showTarget(c.target);
         targetGoes(c.duration_ms);
-        if (c.text) {
-          pills[2].replaceChildren(document.createTextNode(c.text));
-          labelWidth[2] = pills[2].offsetWidth;
-          say(2);
-          restTimer = setTimeout(() => fade(label, false), c.duration_ms);
-        }
+        pills[2].replaceChildren(document.createTextNode(c.text || t('overlay.here')));
+        labelWidth[2] = pills[2].offsetWidth;
+        say(2);
+        restTimer = setTimeout(() => fade(label, false), c.duration_ms);
+        clearTimeout(lingerTimer);
+        lingerTimer = setTimeout(clear, Math.max(options.linger, c.duration_ms + 500));
         break;
       case 'done':
         busy = false;

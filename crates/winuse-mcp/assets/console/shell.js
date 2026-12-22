@@ -92,7 +92,7 @@ function controlState(now) {
   if (S.engine === 'human_takeover') return 'takeover';
   if (S.engine === 'user_yielded') return 'yielded';
   if (S.approvals.length) return 'approval';
-  if (S.running.size || now - S.touched < AI_LINGER_MS) return 'ai';
+  if (S.running.size || now - S.touched < AI_LINGER_MS || (S.now && now < S.now.over)) return 'ai';
   return 'ready';
 }
 function secondsLeft(now) {
@@ -104,7 +104,7 @@ function pillWords(state, now) {
     case 'loading': return [t('web.state.loading'), ''];
     case 'offline': return [t('web.state.offline'), link.heard ? t('web.state.last_seen', { ago: agoText((now - link.heard) / 1000) }) : ''];
     case 'estop': return [t('overlay.status.stopped'), t('web.state.until_resume')];
-    case 'takeover': return [t('overlay.status.paused'), t('web.state.until_resume')];
+    case 'takeover': return [S.status.asked_for ? t('overlay.status.notice', { text: S.status.asked_for }) : t('overlay.status.paused'), t('web.state.until_resume')];
     case 'yielded': return [t('overlay.status.paused'), S.resumesAt ? t('overlay.status.resumes_in', { sec: secondsLeft(now) }) : t('web.state.until_resume')];
     case 'approval': return [t('overlay.status.approval'), S.approvals.length > 1 ? t('web.approval.count', { n: S.approvals.length }) : ''];
     case 'ready':
@@ -131,7 +131,9 @@ function renderNow() {
   const [title, detail] = pillWords(state, now);
   setText($('ctlTitle'), title);
   setText($('ctlDetail'), detail);
-  setAttr($('ctlTitle'), 'title', state === 'yielded' && S.reason ? t('web.control.reason', { reason: S.reason }) : '');
+  // Words of the AI can be longer than the pill.
+  const own = state === 'takeover' || (state === 'ai' && S.now && S.now.notice) ? title : '';
+  setAttr($('ctlTitle'), 'title', state === 'yielded' && S.reason ? t('web.control.reason', { reason: S.reason }) : own);
   setAttr(box, 'data-client', S.clientSeen ? 'some' : 'none');
   setAttr(box, 'data-idle', state === 'ai' && title === t('overlay.status.thinking') ? 'true' : 'false');
   if (state === 'yielded') {

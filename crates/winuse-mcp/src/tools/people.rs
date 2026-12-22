@@ -85,9 +85,11 @@ impl ToolRegistry {
             .min(ANSWER_MAX);
         self.runtime.hand_over(prompt);
         let until = Instant::now() + patience;
+        let waiting = phase("person");
         while self.runtime.state() == EngineState::HumanTakeover && Instant::now() < until {
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
+        drop(waiting);
         let asked = format!("requested human intervention: {}", truncate(prompt, 80));
         match self.runtime.state() {
             EngineState::HumanTakeover => Ok((

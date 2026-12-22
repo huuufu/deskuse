@@ -29,6 +29,7 @@ pub(super) struct Trace {
     tool: String,
     action: String,
     target: Option<String>,
+    in_window: bool,
     /// The model said why it wants this.
     has_reason: bool,
     started: Instant,
@@ -46,7 +47,7 @@ impl Trace {
         // names what runs, not what the client would like the person to read.
         let merged = is_unified(tool).then(|| merge_unified_args(args));
         let args = merged.as_ref().unwrap_or(args);
-        let target = action_target(&action, args);
+        let (target, in_window) = action_target(&action, args).unzip();
         Arc::new(Self {
             id: runtime.begin_action(&action, target.clone(), batch),
             runtime: Arc::clone(runtime),
@@ -54,6 +55,7 @@ impl Trace {
             tool: tool.to_string(),
             action,
             target,
+            in_window: in_window == Some(true),
             has_reason: text_arg(args, "reason").is_some(),
             started: Instant::now(),
             phases: Mutex::default(),
@@ -97,6 +99,7 @@ impl Trace {
             batch: self.batch,
             action: Some(self.action.clone()),
             target: self.target.clone(),
+            in_window: self.in_window,
             observation_id: self.picture.lock().take(),
             phases: std::mem::take(&mut *self.phases.lock()),
         }
@@ -218,18 +221,21 @@ fn target_arguments(action: &str, args: &Value) -> &'static [&'static str] {
         "find" => &["find", "target_window"],
         "wait" => &["find", "wait_for_window_title", "path", "target_window"],
         "drag" if !given("start_element_id") => &["start_find", "target_window"],
-        "observe" | "focus_window" | "focus" | "click" | "move" | "type" | "hotkey" | "scroll"
-        | "drag" | "window_control" | "batch" | "read" | "zoom" | "point" => &["target_window"],
+        "observe" | "focus_window" | "click" | "move" | "type" | "hotkey" | "scroll" | "drag"
+        | "window_control" | "batch" | "read" | "zoom" | "point" => &["target_window"],
         _ if action.starts_with("fs_") || action.starts_with("doc_") => &["path"],
         _ => &[],
     }
 }
 
 /// What a call is about, for the person who watches. Never what is typed or written: that can
-/// be a password.
-fn action_target(action: &str, args: &Value) -> Option<String> {
+/// be a password. True when that is only the window in which something is done.
+fn action_target(action: &str, args: &Value) -> Option<(String, bool)> {
     let mut names = target_arguments(action, args).iter();
-    let mut target = names.find_map(|name| text_arg(args, name))?.to_string();
+    let (name, target) = names.find_map(|name| Some((*name, text_arg(args, name)?)))?;
+    let about_it = matches!(action, "observe" | "focus_window" | "window_control");
+    let in_window = name == "target_window" && !about_it;
+    let mut target = target.to_string();
     if action == "launch_app" {
         // What a program is told to do can say more than its name.
         let told = args.get("args").and_then(Value::as_array);
@@ -238,7 +244,7 @@ fn action_target(action: &str, args: &Value) -> Option<String> {
             target.push_str(arg);
         }
     }
-    Some(truncate(&target, TARGET_MAX_CHARS))
+    Some((truncate(&target, TARGET_MAX_CHARS), in_window))
 }
 
 #[cfg(test)]
@@ -428,14 +434,23 @@ mod tests {
                 Some("Notes"),
             ),
         ] {
-            assert_eq!(
-                action_target(action, &args).as_deref(),
-                target,
-                "{action} {args}"
-            );
+            let named = action_target(action, &args).map(|(target, _)| target);
+            assert_eq!(named.as_deref(), target, "{action} {args}");
         }
-        let long = action_target("shell_start", &json!({"command": "x".repeat(900)})).unwrap();
+        let long = json!({"command": "x".repeat(900)});
+        let (long, _) = action_target("shell_start", &long).unwrap();
         assert!(long.len() < 320, "{}", long.len());
+        // A window is what an observe is about. For a click it is only where that happens.
+        let in_window = |action, args| action_target(action, &args).unwrap().1;
+        assert!(in_window(
+            "click",
+            json!({"x": 1, "y": 2, "target_window": "Notes"})
+        ));
+        assert!(!in_window(
+            "click",
+            json!({"find": "Save", "target_window": "Notes"})
+        ));
+        assert!(!in_window("observe", json!({"target_window": "Notes"})));
     }
 
     /// A client can send arguments the action does not use, and give the ones it uses twice.
