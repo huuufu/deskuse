@@ -421,9 +421,9 @@ fn with_popups(window: &WindowInfo, popups: &[(isize, Rect)]) -> Rect {
 }
 
 /// What floats above a window: menus, lists and dialogs, with their places.
-struct Floating {
+pub(super) struct Floating {
     /// What the AI may look into.
-    open: Vec<(isize, Rect)>,
+    pub open: Vec<(isize, Rect)>,
     /// What it must not see anything of: the dialog "Recovery key" of a program whose window
     /// has a harmless title.
     closed: Vec<(isize, Rect)>,
@@ -497,7 +497,7 @@ impl ToolRegistry {
     }
 
     /// What floats above a window, and which part of it the AI may see.
-    fn floating_above(&self, window: &WindowInfo) -> Floating {
+    pub(super) fn floating_above(&self, window: &WindowInfo) -> Floating {
         let (open, closed) = floating_popups(window.hwnd)
             .into_iter()
             .partition(|(hwnd, _)| {

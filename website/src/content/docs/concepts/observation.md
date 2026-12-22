@@ -173,6 +173,8 @@ The checks for sensitive windows, password fields and the policy are the same as
 | `read` | The text of a window, of one control, or with `selection` of what is selected, also what is scrolled out of sight | 8,000 characters per call by default, at most 40,000. `offset` goes on from there, and a negative one counts from the end. A terminal is read from its end. |
 | `zoom` | A part of the screen in full resolution, enlarged up to three times | The image stays within `max_image_edge`. Coordinates in it can be used in the next call. |
 
+A window that is there for one text, a page or an editor, gives that text. Any other window gives what all of its controls and fields say. An open dialog comes first. `text_of` says which of the two it is.
+
 `read` asks the program in several ways and says in `method` which one worked: the document that UI Automation offers (`ui_automation`), the text that the main control tells Windows (`window_text`), what all controls say, row by row (`controls`; for one control, such as a label, what it says itself), or the pixels (`ocr`). None of them needs the window in front. The last one returns only what is scrolled into view, and what it reads can be old when a browser is covered completely.
 
 Both hide what an observation hides. A sensitive window is refused, and while a sensitive dialog of a window is open, the text of that window as a whole is refused too. Both work on the desktop of this PC only, not in a guest.

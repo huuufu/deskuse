@@ -113,7 +113,8 @@ use windows::Win32::UI::Accessibility::{
     IUIAutomationSelectionItemPattern, IUIAutomationTextPattern, IUIAutomationTogglePattern,
     IUIAutomationValuePattern, TreeScope_Children, TreeScope_Descendants, TreeScope_Subtree,
     UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId, UIA_CheckBoxControlTypeId,
-    UIA_ControlTypePropertyId, UIA_DataItemControlTypeId, UIA_ExpandCollapsePatternId,
+    UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId, UIA_DataItemControlTypeId,
+    UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_ExpandCollapsePatternId,
     UIA_InvokePatternId, UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId,
     UIA_IsTextPatternAvailablePropertyId, UIA_LegacyIAccessiblePatternId,
     UIA_ListItemControlTypeId, UIA_MenuBarControlTypeId, UIA_MenuControlTypeId,
@@ -121,13 +122,16 @@ use windows::Win32::UI::Accessibility::{
     UIA_ScrollHorizontallyScrollablePropertyId, UIA_ScrollPatternId, UIA_ScrollPatternNoScroll,
     UIA_ScrollVerticallyScrollablePropertyId, UIA_SelectionItemPatternId, UIA_TabItemControlTypeId,
     UIA_TextPatternId, UIA_TogglePatternId, UIA_ToolBarControlTypeId, UIA_TreeItemControlTypeId,
-    UIA_ValuePatternId, UIA_CONTROLTYPE_ID, UIA_E_NOTSUPPORTED, UIA_E_TIMEOUT, UIA_PATTERN_ID,
+    UIA_ValuePatternId, UIA_ValueValuePropertyId, UIA_CONTROLTYPE_ID, UIA_E_NOTSUPPORTED,
+    UIA_E_TIMEOUT, UIA_PATTERN_ID,
 };
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
 
 #[cfg(windows)]
-use crate::page::{find_in_page, page_at, InPage, LOOKS_FOR};
+use crate::page::{find_in_page, is_page, page_at, InPage, LOOKS_FOR};
+#[cfg(windows)]
+use crate::window_text::{document_of, main_control};
 
 /// Which controls are asked for, when not all of them are.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -310,6 +314,12 @@ enum UiaCommand {
         max_chars: usize,
         cancel: Arc<AtomicBool>,
         reply: mpsc::Sender<TextAnswer>,
+    },
+    ReadWindow {
+        hwnd: isize,
+        max_chars: usize,
+        cancel: Arc<AtomicBool>,
+        reply: mpsc::Sender<Result<WindowText, String>>,
     },
     Reveal {
         hwnd: isize,
@@ -627,8 +637,6 @@ pub type TextAnswer = Result<Option<String>, String>;
 /// Whose text to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextOf {
-    /// The document in a window: a page, a text, the output of a terminal.
-    Window(isize),
     /// The control at a point of the screen.
     Point(i32, i32),
     /// A control of a window that others may lie over.
@@ -637,22 +645,59 @@ pub enum TextOf {
     Selection(isize),
 }
 
+/// The text of a field in a window, and where the field is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FieldText {
+    pub rect: Rect,
+    pub text: String,
+}
+
+/// The text that a window has, as far as its program tells it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WindowText {
+    /// The one that the window is there for: the page of a browser, the text in an editor.
+    pub document: Option<String>,
+    /// UI Automation knows nothing of this document; its control has told it to Windows.
+    pub told_windows: bool,
+    /// Without one: what is in the fields that do not say it as their value, the largest first.
+    pub fields: Vec<FieldText>,
+    /// This is a browser, and its page has not told a word.
+    pub silent_page: bool,
+}
+
 /// Longest wait for the text of a control.
 const READ_LIMIT: Duration = Duration::from_millis(2_500);
 
-/// What a window, a control or a selection contains, also what is scrolled out of sight. At
-/// most `max_chars` characters. A password field is an error.
+/// What a control or a selection contains, also what is scrolled out of sight. At most
+/// `max_chars` characters. A password field is an error.
 pub fn uia_read_text(source: TextOf, max_chars: usize) -> TextAnswer {
+    ask_to_read(|cancel, reply| UiaCommand::ReadText {
+        source,
+        max_chars,
+        cancel,
+        reply,
+    })
+}
+
+/// The document in window `hwnd`, else the texts of its fields, also what is scrolled out of
+/// sight. At most `max_chars` characters of each.
+pub fn uia_read_window(hwnd: isize, max_chars: usize) -> Result<WindowText, String> {
+    ask_to_read(|cancel, reply| UiaCommand::ReadWindow {
+        hwnd,
+        max_chars,
+        cancel,
+        reply,
+    })
+}
+
+fn ask_to_read<T>(
+    question: impl FnOnce(Arc<AtomicBool>, mpsc::Sender<Result<T, String>>) -> UiaCommand,
+) -> Result<T, String> {
     let cancel = Arc::new(AtomicBool::new(false));
     let (reply_tx, reply_rx) = mpsc::channel();
     worker()
         .tx
-        .send(UiaCommand::ReadText {
-            source,
-            max_chars,
-            cancel: Arc::clone(&cancel),
-            reply: reply_tx,
-        })
+        .send(question(Arc::clone(&cancel), reply_tx))
         .map_err(|_| "UIA worker channel closed".to_string())?;
     reply_rx.recv_timeout(READ_LIMIT).unwrap_or_else(|_| {
         cancel.store(true, Ordering::Release);
@@ -1021,6 +1066,9 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                     UiaCommand::ReadText { reply, .. } => {
                         let _ = reply.send(Err("IUIAutomation unavailable".to_string()));
                     }
+                    UiaCommand::ReadWindow { reply, .. } => {
+                        let _ = reply.send(Err("IUIAutomation unavailable".to_string()));
+                    }
                     UiaCommand::Reveal { reply, .. } => {
                         let _ = reply.send(Err("IUIAutomation unavailable".to_string()));
                     }
@@ -1136,6 +1184,22 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                     }
                     limit(READ_LIMIT);
                     let _ = reply.send(read_text_impl(uia, source, max_chars));
+                }
+                UiaCommand::ReadWindow {
+                    hwnd,
+                    max_chars,
+                    cancel,
+                    reply,
+                } => {
+                    if cancel.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    // A program in the middle of an action answers little, and late.
+                    limit(match is_left_alone(hwnd) {
+                        true => PROBE_LIMIT,
+                        false => READ_LIMIT,
+                    });
+                    let _ = reply.send(read_window_impl(uia, hwnd, max_chars, &cancel));
                 }
                 UiaCommand::Reveal {
                     hwnd,
@@ -1907,7 +1971,6 @@ unsafe fn is_secret(el: &IUIAutomationElement) -> bool {
 unsafe fn read_text_impl(uia: &IUIAutomation, source: TextOf, max_chars: usize) -> TextAnswer {
     let failed = |e: windows::core::Error| format!("UI Automation failed (0x{:08X})", e.code().0);
     let el = match source {
-        TextOf::Window(hwnd) => uia.ElementFromHandle(HWND(hwnd as *mut std::ffi::c_void)),
         TextOf::Point(x, y) => control_at(uia, (x, y)),
         TextOf::Selection(_) => uia.GetFocusedElement(),
         TextOf::Control(control) => return text_in(uia, &find_control(uia, control)?, max_chars),
@@ -1927,7 +1990,7 @@ unsafe fn read_text_impl(uia: &IUIAutomation, source: TextOf, max_chars: usize) 
     text_in(uia, &el, max_chars)
 }
 
-/// What a control contains, or the largest document inside of it.
+/// What a control contains, or the text inside of it that it is only a frame around.
 #[cfg(windows)]
 unsafe fn text_in(uia: &IUIAutomation, el: &IUIAutomationElement, max_chars: usize) -> TextAnswer {
     let failed = |e: windows::core::Error| format!("UI Automation failed (0x{:08X})", e.code().0);
@@ -1937,35 +2000,242 @@ unsafe fn text_in(uia: &IUIAutomation, el: &IUIAutomationElement, max_chars: usi
     if let Some(text) = text_of(el, max_chars) {
         return Ok(Some(text));
     }
-    // The control is only a frame around the text. Many small things in it know their text
-    // too, a tab or a label; the one that takes the most room is the document.
-    let has = |property, value: VARIANT| uia.CreatePropertyCondition(property, &value);
-    let shown = has(UIA_IsOffscreenPropertyId, VARIANT::from(false)).map_err(failed)?;
-    let texts = has(UIA_IsTextPatternAvailablePropertyId, VARIANT::from(true)).map_err(failed)?;
-    let question = uia.CreateAndCondition(&texts, &shown).map_err(failed)?;
-    let known = uia.CreateCacheRequest().map_err(failed)?;
-    known
-        .AddProperty(UIA_BoundingRectanglePropertyId)
+    let at = el.CurrentBoundingRectangle().map_err(failed)?;
+    let whole = Rect::new(at.left, at.top, at.right, at.bottom);
+    let (parts, controls) = texts_in(uia, el, whole).map_err(failed)?;
+    let main = documents(&parts, whole, false);
+    Ok(first_text(&main, &controls, max_chars))
+}
+
+/// The texts in window `hwnd`: its document, or what is in its fields.
+#[cfg(windows)]
+unsafe fn read_window_impl(
+    uia: &IUIAutomation,
+    hwnd: isize,
+    max_chars: usize,
+    cancel: &AtomicBool,
+) -> Result<WindowText, String> {
+    let failed = |e: windows::core::Error| format!("UI Automation failed (0x{:08X})", e.code().0);
+    let root = uia
+        .ElementFromHandle(HWND(hwnd as *mut std::ffi::c_void))
         .map_err(failed)?;
-    let all = el
-        .FindAllBuildCache(TreeScope_Descendants, &question, &known)
-        .map_err(failed)?;
-    let mut parts = Vec::new();
-    for n in 0..all.Length().map_err(failed)? {
-        let part = all.GetElement(n).map_err(failed)?;
-        let at = part.CachedBoundingRectangle().map_err(failed)?;
-        parts.push((Rect::new(at.left, at.top, at.right, at.bottom).area(), part));
+    if is_secret(&root) {
+        return Err("it cannot be told whether this is a password field".into());
     }
-    parts.sort_by_key(|(area, _)| std::cmp::Reverse(*area));
-    // The largest one can be empty, a new page for example; then the next one counts.
-    for (_, part) in parts.iter().take(4) {
-        if !is_secret(part) {
-            if let Some(text) = text_of(part, max_chars) {
-                return Ok(Some(text));
-            }
+    let is_browser = is_page(hwnd);
+    let mut tries = match is_browser && collect::is_new_browser_window(hwnd) {
+        true => collect::BROWSER_TRIES,
+        false => 0,
+    };
+    let at = root.CurrentBoundingRectangle().map_err(failed)?;
+    let whole = Rect::new(at.left, at.top, at.right, at.bottom);
+    let (parts, controls) = loop {
+        let (parts, controls) = texts_in(uia, &root, whole).map_err(failed)?;
+        let main = documents(&parts, whole, is_browser);
+        if let Some(text) = first_text(&main, &controls, max_chars) {
+            return Ok(WindowText {
+                document: Some(text),
+                ..WindowText::default()
+            });
+        }
+        if tries == 0 || cancel.load(Ordering::Acquire) {
+            break (parts, controls);
+        }
+        tries -= 1;
+        std::thread::sleep(collect::BROWSER_NEEDS);
+    };
+    let mut fields = Vec::new();
+    for (part, control) in parts.iter().zip(&controls) {
+        if fields.len() >= FIELDS_READ || cancel.load(Ordering::Acquire) {
+            break;
+        }
+        if part.says_more_than_its_value() {
+            let at = control.CachedBoundingRectangle().map_err(failed)?;
+            let rect = Rect::new(at.left, at.top, at.right, at.bottom);
+            let text = text_of(control, max_chars);
+            fields.extend(text.map(|text| FieldText { rect, text }));
         }
     }
-    Ok(None)
+    let mut found = WindowText {
+        fields,
+        silent_page: is_browser,
+        ..WindowText::default()
+    };
+    // Many editors tell their text only to Windows.
+    let unknown = |(_, place): &(isize, Rect)| {
+        let (x, y) = place.center();
+        !is_browser && !parts.iter().any(|part| part.rect.contains(x, y))
+    };
+    if let Some((control, rect)) = main_control(hwnd).filter(unknown) {
+        let text = document_of(control, max_chars);
+        if fills(rect, whole) && !is_in_a_form(&parts, rect) {
+            found.told_windows = text.is_some();
+            found.document = text;
+        } else {
+            found
+                .fields
+                .extend(text.map(|text| FieldText { rect, text }));
+        }
+    }
+    Ok(found)
+}
+
+/// Whether a part is what a window, or a frame, is there for: at least half of it.
+#[cfg(any(windows, test))]
+fn fills(part: Rect, whole: Rect) -> bool {
+    part.area() * 2 >= whole.area()
+}
+
+/// So many fields of one window are asked for their text.
+#[cfg(windows)]
+const FIELDS_READ: usize = 24;
+
+/// A control that has a text of its own, or a place for one.
+#[cfg(any(windows, test))]
+#[derive(Debug, Clone, Default)]
+struct TextPart {
+    /// The part of it that is inside of what is read.
+    rect: Rect,
+    kind: PartKind,
+    /// What it says as its value, when that is not too long to be shown with the control.
+    value: String,
+    is_password: bool,
+}
+
+#[cfg(any(windows, test))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum PartKind {
+    /// A place to write into.
+    Field,
+    /// A page, or a text with a layout.
+    Document,
+    /// A field with a list of entries for it.
+    Choice,
+    #[default]
+    Other,
+}
+
+#[cfg(any(windows, test))]
+impl TextPart {
+    /// Whether the controls of a window leave out what is in it.
+    fn says_more_than_its_value(&self) -> bool {
+        let is_for_text = matches!(self.kind, PartKind::Field | PartKind::Document);
+        is_for_text && self.value.is_empty() && !self.is_password
+    }
+}
+
+/// The parts that a window, or a frame, is there for: those that fill at least half of it, and
+/// the pages of a browser however small its window is. The most likely one comes first.
+#[cfg(any(windows, test))]
+fn documents(parts: &[TextPart], whole: Rect, is_browser: bool) -> Vec<usize> {
+    let is_shown = |n: &usize| !parts[*n].is_password && parts[*n].kind != PartKind::Choice;
+    let all = || (0..parts.len()).filter(is_shown);
+    let pages = all().filter(|&n| is_browser && parts[n].kind == PartKind::Document);
+    let mut found: Vec<usize> = pages.collect();
+    for n in all() {
+        let rect = parts[n].rect;
+        if fills(rect, whole) && !found.contains(&n) && !is_in_a_form(parts, rect) {
+            found.push(n);
+        }
+    }
+    found
+}
+
+/// Whether a text is one of the fields of a form: large notes under a name and an address, or a
+/// mail under its subject. One other field can be there to search with, and two to find and
+/// replace. Those with a list are in the tool bar of every editor, for the font and its size.
+#[cfg(any(windows, test))]
+fn is_in_a_form(parts: &[TextPart], text: Rect) -> bool {
+    let is_inside = |part: &TextPart, whole: Rect| {
+        let (x, y) = part.rect.center();
+        whole.contains(x, y)
+    };
+    let of_a_choice = |part: &TextPart| {
+        let mut choices = parts.iter().filter(|other| other.kind == PartKind::Choice);
+        choices.any(|choice| is_inside(part, choice.rect))
+    };
+    let others = parts.iter().filter(|part| {
+        part.kind == PartKind::Field && !is_inside(part, text) && !of_a_choice(part)
+    });
+    let (mut all, mut filled_in) = (0, 0);
+    for part in others {
+        all += 1;
+        filled_in += i32::from(!part.value.is_empty());
+    }
+    filled_in >= 2 || all >= 3
+}
+
+/// The text of the first of these controls that has one. The largest can be empty, a new page
+/// for example; then the next one counts.
+#[cfg(windows)]
+unsafe fn first_text(
+    which: &[usize],
+    controls: &[IUIAutomationElement],
+    max_chars: usize,
+) -> Option<String> {
+    let mut likely = which.iter().take(4);
+    likely.find_map(|&n| text_of(&controls[n], max_chars))
+}
+
+/// The controls inside of another one that have a text of their own, or a place for one, and
+/// can be seen. The largest come first.
+#[cfg(windows)]
+unsafe fn texts_in(
+    uia: &IUIAutomation,
+    el: &IUIAutomationElement,
+    whole: Rect,
+) -> windows::core::Result<(Vec<TextPart>, Vec<IUIAutomationElement>)> {
+    let has = |property, value: VARIANT| uia.CreatePropertyCondition(property, &value);
+    let is = |kind: UIA_CONTROLTYPE_ID| has(UIA_ControlTypePropertyId, VARIANT::from(kind.0));
+    let texts = uia.CreateOrConditionFromNativeArray(&[
+        Some(has(
+            UIA_IsTextPatternAvailablePropertyId,
+            VARIANT::from(true),
+        )?),
+        Some(is(UIA_EditControlTypeId)?),
+        Some(is(UIA_ComboBoxControlTypeId)?),
+    ])?;
+    let shown = has(UIA_IsOffscreenPropertyId, VARIANT::from(false))?;
+    let question = uia.CreateAndCondition(&texts, &shown)?;
+    let known = uia.CreateCacheRequest()?;
+    for property in [
+        UIA_BoundingRectanglePropertyId,
+        UIA_ControlTypePropertyId,
+        UIA_IsPasswordPropertyId,
+        UIA_ValueValuePropertyId,
+    ] {
+        known.AddProperty(property)?;
+    }
+    let all = el.FindAllBuildCache(TreeScope_Descendants, &question, &known)?;
+    let mut found = Vec::new();
+    for n in 0..all.Length()? {
+        let control = all.GetElement(n)?;
+        let at = control.CachedBoundingRectangle()?;
+        let at = Rect::new(at.left, at.top, at.right, at.bottom);
+        let Some(rect) = at.intersection(whole) else {
+            continue;
+        };
+        let is_password = control.CachedIsPassword().map_or(true, |b| b.as_bool());
+        let value = match is_password {
+            true => None,
+            false => collect::value_of(&control),
+        };
+        let kind = control.CachedControlType()?;
+        let part = TextPart {
+            rect,
+            kind: match kind {
+                kind if kind == UIA_EditControlTypeId => PartKind::Field,
+                kind if kind == UIA_DocumentControlTypeId => PartKind::Document,
+                kind if kind == UIA_ComboBoxControlTypeId => PartKind::Choice,
+                _ => PartKind::Other,
+            },
+            value: value.unwrap_or_default(),
+            is_password,
+        };
+        found.push((part, control));
+    }
+    found.sort_by_key(|(part, _)| std::cmp::Reverse(part.rect.area()));
+    Ok(found.into_iter().unzip())
 }
 
 /// What is selected in a control.
@@ -2001,7 +2271,15 @@ unsafe fn text_of(el: &IUIAutomationElement, max_chars: usize) -> Option<String>
     });
     text.ok()
         .map(|t| t.to_string().chars().take(max_chars).collect::<String>())
-        .filter(|t| !t.trim().is_empty())
+        .filter(|text| has_words(text))
+}
+
+/// Whether a text says anything. A picture in it is one sign that stands for something else,
+/// and a page that only draws consists of such.
+#[cfg(any(windows, test))]
+fn has_words(text: &str) -> bool {
+    const A_THING: char = '\u{FFFC}';
+    text.chars().any(|c| !c.is_whitespace() && c != A_THING)
 }
 
 #[cfg(windows)]
@@ -2133,6 +2411,63 @@ mod tests {
             let to = scroll_position(0.0, view, length, 3, false);
             assert!((0.0..=100.0).contains(&to), "{view} {length}: {to}");
         }
+    }
+
+    fn part(kind: PartKind, value: &str, at: [i32; 4]) -> TextPart {
+        TextPart {
+            rect: Rect::new(at[0], at[1], at[2], at[3]),
+            kind,
+            value: value.into(),
+            is_password: false,
+        }
+    }
+
+    /// The largest text of a window was taken for its document, however small it was: the answer
+    /// to `read` was one field of a form.
+    #[test]
+    fn a_document_is_what_a_window_is_there_for() {
+        use PartKind::{Choice, Document, Field, Other};
+        let window = Rect::new(0, 0, 1000, 700);
+        let main = |parts: &[TextPart], is_browser| documents(parts, window, is_browser);
+        // An editor with a side bar and tool bars, in which a font and its size are chosen.
+        let editor = [
+            part(Document, "", [220, 60, 1000, 670]),
+            part(Choice, "Calibri", [300, 10, 420, 34]),
+            part(Field, "Calibri", [302, 12, 400, 32]),
+            part(Choice, "11", [430, 10, 480, 34]),
+            part(Field, "11", [432, 12, 460, 32]),
+            part(Field, "main", [10, 70, 200, 94]),
+        ];
+        assert_eq!(main(&editor, false), [0]);
+        // A mail program with a list and a reading pane, and a chat.
+        assert!(main(&[part(Document, "", [460, 100, 1000, 700])], false).is_empty());
+        assert!(main(&[part(Field, "", [250, 560, 790, 690])], false).is_empty());
+        // A form is one however large the notes in it are, once it is filled in.
+        let notes = part(Field, "", [20, 200, 980, 680]);
+        let name = part(Field, "Berger", [100, 20, 400, 46]);
+        let city = part(Field, "Bonn", [100, 60, 400, 86]);
+        assert_eq!(main(&[notes.clone(), name.clone()], false), [0]);
+        assert!(main(&[notes.clone(), name.clone(), city.clone()], false).is_empty());
+        // Nobody has filled it in yet.
+        let empty = part(Field, "", [100, 60, 400, 86]);
+        let two = [notes.clone(), empty.clone(), empty.clone()];
+        assert_eq!(main(&two, false), [0]);
+        assert!(main(&[&two[..], &[empty]].concat(), false).is_empty());
+        // A browser is there for its page, in a small window as well, and with a form in it.
+        let page = part(Document, "", [0, 500, 1000, 700]);
+        let bar = part(Other, "", [0, 440, 1000, 480]);
+        assert_eq!(main(&[page, bar, name, city], true), [0]);
+        // What is typed into a password field is no document.
+        let mut secret = part(Field, "", [0, 0, 1000, 700]);
+        secret.is_password = true;
+        assert!(main(&[secret.clone()], false).is_empty());
+        assert!(!secret.says_more_than_its_value());
+    }
+
+    #[test]
+    fn a_page_of_pictures_has_no_words() {
+        assert!(has_words("\u{FFFC} Save"));
+        assert!(!has_words(" \n\u{FFFC}\r\n\u{FFFC} "));
     }
 
     #[test]

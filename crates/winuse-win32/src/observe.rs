@@ -193,6 +193,30 @@ pub fn should_run_ocr(
     }
 }
 
+/// Whether a control belongs to the frame of a window: its title bar and its menus. Windows tells
+/// those of every program, also of one that says nothing about what is in the window.
+pub fn is_of_the_frame(control: &ElementNode) -> bool {
+    control.control_type == "MenuItem" || is_in_the_title_bar(control)
+}
+
+/// The buttons that Windows draws into a title bar.
+pub fn is_in_the_title_bar(control: &ElementNode) -> bool {
+    const IDS: [&str; 3] = ["Minimize-Restore", "Maximize-Restore", "Close"];
+    control.control_type == "Button" && IDS.contains(&control.automation_id.as_str())
+}
+
+/// How many controls of a window have a name or a value that says something about it: none when
+/// only its frame has. Without either a control is just a place.
+pub fn controls_that_tell(controls: &[ElementNode]) -> usize {
+    let has_text = |text: &str| !text.trim().is_empty();
+    let tells = |el: &&ElementNode| has_text(&el.name) || el.value.as_deref().is_some_and(has_text);
+    let telling = || controls.iter().filter(tells);
+    match telling().all(is_of_the_frame) {
+        true => 0,
+        false => telling().count(),
+    }
+}
+
 /// Programs whose windows told UI Automation next to nothing the last time, so that text
 /// recognition had to help. For them it starts at once instead of after the search for controls.
 static NEEDS_OCR: Mutex<Vec<u32>> = Mutex::new(Vec::new());
@@ -1098,6 +1122,38 @@ mod tests {
                 elapsed.as_secs_f64() * 1000.0
             );
         }
+    }
+
+    /// A window of Tk tells eight buttons, none of which says anything, and nobody read the words
+    /// that it shows.
+    #[test]
+    fn only_controls_that_say_something_tell_what_is_in_a_window() {
+        let control = |kind: &str, name: &str, id: &str, value: Option<&str>| ElementNode {
+            control_type: kind.into(),
+            name: name.into(),
+            automation_id: id.into(),
+            value: value.map(String::from),
+            ..Default::default()
+        };
+        let frame = [
+            control("MenuItem", "System", "", None),
+            control("Button", "Minimize", "Minimize-Restore", None),
+            control("Button", "Close", "Close", None),
+            control("MenuItem", "File", "", None),
+        ];
+        let nameless = vec![control("Button", " ", "send", None); 20];
+        assert_eq!(controls_that_tell(&[]), 0);
+        assert_eq!(controls_that_tell(&frame), 0);
+        assert_eq!(controls_that_tell(&nameless), 0);
+        let all = |more: &[ElementNode]| [&frame[..], &nameless, more].concat();
+        assert_eq!(controls_that_tell(&all(&[])), 0);
+        // One that says what it does is enough for the frame to count as well.
+        let save = control("Button", "Save", "", None);
+        assert_eq!(controls_that_tell(&all(&[save])), 5);
+        let filled = control("Edit", "", "city", Some("Bonn"));
+        assert_eq!(controls_that_tell(&all(&[filled])), 5);
+        let empty = control("Edit", "", "city", Some(""));
+        assert_eq!(controls_that_tell(&all(&[empty])), 0);
     }
 
     #[test]

@@ -40,7 +40,7 @@ mod takeover;
 pub mod tray;
 pub mod uia;
 #[cfg(windows)]
-pub mod window_text;
+mod window_text;
 
 pub use approval_dialog::*;
 pub use autostart::*;
@@ -75,5 +75,3 @@ pub use som::*;
 pub use system::*;
 pub use tray::*;
 pub use uia::*;
-#[cfg(windows)]
-pub use window_text::*;

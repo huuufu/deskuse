@@ -13,11 +13,14 @@ use crate::dpi::{get_window_info, read_window_class, read_window_rect};
 /// How long a window may take for its answer.
 const LIMIT_MS: u32 = 400;
 
-/// The text of the control that fills most of window `hwnd`: the document of an editor. `None`
-/// when no control takes a good part of the window, or it has no text.
-pub fn text_of_main_control(hwnd: isize, max_chars: usize) -> Option<String> {
+/// Less is the caption of a frame, not a document.
+const ENOUGH: usize = 40;
+
+/// The control that takes a good part of window `hwnd`, the document of an editor for example,
+/// and where it is.
+pub(crate) fn main_control(hwnd: isize) -> Option<(isize, Rect)> {
     let window = get_window_info(hwnd)?;
-    let mut controls: Vec<(HWND, Rect)> = Vec::new();
+    let mut controls: Vec<(isize, Rect)> = Vec::new();
     // SAFETY: the callback gets the list back that is passed here, and runs only during the
     // call.
     unsafe {
@@ -28,11 +31,17 @@ pub fn text_of_main_control(hwnd: isize, max_chars: usize) -> Option<String> {
         );
     }
     let enough = window.rect.area() * 2 / 5;
-    let (control, _) = controls
+    controls
         .into_iter()
         .filter(|(_, rect)| rect.area() >= enough)
         // The innermost of several that fill the same place is the control itself.
-        .min_by_key(|(_, rect)| rect.area())?;
+        .min_by_key(|(_, rect)| rect.area())
+}
+
+/// The text of a control that is a document. `None` when it has less than that, or takes a
+/// password.
+pub(crate) fn document_of(control: isize, max_chars: usize) -> Option<String> {
+    let control = HWND(control as *mut std::ffi::c_void);
     // SAFETY: only looks at the control and asks it for its text, with a limit.
     unsafe {
         let class = read_window_class(control);
@@ -42,7 +51,7 @@ pub fn text_of_main_control(hwnd: isize, max_chars: usize) -> Option<String> {
         if secret || class.starts_with("Chrome_") {
             return None;
         }
-        text_of(control, max_chars).filter(|text| !text.trim().is_empty())
+        text_of(control, max_chars).filter(|text| text.trim().chars().count() >= ENOUGH)
     }
 }
 
@@ -74,9 +83,9 @@ unsafe fn text_of(control: HWND, max_chars: usize) -> Option<String> {
 }
 
 unsafe extern "system" fn note_control(control: HWND, list: LPARAM) -> BOOL {
-    let list = &mut *(list.0 as *mut Vec<(HWND, Rect)>);
+    let list = &mut *(list.0 as *mut Vec<(isize, Rect)>);
     if IsWindowVisible(control).as_bool() {
-        list.push((control, read_window_rect(control)));
+        list.push((control.0 as isize, read_window_rect(control)));
     }
     (list.len() < 2_000).into()
 }

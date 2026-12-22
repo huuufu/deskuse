@@ -611,6 +611,8 @@ Returns the text of a window (a page, a document, the output of a terminal), of 
 - **Policy level:** L0. The text is redacted. Sensitive windows and the server's own windows are refused with `POLICY_DENIED`. While a sensitive dialog of a window is open, the text of that window as a whole is refused too; one control of it can still be read with `find`.
 - **Annotations:** `readOnlyHint` true, `destructiveHint` false.
 - **What is read:** with `selection`, what is selected in the control with the keyboard focus; else the control named with `element_id`, `find` or `x` and `y`; else the whole window.
+- **A whole window** is read in one of two ways, and `text_of` says which. When it is there for one text, the answer is that text (`document`): the page of a browser, or a document that fills at least half of the window. Everything else, a form, a chat, a mail program with a list next to the mail, gives what all controls in view say, row by row, with the texts of long fields behind the rows (`window`). A form stays one however large its field for notes is: two other fields that are filled in are enough, or three that are empty. An open dialog or menu comes first, under its name.
+- **A browser** prepares the text of a page when somebody asks for the first time, so the first call can take up to half a second longer.
 - **Long texts** come in parts. `next_offset` in the answer is the `offset` for the next part. A terminal is read from its end by default, everything else from the beginning. At most 400,000 characters of a text are taken into account.
 - **Result** (inside the untrusted-content marker): one line of JSON, then the text itself.
 - **Notable errors:** `NOT_SUPPORTED` (the control is a password field, its program does not answer, no text was found, or a guest mode is active), `FOCUS_FAILED` (`selection` of a window that is not in front), `STALE_ELEMENT` (another window covers the control), `ELEMENT_NOT_FOUND`, `AMBIGUOUS`, `POLICY_DENIED`.
@@ -619,18 +621,19 @@ Returns the text of a window (a page, a document, the output of a terminal), of 
 | --- | --- |
 | `window` | `hwnd`, `title`, `process_name` |
 | `method` | How the text was read; see below. |
+| `text_of` | For a whole window: `document` or `window`; see above. |
 | `chars` | Length of the whole text. |
 | `from` | Where the returned part begins. |
 | `next_offset` | Where the next part begins; only when there is more. |
-| `note` | Says so when nothing is selected. |
+| `note` | Says so when nothing is selected, or when the page of a browser tells no text. |
 
-DeskUse tries these ways in order. The first one that gives a text is used. For a whole window, `window_text` and `controls` count only with at least 40 characters:
+DeskUse tries these ways in order. The first one that gives a text is used. For a whole window, `window_text` counts only with at least 40 characters. With fewer from `controls`, the pixels are read too, and are used when they say much more:
 
 | `method` | Where the text comes from |
 | --- | --- |
 | `ui_automation` | The document or control as the program describes it. |
 | `window_text` | The text that the main control of the window tells Windows. Whole window only. |
-| `controls` | What the controls say, row by row: all controls of the window, or the named control and what is inside of it, for example the words of a label. |
+| `controls` | What the controls say, row by row: all controls of the window with the texts of its fields, or the named control and what is inside of it, for example the words of a label. |
 | `ocr` | The pixels of the window, read with Windows OCR: only what is scrolled into view. Characters can be wrong. |
 
 | Parameter | Type | Required | Default | Meaning |

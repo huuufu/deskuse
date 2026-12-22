@@ -27,8 +27,8 @@ const BULK_LIMIT: Duration = Duration::from_millis(1_200);
 const REMEMBER_SLOW: Duration = Duration::from_secs(60);
 /// Browsers and programs built on them prepare the tree of a page when somebody asks for the
 /// first time. So often, and so long each time, they are asked again until the page is there.
-const BROWSER_TRIES: u32 = 6;
-const BROWSER_NEEDS: Duration = Duration::from_millis(90);
+pub(super) const BROWSER_TRIES: u32 = 6;
+pub(super) const BROWSER_NEEDS: Duration = Duration::from_millis(90);
 /// UI Automation takes no shorter limit than this.
 const SHORTEST_MS: u32 = 50;
 /// Longest text of a control that is passed on.
@@ -249,7 +249,7 @@ fn is_slow(hwnd: isize) -> bool {
     })
 }
 
-fn is_new_browser_window(hwnd: isize) -> bool {
+pub(super) fn is_new_browser_window(hwnd: isize) -> bool {
     // SAFETY: reads the class name of a window that may be gone.
     let class = unsafe { read_window_class(HWND(hwnd as *mut std::ffi::c_void)) };
     class.starts_with("Chrome_WidgetWin")
@@ -584,11 +584,8 @@ pub(super) unsafe fn describe(
         .map(str::to_string)
         .collect();
     let value = (is_interactive && !is_password)
-        .then(|| el.GetCachedPropertyValue(UIA_ValueValuePropertyId).ok())
-        .flatten()
-        .and_then(|v| BSTR::try_from(&v).ok())
-        .filter(|v| !v.is_empty() && v.len() <= VALUE_MAX_CHARS)
-        .map(|v| v.to_string());
+        .then(|| value_of(el))
+        .flatten();
     Some(ElementNode {
         element_id: 0,
         name: text(el.CachedName()),
@@ -608,6 +605,13 @@ pub(super) unsafe fn describe(
         told_by: 0,
         runtime_id: Vec::new(),
     })
+}
+
+/// What a control says as its value, when that is not too long to be shown.
+pub(super) unsafe fn value_of(el: &IUIAutomationElement) -> Option<String> {
+    let value = el.GetCachedPropertyValue(UIA_ValueValuePropertyId).ok()?;
+    let value = BSTR::try_from(&value).ok()?;
+    (!value.is_empty() && value.len() <= VALUE_MAX_CHARS).then(|| value.to_string())
 }
 
 /// The top-level window a control belongs to: by its own handle, by what the caller knows, or

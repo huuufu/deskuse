@@ -5,6 +5,8 @@ use super::aim::{At, Spot};
 use super::desktop::Done;
 use super::*;
 
+/// Fewer characters are a few buttons and no text.
+const ENOUGH: usize = 40;
 /// How much text one call returns.
 const CHARS_DEFAULT: usize = 8_000;
 const CHARS_MAX: usize = 40_000;
@@ -12,6 +14,23 @@ const CHARS_MAX: usize = 40_000;
 const CHARS_ASKED: usize = 400_000;
 /// The smallest part of the screen that is enlarged.
 const ZOOM_MIN: i32 = 24;
+/// The longest text of a field that is written next to its name.
+const SHORT: usize = 200;
+
+/// Said about a browser whose page tells nothing.
+const SILENT_PAGE: &str = "The page in this window has told no text, so this is only what is around it. Read it again in a moment. A page that other windows cover completely may tell nothing until a part of it can be seen.";
+/// The same when its pixels were read.
+const DRAWN_PAGE: &str = "The page in this window has told no text, so this was read from its pixels: characters can be wrong, and what is scrolled out of sight is missing.";
+
+/// The text that UI Automation tells of a control or a selection.
+async fn told(source: TextOf) -> WinUseResult<Option<String>> {
+    // A password field, or a program that does not answer: pixels are not a way around the first,
+    // and the second shows nothing current.
+    tokio::task::spawn_blocking(move || uia_read_text(source, CHARS_ASKED))
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()))
+        .map_err(|why| WinUseError::NotSupported(format!("The text cannot be read: {why}.")))
+}
 
 /// Programs that write at the end of their text: there the end is what one wants to read.
 fn writes_at_the_end(window: &WindowInfo) -> bool {
@@ -66,21 +85,55 @@ fn surroundings(place: Rect, monitor: Rect) -> Option<Rect> {
     .intersection(monitor)
 }
 
+/// What a control says: its name, and what is in it.
+fn says(el: &ElementNode) -> String {
+    let value = el.value.as_deref().unwrap_or("").trim();
+    match el.name.trim() {
+        "" => value.to_string(),
+        name if value.is_empty() || value == name => name.to_string(),
+        name if name.ends_with([':', '\u{FF1A}']) => format!("{name} {value}"),
+        name => format!("{name}: {value}"),
+    }
+}
+
 /// What the controls of a window say, in the order in which a person reads it: one line for
 /// every row. The text inside of a list entry says the same as the entry and is left out.
 fn what_controls_say(controls: &[ElementNode]) -> String {
-    let says = |el: &ElementNode| -> String {
-        let value = el.value.as_deref().unwrap_or("").trim();
-        match el.name.trim() {
-            "" => value.to_string(),
-            name if value.is_empty() || value == name => name.to_string(),
-            name => format!("{name}: {value}"),
-        }
+    /// A field with room for many lines stands in the row of its first one.
+    const LINE: i32 = 40;
+    let title_bar = controls.iter().find(|el| is_in_the_title_bar(el));
+    // Its buttons say the same in every window, and so does the menu next to them.
+    let in_title_bar = |el: &ElementNode| {
+        let next_to_it = title_bar.is_some_and(|button| {
+            let middle = el.rect.center().1;
+            middle >= button.rect.top && middle < button.rect.bottom
+        });
+        is_in_the_title_bar(el) || (el.control_type == "MenuItem" && next_to_it)
     };
-    let telling = controls.iter().filter(|el| !el.is_password).collect();
+    let telling: Vec<ElementNode> = controls
+        .iter()
+        .filter(|el| !el.is_password && !says(el).is_empty() && !in_title_bar(el))
+        .map(|el| {
+            let mut el = el.clone();
+            if matches!(el.control_type.as_str(), "Edit" | "Document") {
+                el.rect.bottom = el.rect.bottom.min(el.rect.top + LINE);
+            }
+            el
+        })
+        .collect();
     let mut lines = Vec::new();
     let mut said: Vec<(Rect, String)> = Vec::new();
-    for row in find::rows(telling) {
+    for mut row in find::rows(telling.iter().collect()) {
+        // The label in front of a field is its name most of the time.
+        let fields = row.iter().filter(|el| {
+            let kind = el.control_type.as_str();
+            matches!(
+                kind,
+                "Edit" | "Document" | "ComboBox" | "Spinner" | "Slider"
+            )
+        });
+        let named: Vec<String> = fields.map(|el| find::plain(&el.name)).collect();
+        row.retain(|el| el.control_type != "Text" || !named.contains(&find::plain(&el.name)));
         let mut line: Vec<String> = Vec::new();
         for el in row {
             let text = says(el);
@@ -90,7 +143,7 @@ fn what_controls_say(controls: &[ElementNode]) -> String {
                 .rev()
                 .take(40)
                 .any(|(r, other)| r.contains(x, y) && other.contains(&text));
-            if !text.is_empty() && !again {
+            if !again {
                 said.push((el.rect, text.clone()));
                 line.push(text);
             }
@@ -100,6 +153,68 @@ fn what_controls_say(controls: &[ElementNode]) -> String {
         }
     }
     lines.join("\n")
+}
+
+/// The same, with the texts of the fields that do not say it as their value. A short one stands
+/// next to the name of its field, a long one with that name behind all rows.
+fn what_a_window_says(mut controls: Vec<ElementNode>, fields: Vec<FieldText>) -> String {
+    let is_for_text = |el: &ElementNode| matches!(el.control_type.as_str(), "Edit" | "Document");
+    let mut long = Vec::new();
+    for field in fields {
+        let text = with_line_breaks(field.text.trim_end());
+        let its = controls
+            .iter_mut()
+            .find(|el| is_for_text(el) && el.rect == field.rect && !el.is_password);
+        match its {
+            Some(el) => el.value = Some(text),
+            None => long.push((String::new(), text)),
+        }
+    }
+    controls.retain(|el| {
+        let value = el.value.as_deref().filter(|_| is_for_text(el));
+        let value = with_line_breaks(value.unwrap_or("").trim_end());
+        let is_long = value.contains('\n') || value.chars().count() > SHORT;
+        if is_long {
+            long.push((el.name.trim().to_string(), value));
+        }
+        !is_long
+    });
+    let mut said = what_controls_say(&controls);
+    for (name, text) in long {
+        if !said.is_empty() {
+            said.push_str("\n\n");
+        }
+        if !name.is_empty() {
+            said.push_str(&format!("{}:\n", name.trim_end_matches(':')));
+        }
+        said.push_str(&text);
+    }
+    said
+}
+
+/// A text with the line breaks that everybody knows. A field with a layout has others.
+fn with_line_breaks(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// What was read, and how.
+struct Reading {
+    text: String,
+    method: &'static str,
+    /// For a whole window: whether it is the document in it or all that can be seen.
+    text_of: Option<&'static str>,
+    note: Option<&'static str>,
+}
+
+impl Reading {
+    fn new(text: String, method: &'static str) -> Self {
+        Self {
+            text,
+            method,
+            text_of: None,
+            note: None,
+        }
+    }
 }
 
 impl ToolRegistry {
@@ -169,63 +284,57 @@ impl ToolRegistry {
         let place = match selection {
             true => None,
             false if behind && spot.at != At::Nothing => {
-                control = self.target_behind(&spot, false).await?.control_behind();
-                control.as_ref().map(|el| el.rect)
+                let aimed = self.target_behind(&spot, false).await?;
+                control = aimed.control_behind();
+                let known = control.as_ref().or(aimed.known.as_ref());
+                let point = aimed.point.map(|(x, y)| Rect::new(x, y, x + 1, y + 1));
+                known.map(|el| el.rect).or(point)
             }
             false => self.place_of(&spot, asked.as_ref()).await?,
         };
         if let Some(place) = place {
             shown.aim(Some(place.center()), None);
         }
-        let source = match place.map(|p| p.center()) {
-            _ if selection => {
-                // What is selected belongs to the window with the keyboard focus, so that is
-                // the one to be checked.
-                let front = self.window_to_search(None)?;
-                if !is_hwnd_owned_by_or_same(front.hwnd, window.hwnd) {
-                    return Err(WinUseError::FocusFailed(format!(
-                        "'{}' is not in front, so its selection cannot be read. Bring it to the front with focus_window first.",
-                        self.safe_window_title(&window)
-                    )));
-                }
-                TextOf::Selection(front.hwnd)
-            }
-            Some((x, y)) => match &control {
-                Some(el) => TextOf::Control(ControlAt::behind(el)),
-                None => TextOf::Point(x, y),
-            },
-            None => {
-                self.ensure_nothing_hidden_above(&window)?;
-                TextOf::Window(window.hwnd)
-            }
-        };
         let reading = phase("read");
-        let answer = tokio::task::spawn_blocking(move || uia_read_text(source, CHARS_ASKED))
-            .await
-            .unwrap_or_else(|e| Err(e.to_string()));
-        let (text, method) = match answer {
-            Ok(Some(text)) => (text, "ui_automation"),
-            // A password field, or a program that does not answer: pixels are not a way
-            // around the first, and the second shows nothing current.
-            Err(why) if place.is_some() || selection => {
-                return Err(WinUseError::NotSupported(format!(
-                    "The text cannot be read: {why}."
-                )))
+        let found = if selection {
+            // What is selected belongs to the window with the keyboard focus, so that is the one
+            // to be checked.
+            let front = self.window_to_search(None)?;
+            if !is_hwnd_owned_by_or_same(front.hwnd, window.hwnd) {
+                return Err(WinUseError::FocusFailed(format!(
+                    "'{}' is not in front, so its selection cannot be read. Bring it to the front with focus_window first.",
+                    self.safe_window_title(&window)
+                )));
             }
-            _ if selection => (String::new(), "ui_automation"),
-            _ => self
-                .text_some_other_way(&window, place)
-                .await
-                .ok_or_else(|| {
-                    WinUseError::NotSupported(
-                        "No text was found in this window, neither by asking the program nor in its pixels."
-                            .into(),
-                    )
-                })?,
+            let text = told(TextOf::Selection(front.hwnd)).await?;
+            Some(Reading::new(text.unwrap_or_default(), "ui_automation"))
+        } else if let Some(place) = place {
+            let (x, y) = place.center();
+            let text = match &control {
+                Some(el) => told(TextOf::Control(ControlAt::behind(el))).await?,
+                None if behind => None,
+                None => told(TextOf::Point(x, y)).await?,
+            };
+            match text {
+                Some(text) => Some(Reading::new(text, "ui_automation")),
+                None => self.text_of_place(&window, place).await,
+            }
+        } else {
+            self.ensure_nothing_hidden_above(&window)?;
+            self.text_of_window(&window).await
         };
+        let found = found.ok_or_else(|| {
+            let what = match place {
+                Some(_) => "there",
+                None => "in this window",
+            };
+            WinUseError::NotSupported(format!(
+                "No text was found {what}, neither by asking the program nor in its pixels."
+            ))
+        })?;
         drop(reading);
 
-        let text = self.policy.redact_text(&text);
+        let text = self.policy.redact_text(&with_line_breaks(&found.text));
         let whole = text.chars().count();
         let most = args
             .get("max_chars")
@@ -245,15 +354,20 @@ impl ToolRegistry {
                 "title": self.safe_window_title(&window),
                 "process_name": window.process_name
             },
-            "method": method,
+            "method": found.method,
             "chars": whole,
             "from": from
         });
+        if let Some(what) = found.text_of {
+            about["text_of"] = json!(what);
+        }
         if from + shown_chars < whole {
             about["next_offset"] = json!(from + shown_chars);
         }
         if selection && whole == 0 {
             about["note"] = json!("Nothing is selected, or this program does not say what is.");
+        } else if let Some(note) = found.note {
+            about["note"] = json!(note);
         }
         shown.done();
         let answer = format!("{about}\n{part}");
@@ -264,42 +378,121 @@ impl ToolRegistry {
         ))
     }
 
-    /// The text of a program that has no document for UI Automation: the text its main control
-    /// tells Windows, else what its controls say (those in `place`), else what can be read from
-    /// the pixels. Returns also how it was found.
-    async fn text_some_other_way(
-        &self,
-        window: &WindowInfo,
-        place: Option<Rect>,
-    ) -> Option<(String, &'static str)> {
-        /// Fewer characters are a few buttons and no text.
-        const ENOUGH: usize = 40;
-        if place.is_none() {
-            let hwnd = window.hwnd;
-            let told = tokio::task::spawn_blocking(move || text_of_main_control(hwnd, CHARS_ASKED))
-                .await
-                .ok()
-                .flatten();
-            // Less is the caption of a frame, not a document.
-            if let Some(text) = told.filter(|text| text.chars().count() >= ENOUGH) {
-                return Some((text, "window_text"));
-            }
-        }
-        let mut controls = self.shown_names(self.controls_of(window, None).await.all);
-        if let Some(place) = place {
-            controls.retain(|el| {
-                let (x, y) = el.rect.center();
-                let inside = place.contains(x, y);
-                inside && el.rect.width() <= place.width() && el.rect.height() <= place.height()
+    /// The text of a window as a whole: that of its document, when there is one that the window is
+    /// there for, else what can be seen in it. An open dialog comes first.
+    async fn text_of_window(&self, window: &WindowInfo) -> Option<Reading> {
+        let hwnd = window.hwnd;
+        let told = tokio::task::spawn_blocking(move || uia_read_window(hwnd, CHARS_ASKED));
+        let told = told.await.ok()?.unwrap_or_default();
+        if let Some(text) = told.document {
+            let above = self.controls_above(window).await;
+            let method = match told.told_windows {
+                true => "window_text",
+                false => "ui_automation",
+            };
+            return Some(Reading {
+                text_of: Some("document"),
+                ..Reading::new(self.under_what_is_open(window, above, text), method)
             });
         }
-        let said = what_controls_say(&controls);
-        // A label is one word, and small letters are hard to read from pixels.
-        if said.chars().count() >= if place.is_some() { 1 } else { ENOUGH } {
-            return Some((said, "controls"));
+        let controls = self.shown_names(self.controls_of(window, None).await.all);
+        let (own, above): (Vec<_>, Vec<_>) =
+            controls.into_iter().partition(|el| el.told_by == hwnd);
+        let everything = own.iter().chain(&above).cloned().collect::<Vec<_>>();
+        let tells = !told.fields.is_empty() || controls_that_tell(&everything) > 0;
+        let said = what_a_window_says(own, told.fields);
+        let said = self.under_what_is_open(window, above, said);
+        let mut found = Reading::new(said, "controls");
+        found.note = told.silent_page.then_some(SILENT_PAGE);
+        let length = |text: &str| text.trim().chars().count();
+        // Nothing else says what is in a page that only draws. Other pixels say the same as the
+        // controls of a small form, only less exactly, and the title of the window as well.
+        let draws = told.silent_page && !has_stopped_drawing(hwnd);
+        let enough = match tells && !draws {
+            true => 2 * length(&found.text) + length(&window.title),
+            false => 0,
+        };
+        if draws || !tells || length(&found.text) < ENOUGH {
+            let read = self.pixels_as_text(window, None).await;
+            if length(&read) > enough {
+                found = Reading::new(read, "ocr");
+                found.note = told.silent_page.then_some(DRAWN_PAGE);
+            }
         }
-        let read = self.pixels_as_text(window, place).await;
-        (!read.trim().is_empty()).then_some((read, "ocr"))
+        found.text_of = Some("window");
+        (!found.text.trim().is_empty()).then_some(found)
+    }
+
+    /// The controls of what floats above a window: a dialog, an open menu.
+    async fn controls_above(&self, window: &WindowInfo) -> Vec<ElementNode> {
+        let mut open = self.floating_above(window).open;
+        let place = open.iter().map(|(_, r)| *r).reduce(|a, b| a.union(b));
+        let (Some(place), Some((last, _))) = (place, open.pop()) else {
+            return Vec::new();
+        };
+        let request = UiaCollectRequest {
+            hwnd: Some(last),
+            popups: open.iter().map(|(hwnd, _)| *hwnd).collect(),
+            capture_rect: place,
+            max_elements: 500,
+            max_depth: self.cfg.capture.uia_max_depth,
+            timeout_ms: 1_000,
+            only: None,
+        };
+        let found = tokio::task::spawn_blocking(move || collect_uia_elements(request)).await;
+        self.shown_names(found.map(|found| found.elements).unwrap_or_default())
+    }
+
+    /// The text of a window under what the dialogs and menus say that are open above it, each
+    /// under its name.
+    fn under_what_is_open(
+        &self,
+        window: &WindowInfo,
+        above: Vec<ElementNode>,
+        text: String,
+    ) -> String {
+        let mut open: Vec<(isize, Vec<ElementNode>)> = Vec::new();
+        for el in above {
+            match open.iter_mut().find(|(hwnd, _)| *hwnd == el.told_by) {
+                Some((_, its)) => its.push(el),
+                None => open.push((el.told_by, vec![el])),
+            }
+        }
+        let mut parts = Vec::new();
+        for (hwnd, its) in open {
+            let said = what_controls_say(&its);
+            if said.is_empty() {
+                continue;
+            }
+            let dialog = get_window_info(hwnd).filter(|w| has_title_bar(w.hwnd));
+            let what = match dialog {
+                Some(dialog) => format!("Dialog '{}'", self.safe_window_title(&dialog)),
+                None => "Open above the window".to_string(),
+            };
+            parts.push(format!("[{what}]\n{said}\n\n"));
+        }
+        if parts.is_empty() {
+            return text;
+        }
+        let title = self.safe_window_title(window);
+        format!("{}[Window '{title}']\n{text}", parts.concat())
+    }
+
+    /// The text at a place in a window: what the controls there say, else what its pixels show.
+    async fn text_of_place(&self, window: &WindowInfo, place: Rect) -> Option<Reading> {
+        let mut controls = self.shown_names(self.controls_of(window, None).await.all);
+        controls.retain(|el| {
+            let (x, y) = el.rect.center();
+            let inside = place.contains(x, y);
+            inside && el.rect.width() <= place.width() && el.rect.height() <= place.height()
+        });
+        // A label is one word, and small letters are hard to read from pixels.
+        let said = what_controls_say(&controls);
+        if !said.is_empty() {
+            return Some(Reading::new(said, "controls"));
+        }
+        let read = self.pixels_as_text(window, Some(place)).await;
+        (!read.trim().is_empty()).then(|| Reading::new(read, "ocr"))
     }
 
     /// The text in the pixels of a window, or of a part of it, line by line.
@@ -453,6 +646,67 @@ mod tests {
         ];
         let text = what_controls_say(&chat);
         assert_eq!(text, "Chats\nAnn  09:12\nMessage: On my way  Send");
+    }
+
+    /// The window of a program in which a person is written down, with an open question.
+    #[tokio::test]
+    async fn a_form_is_read_with_all_its_fields_and_the_dialog_before_them() {
+        let control = |name: &str, value: &str, kind: &str, at: [i32; 4]| ElementNode {
+            name: name.into(),
+            value: (!value.is_empty()).then(|| value.to_string()),
+            control_type: kind.into(),
+            rect: Rect::new(at[0], at[1], at[2], at[3]),
+            is_interactive: kind != "Text",
+            ..Default::default()
+        };
+        let mut close = control("Close", "", "Button", [670, 0, 700, 30]);
+        close.automation_id = "Close".into();
+        let form = vec![
+            close,
+            control("System", "", "MenuItem", [4, 4, 26, 26]),
+            control("File", "", "MenuItem", [0, 32, 40, 52]),
+            control("Name:", "", "Text", [20, 64, 80, 84]),
+            control("Name:", "Berger", "Edit", [110, 60, 350, 86]),
+            control("Memo", "", "Edit", [110, 100, 350, 160]),
+            control("Letter", "", "Document", [20, 200, 680, 500]),
+            control("Notes", "one\r\ntwo", "Edit", [360, 60, 680, 190]),
+            control("Save", "", "Button", [600, 520, 680, 550]),
+        ];
+        let text = |at: [i32; 4], text: &str| FieldText {
+            rect: Rect::new(at[0], at[1], at[2], at[3]),
+            text: text.into(),
+        };
+        let fields = vec![
+            text([20, 200, 680, 500], "Dear Ann,\rsee you.\r"),
+            text([110, 100, 350, 160], "short"),
+            text([0, 0, 9, 9], "of a control that nobody told of"),
+        ];
+        let said = what_a_window_says(form, fields);
+        assert_eq!(
+            said,
+            "File\nName: Berger\nMemo: short\nSave\n\nof a control that nobody told of\n\nLetter:\nDear Ann,\nsee you.\n\nNotes:\none\ntwo"
+        );
+
+        let (reg, _) = super::super::tests::make_registry();
+        let window = WindowInfo {
+            title: "People".into(),
+            ..WindowInfo::default()
+        };
+        let mut yes = control("Yes", "", "Button", [300, 340, 360, 366]);
+        yes.told_by = 1;
+        let question = ElementNode {
+            name: "Delete it?".into(),
+            control_type: "Text".into(),
+            rect: Rect::new(300, 300, 400, 320),
+            ..yes.clone()
+        };
+        let whole = reg.under_what_is_open(&window, vec![question, yes], "Berger".into());
+        assert_eq!(
+            whole,
+            "[Open above the window]\nDelete it?\nYes\n\n[Window 'People']\nBerger"
+        );
+        let alone = reg.under_what_is_open(&window, Vec::new(), "Berger".into());
+        assert_eq!(alone, "Berger");
     }
 
     #[test]
