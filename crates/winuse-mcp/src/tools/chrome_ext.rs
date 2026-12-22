@@ -32,10 +32,10 @@ const JS_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_SCREENSHOT_WIDTH: u32 = 1600;
 
 /// Version of the request protocol between this server and the extension. The extension sends
-/// its own with `tab_info`, `tabs_list`, `tab_create` and `hello`, and every tool call starts
-/// with one of the first three. An older extension lacks the frame checks and the last-moment
-/// focus checks this server relies on: it is not driven at all.
-const BRIDGE_PROTOCOL: u64 = 2;
+/// its own with `tab_info`, `resolve`, `tabs_list`, `tab_create` and `hello`, and every tool call
+/// starts with one of the first four. An older extension lacks the checks right before an
+/// action that this server relies on: it is not driven at all.
+const BRIDGE_PROTOCOL: u64 = 3;
 
 const OLD_EXTENSION: &str = "The DeskUse extension in Chrome is older than this deskuse.exe and lacks safety checks that this version relies on, so the Chrome tools are refused. Ask the person to run `deskuse.exe chrome-install` again (it updates the extension and reloads it), then retry.";
 
@@ -192,6 +192,15 @@ enum TabPin {
     Url(String),
 }
 
+impl TabPin {
+    fn params(&self) -> Value {
+        match self {
+            Self::Origin(origin) => json!({ "expect_origin": origin }),
+            Self::Url(url) => json!({ "expect_url": url }),
+        }
+    }
+}
+
 fn tab_pin(url: &str) -> TabPin {
     match http_origin(url) {
         Some(origin) => TabPin::Origin(origin),
@@ -210,10 +219,9 @@ impl CheckedTab {
     fn params(&self, mut extra: Value) -> Value {
         if let Some(obj) = extra.as_object_mut() {
             obj.insert("tab_id".into(), json!(self.id));
-            match &self.pin {
-                TabPin::Origin(origin) => obj.insert("expect_origin".into(), json!(origin)),
-                TabPin::Url(url) => obj.insert("expect_url".into(), json!(url)),
-            };
+            if let Value::Object(pin) = self.pin.params() {
+                obj.extend(pin);
+            }
         }
         extra
     }
@@ -236,6 +244,44 @@ impl CheckedTab {
             is_responding: true,
             ..Default::default()
         }
+    }
+}
+
+/// The address and title of the tabs this server has judged last, by tab id.
+///
+/// A call names them to the extension, which can then look at the page in the same round trip
+/// that says what the tab shows now (see [`ToolRegistry::chrome_resolve`]). They decide nothing:
+/// they are judged again before they are named, and so is what the tab shows after that.
+#[derive(Default)]
+pub(super) struct SeenTabs(std::sync::Mutex<std::collections::HashMap<i64, SeenTab>>);
+
+#[derive(Clone)]
+struct SeenTab {
+    url: String,
+    title: String,
+}
+
+impl SeenTabs {
+    /// More tabs than anyone works in at once; then the record starts anew.
+    const MAX: usize = 200;
+
+    fn note(&self, id: i64, url: &str, title: &str) {
+        let mut tabs = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if tabs.len() >= Self::MAX && !tabs.contains_key(&id) {
+            tabs.clear();
+        }
+        tabs.insert(
+            id,
+            SeenTab {
+                url: url.to_string(),
+                title: title.to_string(),
+            },
+        );
+    }
+
+    fn get(&self, id: i64) -> Option<SeenTab> {
+        let tabs = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        tabs.get(&id).cloned()
     }
 }
 
@@ -275,6 +321,8 @@ fn extension_error(body: &BridgeErrorBody) -> WinUseError {
         "FRAME_CHANGED" => WinUseError::StaleElement(body.message.clone()),
         // The focus is in a frame the extension cannot look into.
         "FRAME_UNRESOLVED" => WinUseError::PolicyDenied(body.message.clone()),
+        // This server asks for nothing that the extension of its version does not know.
+        "UNKNOWN_METHOD" => WinUseError::NotSupported(OLD_EXTENSION.into()),
         _ => bridge_error(body),
     }
 }
@@ -802,6 +850,26 @@ fn pressed_in_tab(keys: &[String], tab_id: i64) -> String {
     }
 }
 
+const NO_TARGET: &str = "give 'ref' (like e12, from chrome_read_page / chrome_find; may also be given as 'target') or 'x' and 'y' (pixels of the latest chrome_screenshot)";
+
+/// What `resolve` has to look for to find the point of a click or a scroll (`use_`): the element
+/// `ref`, or `x`/`y` in pixels of the last screenshot, or, when neither is given, the middle of
+/// the page.
+fn point_lookup(use_: &str, args: &Value) -> WinUseResult<Value> {
+    if let Some(r) = str_arg(args, "ref") {
+        return Ok(json!({ "use": use_, "ref": r }));
+    }
+    match (parse_coord_f64(args, "x"), parse_coord_f64(args, "y")) {
+        (Some(x), Some(y)) => {
+            Ok(json!({ "use": use_, "x": x, "y": y, "max_width": MAX_SCREENSHOT_WIDTH }))
+        }
+        (None, None) if args.get("x").is_none() && args.get("y").is_none() => {
+            Ok(json!({ "use": use_ }))
+        }
+        _ => Err(WinUseError::InvalidParams(NO_TARGET.into())),
+    }
+}
+
 /// The names of the arguments a call carried, for an INVALID_PARAMS message: it shows which
 /// parameters the client actually sent.
 fn received_arg_names(args: &Value) -> String {
@@ -976,6 +1044,7 @@ impl ToolRegistry {
         let url = facts["url"].as_str().unwrap_or("");
         let title = facts["title"].as_str().unwrap_or("");
         self.chrome_guard(url, title, purpose)?;
+        self.chrome_seen.note(id, url, title);
         Ok(CheckedTab {
             id,
             pin: tab_pin(url),
@@ -983,16 +1052,61 @@ impl ToolRegistry {
         })
     }
 
+    /// Check a tab before an action, and look up what the action needs (`lookup`, see `resolve` in
+    /// the extension): the point, the element that is rated, the frames around it.
+    ///
+    /// One round trip does both when the tab still shows the page this server judged last: the
+    /// request names that page, and the extension looks at no other. Otherwise the first answer
+    /// only says what the tab shows; that is judged, and named in a second request. Whatever
+    /// comes back is judged before it is used.
+    async fn chrome_resolve(
+        &self,
+        args: &Value,
+        lookup: Value,
+    ) -> WinUseResult<(CheckedTab, Value)> {
+        let id = parse_tab_id(args)?;
+        let ask = |pin: Value| {
+            let mut params = lookup.clone();
+            if let (Some(params), Value::Object(pin)) = (params.as_object_mut(), pin) {
+                params.insert("tab_id".into(), json!(id));
+                params.extend(pin);
+            }
+            self.chrome_call("resolve", params, CALL_TIMEOUT)
+        };
+        let known = self
+            .chrome_seen
+            .get(id)
+            .filter(|tab| self.chrome_guard(&tab.url, &tab.title, Use::Act).is_ok());
+        let first = match &known {
+            Some(tab) => {
+                let mut pin = tab_pin(&tab.url).params();
+                pin["expect_title"] = json!(tab.title);
+                ask(pin).await?
+            }
+            None => ask(json!({})).await?,
+        };
+        check_bridge_protocol(&first)?;
+        let tab = self.chrome_judge_tab(id, &first, Use::Act)?;
+        if first["looked"] == true {
+            return Ok((tab, first));
+        }
+        let second = ask(tab.pin.params()).await?;
+        check_bridge_protocol(&second)?;
+        let tab = self.chrome_judge_tab(id, &second, Use::Act)?;
+        if second["looked"] == true {
+            return Ok((tab, second));
+        }
+        Err(WinUseError::StaleElement(
+            "The tab is on its way to another page. Look at it again (chrome_screenshot or chrome_read_page) before you go on.".into(),
+        ))
+    }
+
     /// Judge what a read brought back: the page's own address and title, and the tab's as
     /// Chrome reported them afterwards (the tab may have moved on while it was read).
-    fn chrome_guard_read_result(&self, res: &Value) -> WinUseResult<()> {
-        for (url, title) in [("url", "title"), ("tab_url", "tab_title")] {
-            self.chrome_guard(
-                res[url].as_str().unwrap_or(""),
-                res[title].as_str().unwrap_or(""),
-                Use::Read,
-            )?;
-        }
+    fn chrome_guard_read_result(&self, id: i64, res: &Value) -> WinUseResult<()> {
+        self.chrome_judge_tab(id, res, Use::Read)?;
+        let now = json!({ "url": res["tab_url"], "title": res["tab_title"] });
+        self.chrome_judge_tab(id, &now, Use::Read)?;
         Ok(())
     }
 
@@ -1171,6 +1285,10 @@ impl ToolRegistry {
             )
             .await?;
         check_bridge_protocol(&tab)?;
+        if let Some(id) = tab["tab_id"].as_i64() {
+            // Remembered if it may be used; what is told about it does not depend on that.
+            let _ = self.chrome_judge_tab(id, &tab, Use::Read);
+        }
         let payload = json!({ "ok": true, "tab": self.chrome_tab_for_model(&tab) });
         Ok((
             vec![self.chrome_wrapped(&payload)],
@@ -1202,9 +1320,7 @@ impl ToolRegistry {
         let res = self.chrome_call("navigate", params, LOAD_TIMEOUT).await?;
         // Where the tab ended up (redirects, history) is checked like any other tab, so that
         // the result never shows what DeskUse may not read.
-        let url = res["url"].as_str().unwrap_or("");
-        let title = res["title"].as_str().unwrap_or("");
-        let tab_view = if self.chrome_guard(url, title, Use::Read).is_ok() {
+        let tab_view = if self.chrome_judge_tab(tab.id, &res, Use::Read).is_ok() {
             self.chrome_tab_for_model(&res)
         } else {
             json!({ "tab_id": tab.id, "note": "the tab now shows a page DeskUse may not read" })
@@ -1244,11 +1360,7 @@ impl ToolRegistry {
             )
             .await?;
         // The tab may have moved on while the screenshot was taken: judge what was captured.
-        self.chrome_guard(
-            res["url"].as_str().unwrap_or(""),
-            res["title"].as_str().unwrap_or(""),
-            Use::Read,
-        )?;
+        self.chrome_judge_tab(tab.id, &res, Use::Read)?;
         let data = res["data"].as_str().unwrap_or("");
         let bytes = B64
             .decode(data)
@@ -1335,71 +1447,39 @@ impl ToolRegistry {
         }
     }
 
-    /// The element at a point (from the extension, looking into frames from other sites), for
-    /// rating a click.
-    async fn chrome_target_at(&self, tab: &CheckedTab, x: f64, y: f64) -> WinUseResult<Value> {
-        let res = self
-            .chrome_call(
-                "hit_test",
-                tab.params(json!({ "x": x, "y": y })),
-                CALL_TIMEOUT,
-            )
-            .await?;
-        Ok(res["element"].clone())
-    }
-
-    /// Scroll the element `ref` into view and return the click point and its description.
-    async fn chrome_ref_point(&self, tab: &CheckedTab, r: &str) -> WinUseResult<(f64, f64, Value)> {
-        let res = self
-            .chrome_call("ref_point", tab.params(json!({ "ref": r })), CALL_TIMEOUT)
-            .await?;
-        let x = res["x"]
-            .as_f64()
-            .ok_or_else(|| WinUseError::Internal("no point for ref".into()))?;
-        let y = res["y"]
-            .as_f64()
-            .ok_or_else(|| WinUseError::Internal("no point for ref".into()))?;
-        Ok((x, y, res["element"].clone()))
-    }
-
-    /// CSS point for a call that gives `ref`, image coordinates `x`/`y` or neither (the middle
-    /// of the viewport), and what is there.
+    /// Check the tab and find the point (in CSS pixels) for `use_`, a click or a scroll, and what
+    /// is there.
     ///
     /// The input goes to the point, not to an element: what lies there is what is rated, even
     /// when the call named a ref (an overlay or an embedded frame from another site can cover
     /// it). The address rules apply to the frames at the point.
     async fn chrome_point(
         &self,
-        tab: &CheckedTab,
+        use_: &str,
         args: &Value,
-    ) -> WinUseResult<(f64, f64, Value)> {
-        let (x, y) = if let Some(r) = str_arg(args, "ref") {
-            let (x, y, _) = self.chrome_ref_point(tab, r).await?;
-            (x, y)
-        } else {
-            let viewport = self
-                .chrome_call("screen_size", tab.params(json!({})), CALL_TIMEOUT)
-                .await
-                .unwrap_or(Value::Null);
-            match (parse_coord_f64(args, "x"), parse_coord_f64(args, "y")) {
-                (Some(x), Some(y)) => {
-                    let scale = Self::chrome_image_scale(viewport["width"].as_f64().unwrap_or(0.0));
-                    (x * scale, y * scale)
-                }
-                (None, None) if args.get("x").is_none() && args.get("y").is_none() => (
-                    (viewport["width"].as_f64().unwrap_or(800.0) / 2.0).round(),
-                    (viewport["height"].as_f64().unwrap_or(600.0) / 2.0).round(),
-                ),
-                _ => {
-                    return Err(WinUseError::InvalidParams(
-                        "give 'ref' (like e12, from chrome_read_page / chrome_find; may also be given as 'target') or 'x' and 'y' (pixels of the latest chrome_screenshot)".into(),
-                    ))
-                }
-            }
-        };
-        let element = self.chrome_target_at(tab, x, y).await?;
+    ) -> WinUseResult<(CheckedTab, f64, f64, Value)> {
+        let (tab, seen) = self.chrome_resolve(args, point_lookup(use_, args)?).await?;
+        let element = seen["element"].clone();
         self.chrome_frame_guard(&element, Use::Act)?;
-        Ok((x, y, element))
+        let (Some(x), Some(y)) = (seen["x"].as_f64(), seen["y"].as_f64()) else {
+            return Err(WinUseError::Internal(
+                "the extension found no point on the page".into(),
+            ));
+        };
+        Ok((tab, x, y, element))
+    }
+
+    /// Check the tab and find what text would go into: the element `ref`, or without one the
+    /// element with the keyboard focus.
+    async fn chrome_field(&self, args: &Value) -> WinUseResult<(CheckedTab, Value)> {
+        let lookup = match str_arg(args, "ref") {
+            Some(r) => json!({ "use": "field", "ref": r }),
+            None => json!({ "use": "focus" }),
+        };
+        let (tab, seen) = self.chrome_resolve(args, lookup).await?;
+        let element = seen["element"].clone();
+        self.chrome_frame_guard(&element, Use::Act)?;
+        Ok((tab, element))
     }
 
     async fn chrome_after_action(
@@ -1454,13 +1534,10 @@ impl ToolRegistry {
     }
 
     async fn chrome_click(&self, args: &Value) -> WinUseResult<(Vec<Value>, String, RiskLevel)> {
-        let tab = self.chrome_check_tab(args, Use::Act).await?;
         if str_arg(args, "ref").is_none() && (args.get("x").is_none() || args.get("y").is_none()) {
-            return Err(WinUseError::InvalidParams(
-                "give 'ref' (like e12, from chrome_read_page / chrome_find; may also be given as 'target') or 'x' and 'y' (pixels of the latest chrome_screenshot)".into(),
-            ));
+            return Err(WinUseError::InvalidParams(NO_TARGET.into()));
         }
-        let (x, y, element) = self.chrome_point(&tab, args).await?;
+        let (tab, x, y, element) = self.chrome_point("click", args).await?;
         let win = tab.as_window();
         let el = element_node(&element);
         let decision = with_unresolved_frame(
@@ -1513,27 +1590,16 @@ impl ToolRegistry {
     }
 
     async fn chrome_type(&self, args: &Value) -> WinUseResult<(Vec<Value>, String, RiskLevel)> {
-        let tab = self.chrome_check_tab(args, Use::Act).await?;
         let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("");
         let press_enter = args
             .get("press_enter")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
         let r = str_arg(args, "ref");
-        let element = match r {
-            Some(r) => {
-                let element = self.chrome_ref_point(&tab, r).await?.2;
-                if element["cross_origin_frame"].as_bool() == Some(true) {
-                    return Err(WinUseError::PolicyDenied(REF_IS_FRAME.into()));
-                }
-                element
-            }
-            None => self
-                .chrome_call("focused_info", tab.params(json!({})), CALL_TIMEOUT)
-                .await?["element"]
-                .clone(),
-        };
-        self.chrome_frame_guard(&element, Use::Act)?;
+        let (tab, element) = self.chrome_field(args).await?;
+        if r.is_some() && element["cross_origin_frame"].as_bool() == Some(true) {
+            return Err(WinUseError::PolicyDenied(REF_IS_FRAME.into()));
+        }
         if let Some(refusal) = input_refusal(&element, None) {
             return Err(WinUseError::PolicyDenied(refusal.into()));
         }
@@ -1592,14 +1658,11 @@ impl ToolRegistry {
     }
 
     async fn chrome_key(&self, args: &Value) -> WinUseResult<(Vec<Value>, String, RiskLevel)> {
-        let tab = self.chrome_check_tab(args, Use::Act).await?;
         let keys = parse_keys_arg(args.get("keys"))?;
         // Every key press goes to the focused element: a single character, Ctrl+V or Enter in
         // a password field is input into it like typing.
-        let focused = self
-            .chrome_call("focused_info", tab.params(json!({})), CALL_TIMEOUT)
-            .await?["element"]
-            .clone();
+        let (tab, seen) = self.chrome_resolve(args, json!({ "use": "focus" })).await?;
+        let focused = seen["element"].clone();
         self.chrome_frame_guard(&focused, Use::Act)?;
         if let Some(refusal) = input_refusal(&focused, Some(&keys)) {
             return Err(WinUseError::PolicyDenied(refusal.into()));
@@ -1661,9 +1724,8 @@ impl ToolRegistry {
     }
 
     async fn chrome_scroll(&self, args: &Value) -> WinUseResult<(Vec<Value>, String, RiskLevel)> {
-        let tab = self.chrome_check_tab(args, Use::Act).await?;
+        let (tab, x, y, _) = self.chrome_point("scroll", args).await?;
         self.chrome_rate_limit()?;
-        let (x, y, _) = self.chrome_point(&tab, args).await?;
         let amount = args
             .get("amount")
             .and_then(|v| v.as_f64())
@@ -1721,7 +1783,7 @@ impl ToolRegistry {
                 CALL_TIMEOUT,
             )
             .await?;
-        self.chrome_guard_read_result(&res)?;
+        self.chrome_guard_read_result(tab.id, &res)?;
         let text = format!(
             "Tab {} · {}\nURL: {}\nscope: {} · elements: {} · viewport {}x{} · scrolled to y={} of {}{}\nUse [eN] refs with chrome_click / chrome_type / chrome_form_input / chrome_scroll.\n\n{}",
             tab.id,
@@ -1765,7 +1827,7 @@ impl ToolRegistry {
                 CALL_TIMEOUT,
             )
             .await?;
-        self.chrome_guard_read_result(&res)?;
+        self.chrome_guard_read_result(tab.id, &res)?;
         let lines: Vec<String> = res["matches"]
             .as_array()
             .map(|m| {
@@ -1811,7 +1873,7 @@ impl ToolRegistry {
                 CALL_TIMEOUT,
             )
             .await?;
-        self.chrome_guard_read_result(&res)?;
+        self.chrome_guard_read_result(tab.id, &res)?;
         let text = format!(
             "Tab {} · {}\nURL: {}{}\n\n{}",
             tab.id,
@@ -1838,7 +1900,6 @@ impl ToolRegistry {
         &self,
         args: &Value,
     ) -> WinUseResult<(Vec<Value>, String, RiskLevel)> {
-        let tab = self.chrome_check_tab(args, Use::Act).await?;
         let r = str_arg(args, "ref").ok_or_else(|| {
             WinUseError::InvalidParams(
                 "missing 'ref' (like e12, from chrome_read_page / chrome_find; may also be given as 'target')".into(),
@@ -1854,7 +1915,7 @@ impl ToolRegistry {
                 ))
             }
         };
-        let (_, _, element) = self.chrome_ref_point(&tab, r).await?;
+        let (tab, element) = self.chrome_field(args).await?;
         let win = tab.as_window();
         let el = element_node(&element);
         let reason = str_arg(args, "reason").unwrap_or("fill in a form field in Chrome");
@@ -2798,6 +2859,7 @@ mod tests {
         };
         assert_eq!(e("FRAME_CHANGED"), "STALE_ELEMENT");
         assert_eq!(e("FRAME_UNRESOLVED"), "POLICY_DENIED");
+        assert_eq!(e("UNKNOWN_METHOD"), "NOT_SUPPORTED");
         assert_eq!(e("PASSWORD_FIELD"), "POLICY_DENIED");
         assert_eq!(e("TAB_CHANGED"), "STALE_ELEMENT");
         assert_eq!(e("WHATEVER"), "INTERNAL");
@@ -2931,14 +2993,10 @@ mod tests {
         let (reg, _) = chrome_registry(|c| c.system_tools.chrome_allow_javascript = true);
         let _extension = FakeExtension::start(&reg, |method, _| {
             let tab = fake_tab("https://example.com/");
-            if matches!(
-                method,
-                "tab_info" | "hit_test" | "ref_point" | "focused_info"
-            ) {
-                return Ok(with(
-                    tab,
-                    json!({ "x": 1, "y": 1, "element": { "role": "button" } }),
-                ));
+            if matches!(method, "tab_info" | "resolve") {
+                let found =
+                    json!({ "looked": true, "x": 1, "y": 1, "element": { "role": "button" } });
+                return Ok(with(tab, found));
             }
             let opened = json!([{ "tab_id": 2, "url": "https://example.com/new", "title": "New" }]);
             let shot = json!({ "data": tiny_jpeg(), "css_width": 8, "css_height": 8 });
@@ -2973,6 +3031,224 @@ mod tests {
         }
     }
 
+    /// An extension that looks at the page `url` only when the request names it, as the real one
+    /// does. `element` is what it finds there; `log` hears of every look and every action.
+    #[cfg(windows)]
+    fn careful_extension(
+        url: &'static str,
+        element: Value,
+    ) -> impl Fn(&str, &Value) -> crate::tools::tests::FakeAnswer {
+        move |method, params| {
+            let tab = fake_tab(url);
+            if method != "resolve" {
+                return Ok(tab);
+            }
+            let named = params["expect_origin"]
+                .as_str()
+                .is_some_and(|origin| url.starts_with(origin))
+                && (params["expect_title"].is_null() || params["expect_title"] == tab["title"]);
+            if !named {
+                return Ok(with(tab, json!({ "looked": false })));
+            }
+            Ok(with(
+                tab,
+                json!({ "looked": true, "x": 40, "y": 20, "element": element }),
+            ))
+        }
+    }
+
+    #[cfg(windows)]
+    fn methods(asked: &[(String, Value)]) -> Vec<&str> {
+        asked.iter().map(|(method, _)| method.as_str()).collect()
+    }
+
+    /// One look before the click when the tab still shows what this server judged last, two when
+    /// it has not judged the tab yet. The first request then names no page, and the extension
+    /// must not touch one.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_click_takes_two_round_trips_in_a_tab_that_is_known() {
+        let (reg, _) = chrome_registry(|_| {});
+        let button = json!({ "ref": "e7", "role": "button", "name": "Next", "tag": "button" });
+        let mut extension = FakeExtension::start(
+            &reg,
+            careful_extension("https://example.com/a", button.clone()),
+        )
+        .await;
+        let click = json!({ "tab_id": 1, "ref": "e7" });
+        let res = reg.call("chrome_click", click.clone()).await;
+        assert_eq!(result_json(&res)["action"]["clicked"], button);
+        let asked = extension.asked();
+        assert_eq!(methods(&asked), ["resolve", "resolve", "click"]);
+        for key in ["expect_origin", "expect_url", "expect_title"] {
+            assert!(asked[0].1.get(key).is_none(), "{:?}", asked[0]);
+        }
+        assert_eq!(asked[1].1["expect_origin"], "https://example.com");
+        assert_eq!(asked[2].1["expect_origin"], "https://example.com");
+        assert_eq!(
+            (&asked[2].1["x"], &asked[2].1["y"]),
+            (&json!(40.0), &json!(20.0))
+        );
+
+        reg.call("chrome_click", click).await;
+        let asked = extension.asked();
+        assert_eq!(methods(&asked), ["resolve", "click"]);
+        assert_eq!(asked[0].1["expect_title"], "Example");
+
+        // The other tools that act ask the same way, each for what it needs.
+        for (tool, args, lookup) in [
+            (
+                "chrome_click",
+                json!({ "x": 5, "y": 6 }),
+                json!({ "use": "click", "x": 5.0, "y": 6.0, "max_width": MAX_SCREENSHOT_WIDTH }),
+            ),
+            ("chrome_scroll", json!({}), json!({ "use": "scroll" })),
+            (
+                "chrome_scroll",
+                json!({ "ref": "e7" }),
+                json!({ "use": "scroll", "ref": "e7" }),
+            ),
+            (
+                "chrome_type",
+                json!({ "text": "a", "ref": "e7" }),
+                json!({ "use": "field", "ref": "e7" }),
+            ),
+            (
+                "chrome_type",
+                json!({ "text": "a" }),
+                json!({ "use": "focus" }),
+            ),
+            (
+                "chrome_key",
+                json!({ "keys": ["a"] }),
+                json!({ "use": "focus" }),
+            ),
+            (
+                "chrome_form_input",
+                json!({ "ref": "e7", "value": "a" }),
+                json!({ "use": "field", "ref": "e7" }),
+            ),
+        ] {
+            let res = reg.call(tool, with(args, json!({ "tab_id": 1 }))).await;
+            assert_ne!(res["isError"], true, "{tool}: {res}");
+            let asked = extension.asked();
+            assert_eq!(asked.len(), 2, "{tool}: {asked:?}");
+            assert_eq!(asked[0].0, "resolve", "{tool}");
+            let expected = with(
+                lookup,
+                json!({ "tab_id": 1, "expect_origin": "https://example.com", "expect_title": "Example" }),
+            );
+            assert_eq!(asked[0].1, expected, "{tool}");
+        }
+    }
+
+    /// A page the AI may not use is refused before the extension looks at it, and before
+    /// anything is sent to it, also when the tab showed an ordinary page a moment ago.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_page_that_may_not_be_used_is_refused_before_it_is_looked_at() {
+        let (reg, _) = chrome_registry(|_| {});
+        for known in [false, true] {
+            for (page, title) in [
+                ("https://www.paypal.com/pay", "Pay"),
+                ("https://claude.ai/chat", "Chat"),
+                ("https://example.com/", "My password manager"),
+            ] {
+                if known {
+                    reg.chrome_seen.note(1, "https://example.com/", "Example");
+                }
+                let mut extension = FakeExtension::start(&reg, move |method, _| match method {
+                    "resolve" => Ok(json!({
+                        "tab_id": 1,
+                        "url": page,
+                        "title": title,
+                        "bridge_protocol": BRIDGE_PROTOCOL,
+                        "looked": false,
+                    })),
+                    _ => Ok(json!({})),
+                })
+                .await;
+                for (tool, args) in [
+                    ("chrome_click", json!({ "tab_id": 1, "ref": "e1" })),
+                    ("chrome_type", json!({ "tab_id": 1, "text": "a" })),
+                    ("chrome_key", json!({ "tab_id": 1, "keys": ["a"] })),
+                    ("chrome_scroll", json!({ "tab_id": 1 })),
+                    (
+                        "chrome_form_input",
+                        json!({ "tab_id": 1, "ref": "e1", "value": "a" }),
+                    ),
+                ] {
+                    let res = reg.call(tool, args).await;
+                    assert_eq!(result_json(&res)["error"], "POLICY_DENIED", "{tool} {page}");
+                    assert_eq!(methods(&extension.asked()), ["resolve"], "{tool} {page}");
+                }
+            }
+        }
+        // What was remembered is judged again too: an AI chat page may be read, so it can be in
+        // the record, but no request to act on it names it.
+        reg.chrome_seen.note(1, "https://claude.ai/chat", "Chat");
+        let mut extension = FakeExtension::start(
+            &reg,
+            careful_extension("https://claude.ai/chat", json!({ "role": "button" })),
+        )
+        .await;
+        let res = reg
+            .call("chrome_click", json!({ "tab_id": 1, "ref": "e1" }))
+            .await;
+        assert_eq!(result_json(&res)["error"], "POLICY_DENIED");
+        let asked = extension.asked();
+        assert_eq!(methods(&asked), ["resolve"]);
+        assert!(asked[0].1.get("expect_origin").is_none(), "{asked:?}");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_tab_that_keeps_moving_is_not_acted_on() {
+        let (reg, _) = chrome_registry(|_| {});
+        let mut extension = FakeExtension::start(&reg, |_, _| {
+            Ok(with(
+                fake_tab("https://example.com/"),
+                json!({ "looked": false }),
+            ))
+        })
+        .await;
+        let res = reg
+            .call("chrome_click", json!({ "tab_id": 1, "x": 1, "y": 1 }))
+            .await;
+        assert_eq!(result_json(&res)["error"], "STALE_ELEMENT");
+        assert_eq!(methods(&extension.asked()), ["resolve", "resolve"]);
+    }
+
+    /// An extension of an older version does not know `resolve`, or answers without the number
+    /// of this protocol: the person is told to update it.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn an_older_extension_is_refused_before_an_action() {
+        let (reg, _) = chrome_registry(|_| {});
+        for answer in [
+            Err("UNKNOWN_METHOD"),
+            Ok(json!({ "url": "https://example.com/", "bridge_protocol": 2, "looked": true })),
+        ] {
+            let mut extension = FakeExtension::start(&reg, move |_, _| answer.clone()).await;
+            let res = reg
+                .call("chrome_click", json!({ "tab_id": 1, "x": 1, "y": 1 }))
+                .await;
+            assert_eq!(result_json(&res)["error"], "NOT_SUPPORTED");
+            assert!(res.to_string().contains("chrome-install"), "{res}");
+            assert_eq!(methods(&extension.asked()), ["resolve"]);
+        }
+    }
+
+    #[test]
+    fn the_record_of_tabs_does_not_grow_without_end() {
+        let seen = SeenTabs::default();
+        for id in 0..(3 * SeenTabs::MAX as i64) {
+            seen.note(id, "https://example.com/", "t");
+            assert_eq!(seen.get(id).unwrap().title, "t");
+        }
+        assert!(seen.0.lock().unwrap().len() <= SeenTabs::MAX);
+    }
+
     /// The screenshot that comes with an action is taken of the page the action's answer names;
     /// only when the tab has gone on to another site is it looked at again first.
     #[cfg(windows)]
@@ -2991,7 +3267,7 @@ mod tests {
                     "tab_info" if !first || moved => Ok(fake_tab("https://next.example/")),
                     _ => Ok(with(
                         fake_tab("https://example.com/"),
-                        json!({ "element": { "role": "textbox" } }),
+                        json!({ "looked": true, "element": { "role": "textbox" } }),
                     )),
                 }
             })

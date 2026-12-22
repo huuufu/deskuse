@@ -454,12 +454,14 @@ the extension; that command sets `system_tools.enable_chrome_extension`, and
   stops also ends a call that is already running, before its next input.
   Dragging a tab out of the group does the same for that tab. In `sandbox` and
   `hyperv` mode the tools are refused.
-- **Who decides.** The server, not the extension. Before each call it reads
+- **Who decides.** The server, not the extension. Before each call it judges
   the tab's address and title and refuses DeskUse's own Console and sign-in
   pages, the hosts on `system_tools.chrome_blocked_sites` (banking, payment
   and crypto-exchange sites by default) and tabs with a sensitive title. AI
-  chat pages can be read but not operated. Clicks, typing and keys are rated
-  like the desktop actions. Right before it acts, the extension checks that
+  chat pages can be read but not operated. Until the server has allowed a page
+  for an action, the extension tells only its address and title: it does not
+  look into it, scroll it or attach the debugger. Clicks, typing and keys are
+  rated like the desktop actions. Right before it acts, the extension checks that
   the tab is still on the origin the server checked (for a tab that is not
   `http(s)`, on the very same address) and refuses otherwise. After a read,
   the server judges the address and title again, as the page and the tab

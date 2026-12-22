@@ -29,7 +29,7 @@ const SCREENSHOT_TIMEOUT_MS = 10000;
 const LOG_LIMIT = 500;
 // Version of the requests and answers between DeskUse and this extension. DeskUse refuses to
 // work with an extension that reports a lower one (it would lack checks DeskUse relies on).
-const BRIDGE_PROTOCOL = 2;
+const BRIDGE_PROTOCOL = 3;
 
 class BridgeError extends Error {
   constructor(code, message) {
@@ -272,15 +272,25 @@ chrome.tabGroups.onUpdated.addListener(() => {
 // address for any other page (expect_url). A navigation still under way counts too: the page it
 // goes to must pass as well.
 function checkExpected(tab, params) {
+  if (hasMoved(tab, params)) {
+    throw new BridgeError('TAB_CHANGED', 'The tab now shows another site than when DeskUse checked it. Check the tab again.');
+  }
+}
+
+function hasMoved(tab, params) {
   // A tab on its first navigation has no committed address yet: only the one it goes to.
   const urls = [tab.url || tab.pendingUrl || ''];
   if (tab.url && tab.pendingUrl && tab.pendingUrl !== tab.url) urls.push(tab.pendingUrl);
-  const moved =
+  return (
     (params.expect_origin !== undefined && urls.some((u) => originOf(u) !== params.expect_origin)) ||
-    (params.expect_url !== undefined && urls.some((u) => u !== params.expect_url));
-  if (moved) {
-    throw new BridgeError('TAB_CHANGED', 'The tab now shows another site than when DeskUse checked it. Check the tab again.');
-  }
+    (params.expect_url !== undefined && urls.some((u) => u !== params.expect_url))
+  );
+}
+
+// Does the tab show the page that DeskUse has judged? Only if the request names one.
+function showsJudgedPage(tab, params) {
+  const named = params.expect_origin !== undefined || params.expect_url !== undefined;
+  return named && !hasMoved(tab, params) && (params.expect_title === undefined || (tab.title || '') === params.expect_title);
 }
 
 // checkExpected again, with the tab as it is now: right before input is sent.
@@ -1487,12 +1497,20 @@ async function screenThroughFrames(tabId, quick) {
   return { width: info.width, height: info.height, dpr: info.dpr, password_rects: unique, frames };
 }
 
-// The element at a point of the tab's viewport, looking into frames of other origins when
-// there is one at the point (the debugger is then attached).
+// Where a click goes, and what is there: at an element (`at.ref`, which is scrolled into view), a
+// point (`at.x`, `at.y`) or the middle of the page. dom.js's `aim`, followed into frames of other
+// origins when there is one at the point (the debugger is then attached).
+async function aimAt(call, tabId, at) {
+  const { hop, ...aim } = await inPage(tabId, 'aim', at);
+  if (!hop) return aim;
+  const through = await withDebugger(call, tabId, () => lookThroughFrames(tabId, 'hitTest', aim), { repeatable: true });
+  return { ...aim, ...through };
+}
+
+// The element at a point of the tab's viewport.
 async function hitAt(call, tabId, x, y) {
-  const quick = await inPage(tabId, 'hitTest', { x, y });
-  if (!quick || !quick.hop) return { element: (quick && quick.element) || null };
-  return withDebugger(call, tabId, () => lookThroughFrames(tabId, 'hitTest', { x, y }), { repeatable: true });
+  const { element } = await aimAt(call, tabId, { x, y });
+  return { element: element || null };
 }
 
 // The element with the keyboard focus, likewise.
@@ -1745,6 +1763,26 @@ async function moveTo(call, x, y, modifiers) {
   moved.catch(() => {});
   await act(call, 'Input.dispatchKeyEvent', { type: 'char', windowsVirtualKeyCode: 27 });
   await moved;
+}
+
+// While the debugger is attached, Chrome shows a bar at the top of its windows, and the page gets
+// that much lower. What a page keeps at the bottom or in the middle then moves up. Wait, not
+// long, until the bar has slid in. (There was no way to see that bar in a headless browser: that
+// it takes Chrome's usual 120 ms is from its source, the rest is this loop.)
+const BAR_MS = 150;
+const BAR_STEP_MS = 50;
+const BAR_LIMIT_MS = 500;
+
+async function viewportAtRest(tabId) {
+  const started = Date.now();
+  let height = 0;
+  for (;;) {
+    const { viewport } = await inPage(tabId, 'viewport');
+    const passed = Date.now() - started;
+    if (passed >= BAR_LIMIT_MS || (viewport.height === height && passed >= BAR_MS)) return;
+    height = viewport.height;
+    await sleep(BAR_STEP_MS);
+  }
 }
 
 // How long an answer waits, after the input, for a dialog the page opens or a tab: a frame or two.
@@ -2014,6 +2052,48 @@ const HANDLERS = {
     }, { repeatable: true });
   },
 
+  // What DeskUse has to know to rate a click, text or a key, in one answer: the tab, the point,
+  // the element there or the one with the keyboard focus, and the frames around it.
+  //
+  // This only looks. And it looks only at a page that DeskUse has judged: when the request names
+  // that page (expect_origin or expect_url, and expect_title) and the tab still shows it. If not,
+  // the answer is the tab's address and title, for DeskUse to judge, and `looked` is false: no
+  // page is scrolled, read or debugged before DeskUse has allowed it.
+  //
+  // `use`: 'click' (at `ref`, or at x/y in pixels of a screenshot at most max_width wide),
+  // 'scroll' (likewise; without either, the middle of the page), 'field' (the element `ref`
+  // itself, for text) or 'focus' (the element with the keyboard focus).
+  async resolve(params, call) {
+    await ensureNotPaused();
+    const tab = await ownTab(params.tab_id);
+    const facts = { ...summary(tab), bridge_protocol: BRIDGE_PROTOCOL, looked: false };
+    if (!showsJudgedPage(tab, params)) return facts;
+    const { use, ref } = params;
+    let seen;
+    if (use === 'field') {
+      seen = await inPage(tab.id, 'elementOf', { ref });
+    } else if (use === 'focus') {
+      seen = await focusNow(call, tab.id);
+    } else {
+      const at = { ref, x: params.x, y: params.y, max_width: params.max_width };
+      if (use === 'click') {
+        // The debugger first: its bar moves the page.
+        const barShows = sessions.size > 0;
+        seen = await withDebugger(call, tab.id, async () => {
+          // An element is found again right before the click, a point is not.
+          if (!barShows && tab.active && !ref) await viewportAtRest(tab.id);
+          return aimAt(call, tab.id, at);
+        }, { repeatable: true });
+      } else {
+        seen = await aimAt(call, tab.id, at);
+      }
+    }
+    return { ...facts, ...seen, looked: true };
+  },
+
+  // DeskUse 2.1 asks for the parts of `resolve` one by one: screen_size, hit_test, ref_point and
+  // focused_info. The copy of this extension in the Chrome Web Store can be newer than the
+  // deskuse.exe it works with.
   async screen_size(params) {
     await ensureNotPaused();
     const tab = await ownTab(params.tab_id);

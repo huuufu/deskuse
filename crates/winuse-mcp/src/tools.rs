@@ -152,6 +152,8 @@ pub struct ToolRegistry {
     /// The DeskUse Chrome extension (chrome_* tools), through its native messaging host. Set
     /// once by [`ToolRegistry::new`] (see `chrome_ext_client_for`) and never replaced.
     chrome: winuse_browser::ext_bridge::ChromeExtClient,
+    /// What the DeskUse tabs showed when they were last looked at.
+    chrome_seen: chrome_ext::SeenTabs,
     /// The empty bridge folder of a registry built from a configuration made in code.
     #[cfg(test)]
     chrome_bridge_dir: Option<std::path::PathBuf>,
@@ -213,6 +215,7 @@ impl ToolRegistry {
                 shell,
                 browser,
                 chrome,
+                chrome_seen: Default::default(),
                 #[cfg(test)]
                 chrome_bridge_dir: own_bridge_dir,
                 gui_lock: tokio::sync::Mutex::new(()),

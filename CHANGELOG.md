@@ -265,6 +265,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `return_screenshot` in Chrome waits until the page has stopped changing (0.4
   seconds at most), or until the next page can be read (3 seconds at most), and
   then takes the picture.
+- A click, text or a key in Chrome takes two round trips to the extension
+  instead of three or four, in a tab DeskUse knows already.
+- The extension is version 0.4.0. Run `deskuse chrome-install` once after the
+  update; an older extension is refused with a message that says so.
 - `chrome_open` and `chrome_navigate` return when Chrome reports that the page has
   loaded. They looked every 150 ms before. A "leave page?" dialog, or one that
   the new page opens, is reported at once; the call used to wait 20 seconds.

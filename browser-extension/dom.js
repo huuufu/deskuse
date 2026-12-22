@@ -485,6 +485,36 @@
     return result;
   }
 
+  function viewport() {
+    return { viewport: { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio || 1 } };
+  }
+
+  // Where a click goes and what is there, in one look: at the element `ref` (scrolled into view),
+  // at x/y, or in the middle of the viewport. With `max_width`, x/y are pixels of a screenshot
+  // that is at most that wide (DeskUse scales a wider one down).
+  function aim({ ref = '', x, y, max_width = 0 } = {}) {
+    let at = { x, y };
+    if (ref) {
+      at = pointOf({ ref });
+      if (at.error) return at;
+    } else if (x === undefined || x === null) {
+      at = { x: Math.round(window.innerWidth / 2), y: Math.round(window.innerHeight / 2) };
+    } else if (max_width && window.innerWidth > max_width) {
+      const scale = window.innerWidth / max_width;
+      at = { x: x * scale, y: y * scale };
+    }
+    const seen = { ...viewport(), x: at.x, y: at.y, ...hitTest(at) };
+    if (at.covered_by) seen.covered_by = at.covered_by;
+    return seen;
+  }
+
+  // The element `ref` as it is, without touching the page.
+  function elementOf({ ref }) {
+    const el = byRef(ref);
+    if (!el) return { error: 'STALE_REF', message: `Element ${ref} is gone from the page; read the page again.` };
+    return { element: describe(el) };
+  }
+
   // The topmost element at (x, y) of this world's viewport, looking into open shadow roots and
   // into frames whose document this world can read. It stops at a frame it cannot read:
   // `closed` is then set and `box` is that frame's content box in this viewport. A point on a
@@ -819,7 +849,7 @@
 
   globalThis.__deskuseDom = {
     version: VERSION,
-    readPage, find, pointOf, hitTest, focused, focusRef, selectAllIn, formInput, pageText,
+    readPage, find, viewport, aim, elementOf, pointOf, hitTest, focused, focusRef, selectAllIn, formInput, pageText,
     screenInfo, markFileInput, unmarkFileInput, scrollState, scrollByScript, take,
     closedFrameCount, changes, adoptRoot, adoptOwner,
   };
