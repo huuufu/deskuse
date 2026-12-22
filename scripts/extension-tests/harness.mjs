@@ -102,7 +102,7 @@ async function connect(address) {
  * Start a test browser and two web servers: `pages` on `origin`, `framePages` on another site
  * (`other`). `pages` may be functions of `other`, for pages that embed it.
  */
-export async function start(pages, { framePages = {}, deviceScaleFactor = 1 } = {}) {
+export async function start(pages, { framePages = {}, deviceScaleFactor = 1, language = 'en-US' } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'deskuse-extension-test-'));
   const extension = path.join(home, 'extension');
   copyExtension(extension);
@@ -114,7 +114,10 @@ export async function start(pages, { framePages = {}, deviceScaleFactor = 1 } = 
 
   const browser = spawn(CHROMIUM, [
     '--headless=new', '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
-    '--window-size=1280,800', `--force-device-scale-factor=${deviceScaleFactor}`,
+    '--window-size=1280,800', `--lang=${language}`,
+    // Whatever Windows is set to: a remote desktop session has no animations, for example.
+    '--force-prefers-no-reduced-motion',
+    `--force-device-scale-factor=${deviceScaleFactor}`,
     `--user-data-dir=${path.join(home, 'profile')}`,
     `--disable-extensions-except=${extension}`, `--load-extension=${extension}`,
     // The sandbox of a hosted CI runner lacks what Chromium's own needs.
@@ -192,6 +195,29 @@ export async function start(pages, { framePages = {}, deviceScaleFactor = 1 } = 
     return tab.tab_id;
   };
 
+  /**
+   * The person in front of a tab, through a DevTools session that the extension knows nothing of:
+   * `picture` answers what is on their screen (a PNG, in base64), `click` is a click of their mouse.
+   */
+  const person = async (tabId) => {
+    const targetId = await inWorker(async (id) => (await chrome.debugger.getTargets()).find((t) => t.tabId === id).id, tabId);
+    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+    const command = (method, params = {}) => send(method, params, sessionId);
+    const mouse = (type, x, y, more) => command('Input.dispatchMouseEvent', { type, x, y, ...more });
+    return {
+      command,
+      picture: async (params = {}) => (await command('Page.captureScreenshot', { format: 'png', ...params })).data,
+      move: (x, y) => mouse('mouseMoved', x, y),
+      click: async (x, y) => {
+        await mouse('mouseMoved', x, y);
+        await mouse('mousePressed', x, y, { button: 'left', clickCount: 1 });
+        await sleep(60); // no hand is faster
+        await mouse('mouseReleased', x, y, { button: 'left', clickCount: 1 });
+      },
+      leave: () => send('Target.detachFromTarget', { sessionId }),
+    };
+  };
+
   const close = async () => {
     process.off('exit', kill);
     const ended = new Promise((resolve) => browser.once('exit', resolve));
@@ -206,5 +232,5 @@ export async function start(pages, { framePages = {}, deviceScaleFactor = 1 } = 
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   };
 
-  return { origin, other, call, open, inWorker, inPage, inFrame, close };
+  return { origin, other, call, open, inWorker, inPage, inFrame, person, send, close };
 }

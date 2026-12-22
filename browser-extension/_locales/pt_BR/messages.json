@@ -5,6 +5,9 @@
   "extDescription": {
     "message": "Permite que o servidor DeskUse deste PC trabalhe nas guias do grupo DeskUse, em segundo plano, sem mexer no mouse."
   },
+  "language": {
+    "message": "pt-BR"
+  },
   "popupTitle": {
     "message": "DeskUse Browser Bridge"
   },
@@ -44,5 +47,60 @@
   },
   "hint": {
     "message": "O DeskUse só trabalha em guias do grupo de guias \"DeskUse\". Arraste uma guia para esse grupo para o DeskUse poder usá-la; arraste-a para fora para tirá-la dele."
+  },
+  "livePointer": {
+    "message": "Controlando o ponteiro"
+  },
+  "liveTyping": {
+    "message": "Digitando"
+  },
+  "liveTypingName": {
+    "message": "Digitando em “$NAME$”",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "liveClicking": {
+    "message": "Clicando"
+  },
+  "liveClickingName": {
+    "message": "Clicando em “$NAME$”",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "liveKeys": {
+    "message": "Pressionando teclas"
+  },
+  "liveScrolling": {
+    "message": "Rolando a página"
+  },
+  "liveLooking": {
+    "message": "Olhando a página"
+  },
+  "liveReading": {
+    "message": "Lendo a página"
+  },
+  "liveOpening": {
+    "message": "Abrindo uma página"
+  },
+  "liveFilling": {
+    "message": "Preenchendo um campo"
+  },
+  "liveUploading": {
+    "message": "Escolhendo um arquivo"
+  },
+  "liveScript": {
+    "message": "Executando um script"
+  },
+  "liveWaiting": {
+    "message": "Aguardando a próxima etapa"
+  },
+  "liveStopped": {
+    "message": "Parado. Para continuar, pressione Retomar na extensão DeskUse."
   }
 }

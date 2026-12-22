@@ -11,8 +11,9 @@
 //   isolated world (dom.js) and need no debugger.
 // * Only tabs in a tab group titled "DeskUse" are touched. New tabs are opened there,
 //   inactive. The person can drag a tab into or out of the group.
-// * Cancel on Chrome's debugging bar, or Stop in the popup, stops everything until the
-//   person presses Resume in the popup.
+// * Cancel on Chrome's debugging bar, or Stop in the popup or in the page, stops everything until
+//   the person presses Resume in the popup.
+// * While the tab is in front, the page shows what DeskUse does there (live.js).
 // * DeskUse (the server) takes every decision. This worker only checks that a request is for
 //   a tab of the group, that the person has not stopped it, and that the tab, the frames and
 //   the element at the point or with the focus are still what DeskUse checked (expect_origin /
@@ -64,6 +65,7 @@ class Call {
   constructor(tabId) {
     this.tabId = Number(tabId);
     this.over = null;
+    this.shown = false; // the person was shown something about it (show)
   }
 
   end(error) {
@@ -91,7 +93,10 @@ async function isPaused() {
 
 async function setPaused(paused) {
   pausedCache = !!paused;
-  if (pausedCache) endCalls(pausedError());
+  if (pausedCache) {
+    endCalls(pausedError());
+    takeLayers('stopped');
+  }
   await chrome.storage.local.set({ paused: pausedCache });
   if (pausedCache) await detachAll();
   updateBadge();
@@ -174,6 +179,11 @@ async function handleHostMessage(p, msg) {
   }
 }
 
+// Requests that only ask, on the way to something else: the person is told about that.
+const LOOKUPS = new Set([
+  'hello', 'tabs_list', 'tab_info', 'resolve', 'screen_size', 'hit_test', 'ref_point', 'focused_info',
+  'dialog_info', 'stop_all', 'reload_extension',
+]);
 // Carry out one request.
 async function handle(method, params) {
   const handler = HANDLERS[method];
@@ -188,6 +198,7 @@ async function handle(method, params) {
     }
     return result;
   } finally {
+    if (call.shown && !LOOKUPS.has(method)) tell(call.tabId, { do: 'done' });
     running.delete(call);
     call.end(new BridgeError('CALL_OVER', 'This request has been answered.'));
   }
@@ -256,6 +267,7 @@ async function releaseIfOut(tabId) {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab || (await groupIds()).has(tab.groupId)) return;
   endCalls(notInGroupError(tabId), tabId);
+  takeLayer(tabId, 'end');
   await detach(tabId);
 }
 
@@ -264,7 +276,7 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
 });
 
 chrome.tabGroups.onUpdated.addListener(() => {
-  for (const tabId of sessions.keys()) releaseIfOut(tabId);
+  for (const tabId of new Set([...sessions.keys(), ...layers.keys()])) releaseIfOut(tabId);
 });
 
 // The Rust side checks a tab's site before it acts; this refuses to act if the tab has
@@ -738,6 +750,7 @@ async function detach(tabId) {
   if (!session) return;
   clearTimeout(session.idleTimer);
   sessions.delete(tabId);
+  takeLayer(tabId, 'end');
   try {
     await cdp(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: false });
   } catch (_) {
@@ -848,6 +861,7 @@ chrome.debugger.onDetach.addListener((source, reason) => {
   }
   // The person pressed Cancel on Chrome's debugging bar: that means stop.
   if (reason === 'canceled_by_user') setPaused(true);
+  else takeLayer(source.tabId, 'end');
   updateBadge();
 });
 
@@ -961,7 +975,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 
 // VERSION of the dom.js that belongs to this file. A page keeps the copy it was given for as long
 // as it lives, also when the extension is reloaded with new files.
-const DOM_VERSION = 3;
+const DOM_VERSION = 4;
 
 // Run dom.js's `op` in the extension's world of the main frame. The file is sent only to a page
 // that does not have it yet.
@@ -992,6 +1006,195 @@ async function inPage(tabId, op, args = {}) {
     if (e instanceof BridgeError) throw e;
     throw new BridgeError('PAGE_UNREACHABLE', `Cannot read this page: ${(e && e.message) || e}`);
   }
+}
+
+// ---------------------------------------------------------------------------------------
+// What the person sees in the page
+//
+// live.js draws in the page what DeskUse does there: see its head comment. This side tells it.
+//
+// * Only in a tab of the group that is in front, in a window that is not minimized. (Chrome is
+//   asked. document.visibilityState does not tell: while the debugger is attached, it is
+//   "visible" in every tab.) And only after the request has passed the checks of the page.
+// * Nothing waits for it: `tell` puts a cue into the tab's list and returns. While a cue is on its
+//   way, the ones that follow are collected and go together.
+// * A screenshot never shows it: see withoutLayer.
+// ---------------------------------------------------------------------------------------
+
+// VERSION of the live.js that belongs to this file.
+const LIVE_VERSION = 1;
+// The cues that end it: DeskUse lets go of the tab, or the person has stopped it.
+const BYE = new Set(['end', 'stopped']);
+// How long a page that DeskUse only reads counts as one it works in.
+const READING_MS = 12000;
+
+// tabId -> { cues, sending, shown, captures, at, acted, told }: the cues to send, the sending under
+// way, whether the page has a layer, the screenshots under way, where the pointer is, whether
+// DeskUse has acted there or only looked, and when the last cue came.
+const layers = new Map();
+
+function layerOf(tabId) {
+  let layer = layers.get(tabId);
+  if (!layer) {
+    layer = { cues: [], sending: null, shown: false, captures: 0, at: null, acted: false, told: 0 };
+    layers.set(tabId, layer);
+  }
+  return layer;
+}
+
+function tell(tabId, cue) {
+  const layer = layerOf(tabId);
+  if (Number.isFinite(cue.x) && Number.isFinite(cue.y)) layer.at = { x: cue.x, y: cue.y };
+  if (cue.do !== 'done' && cue.do !== 'look' && cue.do !== 'show') layer.acted = true;
+  layer.told = Date.now();
+  layer.cues.push({ ...cue, sent: layer.told });
+  sendCues(tabId, layer);
+}
+
+// A cue about a request, once the request has passed the checks of its page.
+function show(call, cue) {
+  call.shown = true;
+  tell(call.tabId, cue);
+}
+
+function sendCues(tabId, layer) {
+  if (layer.sending || layer.captures || !layer.cues.length) return;
+  layer.sending = deliverCues(tabId, layer).catch(() => {
+    // The page cannot be reached, or the tab is gone. The next cue tries again.
+    layer.cues.length = 0;
+  }).then(() => {
+    layer.sending = null;
+    sendCues(tabId, layer);
+  });
+}
+
+async function deliverCues(tabId, layer) {
+  const allowed = !(await isPaused()) && (await isInFront(tabId));
+  // A screenshot has begun in the meantime: the cues wait until it is done.
+  if (layer.captures) return;
+  const cues = layer.cues.splice(0);
+  const last = cues[cues.length - 1];
+  if (allowed && !BYE.has(last.do)) {
+    layer.shown = await playCues(tabId, cues.map((cue) => ({ ...cue, attached: sessions.has(tabId) })), true);
+  } else if (layer.shown) {
+    layer.shown = false;
+    await playCues(tabId, [BYE.has(last.do) ? last : { do: 'end' }], false);
+  }
+}
+
+async function isInFront(tabId) {
+  const tab = await chrome.tabs.get(tabId);
+  if (!tab.active || !(await groupIds()).has(tab.groupId)) return false;
+  return (await chrome.windows.get(tab.windowId)).state !== 'minimized';
+}
+
+async function playCues(tabId, cues, mayLoad) {
+  const run = async () => {
+    const [frame] = await chrome.scripting.executeScript({
+      target: { tabId },
+      injectImmediately: true,
+      func: (version, list) => {
+        const live = globalThis.__deskuseLive;
+        if (!live || live.version !== version) return false;
+        live.play(list);
+        return true;
+      },
+      args: [LIVE_VERSION, cues],
+    });
+    return !!frame && frame.result === true;
+  };
+  if (await run()) return true;
+  if (!mayLoad) return false;
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['live.js'], injectImmediately: true });
+  return run();
+}
+
+// Take the layer away: 'end', or 'stopped' to say so first.
+function takeLayer(tabId, how) {
+  const layer = layers.get(tabId);
+  if (!layer) return;
+  layer.at = null;
+  layer.acted = false;
+  layer.told = 0;
+  // What was still to be shown is over. Letting go of the tab is part of a stop, which the page
+  // still has to say.
+  const stopped = how === 'stopped' || layer.cues.some((cue) => cue.do === 'stopped');
+  layer.cues = layer.shown || layer.sending ? [{ do: stopped ? 'stopped' : 'end' }] : [];
+  sendCues(tabId, layer);
+}
+
+function takeLayers(how) {
+  for (const tabId of layers.keys()) takeLayer(tabId, how);
+}
+
+// DeskUse works in this tab: attached, or it read the page a moment ago.
+function worksIn(tabId) {
+  const layer = layers.get(tabId);
+  return sessions.has(tabId) || (!!layer && Date.now() - layer.told < READING_MS);
+}
+
+function showAgain(tabId) {
+  if (!worksIn(tabId)) return;
+  const { at, acted } = layerOf(tabId);
+  tell(tabId, { do: 'show', at, acted });
+}
+
+// Another page in the tab: the layer went with the old one.
+chrome.tabs.onUpdated.addListener((tabId, change) => {
+  if (change.status !== undefined) showAgain(tabId);
+});
+
+// The person looks at another tab.
+chrome.tabs.onActivated.addListener(({ tabId }) => {
+  for (const [id, layer] of layers) {
+    if (id !== tabId && layer.shown) isInFront(id).then((front) => { if (!front) takeLayer(id, 'end'); }, () => {});
+  }
+  showAgain(tabId);
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => layers.delete(tabId));
+
+// Run `fn`, which takes a screenshot, while the page holds the layer back. No cue goes to the page
+// until it is done, and one that is on its way arrives first. `fn` gets `hold`: the look at the page
+// that it needs anyway (dom.js's screenInfo), which also holds the layer back, and says so. If it
+// does not, there is no screenshot. `fn` calls it again after every step that can take long.
+async function withoutLayer(tabId, fn) {
+  const layer = layerOf(tabId);
+  const token = crypto.randomUUID();
+  let heldAt = 0;
+  const hold = async () => {
+    const started = performance.now();
+    const info = await inPage(tabId, 'screenInfo', { hold: token });
+    if (!info || info.held !== true) {
+      throw new BridgeError('LAYER_SHOWS', 'DeskUse could not hide its own pointer in the page, so no screenshot was taken. Try again.');
+    }
+    heldAt = started;
+    return info;
+  };
+  layer.captures++;
+  try {
+    checkNoDialogFor(tabId);
+    if (layer.sending) await untilDialog(tabId, layer.sending);
+    const result = await fn(hold);
+    // The page ends a hold by itself after a while, should this worker be gone.
+    if (performance.now() - heldAt > HOLD_LIMIT_MS) {
+      throw new BridgeError('SCREENSHOT_TIMEOUT', 'The screenshot took too long. Try again.');
+    }
+    return result;
+  } finally {
+    layer.captures--;
+    inPage(tabId, 'releaseLayer', { token }).catch(() => {});
+    sendCues(tabId, layer);
+  }
+}
+
+// A little less than HOLD_MS in dom.js.
+const HOLD_LIMIT_MS = 19000;
+
+// The name of an element, for the pill: what the page itself shows on it.
+function shortName(element) {
+  if (!element || element.name_is_text || !element.name) return '';
+  return element.name.length > 40 ? `${element.name.slice(0, 39).trimEnd()}\u2026` : element.name;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1991,12 +2194,13 @@ async function pageAtRest(tabId, load) {
 }
 
 // What the requests that act on a page have in common: the checks before, and the answer with
-// the tab as it is afterwards. `action` gets the tab.
-async function actOnTab(params, call, action) {
+// the tab as it is afterwards. `action` gets the tab. `cue`: what the person is shown.
+async function actOnTab(params, call, cue, action) {
   await ensureNotPaused();
   await armFocusGuard();
   const tab = await ownTab(params.tab_id);
   checkExpected(tab, params);
+  if (cue) show(call, cue);
   // Watched from before the input on. Not when the page was still loading then: its end is not
   // what the input did.
   const load = params.picture_follows && tab.status !== 'loading' ? await watchLoad(tab.id, 'interactive') : null;
@@ -2102,6 +2306,7 @@ const HANDLERS = {
     await ensureNotPaused();
     const tab = await ownTab(params.tab_id);
     checkExpected(tab, params);
+    show(call, { do: 'look', state: 'liveOpening' });
     const load = await watchLoad(tab.id, params.wait);
     try {
       call.ensureLive();
@@ -2145,12 +2350,8 @@ const HANDLERS = {
     const capture = { format: 'jpeg', quality, fromSurface: true, captureBeyondViewport: false };
     const inFront = !!(tab.active && win.focused);
     const behind = !tab.active;
-    let quick = await inPage(tab.id, 'screenInfo');
-    let again = false;
-    return withDebugger(call, tab.id, async () => {
-      // A second run, after Chrome took the debugger away in the first: look anew.
-      if (again) quick = await inPage(tab.id, 'screenInfo');
-      again = true;
+    const shoot = (hold) => withDebugger(call, tab.id, async () => {
+      let quick = await hold();
       // A tab that is not in front draws about once a second. For a capture Chrome draws the
       // page itself again, but not the frames that run in other processes: their part of the
       // picture then showed what they had drawn last, without the text typed since (Chrome
@@ -2158,7 +2359,7 @@ const HANDLERS = {
       // the password fields are and take the picture that is returned.
       if (!inFront && quick.frames && quick.frames.length) {
         await captureScreenshot(tab.id, capture, { alone: true, behind });
-        quick = await inPage(tab.id, 'screenInfo');
+        quick = await hold();
       }
       // Frames of other origins in view: look into them for password fields, and tell DeskUse
       // where they are and what they show (it blacks out the ones it must not show).
@@ -2180,6 +2381,9 @@ const HANDLERS = {
         capture_ms: captureMs,
       };
     }, { repeatable: true });
+    const shot = await withoutLayer(tab.id, shoot);
+    show(call, { do: 'look', state: 'liveLooking' });
+    return shot;
   },
 
   // What DeskUse has to know to rate a click, text or a key, in one answer: the tab, the point,
@@ -2219,6 +2423,9 @@ const HANDLERS = {
       }
     }
     delete seen.mouse_at;
+    const { element } = seen;
+    // A scroll is shown once the wheel has turned: see there.
+    if (use !== 'scroll') show(call, { do: 'aim', use, x: seen.x, y: seen.y, ref: element && element.ref, name: shortName(element) });
     return { ...facts, ...seen, looked: true };
   },
 
@@ -2255,7 +2462,7 @@ const HANDLERS = {
   },
 
   async click(params, call) {
-    return actOnTab(params, call, (tab) => withDebugger(call, tab.id, async () => {
+    return actOnTab(params, call, null, (tab) => withDebugger(call, tab.id, async () => {
       const point = { x: Number(params.x), y: Number(params.y) };
       const button = params.button || 'left';
       const modifiers = Number(params.modifiers) || 0;
@@ -2281,6 +2488,7 @@ const HANDLERS = {
         const pressWith = plain && link && element.target ? 2 : modifiers;
         // Shift opens a window, not a tab.
         opensTab = !!link && !(pressWith & 8) && (button === 'middle' || (button === 'left' && (pressWith & (2 | 4)) !== 0));
+        show(call, { do: 'press', x, y, button, clicks: Number(params.click_count) || 1, name: shortName(element) });
         await press(call, tab.id, x, y, button, params.click_count, pressWith);
         await sleep(SETTLE_MS);
       })());
@@ -2290,7 +2498,9 @@ const HANDLERS = {
   },
 
   async type(params, call) {
-    return actOnTab(params, call, (tab) => withDebugger(call, tab.id, async () => {
+    const { expect_element: field } = params;
+    const cue = { do: 'type', ref: params.ref || (field && field.ref), name: shortName(field) };
+    return actOnTab(params, call, cue, (tab) => withDebugger(call, tab.id, async () => {
       // Every step checks, right before it, where the focus is now (see checkFocus). When a
       // dialog interrupts the typing, the call is answered and the steps left are dropped.
       const expect = { frames: params.expect_frames, element: params.expect_element };
@@ -2334,7 +2544,8 @@ const HANDLERS = {
     // Tab, Shift+Tab and Escape are pressed anywhere; when repeated, the focus they move is
     // checked only before the first press.
     const moveAway = isMoveAwayKeys(keys);
-    return actOnTab(params, call, (tab) => withDebugger(call, tab.id, async () => {
+    const focus = params.expect_element || {};
+    return actOnTab(params, call, { do: 'keys', keys: keys.map(String), ref: focus.ref }, (tab) => withDebugger(call, tab.id, async () => {
       let done = 0;
       const r = await untilDialog(tab.id, (async () => {
         for (let i = 0; i < repeat; i++) {
@@ -2358,7 +2569,9 @@ const HANDLERS = {
     const dx = Number(params.delta_x) || 0;
     const dy = Number(params.delta_y) || 0;
     const at = { x: Number(params.x), y: Number(params.y), vertical: dy !== 0 };
-    return actOnTab(params, call, async (tab) => {
+    // Shown when the wheel has turned: a page in which something moves gets the wheel a frame later.
+    const turned = () => show(call, { do: 'scroll', x: at.x, y: at.y, dx, dy });
+    return actOnTab(params, call, null, async (tab) => {
       const before = await inPage(tab.id, 'scrollState', at);
       const moved = (now) => now.left !== before.left || now.top !== before.top;
       const byScript = async () => moved(await actInPage(call, 'scrollByScript', { ...at, dx, dy }));
@@ -2381,6 +2594,7 @@ const HANDLERS = {
           const r = await untilDialog(tab.id, (async () => {
             await aimMouse(call, at, 0, false, () => aimAt(call, tab.id, { x: at.x, y: at.y }));
             await sendNow(call, wheel);
+            turned();
             await sleep(FRAME_GLIDE_MS);
           })());
           return { method: 'wheel', dialog: r.dialog || null };
@@ -2401,7 +2615,10 @@ const HANDLERS = {
       return withDebugger(call, tab.id, async () => {
         const atRest = inPage(tab.id, 'scrollRest', { ...at, before });
         atRest.catch(() => {});
-        const r = await untilDialog(tab.id, sendNow(call, wheel).then(() => atRest));
+        const r = await untilDialog(tab.id, sendNow(call, wheel).then(() => {
+          turned();
+          return atRest;
+        }));
         if (r.dialog) return { method: 'wheel', moved: false, dialog: r.dialog };
         if (moved(r.value)) return { method: 'wheel', moved: true, dialog: null };
         return { method: 'script', moved: await byScript(), dialog: null };
@@ -2409,24 +2626,27 @@ const HANDLERS = {
     });
   },
 
-  async read_page(params) {
+  async read_page(params, call) {
     await ensureNotPaused();
     const tab = await ownTab(params.tab_id);
     checkExpected(tab, params);
+    show(call, { do: 'look', state: 'liveReading' });
     const res = await inPage(tab.id, 'readPage', { scope: params.scope, root_ref: params.ref || '', max_chars: Number(params.max_chars) || 20000 });
     return withTabNow(tab.id, res);
   },
 
-  async find(params) {
+  async find(params, call) {
     await ensureNotPaused();
     const tab = await ownTab(params.tab_id);
     checkExpected(tab, params);
+    show(call, { do: 'look', state: 'liveReading' });
     const res = await inPage(tab.id, 'find', { query: params.query, limit: Number(params.limit) || 20 });
     return withTabNow(tab.id, res);
   },
 
   async form_input(params, call) {
-    return actOnTab(params, call, (tab) => withDebugger(call, tab.id, async () => {
+    const cue = { do: 'type', state: 'liveFilling', ref: params.ref };
+    return actOnTab(params, call, cue, (tab) => withDebugger(call, tab.id, async () => {
       const { element } = await inPage(tab.id, 'elementOf', { ref: params.ref });
       checkElement(element, params.expect_element, 'The page has changed this field since DeskUse checked it. Nothing was entered.');
       const r = await untilDialog(tab.id, actInPage(call, 'formInput', { ref: params.ref, value: params.value }));
@@ -2434,16 +2654,17 @@ const HANDLERS = {
     }));
   },
 
-  async get_text(params) {
+  async get_text(params, call) {
     await ensureNotPaused();
     const tab = await ownTab(params.tab_id);
     checkExpected(tab, params);
+    show(call, { do: 'look', state: 'liveReading' });
     const res = await inPage(tab.id, 'pageText', { max_chars: Number(params.max_chars) || 20000 });
     return withTabNow(tab.id, res);
   },
 
   async evaluate(params, call) {
-    return actOnTab(params, call, (tab) => withDebugger(call, tab.id, async () => {
+    return actOnTab(params, call, { do: 'look', state: 'liveScript' }, (tab) => withDebugger(call, tab.id, async () => {
       const run = await untilDialog(tab.id, act(call, 'Runtime.evaluate', {
         expression: String(params.code || ''),
         awaitPromise: true,
@@ -2470,6 +2691,7 @@ const HANDLERS = {
     await ensureNotPaused();
     const tab = await ownTab(params.tab_id);
     checkExpected(tab, params);
+    show(call, { do: 'look', state: 'liveReading' });
     return withDebugger(call, tab.id, async () => {
       const session = sessions.get(tab.id);
       let startedNow = false;
@@ -2494,6 +2716,7 @@ const HANDLERS = {
     await ensureNotPaused();
     const tab = await ownTab(params.tab_id);
     checkExpected(tab, params);
+    show(call, { do: 'look', state: 'liveReading' });
     return withDebugger(call, tab.id, async () => {
       const session = sessions.get(tab.id);
       let startedNow = false;
@@ -2525,6 +2748,7 @@ const HANDLERS = {
     if (!files.length) throw new BridgeError('BAD_PARAMS', 'paths is empty');
     const mark = 'u' + Math.random().toString(36).slice(2);
     const marked = await inPage(tab.id, 'markFileInput', { ref: params.ref, mark });
+    show(call, { do: 'type', state: 'liveUploading', ref: params.ref });
     if (files.length > 1 && !marked.multiple) {
       await inPage(tab.id, 'unmarkFileInput', { mark });
       throw new BridgeError('BAD_PARAMS', 'This file input takes one file.');
@@ -2558,6 +2782,7 @@ const HANDLERS = {
 
   // `deskuse chrome-install` wrote new files: load them (an unpacked extension reloads from disk).
   async reload_extension() {
+    takeLayers('end');
     await detachAll();
     setTimeout(() => chrome.runtime.reload(), 200);
     return { reloading: true, version: chrome.runtime.getManifest().version };
@@ -2571,7 +2796,8 @@ const HANDLERS = {
   },
 
   async dialog(params, call) {
-    return actOnTab(params, call, async (tab) => {
+    // The page draws nothing while its dialog is open.
+    return actOnTab(params, call, null, async (tab) => {
       const session = await attach(call, tab.id);
       const answered = session.dialog;
       if (!answered) throw new BridgeError('NO_DIALOG', 'The page shows no dialog.');
@@ -2590,6 +2816,7 @@ const HANDLERS = {
   async stop_all() {
     const count = sessions.size;
     endCalls(new BridgeError('STOPPED', 'DeskUse was stopped while this call was running. What it had not done yet was not done.'));
+    takeLayers('end');
     await detachAll();
     return { detached: count };
   },
@@ -2617,12 +2844,16 @@ function updateBadge() {
   chrome.action.setBadgeBackgroundColor({ color }).catch(() => {});
 }
 
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (sender.id !== chrome.runtime.id || !msg || typeof msg !== 'object') return false;
+// The messages of the extension's own pages. live.js runs inside of web pages, so what comes from
+// a tab is trusted with one thing only: to stop. It gets no answer, and it can neither resume nor
+// ask anything. The rest belongs to the popup, which no page can open or reach.
+chrome.runtime.onMessage.addListener((message, sender, answer) => {
+  if (sender.id !== chrome.runtime.id || !message) return false;
+  if (message.type === 'stop') setPaused(true);
+  if (sender.tab || sender.url !== chrome.runtime.getURL('popup.html')) return false;
   (async () => {
-    if (msg.type === 'stop') await setPaused(true);
-    else if (msg.type === 'resume') await setPaused(false);
-    else if (msg.type === 'reconnect') {
+    if (message.type === 'resume') await setPaused(false);
+    if (message.type === 'reconnect') {
       reconnectDelay = 1000;
       connect();
     }
@@ -2633,7 +2864,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       working_tabs: sessions.size,
       group_tabs: (await groupTabs()).length,
     };
-  })().then(sendResponse, (e) => sendResponse({ error: String(e) }));
+  })().then(answer, () => answer(null));
   return true;
 });
 

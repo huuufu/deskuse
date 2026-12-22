@@ -5,6 +5,9 @@
   "extDescription": {
     "message": "このパソコンの DeskUse が「DeskUse」タブグループのタブをバックグラウンドで操作できるようにします。マウスは動きません。"
   },
+  "language": {
+    "message": "ja"
+  },
   "popupTitle": {
     "message": "DeskUse ブラウザー ブリッジ"
   },
@@ -44,5 +47,60 @@
   },
   "hint": {
     "message": "DeskUse は「DeskUse」タブグループのタブだけを操作します。タブをこのグループに入れると DeskUse に任せ、外に出すと取り戻せます。"
+  },
+  "livePointer": {
+    "message": "マウスポインターを操作中"
+  },
+  "liveTyping": {
+    "message": "文字を入力中"
+  },
+  "liveTypingName": {
+    "message": "「$NAME$」に入力しています",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "liveClicking": {
+    "message": "クリックしています"
+  },
+  "liveClickingName": {
+    "message": "「$NAME$」をクリックしています",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "liveKeys": {
+    "message": "キーを押しています"
+  },
+  "liveScrolling": {
+    "message": "スクロールしています"
+  },
+  "liveLooking": {
+    "message": "ページを確認しています"
+  },
+  "liveReading": {
+    "message": "ページを読み取っています"
+  },
+  "liveOpening": {
+    "message": "ページを開いています"
+  },
+  "liveFilling": {
+    "message": "フォームに入力しています"
+  },
+  "liveUploading": {
+    "message": "ファイルを選択しています"
+  },
+  "liveScript": {
+    "message": "スクリプトを実行しています"
+  },
+  "liveWaiting": {
+    "message": "AI の次の操作を待っています"
+  },
+  "liveStopped": {
+    "message": "停止しました。再開するには、DeskUse 拡張機能で「再開」を押してください。"
   }
 }

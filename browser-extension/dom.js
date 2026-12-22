@@ -13,7 +13,7 @@
   'use strict';
   // Raise this, and DOM_VERSION in background.js with it, when this file changes: a page that is
   // open keeps the copy it has otherwise.
-  const VERSION = 3;
+  const VERSION = 4;
   if (globalThis.__deskuseDom && globalThis.__deskuseDom.version === VERSION) return;
 
   const refs = new Map(); // "e12" -> WeakRef(element)
@@ -171,6 +171,47 @@
     }
   }
 
+  // DeskUse's own picture in the page (live.js, in this same world). To everything in here it is
+  // not part of the page.
+  const isLayer = (el) => !!globalThis.__deskuseLive && globalThis.__deskuseLive.isLayer(el);
+
+  // A layer that a copy of the extension has left behind when it was unloaded. It takes itself away
+  // within a second, which can be too late for a picture.
+  function removeStrayLayers() {
+    for (const el of [...document.documentElement.children]) {
+      if (el.popover !== 'manual' || isLayer(el)) continue;
+      const root = shadowOf(el);
+      if (root && root.querySelector('.layer[data-deskuse]')) el.remove();
+    }
+  }
+
+  // While DeskUse takes a screenshot, its own layer must not show. Each capture holds the layer
+  // back under a token of its own, so that one that ends does not bring it back into the picture of
+  // another. The list is kept here and not in live.js, which may only just be on its way into the
+  // page. Should the release never come (Chrome can end background.js at any time), the hold ends
+  // after HOLD_MS; background.js throws a picture away that took longer.
+  const HOLD_MS = 20000;
+
+  function holdLayer(token) {
+    globalThis.__deskuseHolds = globalThis.__deskuseHolds || new Map(); // token -> timeout
+    const holds = globalThis.__deskuseHolds;
+    clearTimeout(holds.get(token));
+    holds.set(token, setTimeout(() => releaseLayer({ token }), HOLD_MS));
+    removeStrayLayers();
+    const live = globalThis.__deskuseLive;
+    if (!live) return true;
+    live.applyHolds();
+    return !live.isVisible();
+  }
+
+  function releaseLayer({ token }) {
+    const holds = globalThis.__deskuseHolds;
+    if (!holds) return;
+    clearTimeout(holds.get(token));
+    holds.delete(token);
+    if (globalThis.__deskuseLive) globalThis.__deskuseLive.applyHolds();
+  }
+
   // Elements that show a document of their own.
   const FRAME_TAGS = new Set(['IFRAME', 'FRAME', 'OBJECT', 'EMBED', 'FENCEDFRAME']);
 
@@ -278,6 +319,16 @@
     const r = el.getBoundingClientRect();
     const off = frameOffset(el);
     return { x: r.left + off.x, y: r.top + off.y, width: r.width, height: r.height };
+  }
+
+  // The place of an element for live.js to put a frame around it, with the rounding of its corners.
+  function boxOf({ ref }) {
+    const el = byRef(ref);
+    if (!el) return null;
+    const { borderTopLeftRadius } = el.ownerDocument.defaultView.getComputedStyle(el);
+    const box = viewportRect(el);
+    const radius = parseFloat(borderTopLeftRadius) || 0;
+    return { ...box, radius: borderTopLeftRadius.endsWith('%') ? box.height * radius / 100 : radius };
   }
 
   function inViewport(rect) {
@@ -571,6 +622,10 @@
   // `closed` is then set and `box` is that frame's content box in this viewport. A point on a
   // frame's border or padding hits the frame element itself.
   function elementAt(x, y) {
+    // DeskUse's own Stop button must not lie there, neither now nor when the click comes. It is
+    // noted for a layer that is only just on its way into the page, too (keepClear in live.js).
+    globalThis.__deskuseAim = { x, y, at: performance.now() };
+    if (globalThis.__deskuseLive) globalThis.__deskuseLive.keepClear();
     let el = document.elementFromPoint(x, y);
     let ox = 0;
     let oy = 0;
@@ -815,7 +870,7 @@
     let count = 0;
     const visit = (root) => {
       for (const host of root.querySelectorAll('*')) {
-        const inner = shadowOf(host);
+        const inner = isLayer(host) ? null : shadowOf(host);
         if (inner) visit(inner);
       }
       for (const frame of root.querySelectorAll('iframe, frame, object, embed, fencedframe')) {
@@ -837,7 +892,9 @@
       changeWatcher.disconnect();
       changeWatcher = null;
     } else if (!stop && !changeWatcher) {
-      changeWatcher = new MutationObserver(() => { changeCount++; });
+      const isOwn = ({ target, addedNodes, removedNodes }) => isLayer(target) ||
+        (addedNodes.length + removedNodes.length > 0 && [...addedNodes, ...removedNodes].every(isLayer));
+      changeWatcher = new MutationObserver((records) => { if (!records.every(isOwn)) changeCount++; });
       changeWatcher.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
     }
     return changeCount;
@@ -845,8 +902,10 @@
 
   // Viewport size and where password fields are, for the screenshot; and the frames in view
   // that this world cannot read (`frames`: rect = the frame's border box, box = its content
-  // box, both in this viewport), kept under `slot` in the same order.
-  function screenInfo({ slot = '' } = {}) {
+  // box, both in this viewport), kept under `slot` in the same order. `hold`: hold DeskUse's own
+  // layer back for the capture that follows (see holdLayer); `held` says that it does not show.
+  function screenInfo({ slot = '', hold = '' } = {}) {
+    const held = hold ? { held: holdLayer(hold) } : {};
     const rects = [];
     const frames = [];
     const closed = [];
@@ -857,7 +916,7 @@
         if (r.width > 0 && r.height > 0 && inViewport(r)) rects.push([r.x, r.y, r.width, r.height]);
       }
       for (const host of root.querySelectorAll('*')) {
-        const inner = shadowOf(host);
+        const inner = isLayer(host) ? null : shadowOf(host);
         if (inner) visit(inner);
       }
       for (const frame of root.querySelectorAll('iframe, frame, object, embed, fencedframe')) {
@@ -881,6 +940,7 @@
       scroll: [window.scrollX, window.scrollY],
       password_rects: rects,
       frames,
+      ...held,
     };
   }
 
@@ -968,6 +1028,6 @@
     version: VERSION,
     readPage, find, viewport, aim, elementOf, pointOf, hitTest, focused, focusRef, selectAllIn, formInput, pageText,
     screenInfo, markFileInput, unmarkFileInput, scrollState, scrollRest, scrollByScript, take,
-    closedFrameCount, changes, adoptRoot, adoptOwner,
+    closedFrameCount, changes, adoptRoot, adoptOwner, boxOf, releaseLayer,
   };
 })();

@@ -5,6 +5,9 @@
   "extDescription": {
     "message": "Lets the DeskUse server on this PC work in the tabs of the DeskUse tab group, in the background, without moving your mouse."
   },
+  "language": {
+    "message": "en"
+  },
   "popupTitle": {
     "message": "DeskUse Browser Bridge"
   },
@@ -44,5 +47,60 @@
   },
   "hint": {
     "message": "DeskUse only works in tabs of the \"DeskUse\" tab group. Drag a tab into that group to let DeskUse use it; drag it out to take it back."
+  },
+  "livePointer": {
+    "message": "Controlling the pointer"
+  },
+  "liveTyping": {
+    "message": "Typing"
+  },
+  "liveTypingName": {
+    "message": "Typing in “$NAME$”",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "liveClicking": {
+    "message": "Clicking"
+  },
+  "liveClickingName": {
+    "message": "Clicking “$NAME$”",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "liveKeys": {
+    "message": "Pressing keys"
+  },
+  "liveScrolling": {
+    "message": "Scrolling"
+  },
+  "liveLooking": {
+    "message": "Looking at the page"
+  },
+  "liveReading": {
+    "message": "Reading the page"
+  },
+  "liveOpening": {
+    "message": "Opening a page"
+  },
+  "liveFilling": {
+    "message": "Filling in a field"
+  },
+  "liveUploading": {
+    "message": "Choosing a file"
+  },
+  "liveScript": {
+    "message": "Running a script"
+  },
+  "liveWaiting": {
+    "message": "Waiting for the next step"
+  },
+  "liveStopped": {
+    "message": "Stopped. To go on, press Resume in the DeskUse extension."
   }
 }

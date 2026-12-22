@@ -5,6 +5,9 @@
   "extDescription": {
     "message": "讓本機的 DeskUse 在「DeskUse」分頁群組的分頁中於背景操作，不會動到你的滑鼠。"
   },
+  "language": {
+    "message": "zh-TW"
+  },
   "popupTitle": {
     "message": "DeskUse 瀏覽器橋接"
   },
@@ -44,5 +47,60 @@
   },
   "hint": {
     "message": "DeskUse 只會在「DeskUse」分頁群組的分頁中操作。把分頁拖進該群組，就交給 DeskUse 使用；拖出來，就收回。"
+  },
+  "livePointer": {
+    "message": "正在操控滑鼠指標"
+  },
+  "liveTyping": {
+    "message": "正在輸入文字"
+  },
+  "liveTypingName": {
+    "message": "正在「$NAME$」中輸入",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "liveClicking": {
+    "message": "正在點擊"
+  },
+  "liveClickingName": {
+    "message": "正在點擊「$NAME$」",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "liveKeys": {
+    "message": "正在按鍵"
+  },
+  "liveScrolling": {
+    "message": "正在捲動"
+  },
+  "liveLooking": {
+    "message": "正在查看頁面"
+  },
+  "liveReading": {
+    "message": "正在讀取頁面"
+  },
+  "liveOpening": {
+    "message": "正在開啟網頁"
+  },
+  "liveFilling": {
+    "message": "正在填寫表單"
+  },
+  "liveUploading": {
+    "message": "正在選擇檔案"
+  },
+  "liveScript": {
+    "message": "正在執行指令碼"
+  },
+  "liveWaiting": {
+    "message": "等待 AI 的下一步"
+  },
+  "liveStopped": {
+    "message": "已停止。要繼續，請在 DeskUse 擴充功能中按「繼續」。"
   }
 }

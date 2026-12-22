@@ -5,6 +5,9 @@
   "extDescription": {
     "message": "이 PC의 DeskUse 서버가 \"DeskUse\" 탭 그룹의 탭에서 마우스를 움직이지 않고 백그라운드로 작업할 수 있게 해 줍니다."
   },
+  "language": {
+    "message": "ko"
+  },
   "popupTitle": {
     "message": "DeskUse 브라우저 브리지"
   },
@@ -44,5 +47,60 @@
   },
   "hint": {
     "message": "DeskUse는 \"DeskUse\" 탭 그룹의 탭에서만 작업합니다. 탭을 이 그룹으로 끌어 놓으면 DeskUse가 사용할 수 있고, 그룹 밖으로 끌어내면 다시 가져올 수 있습니다."
+  },
+  "livePointer": {
+    "message": "마우스 포인터 조작 중"
+  },
+  "liveTyping": {
+    "message": "텍스트 입력 중"
+  },
+  "liveTypingName": {
+    "message": "‘$NAME$’에 입력 중",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "liveClicking": {
+    "message": "클릭 중"
+  },
+  "liveClickingName": {
+    "message": "‘$NAME$’ 클릭 중",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "liveKeys": {
+    "message": "키 누르는 중"
+  },
+  "liveScrolling": {
+    "message": "스크롤 중"
+  },
+  "liveLooking": {
+    "message": "페이지 확인 중"
+  },
+  "liveReading": {
+    "message": "페이지 읽는 중"
+  },
+  "liveOpening": {
+    "message": "페이지 여는 중"
+  },
+  "liveFilling": {
+    "message": "양식 입력 중"
+  },
+  "liveUploading": {
+    "message": "파일 선택 중"
+  },
+  "liveScript": {
+    "message": "스크립트 실행 중"
+  },
+  "liveWaiting": {
+    "message": "AI의 다음 단계를 기다리는 중"
+  },
+  "liveStopped": {
+    "message": "중지되었습니다. 계속하려면 DeskUse 확장 프로그램에서 ‘재개’를 누르세요."
   }
 }

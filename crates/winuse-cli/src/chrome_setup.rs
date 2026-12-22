@@ -30,6 +30,7 @@ const EXTENSION_FILES: &[(&str, &[u8])] = &[
     ext_file!("manifest.json"),
     ext_file!("background.js"),
     ext_file!("dom.js"),
+    ext_file!("live.js"),
     ext_file!("popup.html"),
     ext_file!("popup.js"),
     ext_file!("_locales/en/messages.json"),
@@ -320,6 +321,10 @@ mod tests {
         assert_eq!(
             number("background.js", "const DOM_VERSION = "),
             number("dom.js", "const VERSION = ")
+        );
+        assert_eq!(
+            number("background.js", "const LIVE_VERSION = "),
+            number("live.js", "const VERSION = ")
         );
     }
 

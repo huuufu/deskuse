@@ -5,6 +5,9 @@
   "extDescription": {
     "message": "Lässt den DeskUse-Server auf diesem PC im Hintergrund in Tabs der Tabgruppe DeskUse arbeiten, ohne deine Maus zu bewegen."
   },
+  "language": {
+    "message": "de"
+  },
   "popupTitle": {
     "message": "DeskUse Browser Bridge"
   },
@@ -44,5 +47,60 @@
   },
   "hint": {
     "message": "DeskUse arbeitet nur in Tabs der Tabgruppe \"DeskUse\". Zieh einen Tab in diese Gruppe, damit DeskUse ihn nutzen darf; zieh ihn heraus, um ihn zurückzunehmen."
+  },
+  "livePointer": {
+    "message": "Steuert den Mauszeiger"
+  },
+  "liveTyping": {
+    "message": "Tippt"
+  },
+  "liveTypingName": {
+    "message": "Tippt in „$NAME$“",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "liveClicking": {
+    "message": "Klickt"
+  },
+  "liveClickingName": {
+    "message": "Klickt auf „$NAME$“",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "liveKeys": {
+    "message": "Drückt Tasten"
+  },
+  "liveScrolling": {
+    "message": "Scrollt"
+  },
+  "liveLooking": {
+    "message": "Sieht sich die Seite an"
+  },
+  "liveReading": {
+    "message": "Liest die Seite"
+  },
+  "liveOpening": {
+    "message": "Öffnet eine Seite"
+  },
+  "liveFilling": {
+    "message": "Füllt ein Feld aus"
+  },
+  "liveUploading": {
+    "message": "Wählt eine Datei aus"
+  },
+  "liveScript": {
+    "message": "Führt ein Skript aus"
+  },
+  "liveWaiting": {
+    "message": "Wartet auf den nächsten Schritt"
+  },
+  "liveStopped": {
+    "message": "Gestoppt. Zum Fortsetzen in der DeskUse-Erweiterung auf „Fortsetzen“ klicken."
   }
 }

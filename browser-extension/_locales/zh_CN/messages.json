@@ -5,6 +5,9 @@
   "extDescription": {
     "message": "让本机的 DeskUse 在“DeskUse”标签组里的标签页中后台操作，不动你的鼠标。"
   },
+  "language": {
+    "message": "zh-CN"
+  },
   "popupTitle": {
     "message": "DeskUse 浏览器桥接"
   },
@@ -44,5 +47,60 @@
   },
   "hint": {
     "message": "DeskUse 只操作“DeskUse”标签组里的标签页。把标签页拖进这个组就交给 DeskUse，拖出来就收回。"
+  },
+  "livePointer": {
+    "message": "正在操控鼠标指针"
+  },
+  "liveTyping": {
+    "message": "正在输入文字"
+  },
+  "liveTypingName": {
+    "message": "正在“$NAME$”里输入",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "liveClicking": {
+    "message": "正在点击"
+  },
+  "liveClickingName": {
+    "message": "正在点击“$NAME$”",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "liveKeys": {
+    "message": "正在按键"
+  },
+  "liveScrolling": {
+    "message": "正在滚动"
+  },
+  "liveLooking": {
+    "message": "正在查看页面"
+  },
+  "liveReading": {
+    "message": "正在读取页面"
+  },
+  "liveOpening": {
+    "message": "正在打开网页"
+  },
+  "liveFilling": {
+    "message": "正在填写表单"
+  },
+  "liveUploading": {
+    "message": "正在选择文件"
+  },
+  "liveScript": {
+    "message": "正在运行脚本"
+  },
+  "liveWaiting": {
+    "message": "等待 AI 的下一步"
+  },
+  "liveStopped": {
+    "message": "已停止。要继续，请在 DeskUse 扩展里按“恢复”。"
   }
 }

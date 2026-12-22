@@ -19,7 +19,7 @@ describe('page helpers', needsBrowser, () => {
       globalThis.sent = { page: 0, frames: 0 };
       const execute = chrome.scripting.executeScript;
       chrome.scripting.executeScript = (injection, ...rest) => {
-        if (injection.files) sent.page++;
+        if (injection.files && injection.files.includes('dom.js')) sent.page++;
         return execute.call(chrome.scripting, injection, ...rest);
       };
       const command = chrome.debugger.sendCommand;
