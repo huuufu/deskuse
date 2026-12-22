@@ -108,6 +108,8 @@ pub struct RuntimeState {
     synthetic_input: AtomicU32,
     ai_control_epoch: AtomicU64,
     total_actions: AtomicU64,
+    /// Number of the last action that began.
+    last_action_id: AtomicU64,
     last_human_input_ms: AtomicU64,
     /// Input calls of the server's own tools that are running now; see `enter_own_input`.
     own_input_calls: AtomicU32,
@@ -156,6 +158,7 @@ impl RuntimeState {
             synthetic_input: AtomicU32::new(0),
             ai_control_epoch: AtomicU64::new(0),
             total_actions: AtomicU64::new(0),
+            last_action_id: AtomicU64::new(0),
             last_human_input_ms: AtomicU64::new(0),
             own_input_calls: AtomicU32::new(0),
             last_own_input_ms: AtomicU64::new(0),
@@ -800,6 +803,17 @@ impl RuntimeState {
             }
         }
         None
+    }
+
+    /// Announce an action and give it a number. `log_action` with the same number ends it.
+    pub fn begin_action(&self, action: &str, batch: Option<u64>) -> u64 {
+        let id = self.last_action_id.fetch_add(1, Ordering::Relaxed) + 1;
+        self.emit(RuntimeEvent::ActionStarted {
+            id,
+            batch,
+            action: action.to_string(),
+        });
+        id
     }
 
     pub fn log_action(&self, entry: ActionLogEntry) {

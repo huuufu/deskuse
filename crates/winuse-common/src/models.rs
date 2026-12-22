@@ -405,6 +405,14 @@ impl EngineState {
     }
 }
 
+/// A part of an action and the time it took, for example waiting for a window to get the
+/// focus or for the screen to come to rest.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActionPhase {
+    pub name: String,
+    pub ms: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActionLogEntry {
     pub timestamp: UtcTimestamp,
@@ -414,6 +422,38 @@ pub struct ActionLogEntry {
     pub elapsed_ms: f64,
     pub risk_level: Option<RiskLevel>,
     pub detail: Option<String>,
+    /// Number of the action in this run of the server, from 1. 0 for an event that is not a
+    /// tool call, such as a sign-in.
+    #[serde(default)]
+    pub id: u64,
+    /// The batch this action was a step of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<u64>,
+    /// What was done, by its short name (`click`, `fs_read`), whichever tool was called.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    /// Where the time went. The rest of `elapsed_ms` is the action itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub phases: Vec<ActionPhase>,
+}
+
+impl ActionLogEntry {
+    /// Something for the log that is not a tool call.
+    pub fn event(tool: impl Into<String>, summary: impl Into<String>, risk: RiskLevel) -> Self {
+        Self {
+            timestamp: UtcTimestamp::now(),
+            tool: tool.into(),
+            summary: summary.into(),
+            status: "ok".to_string(),
+            elapsed_ms: 0.0,
+            risk_level: Some(risk),
+            detail: None,
+            id: 0,
+            batch: None,
+            action: None,
+            phases: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -422,6 +462,13 @@ pub enum RuntimeEvent {
     StateChanged {
         state: EngineState,
         reason: String,
+    },
+    /// An action begins; `ActionLogged` with the same id ends it.
+    ActionStarted {
+        id: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        batch: Option<u64>,
+        action: String,
     },
     ActionLogged(ActionLogEntry),
     ObservationUpdated {

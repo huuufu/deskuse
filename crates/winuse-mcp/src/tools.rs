@@ -10,11 +10,10 @@ use winuse_browser::{
     ChromeTab,
 };
 use winuse_common::{
-    clamp_drag_duration_ms, is_protected_control_window_title, ActionLogEntry, AppConfig,
-    ElementNode, EngineState, IsolationMode, LiveAction, ObservationResult, PolicyAction,
-    PolicyDecision, RiskLevel, RuntimeEvent, RuntimeState, UtcTimestamp, WinUseError, WinUseResult,
-    WindowInfo, DRAG_DURATION_MS_DEFAULT, DRAG_DURATION_MS_MAX, DRAG_DURATION_MS_MIN,
-    SOM_OBSERVATION_TTL_SEC,
+    clamp_drag_duration_ms, is_protected_control_window_title, AppConfig, ElementNode, EngineState,
+    IsolationMode, LiveAction, ObservationResult, PolicyAction, PolicyDecision, RiskLevel,
+    RuntimeEvent, RuntimeState, UtcTimestamp, WinUseError, WinUseResult, WindowInfo,
+    DRAG_DURATION_MS_DEFAULT, DRAG_DURATION_MS_MAX, DRAG_DURATION_MS_MIN, SOM_OBSERVATION_TTL_SEC,
 };
 use winuse_isolation::IsolationManager;
 use winuse_security::{
@@ -37,8 +36,10 @@ use winuse_win32::{
 
 mod chrome_ext;
 mod live;
+mod trace;
 
 use live::Shown;
+use trace::{action_name, phase, Trace};
 
 struct DispatchOutput {
     content: Vec<Value>,
@@ -229,25 +230,16 @@ impl ToolRegistry {
     }
 
     pub async fn call(&self, name: &str, args: Value) -> Value {
-        let t0 = Instant::now();
-        let outcome = self.dispatch(name, &args).await;
-        let elapsed_ms = round2(t0.elapsed().as_secs_f64() * 1000.0);
-
-        match outcome {
+        let trace = Trace::begin(&self.runtime, action_name(name, &args));
+        match trace.run(self.dispatch(name, &args)).await {
             Ok(out) => {
-                self.runtime.log_action(ActionLogEntry {
-                    timestamp: UtcTimestamp::now(),
-                    tool: name.to_string(),
-                    summary: out.summary,
-                    status: if out.is_error {
-                        "error".to_string()
-                    } else {
-                        "ok".to_string()
-                    },
-                    elapsed_ms,
-                    risk_level: Some(out.risk),
-                    detail: out.error_detail,
-                });
+                self.runtime.log_action(trace.entry(
+                    name,
+                    out.summary,
+                    !out.is_error,
+                    Some(out.risk),
+                    out.error_detail,
+                ));
                 json!({
                     "content": out.content,
                     "isError": out.is_error
@@ -261,15 +253,14 @@ impl ToolRegistry {
                 // guest agent or the browser answered. It gets the same scrubbing as other
                 // output, and nothing in it may read as one of the wrapper's own tags.
                 let msg = neutralize_untrusted_markers(&self.policy.redact_text(&err.to_string()));
-                self.runtime.log_action(ActionLogEntry {
-                    timestamp: UtcTimestamp::now(),
-                    tool: name.to_string(),
-                    summary: format!("{code}: {}", truncate(&msg, 120)),
-                    status: "error".to_string(),
-                    elapsed_ms,
-                    risk_level: None,
-                    detail: Some(msg.clone()),
-                });
+                let elapsed_ms = trace.elapsed_ms();
+                self.runtime.log_action(trace.entry(
+                    name,
+                    format!("{code}: {}", truncate(&msg, 120)),
+                    false,
+                    None,
+                    Some(msg.clone()),
+                ));
                 json!({
                     "content": [{
                         "type": "text",
@@ -303,6 +294,7 @@ impl ToolRegistry {
                 }
                 let proc_name = window.map(|w| w.process_name.as_str()).unwrap_or("system");
                 let win_title = window.map(|w| w.title.as_str()).unwrap_or("");
+                let _waiting = phase("approval");
                 self.approvals
                     .request_approval(
                         tool_name,
@@ -812,6 +804,7 @@ impl ToolRegistry {
     }
 
     async fn focus_and_verify_host_window(&self, win: &WindowInfo) -> WinUseResult<bool> {
+        let _focusing = phase("focus");
         let hwnd = win.hwnd;
         let pid = win.pid;
         let already_fg = tokio::time::timeout(
@@ -1106,6 +1099,7 @@ impl ToolRegistry {
             .unwrap_or(false);
 
         if return_screenshot && wait_after_ms > 0 {
+            let _settling = phase("settle");
             tokio::time::sleep(Duration::from_millis(wait_after_ms)).await;
         }
         // Re-check after sleep so an emergency stop / human takeover arriving during wait_after_ms
@@ -1168,12 +1162,14 @@ impl ToolRegistry {
                 (target_hwnd_hint, 0)
             };
 
-            if let Ok(obs_raw) = self
+            let seeing = phase("screenshot");
+            let seen = self
                 .isolation
                 .active()
                 .observe_fast_visual(cap_hwnd, mon_idx, draw_grid)
-                .await
-            {
+                .await;
+            drop(seeing);
+            if let Ok(obs_raw) = seen {
                 let obs = Arc::new(obs_raw);
                 self.runtime.record_visual_observation(Arc::clone(&obs));
                 let b64 = B64.encode(&obs.image_bytes);
@@ -1419,15 +1415,14 @@ impl ToolRegistry {
                 self.runtime.show_refusal();
                 let err_code = e.code().to_string();
                 let err_msg = e.to_string();
-                self.runtime.log_action(ActionLogEntry {
-                    timestamp: UtcTimestamp::now(),
-                    tool: format!("batch:{act_name}"),
-                    summary: format!("{err_code}: {}", truncate(&err_msg, 120)),
-                    status: "error".to_string(),
-                    elapsed_ms: 0.0,
-                    risk_level: None,
-                    detail: Some(err_msg.clone()),
-                });
+                let refused = Trace::begin(&self.runtime, action_name("deskuse", step));
+                self.runtime.log_action(refused.entry(
+                    format!("batch:{act_name}"),
+                    format!("{err_code}: {}", truncate(&err_msg, 120)),
+                    false,
+                    None,
+                    Some(err_msg.clone()),
+                ));
                 step_logs.push(json!({
                     "step": idx + 1,
                     "action": act_name,
@@ -1487,20 +1482,18 @@ impl ToolRegistry {
                     }
                 }
             }
-            let step_t0 = Instant::now();
-            match Box::pin(self.dispatch_unified(&step_obj, true)).await {
+            let trace = Trace::begin(&self.runtime, action_name("deskuse", &step_obj));
+            let step_run = Box::pin(self.dispatch_unified(&step_obj, true));
+            match trace.run(step_run).await {
                 Ok(out) if !out.is_error => {
-                    let step_ms = round2(step_t0.elapsed().as_secs_f64() * 1000.0);
                     let output_preview = extract_text_preview(&out.content, 500);
-                    self.runtime.log_action(ActionLogEntry {
-                        timestamp: UtcTimestamp::now(),
-                        tool: format!("batch:{act_name}"),
-                        summary: out.summary.clone(),
-                        status: "ok".to_string(),
-                        elapsed_ms: step_ms,
-                        risk_level: Some(out.risk),
-                        detail: None,
-                    });
+                    self.runtime.log_action(trace.entry(
+                        format!("batch:{act_name}"),
+                        out.summary.clone(),
+                        true,
+                        Some(out.risk),
+                        None,
+                    ));
                     let mut entry = json!({
                         "step": idx + 1,
                         "action": act_name,
@@ -1515,17 +1508,14 @@ impl ToolRegistry {
                     step_logs.push(entry);
                 }
                 Ok(out) => {
-                    let step_ms = round2(step_t0.elapsed().as_secs_f64() * 1000.0);
                     let err_msg = out.error_detail.unwrap_or_else(|| out.summary.clone());
-                    self.runtime.log_action(ActionLogEntry {
-                        timestamp: UtcTimestamp::now(),
-                        tool: format!("batch:{act_name}"),
-                        summary: format!("step {} failed: {}", idx + 1, truncate(&err_msg, 120)),
-                        status: "error".to_string(),
-                        elapsed_ms: step_ms,
-                        risk_level: Some(out.risk),
-                        detail: Some(err_msg.clone()),
-                    });
+                    self.runtime.log_action(trace.entry(
+                        format!("batch:{act_name}"),
+                        format!("step {} failed: {}", idx + 1, truncate(&err_msg, 120)),
+                        false,
+                        Some(out.risk),
+                        Some(err_msg.clone()),
+                    ));
                     step_logs.push(json!({
                         "step": idx + 1,
                         "action": act_name,
@@ -1555,18 +1545,15 @@ impl ToolRegistry {
                     ));
                 }
                 Err(e) => {
-                    let step_ms = round2(step_t0.elapsed().as_secs_f64() * 1000.0);
                     let err_code = e.code().to_string();
                     let err_msg = e.to_string();
-                    self.runtime.log_action(ActionLogEntry {
-                        timestamp: UtcTimestamp::now(),
-                        tool: format!("batch:{act_name}"),
-                        summary: format!("{err_code}: {}", truncate(&err_msg, 120)),
-                        status: "error".to_string(),
-                        elapsed_ms: step_ms,
-                        risk_level: None,
-                        detail: Some(err_msg.clone()),
-                    });
+                    self.runtime.log_action(trace.entry(
+                        format!("batch:{act_name}"),
+                        format!("{err_code}: {}", truncate(&err_msg, 120)),
+                        false,
+                        None,
+                        Some(err_msg.clone()),
+                    ));
                     step_logs.push(json!({
                         "step": idx + 1,
                         "action": act_name,
@@ -1663,6 +1650,17 @@ impl ToolRegistry {
                 // other result that carries such text, the status is scrubbed and marked
                 // as untrusted content.
                 redact_json_strings(&mut payload["runtime"]["recent_actions"], &self.policy);
+                // What only the console draws is left out for the model.
+                for entry in payload["runtime"]["recent_actions"]
+                    .as_array_mut()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_object_mut)
+                {
+                    for field in ["id", "batch", "phases"] {
+                        entry.remove(field);
+                    }
+                }
                 let wrapped = wrap_untrusted_screen_text(
                     &serde_json::to_string_pretty(&payload).unwrap_or_default(),
                 );
@@ -1874,6 +1872,7 @@ impl ToolRegistry {
                 // by always-on-top windows and TOCTOU spoofing.
                 let (point_win, uia_probe) = if self.is_host_desktop() {
                     let win = screen_xy.and_then(|(sx, sy)| window_from_point(sx, sy));
+                    let _checking = phase("check");
                     let probe = if let Some((sx, sy)) = screen_xy {
                         match tokio::task::spawn_blocking(move || uia_element_at_point_checked(sx, sy))
                             .await
@@ -2045,6 +2044,7 @@ impl ToolRegistry {
                 }
                 let (point_win, uia_probe) = if let Some((sx, sy)) = probe_xy {
                     if self.is_host_desktop() {
+                        let _checking = phase("check");
                         let win = window_from_point(sx, sy);
                         let probe = match tokio::task::spawn_blocking(move || {
                             uia_element_at_point_checked(sx, sy)
@@ -2116,6 +2116,7 @@ impl ToolRegistry {
                 // unreadable IsPassword all refuse the call. Only UI Automation's own answer
                 // "no control has the focus" lets it through without a control to judge.
                 let focused_el = if probe_xy.is_none() && self.is_host_desktop() {
+                    let _checking = phase("check");
                     let probe = match tokio::task::spawn_blocking(uia_focused_element_checked)
                         .await
                     {
@@ -4486,6 +4487,7 @@ fn tool_def(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use winuse_common::ActionLogEntry;
 
     fn assert_no_empty_object_schema(v: &Value, path: &str) {
         if let Some(obj) = v.as_object() {
@@ -5282,13 +5284,17 @@ mod tests {
 
     fn sample_action(n: usize) -> ActionLogEntry {
         ActionLogEntry {
-            timestamp: UtcTimestamp::now(),
-            tool: format!("sample_{n}"),
-            summary: format!("sample action {n}"),
-            status: "ok".to_string(),
             elapsed_ms: 1.0,
-            risk_level: Some(RiskLevel::L0ReadOnly),
-            detail: None,
+            id: n as u64,
+            phases: vec![winuse_common::ActionPhase {
+                name: "focus".into(),
+                ms: 0.5,
+            }],
+            ..ActionLogEntry::event(
+                format!("sample_{n}"),
+                format!("sample action {n}"),
+                RiskLevel::L0ReadOnly,
+            )
         }
     }
 
@@ -5336,6 +5342,15 @@ mod tests {
                 .await,
         );
         assert_eq!(unified.len(), 5);
+
+        // What only the console draws is not in the model's copy.
+        let res = reg.call("desktop_status", json!({})).await;
+        let runtime = &result_json(&res)["runtime"];
+        for entry in runtime["recent_actions"].as_array().unwrap() {
+            for field in ["id", "batch", "phases"] {
+                assert!(entry.get(field).is_none(), "{field}: {entry}");
+            }
+        }
 
         // The schema advertises exactly these bounds, in both tool modes.
         let full = build_tool_definitions(&AppConfig {

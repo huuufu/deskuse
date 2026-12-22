@@ -817,16 +817,15 @@ impl OAuthServer {
         self.persist();
 
         self.runtime.log_action(ActionLogEntry {
-            timestamp: UtcTimestamp::now(),
-            tool: "oauth_authorize".to_string(),
-            summary: format!(
-                "Authorized OAuth client '{}' ({})",
-                client.client_name, client.client_id
-            ),
-            status: "ok".to_string(),
-            elapsed_ms: 0.0,
-            risk_level: Some(RiskLevel::L2Medium),
             detail: Some(format!("source={client_key}")),
+            ..ActionLogEntry::event(
+                "oauth_authorize",
+                format!(
+                    "Authorized OAuth client '{}' ({})",
+                    client.client_name, client.client_id
+                ),
+                RiskLevel::L2Medium,
+            )
         });
 
         let code = format!("ac_{}", random_token(36));
