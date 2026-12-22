@@ -42,7 +42,7 @@ Windsurf 的 MCP 文档现在会跳转到 Devin Desktop 的文档。产品名称
 - **Windows 上的路径。** 桌面端页面给出的是 `~/.config/devin/mcp_config.json`，CLI 页面给出的 Windows 路径则是 `%APPDATA%\devin\mcp_config.json`。我们不知道 Devin Desktop 在 Windows 上用的是哪一个。
 - **登录 DeskUse。** DeskUse 提供动态客户端注册（Dynamic Client Registration），并在授权页面上使用 6 位配对码。Devin Desktop 的 OAuth 流程能否与之配合，未测试。
 
-在有人证实这些之前，如果界面允许输入命令，请通过 **Customize > MCPs** 添加服务器。DeskUse 需要的设置对所有客户端都一样：
+在有人证实这些之前，`deskuse connect` 不支持 Devin Desktop。如果界面允许输入命令，请通过 **Customize > MCPs** 添加服务器。DeskUse 需要的设置对所有客户端都一样：
 
 | 设置 | 值 |
 | --- | --- |

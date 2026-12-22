@@ -6,7 +6,7 @@ sidebar:
   order: 80
 ---
 
-要把 Antigravity 连接到一个 Windows Computer Use（让 AI 操作电脑）MCP 服务器，在 `~/.gemini/config/mcp_config.json` 里加一个 `deskuse` 条目，让它启动 `deskuse.exe serve --stdio`。
+要把 Antigravity 连接到一个 Windows Computer Use（让 AI 操作电脑）MCP 服务器，运行 `C:\Tools\deskuse\deskuse.exe connect antigravity`，然后重新加载它的 MCP 服务器。
 
 :::note[状态：推导，未测试]
 - **可信度：** 据文档和代码推导，未测试。还没有人用 Antigravity 对接 DeskUse 做过端到端测试。
@@ -29,6 +29,16 @@ sidebar:
    它会输出一份 JSON 报告，不会改动任何东西。`winrt_ocr_available` 应为 `true`，`monitors` 应列出你的屏幕。程序没有做代码签名，所以第一次运行时 Windows 可能会警告你：见[“Windows 已保护你的电脑”](../help/smartscreen.md)。
 
 ## 本地配置（stdio）
+
+运行下面的命令，然后重新加载 MCP 服务器（见下面的第 3 步）：
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect antigravity
+```
+
+它会把第 2 步中的条目加进 `~/.gemini/config/mcp_config.json`，文件中的其他内容保持不变。CLI 和 IDE 在所有项目中都会读取这个文件。Antigravity App 可能使用另一个文件，第 1 步说明了怎样找到它。这个命令的详细说明见 [`connect`](../reference/cli.md#connect)。
+
+### 手动配置
 
 1. 找到配置文件：
 

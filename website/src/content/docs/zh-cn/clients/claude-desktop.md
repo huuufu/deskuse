@@ -6,7 +6,7 @@ sidebar:
   order: 20
 ---
 
-要让 Claude Desktop 操作你的 Windows 电脑，把 DeskUse 加进 `%APPDATA%\Claude\claude_desktop_config.json` 并重启应用；要在 claude.ai 上使用，把你的 DeskUse HTTPS 地址添加为自定义连接器。
+要让 Claude Desktop 操作你的 Windows 电脑，运行 `C:\Tools\deskuse\deskuse.exe connect claude-desktop` 并重启应用；要在 claude.ai 上使用，把你的 DeskUse HTTPS 地址添加为自定义连接器。
 
 :::note[状态：推导，未测试]
 - **可信度：** 据文档和代码推导，未测试。还没有人用 Claude Desktop 或 claude.ai 对接 DeskUse 做过端到端测试。
@@ -32,6 +32,16 @@ sidebar:
    它会输出一份 JSON 报告，不会改动任何东西。`winrt_ocr_available` 应为 `true`，`monitors` 应列出你的屏幕。程序没有做代码签名，所以第一次运行时 Windows 可能会警告你：见[“Windows 已保护你的电脑”](../help/smartscreen.md)。
 
 ## 本地配置（Claude Desktop）
+
+运行下面的命令，然后彻底退出 Claude Desktop，再重新启动（见下面的第 3 步）：
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect claude-desktop
+```
+
+它会把第 2 步中的条目加进 `%APPDATA%\Claude\claude_desktop_config.json`，文件中的其他内容保持不变。第 4 步说明怎样确认服务器已经出现。如果你的 Claude Desktop 是从 Microsoft Store 安装的，请看下面的提示框。这个命令的详细说明见 [`connect`](../reference/cli.md#connect)。
+
+### 手动配置
 
 1. 在 Claude Desktop 中，从应用菜单（不是聊天里的账号设置）打开 **Settings**（设置），选择 **Developer**（开发者），再选 **Edit Config**（编辑配置）。这会打开或新建 `%APPDATA%\Claude\claude_desktop_config.json`。
 2. 添加 `deskuse` 条目。如果文件里已经有 `mcpServers` 对象，就把条目加到它里面，不要整个替换文件。

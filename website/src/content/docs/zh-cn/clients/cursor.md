@@ -6,7 +6,7 @@ sidebar:
   order: 30
 ---
 
-要让 Cursor 操作 Windows 应用，在 `~/.cursor/mcp.json`（所有项目）或 `.cursor/mcp.json`（单个项目）里加一个 `deskuse` 条目，让它启动 `deskuse.exe serve --stdio`。
+要让 Cursor 操作 Windows 应用，运行 `C:\Tools\deskuse\deskuse.exe connect cursor`，然后重新启动 Cursor。
 
 :::caution[Cursor 的文档现在以“Grok Build”为名]
 Cursor 的 MCP 文档现在会跳转到 `docs.grok.com`，并把产品称为“Grok Build”。配置文件仍然使用 `.cursor` 文件夹和 `mcp.json` 这个文件名。产品名称、菜单和路径还可能再变；如果有对不上的地方，请查看下面的厂商页面。
@@ -32,6 +32,16 @@ Cursor 的 MCP 文档现在会跳转到 `docs.grok.com`，并把产品称为“G
 
 ## 本地配置（stdio）
 
+运行下面的命令，然后重新启动 Cursor：
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect cursor
+```
+
+它会把下面给出的条目加进 `~/.cursor/mcp.json`，对所有项目生效，文件中的其他内容保持不变。之后在侧边栏打开 **Customize**，确认 `deskuse` 的开关是打开的。这个命令的详细说明见 [`connect`](../reference/cli.md#connect)。
+
+### 手动配置
+
 1. 打开或新建配置文件：
    - 用于所有项目：`~/.cursor/mcp.json`，也就是 `%USERPROFILE%\.cursor\mcp.json`；
    - 只用于一个项目：项目文件夹里的 `.cursor\mcp.json`。
@@ -55,7 +65,7 @@ Cursor 的 MCP 文档现在会跳转到 `docs.grok.com`，并把产品称为“G
 
 云端智能体（Cloud agents）不会读取 `~/.cursor/mcp.json`；这套配置适用于你电脑上的编辑器和终端应用。
 
-DeskUse 没有一键安装链接。这种链接必须带上程序的绝对路径，而这个路径在每台电脑上都不一样。
+DeskUse 没有一键安装链接。这种链接必须带上程序的绝对路径，而这个路径在每台电脑上都不一样；`connect` 会写入正确的路径。
 
 ## 远程配置（HTTPS + OAuth）
 

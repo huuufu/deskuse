@@ -99,7 +99,7 @@ your screen, files, shell ──► DeskUse (on your PC) ──► your AI clien
 | `config.json` | 所有设置和密钥：本地 Bearer 令牌、OAuth 客户端密钥、隧道密钥、Guest Agent 令牌 | 明文 |
 | `oauth\store.json` | 已授权的 OAuth 客户端、访问令牌和刷新令牌 | 明文 |
 | `policy.yaml` | 你的策略 | 明文 |
-| `recipes\` | AI 保存的每个[配方](../guides/recipes.md)一个文件：名称、窗口和各个步骤，包括其中的文本 | 明文；包含疑似密钥的步骤不会被保存。AI 可以用文件工具读取这些文件 |
+| `recipes\` | AI 保存的每个[配方](../guides/recipes.md)一个文件：名称、窗口和各个步骤，包括其中的文本 | 明文；包含疑似密钥的步骤不会被保存。AI 可以用文件工具读取这些文件。你可以在控制台中查看和删除它们 |
 | `tsnet_state\` | 随附边车程序的 Tailscale 节点身份 | Tailscale 自己的文件 |
 | `logs\mcp-http.log` | HTTP 模式下，发往 MCP 和 OAuth 端点的每个请求一行：方法、路径、JSON-RPC 方法和工具动作、状态码、User-Agent。不含参数、结果和令牌 | 明文；AI 可以用文件工具读取 |
 | `console-address.txt` | 在 HTTP 模式下保存本地控制台的地址，供第二次启动时打开。不含密钥 | 明文 |

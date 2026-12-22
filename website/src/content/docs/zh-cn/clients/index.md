@@ -6,7 +6,7 @@ sidebar:
   order: 0
 ---
 
-要连接 AI 客户端，就把 DeskUse 加进客户端的 MCP 配置：同一台电脑上的客户端会通过 stdio 自己启动服务器，运行在厂商云端的客户端则通过 HTTPS 加 OAuth 访问它。
+要连接这台电脑上的 AI 客户端，运行 `deskuse.exe connect`，它会把 DeskUse 加进客户端的 MCP 配置；也可以手动添加。运行在厂商云端的客户端则通过 HTTPS 加 OAuth 访问你的电脑。
 
 MCP（Model Context Protocol）是 AI 客户端调用工具所用的协议。两种连接方式提供的工具相同：默认只有一个工具 `deskuse`；加上 `--full-tools` 则有 41 个工具（`deskuse` 加上 40 个细分工具）。
 
@@ -18,6 +18,19 @@ MCP（Model Context Protocol）是 AI 客户端调用工具所用的协议。两
 | 厂商的云端（Gemini 应用、claude.ai） | **远程（Streamable HTTP + OAuth）。** 客户端调用你的 MCP 地址 | 以 HTTP 模式运行、带公网 HTTPS 地址的 DeskUse，以及显示在你电脑上的 6 位配对码。详见[远程访问](../guides/remote-access.md) |
 
 如果客户端两种方式都支持，先用本地方式。它涉及的环节更少。
+
+## 用一条命令完成
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect
+C:\Tools\deskuse\deskuse.exe connect cursor
+```
+
+第一行列出在这台电脑上找到的 AI 客户端。第二行把 DeskUse 加进其中一个，之后请重新启动这个客户端。它支持 Claude Code、Claude Desktop、Codex、Cursor、VS Code（GitHub Copilot）、Gemini CLI、Antigravity 和 Cline。各客户端在命令中的名称、具体写入什么内容，以及怎样移除，见 [`connect`](../reference/cli.md#connect)。
+
+如果 DeskUse 是独立运行的，在它的[控制台](../guides/autostart-and-tray.md#the-local-console)里点按钮也能完成：打开**连接**，再选**本机上的智能体**。
+
+如果想手动配置，或者 `connect` 不支持你的客户端，请看该客户端的页面。
 
 ## 客户端
 
@@ -41,7 +54,7 @@ MCP（Model Context Protocol）是 AI 客户端调用工具所用的协议。两
 
 ## 到处通用的同一段配置
 
-大多数本地客户端都接受下面这段配置，放在各客户端页面指明的键下（多数客户端是 `mcpServers`）：
+手动配置客户端时，要添加的就是下面这段配置。大多数本地客户端都接受它，放在各客户端页面指明的键下（多数客户端是 `mcpServers`）：
 
 ```json
 {
@@ -68,6 +81,8 @@ Windows 上要注意的几条：
 | --- | --- |
 | `--full-tools` | 列出 41 个工具（`deskuse` 加上 40 个细分工具），而不是只有 `deskuse` |
 | `--strict-approvals` | 高风险操作前先在电脑上的 Windows 对话框中询问你。见[严格审批模式](../guides/strict-approvals.md) |
+
+`deskuse connect` 不会写入这两个参数。如果你手动把其中一个加进条目，以后再对这个客户端运行 `connect` 时，它会被去掉。在 [`config.json`](../reference/config.md) 中设置 `"compact_tool_mode": false` 和 `"autonomous_mode": false`，效果分别与它们相同，而且对所有客户端都有效。
 
 如果要使用单独的配置文件，把 `"--config", "C:\\path\\to\\config.json"` 放在 `"serve"` 之前。见[命令行参考](../reference/cli.md)。
 

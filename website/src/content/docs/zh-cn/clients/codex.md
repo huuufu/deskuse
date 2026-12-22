@@ -6,7 +6,7 @@ sidebar:
   order: 50
 ---
 
-要让 Codex 通过 MCP 在 Windows 上使用 Computer Use（让 AI 操作电脑），运行 `codex mcp add deskuse -- C:\Tools\deskuse\deskuse.exe serve --stdio`，或者在 Codex 的 `config.toml` 里加一个 `[mcp_servers.deskuse]` 表。
+要让 Codex 通过 MCP 在 Windows 上使用 Computer Use（让 AI 操作电脑），运行 `C:\Tools\deskuse\deskuse.exe connect codex`，然后重新启动 Codex。
 
 :::note[状态：推导，未测试]
 - **可信度：** 据文档和代码推导，未测试。还没有人用 Codex CLI 或 ChatGPT 桌面应用对接 DeskUse 做过端到端测试。
@@ -29,6 +29,16 @@ sidebar:
    它会输出一份 JSON 报告，不会改动任何东西。`winrt_ocr_available` 应为 `true`，`monitors` 应列出你的屏幕。程序没有做代码签名，所以第一次运行时 Windows 可能会警告你：见[“Windows 已保护你的电脑”](../help/smartscreen.md)。
 
 ## 本地配置（stdio）
+
+运行下面的命令，然后重新启动 Codex：
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect codex
+```
+
+它会把[下文](#by-editing-configtoml)给出的表加进 `config.toml`，文件中的其他内容保持不变。之后在 Codex 中输入 `/mcp` 查看已启用的服务器。ChatGPT 桌面应用和 IDE 扩展读取的是同一个文件。这个命令的详细说明见 [`connect`](../reference/cli.md#connect)。
+
+接下来的三节是手动配置的几种方法，选其中一种即可。
 
 ### 使用 `codex mcp add`
 

@@ -21,7 +21,7 @@ DeskUse 是面向 Windows 11 的 MCP 服务器（Windows 10 未测试）：你�
 
 1. **获取程序。** 从 GitHub 下载最新发布包并解压。请把文件放在一起：`deskuse.exe` 旁边的 `deskuse-tsfunnel.exe` 是提供远程 HTTPS 地址的辅助程序。
 2. **连接客户端。**
-   - *在同一台电脑上*（例如 Claude Code、Cursor 或 Codex）：把服务器加进客户端的 MCP 配置，客户端会自己启动 `deskuse.exe serve --stdio`。不需要账号，也不需要隧道。
+   - *在同一台电脑上*（例如 Claude Code、Cursor 或 Codex）：运行 `C:\Tools\deskuse\deskuse.exe connect`。它会列出找到的 AI 客户端；再运行例如 `connect cursor`，就能把 DeskUse 加进其中一个。重新启动这个客户端，之后它会自己启动 DeskUse。不需要账号，也不需要隧道。
    - *从云端应用*（例如 Gemini 网页版）：运行 `deskuse.exe`，把本地控制台里显示的 MCP 地址粘贴到应用中，再在授权页面输入 6 位配对码。详见[远程访问](../guides/remote-access.md)。
 3. **先跑一条不会造成影响的提示词**，比如“列出我打开的窗口，不要点击任何东西。”
 

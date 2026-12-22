@@ -60,7 +60,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### 客户端显示服务器已断开或启动失败
 
-**解决**：在命令行窗口里运行客户端配置中的那条命令（原样照抄），例如 `C:\Tools\deskuse\deskuse.exe serve --stdio`，看它输出了什么，然后修正配置。**原因**：本地客户端会自己启动服务器，所以路径写错、缺少参数或 JSON 文件损坏，都会让它在任何工具调用之前就停下来。请检查：
+**解决**：在命令行窗口里运行客户端配置中的那条命令（原样照抄），例如 `C:\Tools\deskuse\deskuse.exe serve --stdio`，看它输出了什么，然后修正配置。**原因**：本地客户端会自己启动服务器，所以路径写错、缺少参数或 JSON 文件损坏，都会让它在任何工具调用之前就停下来。如果 DeskUse 支持这个客户端，`deskuse.exe connect` 会显示它启动的是什么，`deskuse.exe connect <name>` 会重新写入正确的条目（[`connect`](../reference/cli.md#connect)）。否则请检查：
 
 1. `command` 是 `deskuse.exe` 本身的绝对路径，而不是它所在文件夹的路径；
 2. JSON 中的反斜杠写成了双反斜杠（`C:\\Tools\\deskuse\\deskuse.exe`）；
@@ -122,7 +122,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### `ELEMENT_NOT_FOUND`、`STALE_ELEMENT` 或 `STALE_OBSERVATION_ID`
 
-**解决**：模型应当重新观测，或者用 `find` 说出控件的名称；你不需要做任何事。**原因**：窗口中没有任何东西叫 `find` 所要的名称（`ELEMENT_NOT_FOUND: Nothing in window '…' (…) says '…'.`），或者元素编号已经失效。编号只属于一次观测。以下情况下，服务器会拒绝 `element_id`：编号不在该次观测中（`ELEMENT_NOT_FOUND: SoM element_id=<n> not found in latest observation.`）；来自已超过 60 秒的观测，或者控件已经消失、已被完全盖住（`STALE_ELEMENT`，通常以 `call observe again.` 结尾）；或者来自服务器已不再保留的观测（它只保留最近 24 次）。如果 UI Automation 无法说明哪个控件拥有键盘焦点（没有及时响应、返回了错误，或者读不出该控件是不是密码框），不带目标的 `type` 调用会以 `STALE_ELEMENT` 结束（`Could not check which control has the keyboard focus before typing (…); refusing to type into an unverified control.`）。模型应当用元素编号或位置来指定输入框；如果在某个应用里反复出现，你自己先点进输入框一次就行。**详见**：[`STALE_ELEMENT`](../reference/error-codes.md#stale_element)、[`ELEMENT_NOT_FOUND`](../reference/error-codes.md#element_not_found)、[`STALE_OBSERVATION_ID`](../reference/error-codes.md#stale_observation_id)。
+**解决**：模型应当重新观测，或者用 `find` 说出控件的名称；你不需要做任何事。**原因**：窗口中没有任何东西叫 `find` 所要的名称（`ELEMENT_NOT_FOUND: Nothing in window '…' (…) says '…'.`）；或者这个名称属于某个未打开的菜单中的一项（错误信息会说明，模型应当改用 `menu`）；或者元素编号已经失效。编号只属于一次观测。以下情况下，服务器会拒绝 `element_id`：编号不在该次观测中（`ELEMENT_NOT_FOUND: SoM element_id=<n> not found in latest observation.`）；来自已超过 60 秒的观测，或者控件已经消失、已被完全盖住（`STALE_ELEMENT`，通常以 `call observe again.` 结尾）；或者来自服务器已不再保留的观测（它只保留最近 24 次）。如果 UI Automation 无法说明哪个控件拥有键盘焦点（没有及时响应、返回了错误，或者读不出该控件是不是密码框），不带目标的 `type` 调用会以 `STALE_ELEMENT` 结束（`Could not check which control has the keyboard focus before typing (…); refusing to type into an unverified control.`）。模型应当用元素编号或位置来指定输入框；如果在某个应用里反复出现，你自己先点进输入框一次就行。**详见**：[`STALE_ELEMENT`](../reference/error-codes.md#stale_element)、[`ELEMENT_NOT_FOUND`](../reference/error-codes.md#element_not_found)、[`STALE_OBSERVATION_ID`](../reference/error-codes.md#stale_observation_id)。
 
 ### `FOCUS_FAILED`
 
@@ -150,7 +150,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### `NOT_SUPPORTED: … cannot be done in the background, so nothing was done. …`
 
-**解决**：你不需要做任何事；模型应当用 `background: false` 重新调用，这会把窗口切到前台。如果你不想让出前台，请自己完成这一步。**原因**：AI 正在你窗口后面的窗口里工作，而它想做的事只有真实输入才能完成，例如拖拽、右键点击，或者 Windows 绘制的菜单。**详见**：[哪些事做不到](../guides/work-in-background.md#what-it-cannot-do)、[`NOT_SUPPORTED`](../reference/error-codes.md#not_supported)。
+**解决**：你不需要做任何事；模型应当用 `background: false` 重新调用，这会把窗口切到前台。如果你不想让出前台，请自己完成这一步。**原因**：AI 正在你窗口后面的窗口里工作，而它想做的事只有真实输入才能完成，例如拖拽或右键点击。如果是由 Windows 绘制的菜单，错误信息是 `This menu opens only in the window in front, …`；模型应当用 `menu` 指定菜单项，这种方式在后台也有效。**详见**：[哪些事做不到](../guides/work-in-background.md#what-it-cannot-do)、[`NOT_SUPPORTED`](../reference/error-codes.md#not_supported)。
 
 ### 浏览器的画面是旧的
 

@@ -6,7 +6,7 @@ sidebar:
   order: 90
 ---
 
-要让 Cline 控制你的 Windows 桌面，在 `cline_mcp_settings.json` 里加一个 `deskuse` 条目，让它启动 `deskuse.exe serve --stdio`。
+要让 Cline 控制你的 Windows 桌面，运行 `C:\Tools\deskuse\deskuse.exe connect cline`，然后重新启动 Cline。
 
 :::note[状态：推导，未测试]
 - **可信度：** 据文档和代码推导，未测试。还没有人用 Cline 对接 DeskUse 做过端到端测试。
@@ -27,6 +27,16 @@ sidebar:
    它会输出一份 JSON 报告，不会改动任何东西。`winrt_ocr_available` 应为 `true`，`monitors` 应列出你的屏幕。程序没有做代码签名，所以第一次运行时 Windows 可能会警告你：见[“Windows 已保护你的电脑”](../help/smartscreen.md)。
 
 ## 本地配置（stdio）
+
+运行下面的命令，然后重新启动 Cline：
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect cline
+```
+
+它会把下面给出的条目加进 `~/.cline/data/settings/cline_mcp_settings.json`，文件中的其他内容保持不变。如果你设置了 `CLINE_MCP_SETTINGS_PATH`，或者编辑器扩展中没有出现这个服务器，请手动配置。这个命令的详细说明见 [`connect`](../reference/cli.md#connect)。
+
+### 手动配置
 
 1. 打开 `cline_mcp_settings.json`：
    - **在编辑器扩展中：** 在 Cline 面板顶部工具栏选择 MCP 服务器图标，打开 **Configure** 标签页，点击 **Configure MCP Servers**。

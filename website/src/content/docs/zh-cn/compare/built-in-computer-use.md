@@ -41,7 +41,7 @@ Anthropic 的 [Computer Use 工具](https://platform.claude.com/docs/en/agents-a
 - **按应用询问权限。** Claude 和 ChatGPT 在使用每个应用前都会询问，Claude 还允许你屏蔽应用。DeskUse 没有按应用的询问：默认情况下，它可以在除敏感窗口（密码管理器、凭据提示）以外的任何窗口中操作；除非你用 `--strict-approvals` 启动，否则高风险操作会无需确认直接执行。
 - **终端。** Claude 不能在终端里输入，ChatGPT 不能自动操作终端应用。而 DeskUse 在默认模式下，向终端窗口输入和运行 Shell 命令都无需确认直接执行，只有一份破坏性命令清单始终拒绝。
 - **提示注入检查。** Anthropic 表示它会扫描提示注入的迹象。DeskUse 只是把屏幕文本标记为给模型的不可信内容；没有任何机制保证模型会把它当作数据对待。
-- **和你同时工作。** Gemini 的 Mac 功能在单独的窗口里工作。macOS 15 或更高版本上的 Claude 可以在后台窗口中工作。在 Windows 上，OpenAI 的功能会占用前台。DeskUse 只要发送真实输入，就会和你共用鼠标和键盘。你提出要求后，它可以[在你窗口后面的窗口里工作](../guides/work-in-background.md)，不占用鼠标和键盘，但拖拽、右键点击和某些菜单需要窗口在前台。
+- **和你同时工作。** Gemini 的 Mac 功能在单独的窗口里工作。macOS 15 或更高版本上的 Claude 可以在后台窗口中工作。在 Windows 上，OpenAI 的功能会占用前台。DeskUse 只要发送真实输入，就会和你共用鼠标和键盘。你提出要求后，它可以[在你窗口后面的窗口里工作](../guides/work-in-background.md)，不占用鼠标和键盘，但拖拽和右键点击需要窗口在前台。
 
 ## MCP 服务器多了什么
 

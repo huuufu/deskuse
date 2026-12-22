@@ -6,7 +6,7 @@ sidebar:
   order: 70
 ---
 
-要让 Gemini CLI 控制你的 Windows 桌面，在 `~/.gemini/settings.json` 的 `mcpServers` 下加一个 `deskuse` 条目，让它启动 `deskuse.exe serve --stdio`。
+要让 Gemini CLI 控制你的 Windows 桌面，运行 `C:\Tools\deskuse\deskuse.exe connect gemini-cli`，然后重新启动 Gemini CLI。
 
 :::caution[Gemini CLI 与 Antigravity CLI]
 Gemini CLI 自己的文档写道：“Unpaid tier and Google One users: Gemini CLI was replaced by Antigravity CLI on June 18th, 2026.”（免费用户和 Google One 用户：Gemini CLI 已于 2026 年 6 月 18 日被 Antigravity CLI 取代。）如果你属于这种情况，请改看 [Antigravity](./antigravity.md) 页面。Antigravity 使用的文件和键都不一样。
@@ -19,7 +19,7 @@ Gemini CLI 自己的文档写道：“Unpaid tier and Google One users: Gemini C
 - **厂商文档：** [MCP servers with Gemini CLI](https://geminicli.com/docs/tools/mcp-server/)
 :::
 
-DeskUse 是独立项目，与 Google 无关联，非官方项目。名字里的“Gemini”并不意味着它是 Gemini CLI 的一部分。
+DeskUse 是独立项目，与 Google 无关联，非官方项目。
 
 ## 开始之前
 
@@ -33,6 +33,16 @@ DeskUse 是独立项目，与 Google 无关联，非官方项目。名字里的�
    它会输出一份 JSON 报告，不会改动任何东西。`winrt_ocr_available` 应为 `true`，`monitors` 应列出你的屏幕。程序没有做代码签名，所以第一次运行时 Windows 可能会警告你：见[“Windows 已保护你的电脑”](../help/smartscreen.md)。
 
 ## 本地配置（stdio）
+
+运行下面的命令，然后重新启动 Gemini CLI：
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect gemini-cli
+```
+
+它会把下面给出的条目加进 `~/.gemini/settings.json`，对所有项目生效，文件中的其他内容保持不变。之后在 Gemini CLI 中输入 `/mcp`，可以看到这个服务器和它的状态。如果 `settings.json` 中有注释，这个命令不会改动它，请手动添加条目。这个命令的详细说明见 [`connect`](../reference/cli.md#connect)。
+
+### 手动配置
 
 1. 打开或新建 `~/.gemini/settings.json`，也就是 `%USERPROFILE%\.gemini\settings.json`，这样所有项目都能用。如果只用于一个项目，就用项目文件夹里的 `.gemini\settings.json`。
 2. 添加条目。如果文件里已经有其他设置或 `mcpServers` 对象，就把 `deskuse` 加到里面；不要整个替换文件。

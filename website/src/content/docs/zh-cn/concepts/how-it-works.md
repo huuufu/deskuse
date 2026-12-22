@@ -80,7 +80,8 @@ Shell、文件、文档和浏览器操作会跳过窗口检查。它们要通过
 
 | 操作 | 依次尝试的方式 |
 | --- | --- |
-| 点击用编号或名称指定的控件（单次左键点击，不带 `modifiers` 或 `hold_ms`，`prefer_cursorless` 开启，即默认值） | 1. UI Automation `Invoke`、`Toggle` 或 `SelectionItem`；带有子菜单的菜单项会被展开，如果已经展开则会收起（不移动光标）。列表、表格或树中的条目留给第 3 种方式，像人手点击一样选中它。2. 对于拥有自己窗口句柄的 Win32 按钮：发送后台点击消息。3. 真实的 `SendInput` 点击。如果第 1 种方式已经开始、随后超时，就不再尝试回退，以免点击两次。 |
+| 点击用编号或名称指定的控件（单次左键点击，不带 `modifiers` 或 `hold_ms`，`prefer_cursorless` 开启，即默认值） | 1. UI Automation `Invoke`、`Toggle` 或 `SelectionItem`；带有子菜单的菜单项会被展开，如果已经展开则会收起（不移动光标）。列表、表格或树中的条目留给第 3 种方式，像人手点击一样选中它；由 Windows 绘制的菜单也留给第 3 种方式。2. 对于拥有自己窗口句柄的 Win32 按钮：发送后台点击消息。3. 真实的 `SendInput` 点击。如果第 1 种方式已经开始、随后超时，就不再尝试回退，以免点击两次。 |
+| 选择菜单项（`menu`） | 菜单由 Windows 绘制时：向程序发送打开菜单、选中菜单项时会产生的窗口消息，屏幕上不会显示菜单。其他菜单，或者 `prefer_cursorless` 关闭时：沿路径逐项点击。 |
 | 按坐标点击，或点击 OCR 找到的文字；右键、中键或双击；按住按键或鼠标按钮的点击 | 真实的 `SendInput` 点击。 |
 | 向用编号或名称指定的控件输入 | 1. UI Automation `SetValue`（仅在没有 `press_enter`，并且输入框为空或由 `clear_first` 替换原有文字时）。2. 对于拥有自己窗口句柄、内容为空且没有 `clear_first` 的 Win32 编辑框：后台字符消息。3. 聚焦窗口，点击该控件，确认键盘焦点不在密码框中；有 `clear_first` 时全选并删除，没有时移到末尾，然后用 `SendInput` 输入（并按 Enter）。 |
 | 不指定控件输入 | 如果给了 `x` 和 `y`，先在该点真实点击一次；如果没有给，先检查当前拥有键盘焦点的控件，向密码框输入会被拒绝。然后用 `SendInput` 向当前拥有焦点的窗口输入。 |
@@ -92,7 +93,7 @@ Shell、文件、文档和浏览器操作会跳过窗口检查。它们要通过
 
 结果中会注明所用的方法（例如 `send_input` 或 UI Automation 的某个控件模式）。真实输入运行期间，你的鼠标和键盘是与 AI 共用的。点击、滚动或输入之后，指针会回到你原来放置的位置（策略中的 `restore_cursor_after_fallback`）。
 
-**在后台。** 使用 `background: true` 时，窗口留在你的窗口后面，在原处接受操作。目标在这个窗口内部查找，而不是按屏幕上的某个点查找。UI Automation 请控件自己执行操作，不会让它获得焦点。传统控件和浏览器页面收到的是窗口消息，也就是 Windows 把点击、按键或滚轮转换成的那种消息。图片取自窗口本身。只有真实输入才能完成的事，会以 `NOT_SUPPORTED` 被拒绝，不会执行任何操作，也不会回退到鼠标，除非你在设置中选择了优先在后台工作，而调用没有写明 `background`。策略和审批所用的代码与操作最前面的窗口时相同。相关代码在 `crates/winuse-mcp/src/tools/behind.rs` 和 `crates/winuse-win32/src/behind.rs`；它能做什么、不能做什么，见[操作指南](../guides/work-in-background.md)。
+**在后台。** 使用 `background: true` 时，窗口留在你的窗口后面，在原处接受操作。目标在这个窗口内部查找，而不是按屏幕上的某个点查找。UI Automation 请控件自己执行操作，不会让它获得焦点。传统控件和浏览器页面收到的是窗口消息，也就是 Windows 把点击、按键或滚轮转换成的那种消息。如果程序在此期间自己跳到最前面，会被放回后面，除非你自己切换到了别的窗口。图片取自窗口本身。只有真实输入才能完成的事，会以 `NOT_SUPPORTED` 被拒绝，不会执行任何操作，也不会回退到鼠标，除非你在设置中选择了优先在后台工作，而调用没有写明 `background`。策略和审批所用的代码与操作最前面的窗口时相同。相关代码在 `crates/winuse-mcp/src/tools/behind.rs` 和 `crates/winuse-win32/src/behind.rs`；它能做什么、不能做什么，见[操作指南](../guides/work-in-background.md)。
 
 Shell 会话（PowerShell、`pwsh` 或 `cmd`）、文件工具以及文档读写器位于 `crates/winuse-sys`。Chrome DevTools 客户端和网页抓取器位于 `crates/winuse-browser`。它们始终在宿主机上运行，任何隔离模式下都是如此（[隔离模式](./isolation-modes.md)）。Shell 会话和被跟踪的启动进程会放进 Windows 作业对象（Job Object），以便紧急停止、接管或服务器关闭时能结束它们；这只是为了结束进程，不是沙箱。
 
@@ -102,7 +103,7 @@ Shell 会话（PowerShell、`pwsh` 或 `cmd`）、文件工具以及文档读写
 
 - **成功：** 文本（JSON），对于 `observe` 和图形界面操作还会附带一张图片。屏幕文字、窗口列表、`find` 和 `read` 的返回内容、剪贴板文本、Chrome 标签页列表和浏览器页面文本会用 `<UNTRUSTED_DESKTOP_OBSERVATION>` 包裹。文件、文档和 Shell 输出不包裹。
 - **图形界面操作之后：** 一张在画面稳定后截取的新截图（[如何判断](./observation.md#the-screenshot-after-each-action)），以及它的 `observation_id`、`image_size`、`capture_rect` 和前台窗口（在后台工作时，则是所操作的窗口）；`hit` 写明用到了哪个控件，`screen` 说明是否有变化、变化在哪里。这张截图会遮蔽敏感窗口；密码框则只有在 UI Automation 及时响应，或者不久前见过这些密码框时才会遮蔽（[详情](./observation.md#the-screenshot-after-each-action)）。
-- **失败：** 一个文本项，内容为 `{"error": "<CODE>", "message": "...", "elapsed_ms": ...}`，并带有 `isError: true`。如果有多个控件符合同一个名称，会用第二个文本项列出它们，并标记为不可信内容。错误码见[错误码参考](../reference/error-codes.md)。
+- **失败：** 一个文本项，内容为 `{"error": "<CODE>", "message": "...", "elapsed_ms": ...}`，并带有 `isError: true`。如果有多个控件符合同一个名称，或者菜单中没有所要的那一项，会用第二个文本项列出实际有哪些，并标记为不可信内容。错误码见[错误码参考](../reference/error-codes.md)。
 - **脱敏：** 元素名称和值、窗口标题、剪贴板读取结果，文件、文档和 CSV 内容，搜索结果、Shell 输出、浏览器页面文本和抓取的文本，在返回之前都会按策略中的密钥格式以及服务器自己的令牌和密钥进行脱敏。Chrome 标签页的标题和地址同样会被脱敏，标签页列表中也不会返回 Chrome 的 DevTools WebSocket 地址；不过 AI 可以在标签页中打开 Chrome 的调试地址并读取它。参见[隐私](./privacy.md)。
 
 ## DPI 与多显示器

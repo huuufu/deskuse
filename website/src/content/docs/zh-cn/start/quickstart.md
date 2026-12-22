@@ -1,12 +1,12 @@
 ---
 title: "快速开始：Windows MCP 安装与配置教程"
-description: "Windows MCP 安装配置：下载 DeskUse，运行 doctor 检查，在 Claude Code、Cursor 或 Codex 里加一段配置。无需隧道和账号。"
+description: "Windows MCP 安装配置：下载 DeskUse，运行 doctor 检查，再用一条命令把它加进 Claude Code、Cursor、Codex 等客户端。无需隧道和账号。"
 sidebar:
   label: "快速开始"
   order: 20
 ---
 
-要让 Claude Code、Cursor、Codex 这类本机 AI 客户端控制你的 Windows 电脑，只需把 DeskUse 解压到一个文件夹，用 `deskuse.exe doctor` 检查电脑，再在客户端的 MCP 配置里加一条运行 `deskuse.exe serve --stdio` 的配置。
+要让 Claude Code、Cursor、Codex 这类本机 AI 客户端控制你的 Windows 电脑，只需把 DeskUse 解压到一个文件夹，用 `deskuse.exe doctor` 检查电脑，再用 `deskuse.exe connect` 把 DeskUse 加进客户端。
 
 本页配置的是本机（stdio）连接：服务器由客户端自己启动，不涉及账号、隧道，也不开放端口。Gemini 应用和其他云端应用请看[远程访问](../guides/remote-access.md)。
 
@@ -65,27 +65,42 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ## 3. 通过 stdio 连接客户端
 
-在下面选择你的客户端。每段配置都用 `serve --stdio` 启动服务器。这些配置依据各厂商文档中的格式编写，尚未做过端到端测试。链接的客户端页面里有详细说明、其他客户端和已知问题。
+1. 查看 DeskUse 在这台电脑上找到了哪些 AI 客户端：
 
-### Claude Code
+   ```powershell
+   C:\Tools\deskuse\deskuse.exe connect
+   ```
 
-在命令提示符（`cmd`）中运行：
+   这不会改动任何东西。输出示例：
 
-```cmd
-claude mcp add --transport stdio --scope user deskuse -- "C:\Tools\deskuse\deskuse.exe" serve --stdio
-```
+   ```text
+   AI clients on this PC:
 
-`--` 表示 Claude Code 自己的选项到此结束，这样 `--stdio` 才会传给服务器。用 `claude mcp get deskuse` 查看保存下来的配置：命令必须是 `deskuse.exe` 的完整路径，参数必须是 `serve --stdio`。如果不对，用 `claude mcp remove deskuse` 删掉这条配置，改用[项目配置文件](../clients/claude-code.md#project-file-instead-of-a-command)。详见 [Claude Code](../clients/claude-code.md)。
+     claude-code      Claude Code                DeskUse is not in it
+     cursor           Cursor                     DeskUse is not in it
 
-### Cursor
+   Add it:       deskuse connect <name> ...   or  deskuse connect --all
+   Take it out:  deskuse connect --remove <name> ...
+   ```
 
-把下面这段加到 `~/.cursor/mcp.json`（所有项目）或 `.cursor/mcp.json`（单个项目）中：
+2. 用第一列中的名称，把 DeskUse 加进其中一个客户端：
 
-```json title="~/.cursor/mcp.json"
+   ```powershell
+   C:\Tools\deskuse\deskuse.exe connect claude-code
+   ```
+
+这会在客户端自己的配置中写入一个条目，用 `serve --stdio` 启动服务器。文件中的其他内容保持不变。它具体怎么做，以及怎样移除这个条目，见 [`connect`](../reference/cli.md#connect)。
+
+这些条目依据各厂商文档中的格式编写；目前还没有任何客户端做过[端到端测试](../clients/index.md#what-untested-means)。
+
+### 手动配置，或使用其他客户端
+
+任何能启动本地程序的 MCP 客户端都可以使用 DeskUse。命令是 `deskuse.exe` 的完整路径，参数是 `serve` 和 `--stdio`。大多数客户端接受下面这段配置：
+
+```json
 {
   "mcpServers": {
     "deskuse": {
-      "type": "stdio",
       "command": "C:\\Tools\\deskuse\\deskuse.exe",
       "args": ["serve", "--stdio"]
     }
@@ -93,28 +108,11 @@ claude mcp add --transport stdio --scope user deskuse -- "C:\Tools\deskuse\desku
 }
 ```
 
-JSON 中的反斜杠必须写两个。详见 [Cursor](../clients/cursor.md)。
-
-### Codex
-
-把下面这段加到 `~/.codex/config.toml` 中：
-
-```toml title="~/.codex/config.toml"
-[mcp_servers.deskuse]
-command = 'C:\Tools\deskuse\deskuse.exe'
-args = ["serve", "--stdio"]
-tool_timeout_sec = 120
-```
-
-在 TOML 中，单引号能让 Windows 路径按原样保留。详见 [Codex](../clients/codex.md)。
-
-### 其他客户端
-
-同样的命令和参数适用于任何能启动本地程序的 MCP 客户端。VS Code、Gemini CLI、Antigravity、Cline 等客户端见[连接 AI 客户端](../clients/index.md)。
+JSON 中的反斜杠必须写两个。这段配置要放进哪个文件、哪些客户端的格式不同，见各客户端的页面：[Claude Code](../clients/claude-code.md)、[Cursor](../clients/cursor.md)、[Codex](../clients/codex.md)和[其他客户端](../clients/index.md)。
 
 ## 4. 试一个安全的小任务
 
-1. 重启或重新加载客户端，让它启动服务器。
+1. 重新启动客户端，让它启动服务器。
 2. 提问：
 
    ```text wrap

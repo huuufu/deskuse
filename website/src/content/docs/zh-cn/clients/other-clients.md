@@ -8,7 +8,7 @@ sidebar:
 
 任何能启动本地程序的 MCP 客户端，都可以用命令 `C:\Tools\deskuse\deskuse.exe serve --stdio` 使用 DeskUse；支持 Streamable HTTP 和 OAuth 2.1 的客户端，则可以改用端点 `https://<name>.<tailnet>.ts.net/mcp`。
 
-本页面向本站没有单独页面的客户端（例如 OpenCode），也面向自己编写客户端的人。
+本页面向本站没有单独页面的客户端（例如 OpenCode），也面向自己编写客户端的人。`deskuse connect` 不支持这些客户端，需要你手动把服务器加进去。
 
 :::note[状态：推导，未测试]
 - **可信度：** 据文档和代码推导，未测试。以下内容全部来自服务器的源代码；还没有人用本站没有单独页面的客户端做过端到端测试。

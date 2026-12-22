@@ -6,7 +6,7 @@ sidebar:
   order: 10
 ---
 
-要让 Claude Code 控制你的 Windows 桌面，只需运行一次 `claude mcp add --transport stdio --scope user deskuse -- "C:\Tools\deskuse\deskuse.exe" serve --stdio`；此后 Claude Code 会在需要时自动启动 DeskUse，这是一款在 Windows 上实现 Computer Use（让 AI 操作电脑）的 MCP 服务器。
+要让 Claude Code 控制你的 Windows 桌面，只需运行一次 `C:\Tools\deskuse\deskuse.exe connect claude-code`；此后 Claude Code 会在需要时自动启动 DeskUse，这是一款在 Windows 上实现 Computer Use（让 AI 操作电脑）的 MCP 服务器。
 
 :::note[状态：推导，未测试]
 - **可信度：** 据文档和代码推导，未测试。还没有人用 Claude Code 对接 DeskUse 做过端到端测试。
@@ -27,6 +27,16 @@ sidebar:
    它会输出一份 JSON 报告，不会改动任何东西。`winrt_ocr_available` 应为 `true`，`monitors` 应列出你的屏幕。程序没有做代码签名，所以第一次运行时 Windows 可能会警告你：见[“Windows 已保护你的电脑”](../help/smartscreen.md)。
 
 ## 本地配置（stdio）
+
+运行下面的命令，然后重新启动 Claude Code：
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect claude-code
+```
+
+它运行的是 Claude Code 自己的命令，也就是下面第 1 步中的那条，对你的所有项目生效。之后在 Claude Code 中输入 `/mcp`，列表中的 `deskuse` 应显示为已连接。这个命令会改动什么、怎样撤销，见 [`connect`](../reference/cli.md#connect)。
+
+### 手动配置
 
 1. 在命令提示符（`cmd`）中运行：
 
@@ -123,7 +133,7 @@ C:\Tools\deskuse\deskuse.exe serve --stdio
 
 ### `spawn … ENOENT`
 
-这通常表示在 Claude Code 尝试的路径上找不到程序（`ENOENT` 的意思是“没有这个文件或目录”；Claude Code 的文档在一个相关场景中，用 `spawn claude ENOENT` 表示可执行文件路径写错）。用 `claude mcp get deskuse` 检查路径。它必须是绝对路径，而且必须指向 `deskuse.exe` 本身，而不是它所在的文件夹。
+这通常表示在 Claude Code 尝试的路径上找不到程序（`ENOENT` 的意思是“没有这个文件或目录”；Claude Code 的文档在一个相关场景中，用 `spawn claude ENOENT` 表示可执行文件路径写错）。用 `claude mcp get deskuse` 检查路径。它必须是绝对路径，而且必须指向 `deskuse.exe` 本身，而不是它所在的文件夹。如果你移动过程序，请用新文件夹里的 `deskuse.exe` 再运行一次 `connect claude-code`。
 
 ### Claude 因 `USER_CONTROL` 或 `EMERGENCY_STOPPED` 而停下
 

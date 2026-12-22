@@ -6,7 +6,7 @@ sidebar:
   order: 40
 ---
 
-要为 VS Code 中的 GitHub Copilot 添加一个 Windows Computer Use（让 AI 操作电脑）MCP 服务器，在 `~/.copilot/mcp-config.json` 里加一个 `deskuse` 条目，让它启动 `deskuse.exe serve --stdio`。
+要为 VS Code 中的 GitHub Copilot 添加一个 Windows Computer Use（让 AI 操作电脑）MCP 服务器，运行 `C:\Tools\deskuse\deskuse.exe connect vscode`，然后重新启动 VS Code。
 
 :::note[状态：推导，未测试]
 - **可信度：** 据文档和代码推导，未测试。还没有人用 VS Code 加 GitHub Copilot 对接 DeskUse 做过端到端测试。
@@ -29,6 +29,16 @@ VS Code 现在有两处可以配置 MCP 服务器。**Copilot harness** 读取�
    它会输出一份 JSON 报告，不会改动任何东西。`winrt_ocr_available` 应为 `true`，`monitors` 应列出你的屏幕。程序没有做代码签名，所以第一次运行时 Windows 可能会警告你：见[“Windows 已保护你的电脑”](../help/smartscreen.md)。
 
 ## 本地配置（stdio）
+
+运行下面的命令，然后重新启动 VS Code：
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect vscode
+```
+
+它会把[直接编辑文件](#by-editing-the-file)一节给出的条目加进 `~/.copilot/mcp-config.json`，也就是 Copilot harness 使用的文件，其中的其他内容保持不变。这个命令的详细说明见 [`connect`](../reference/cli.md#connect)。
+
+接下来的几节是手动配置的几种方法，选其中一种即可。
 
 ### 使用引导式配置
 

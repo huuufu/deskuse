@@ -8,6 +8,12 @@ sidebar:
 
 安装 DeskUse 的方法：从项目的 GitHub 发布页下载 Windows 版 zip，用公布的 SHA-256 校验值核对，然后解压到一个普通文件夹，例如 `C:\Tools\deskuse`。没有安装程序，也不需要安装运行时。
 
+要在同一台电脑上的 AI 客户端中使用它，只需再运行一条命令。不带名称时，它会列出找到的客户端；带上名称，例如 `connect cursor`，就会把 DeskUse 加进那个客户端（[详情](../reference/cli.md#connect)）：
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect
+```
+
 ## 系统要求
 
 | 要求 | 说明 |
@@ -81,7 +87,7 @@ DeskUse 把程序和数据放在两个不同的地方。
 - 不要把程序解压到数据目录里。服务器会保护这个目录不让 AI 碰，而且里面存着密钥。
 - 把数据目录当作机密对待。不要把它同步到云盘，也不要附在 issue 里。
 - 如果想换一个数据目录，可以用 `--config <path>\config.json` 启动服务器（数据就会放在那个文件旁边），或者设置环境变量 `DESKUSE_DATA_DIR`。
-- 数据目录和 `config.json` 不存在时，`serve` 会创建它们。`doctor` 和 `tools` 只读取，不写入。
+- 数据目录和 `config.json` 不存在时，`serve` 会创建它们。`connect`、`doctor` 和 `tools` 不会。
 
 [配置参考](../reference/config.md)介绍了每一项设置。
 
@@ -92,7 +98,7 @@ DeskUse 把程序和数据放在两个不同的地方。
 | 双击 `deskuse.exe`（或 `start-deskuse.bat`） | 在命令行窗口中运行 `serve --open-ui`：HTTP 服务器监听 `127.0.0.1:18765`，显示托盘图标，在浏览器中打开本地控制台，隧道模式为 `auto` | Gemini 应用等远程客户端 |
 | `start-deskuse-tray.vbs` | 同上，但没有命令行窗口 | 同上，在托盘中运行 |
 | `C:\Tools\deskuse\deskuse.exe serve --tunnel none --open-ui` | HTTP 服务器、托盘和控制台，不开隧道 | 在本机使用 HTTP，不向互联网暴露任何东西 |
-| `deskuse.exe serve --stdio` | 由你的 AI 客户端启动，而不是你。没有 HTTP 服务器、托盘、控制台或隧道。 | Claude Code、Cursor、Codex 等本机客户端。见[快速开始](./quickstart.md)。 |
+| `deskuse.exe serve --stdio` | 由你的 AI 客户端启动，而不是你。没有 HTTP 服务器、托盘、控制台或隧道。 | Claude Code、Cursor、Codex 等本机客户端。用 `deskuse.exe connect` 配置，见[快速开始](./quickstart.md)。 |
 
 每份配置只会运行一个 HTTP 服务器：用同一个配置文件（默认是数据目录里的那个）再启动一个副本时，它会打开正在运行的那个副本的控制台，然后自行退出。要停止 HTTP 服务器，请在托盘菜单中选择**退出 DeskUse**，或在它的命令行窗口中按 <kbd>Ctrl</kbd>+<kbd>C</kbd>。
 
@@ -122,7 +128,13 @@ DeskUse 把程序和数据放在两个不同的地方。
 2. 下载并校验新版本。
 3. 用新文件替换程序目录中的文件。
 
-你的设置、策略和已配对的客户端都保存在数据目录中，不受影响。如果你开启了开机自启动，又把程序挪到了别的文件夹，请用新文件夹里的 `deskuse.exe` 运行 `autostart --enable`（如果你用了 `--config` 选项，请带上同样的选项），重新开启开机自启动。
+你的设置、策略和已配对的客户端都保存在数据目录中，不受影响。
+
+如果你把程序挪到了别的文件夹，所有会启动它的地方记录的仍是旧路径。请用新文件夹里的 `deskuse.exe` 重新运行下面的命令；如果你用了 `--config` 选项，请带上同样的选项：
+
+- `connect` 加上你的 AI 客户端的名称；
+- `autostart --enable`，如果你开启了开机自启动；
+- `chrome-install`，如果你使用 [Chrome 扩展](../guides/chrome-extension.md)。
 
 要移除 DeskUse，见[卸载并删除全部数据](../help/uninstall.md)。
 

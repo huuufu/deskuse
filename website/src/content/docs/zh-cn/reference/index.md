@@ -24,7 +24,7 @@ sidebar:
 | 主题 | 要点 |
 | --- | --- |
 | 工具 | 默认只有一个工具 `deskuse`。`--full-tools` 列出 41 个：`deskuse`，外加 20 个桌面工具、5 个 Shell 和进程工具、5 个文件工具、6 个文档工具和 4 个浏览器工具。 |
-| 命令 | `serve`、`autostart`、`guest-agent`、`doctor`、`benchmark`、`build-skill`、`tools`、`config`。不带命令时等同于 `serve --open-ui`。 |
+| 命令 | `serve`、`connect`、`autostart`、`guest-agent`、`doctor`、`benchmark`、`build-skill`、`tools`、`config`，以及用于 Chrome 扩展的 `chrome-install`、`chrome-uninstall` 和 `chrome-status`。不带命令时等同于 `serve --open-ui`。 |
 | 配置 | `%LOCALAPPDATA%\DeskUse\config.json`，首次启动时创建。`serve` 的参数只在本次运行中覆盖其中的设置。 |
 | 策略 | 同一目录下的 `policy.yaml`。修改后无需重启即可生效。所有语言共用一份默认策略；新版本不会更新已有的文件。 |
 | 界面语言 | 英文、日文或简体中文，取自 `--lang`、`DESKUSE_LANG`、`config.json` 中的 `language`，或 Windows 显示语言。服务器发给模型的内容始终是英文。 |
