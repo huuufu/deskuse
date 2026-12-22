@@ -696,6 +696,40 @@ pub fn wait_until_at_rest(
     })
 }
 
+/// Wait until something in a window looks different, or, with `rest`, until nothing has for so
+/// long. False when that does not happen before `until`, `None` when the window has no picture.
+pub fn wait_for_looks(
+    hwnd: isize,
+    rest: Option<Duration>,
+    until: Instant,
+    carry_on: impl Fn() -> bool,
+) -> Option<bool> {
+    /// This can go on for a minute, and drawing a large window takes its program 20 ms.
+    const PAUSE: Duration = Duration::from_millis(120);
+    let mut last = picture_of(hwnd).ok()?;
+    let mut still_since = Instant::now();
+    loop {
+        if rest.is_some_and(|rest| still_since.elapsed() >= rest) {
+            return Some(true);
+        }
+        if Instant::now() >= until || !carry_on() {
+            return Some(false);
+        }
+        std::thread::sleep(PAUSE);
+        // A window that has closed is a change, and at rest from then on.
+        let Ok(picture) = picture_of(hwnd) else {
+            return Some(true);
+        };
+        if difference(&last, &picture).is_some() {
+            if rest.is_none() {
+                return Some(true);
+            }
+            still_since = Instant::now();
+            last = picture;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

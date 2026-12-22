@@ -797,6 +797,19 @@ async fn quietly_windows_stay_behind_when_the_person_prefers_it() {
         .ok(json!({"action": "find", "find": "your name", "role": "field"}))
         .await;
     assert_eq!(read["elements"][0]["value"], "Ada", "{read}");
+    // What changes there is seen there, whatever happens on the screen.
+    let start =
+        json!({"action": "click", "find": "Start", "exact": true, "return_screenshot": false});
+    tools.ok(start).await;
+    let change = json!({"action": "wait", "until": "change", "timeout_ms": 3_000});
+    let changed = tools.ok(change).await;
+    assert!(changed["waited_ms"].as_u64().unwrap() < 1_500, "{changed}");
+    let rest = tools
+        .ok(json!({"action": "wait", "until": "rest", "ms": 400}))
+        .await;
+    assert!(rest["waited_ms"].as_u64().unwrap() >= 400, "{rest}");
+    let nothing = json!({"action": "wait", "until": "change", "timeout_ms": 500});
+    assert!(tools.fails(nothing).await.contains("TIMEOUT"));
     tools.runtime.set_prefers_background(false);
     assert_eq!(theirs(), before);
 }

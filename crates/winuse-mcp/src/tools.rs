@@ -44,10 +44,10 @@ use winuse_win32::{
     post_wheel, put_behind, put_text, read_behind, read_place, show_behind, surface_at, take_turn,
     text_of_main_control, uia_element_at_point_checked, uia_focused_element_checked,
     uia_invoke_element, uia_open_element, uia_read_text, uia_scroll_element, uia_scroll_into_view,
-    uia_set_value, virtual_screen_rect, wait_for_change, wait_until_at_rest, wait_until_settled,
-    watch_from_now, window_from_point, ChordActivation, Clipboard, ControlAt, FieldKind, Fill,
-    Into, KeepsFront, Look, ObserveParams, Patience, PointProbe, ProbeError, Settled, TextLine,
-    TextOf, Turn, UiaActionError, UiaCollectRequest, WINDOW_PLACES,
+    uia_set_value, virtual_screen_rect, wait_for_change, wait_for_looks, wait_until_at_rest,
+    wait_until_settled, watch_from_now, window_from_point, ChordActivation, Clipboard, ControlAt,
+    FieldKind, Fill, Into, KeepsFront, Look, ObserveParams, Patience, PointProbe, ProbeError,
+    Settled, TextLine, TextOf, Turn, UiaActionError, UiaCollectRequest, WINDOW_PLACES,
 };
 
 mod aim;

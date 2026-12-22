@@ -289,6 +289,23 @@ impl ToolRegistry {
         .flatten()
     }
 
+    /// Wait until a window that is covered looks different, or stays as it is for `rest` ms.
+    pub(super) async fn wait_behind(
+        &self,
+        hwnd: isize,
+        rest: Option<u64>,
+        until: Instant,
+    ) -> Option<bool> {
+        let runtime = Arc::clone(&self.runtime);
+        let rest = rest.map(Duration::from_millis);
+        tokio::task::spawn_blocking(move || {
+            wait_for_looks(hwnd, rest, until, || runtime.ensure_can_act().is_ok())
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
     /// A click in a window that stays behind.
     pub(super) async fn click_behind(
         &self,

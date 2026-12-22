@@ -158,14 +158,25 @@ impl ToolRegistry {
                 }
             }
             Goal::File { path, gone } => self.wait_for_file(path, *gone, until).await?,
-            Goal::Change => (
-                self.wait_for_any_change(window.as_ref(), until).await?,
-                json!({}),
-            ),
-            Goal::Rest(ms) => (
-                self.wait_for_rest(window.as_ref(), *ms, until).await?,
-                json!({}),
-            ),
+            goal @ (Goal::Change | Goal::Rest(_)) => {
+                let rest = match goal {
+                    Goal::Rest(ms) => Some(*ms),
+                    _ => None,
+                };
+                let covered = window.as_ref().filter(|_| behind);
+                let reached = match (covered, rest) {
+                    (Some(window), rest) => {
+                        let seen = self.wait_behind(window.hwnd, rest, until).await;
+                        if seen != Some(true) && has_stopped_drawing(window.hwnd) {
+                            hint = " Other windows cover this browser completely, and it draws nothing then.";
+                        }
+                        seen.unwrap_or(false)
+                    }
+                    (None, None) => self.wait_for_any_change(window.as_ref(), until).await?,
+                    (None, Some(ms)) => self.wait_for_rest(window.as_ref(), ms, until).await?,
+                };
+                (reached, json!({}))
+            }
         };
         self.runtime.ensure_can_act()?;
         let waited_ms = started.elapsed().as_millis() as u64;
