@@ -1444,7 +1444,10 @@ impl ToolRegistry {
             }
             payload["hit"] = target;
         }
-        if aimed.moved {
+        let is_gray = payload["hit"]["enabled"] == json!(false);
+        if is_gray {
+            payload["note"] = json!("This control is disabled, so it takes no input.");
+        } else if aimed.moved {
             payload["note"] = json!(
                 "The control had moved since the observation; it was found at its new place."
             );
@@ -1488,8 +1491,11 @@ impl ToolRegistry {
             ..ClickInput::default()
         };
         let mut aimed = self.aim(&spot, Care::Pointer, LABEL, &shown).await?;
-
         let window = aimed.window.as_ref();
+        // Windows keeps the mouse away from it. In the background each way looks for itself.
+        if !aimed.behind && window.is_some_and(|there| is_held_by_a_dialog(there.hwnd)) {
+            return Err(behind::held_by_a_dialog());
+        }
         let decision = self
             .policy
             .evaluate_click(window, aimed.live.iter().chain(&aimed.known));
@@ -1519,6 +1525,7 @@ impl ToolRegistry {
 
         input.element = aimed.element();
         input.screen_xy = aimed.point;
+        self.wait_for_the_list(&aimed).await;
         let out = if aimed.behind {
             self.click_behind(&input, &aimed).await?
         } else {
@@ -1537,6 +1544,21 @@ impl ToolRegistry {
             .await;
         shown.done();
         Ok((content, out.detail, permit.risk))
+    }
+
+    /// Qt takes no click in a list that a click has opened less than the time of a double click
+    /// ago, and says nothing about it.
+    async fn wait_for_the_list(&self, aimed: &Aimed) {
+        let entry = aimed.known.as_ref().or(aimed.live.as_ref());
+        let window = aimed.window.as_ref().map_or(0, |window| window.hwnd);
+        if entry.is_none_or(|el| el.control_type != "ListItem") || !is_qt(window) {
+            return;
+        }
+        let acted = *self.acted.lock();
+        let opens = acted.map(|at| at + double_click_time() + Duration::from_millis(30));
+        if let Some(left) = opens.and_then(|at| at.checked_duration_since(Instant::now())) {
+            tokio::time::sleep(left).await;
+        }
     }
 
     /// Move the mouse pointer onto something and leave it there.

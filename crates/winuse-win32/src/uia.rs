@@ -109,7 +109,7 @@ use windows::Win32::UI::Accessibility::{
     UIA_ScrollHorizontallyScrollablePropertyId, UIA_ScrollPatternId, UIA_ScrollPatternNoScroll,
     UIA_ScrollVerticallyScrollablePropertyId, UIA_SelectionItemPatternId, UIA_TabItemControlTypeId,
     UIA_TextPatternId, UIA_TogglePatternId, UIA_ToolBarControlTypeId, UIA_TreeItemControlTypeId,
-    UIA_ValuePatternId, UIA_CONTROLTYPE_ID, UIA_E_TIMEOUT, UIA_PATTERN_ID,
+    UIA_ValuePatternId, UIA_CONTROLTYPE_ID, UIA_E_NOTSUPPORTED, UIA_E_TIMEOUT, UIA_PATTERN_ID,
 };
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
@@ -894,9 +894,10 @@ impl IsolatedPasswordQuery {
 /// Frameworks whose controls answer only when everything is over that their program does at a
 /// click. When that is a dialog, it is over when the dialog is closed, and until then the
 /// program answers UI Automation badly or not at all. The first ones are bridged from the older
-/// interface and belong to none; menus that Windows draws are among them.
+/// interface and belong to none; menus that Windows draws are among them. A radio button of
+/// Windows tells its program twice that it was chosen when it is asked.
 #[cfg(windows)]
-const ANSWERS_AFTERWARDS: [&str; 3] = ["", "WinForm", "Qt"];
+const ANSWERS_AFTERWARDS: [&str; 4] = ["", "Win32", "WinForm", "Qt"];
 
 /// So long a program may take for what a control does before it is left alone with it.
 #[cfg(windows)]
@@ -1388,7 +1389,12 @@ unsafe fn invoke_impl(
             "an entry of a list is clicked with the mouse".into(),
         ));
     }
-    if control.at.is_some() && ANSWERS_AFTERWARDS.contains(&framework.as_str()) {
+    // Qt gives a group with a box in its title the kind of a box. The mouse would have to find it.
+    let is_group = framework == "Qt" && kind == UIA_CheckBoxControlTypeId && {
+        const HIGHEST_BOX: i32 = 48;
+        control.rect.height() > HIGHEST_BOX
+    };
+    if control.at.is_some() && !is_group && ANSWERS_AFTERWARDS.contains(&framework.as_str()) {
         return Err(UiaActionError::FallbackAllowed(
             "a control of this framework is clicked with the mouse".into(),
         ));
@@ -1430,13 +1436,31 @@ unsafe fn invoke_impl(
             return Ok("uia_collapse");
         }
     }
-    if let Some(p) = pattern::<IUIAutomationInvokePattern>(&el, UIA_InvokePatternId) {
+    let toggles = pattern::<IUIAutomationTogglePattern>(&el, UIA_TogglePatternId);
+    // Qt says of everything that it can be pressed, also of a group with a box in its title.
+    let is_pressed = framework != "Qt" || toggles.is_none();
+    let presses = pattern::<IUIAutomationInvokePattern>(&el, UIA_InvokePatternId);
+    if let Some(p) = presses.filter(|_| is_pressed) {
         begin("invoke")?;
         went("Invoke", p.Invoke())?;
         return Ok("uia_invoke");
     }
     if !open {
-        if let Some(p) = pattern::<IUIAutomationTogglePattern>(&el, UIA_TogglePatternId) {
+        let cell = (framework == "WPF" && toggles.is_some()).then(|| cell_around(uia, &el));
+        if let Some(cell) = cell.flatten() {
+            begin("edit")?;
+            return went("Edit", tick_in_cell(uia, &cell)).map(|()| "uia_toggle");
+        }
+        // To be asked only sets a box of WPF. The program waits for the click.
+        if control.at.is_some()
+            && framework == "WPF"
+            && (toggles.is_some() || kind == UIA_RadioButtonControlTypeId)
+        {
+            return Err(UiaActionError::FallbackAllowed(
+                "a box of WPF is clicked with the mouse".into(),
+            ));
+        }
+        if let Some(p) = toggles {
             begin("toggle")?;
             went("Toggle", p.Toggle())?;
             return Ok("uia_toggle");
@@ -1463,6 +1487,49 @@ unsafe fn invoke_impl(
     Err(UiaActionError::FallbackAllowed(
         "element does not expose Invoke/Toggle/SelectionItem pattern".into(),
     ))
+}
+
+/// The cell of a table of WPF that a box is in.
+#[cfg(windows)]
+unsafe fn cell_around(
+    uia: &IUIAutomation,
+    el: &IUIAutomationElement,
+) -> Option<IUIAutomationElement> {
+    let cell = uia.ControlViewWalker().ok()?.GetParentElement(el).ok()?;
+    (cell.CurrentClassName().ok()? == *"DataGridCell").then_some(cell)
+}
+
+/// Tick the box in a cell. The one that is shown at first is only a picture of the value; the
+/// box that changes it comes when the cell is edited.
+#[cfg(windows)]
+unsafe fn tick_in_cell(
+    uia: &IUIAutomation,
+    cell: &IUIAutomationElement,
+) -> windows::core::Result<()> {
+    const COMES_WITHIN: Duration = Duration::from_millis(300);
+    let edits: IUIAutomationInvokePattern = cell.GetCurrentPattern(UIA_InvokePatternId)?.cast()?;
+    edits.Invoke()?;
+    let kind = VARIANT::from(UIA_CheckBoxControlTypeId.0);
+    let kind = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &kind)?;
+    let began = Instant::now();
+    loop {
+        std::thread::sleep(Duration::from_millis(30));
+        let tick = || {
+            let square = cell.FindFirst(TreeScope_Subtree, &kind)?;
+            if !square.CurrentIsKeyboardFocusable()?.as_bool() {
+                return Ok(false);
+            }
+            let toggles: IUIAutomationTogglePattern =
+                square.GetCurrentPattern(UIA_TogglePatternId)?.cast()?;
+            toggles.Toggle().map(|()| true)
+        };
+        match tick() {
+            Ok(false) if began.elapsed() < COMES_WITHIN => {}
+            Ok(true) => return Ok(()),
+            Ok(false) => return Err(windows::core::HRESULT(UIA_E_NOTSUPPORTED as i32).into()),
+            Err(why) => return Err(why),
+        }
+    }
 }
 
 /// Whether an entry of a menu is in the bar of its window, and not in an open menu.

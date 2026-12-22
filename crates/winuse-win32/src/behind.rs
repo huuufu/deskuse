@@ -591,6 +591,12 @@ pub fn put_text(
     Ok(ask(field, EM_REPLACESEL, CAN_BE_UNDONE, text).is_some())
 }
 
+/// Whether Qt draws the controls in a window.
+pub fn is_qt(hwnd: isize) -> bool {
+    let class = class_of(hwnd);
+    class.starts_with("Qt") && class.contains("QWindow")
+}
+
 /// Whether a window is one of the controls that Windows brings along, or was made from one.
 /// They live on messages: a list tells its program what was chosen only when a message about
 /// the mouse chose it, and to press a button UI Automation brings its window to the front.

@@ -154,12 +154,21 @@ struct Seen {
     control: PointProbe,
 }
 
+/// A box to tick that is higher than this is a tile, or a group with a box in its title.
+pub(super) const HIGHEST_BOX: i32 = 48;
+
 /// Places on a control where it can be hit: the middle, then the middles of its left and right
 /// part. Something that lies over the middle (a badge, a tooltip, another window) rarely
 /// covers all of them.
-fn places_on(rect: winuse_common::Rect) -> Vec<(i32, i32)> {
+pub(super) fn places_on(control: &ElementNode) -> Vec<(i32, i32)> {
+    let rect = control.rect;
     let (x, y) = rect.center();
     let mut places = vec![(x, y)];
+    let is_box = matches!(control.control_type.as_str(), "CheckBox" | "RadioButton");
+    if is_box && rect.width() >= 24 && rect.height() <= HIGHEST_BOX {
+        // Only the sign and the words react in some programs, not the empty place behind them.
+        places.insert(0, (rect.left + 9, y));
+    }
     if rect.width() >= 24 {
         let step = (rect.width() / 4).max(8);
         places.extend([(x - step, y), (x + step, y)]);
@@ -388,7 +397,7 @@ impl ToolRegistry {
             return checked;
         }
         let mut first_error = None;
-        for point in places_on(el.rect) {
+        for point in places_on(el) {
             let checked = async {
                 self.validate_host_screen_point(point, label)?;
                 let seen = look_at(point).await;
@@ -431,7 +440,7 @@ impl ToolRegistry {
             self.validate_host_screen_point((x, y), label).is_ok()
                 && window_from_point(x, y).is_some_and(|w| w.hwnd == el.hwnd)
         };
-        let places: Vec<(i32, i32)> = places_on(el.rect).into_iter().filter(shows).collect();
+        let places: Vec<(i32, i32)> = places_on(el).into_iter().filter(shows).collect();
         let page = page_at(el.hwnd, *places.first()?)?;
         let control = el.clone();
         let found = tokio::task::spawn_blocking(move || find_in_page(page, &control, places));
@@ -628,21 +637,29 @@ mod tests {
 
     #[test]
     fn every_place_on_a_control_is_inside_of_it_and_the_middle_comes_first() {
+        let on = |kind: &str, rect: Rect| {
+            places_on(&ElementNode {
+                control_type: kind.into(),
+                rect,
+                ..Default::default()
+            })
+        };
         for rect in [
             Rect::new(0, 0, 6, 6),
             Rect::new(100, 100, 124, 116),
             Rect::new(-500, 20, -100, 60),
             Rect::new(10, 10, 400, 300),
         ] {
-            let places = places_on(rect);
-            assert_eq!(places[0], rect.center());
-            for (x, y) in &places {
-                assert!(*x >= rect.left && *x < rect.right, "{rect:?} {x}");
-                assert!(*y >= rect.top && *y < rect.bottom, "{rect:?} {y}");
+            assert_eq!(on("Button", rect)[0], rect.center());
+            for (x, y) in on("Button", rect).into_iter().chain(on("CheckBox", rect)) {
+                assert!(rect.contains(x, y), "{rect:?} {x} {y}");
             }
         }
-        assert_eq!(places_on(Rect::new(0, 0, 16, 16)).len(), 1);
-        assert_eq!(places_on(Rect::new(0, 0, 80, 24)).len(), 3);
-        assert_eq!(places_on(Rect::new(0, 0, 80, 60)).len(), 5);
+        assert_eq!(on("Button", Rect::new(0, 0, 16, 16)).len(), 1);
+        assert_eq!(on("Button", Rect::new(0, 0, 80, 24)).len(), 3);
+        assert_eq!(on("Button", Rect::new(0, 0, 80, 60)).len(), 5);
+        // The sign of a box is at its beginning. A tile can be hit everywhere.
+        assert_eq!(on("CheckBox", Rect::new(0, 0, 300, 20))[0], (9, 10));
+        assert_eq!(on("CheckBox", Rect::new(0, 0, 300, 100))[0], (150, 50));
     }
 }

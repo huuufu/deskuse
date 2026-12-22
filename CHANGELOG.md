@@ -347,6 +347,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A click with the mouse on a control of a page is refused when something else in
   the page lies over it: a banner, a dialog, a header that does not scroll. That
   got the click.
+- A check box, a radio button or a toggle button of a program made with WPF is
+  clicked with the mouse. UI Automation only set it, and the program did not hear
+  that it was clicked.
 - The screenshot after an action that closes a window shows the monitor on which
   something is in front now, no longer always the first one.
 - The answer to an unknown action lists all actions that there are.
