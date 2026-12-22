@@ -287,6 +287,7 @@ pub(super) unsafe fn collect(
             complete = false;
             break;
         }
+        found.before = found.elements.len();
         // Whatever ran before may have left a much longer limit behind.
         if let Some(questions) = questions {
             questions.limit_until(deadline);
@@ -327,6 +328,8 @@ pub(super) unsafe fn collect(
 struct Found {
     elements: Vec<ElementNode>,
     password_rects: Vec<Rect>,
+    /// So many of the elements were told by the windows before this one.
+    before: usize,
 }
 
 impl Found {
@@ -347,7 +350,11 @@ impl Found {
         };
         // Something that fills the picture is a background, not a target.
         let background = r.area() >= (capture.area() * 9 / 10).max(1);
-        if useful && !background && r.width() >= SMALLEST && r.height() >= SMALLEST {
+        // A window also tells about the dialog that floats above it.
+        let told = self.elements[..self.before]
+            .iter()
+            .any(|e| e.rect == r && e.control_type == node.control_type && e.name == node.name);
+        if useful && !background && !told && r.width() >= SMALLEST && r.height() >= SMALLEST {
             self.elements.push(node);
         }
     }
@@ -716,6 +723,22 @@ mod tests {
             rect,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_dialog_that_two_windows_tell_about_is_there_once() {
+        let screen = Rect::new(0, 0, 1920, 1080);
+        let yes = node("Yes", "Button", Rect::new(500, 500, 580, 526));
+        let mut found = Found::default();
+        // Two that are alike in one window are two.
+        found.add(yes.clone(), screen);
+        found.add(yes.clone(), screen);
+        found.before = found.elements.len();
+        found.add(yes.clone(), screen);
+        found.add(node("Yes", "Text", yes.rect), screen);
+        found.add(node("Ask me", "Button", yes.rect), screen);
+        let names: Vec<_> = found.elements.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["Yes", "Yes", "Yes", "Ask me"]);
     }
 
     #[test]
