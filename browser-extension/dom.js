@@ -901,7 +901,40 @@
 
   function scrollState({ x, y, vertical = true }) {
     const t = scrollTargetAt(x, y, vertical);
-    return { visibility: document.visibilityState, left: Math.round(t.scrollLeft), top: Math.round(t.scrollTop) };
+    return { left: Math.round(t.scrollLeft), top: Math.round(t.scrollTop), in_closed_frame: elementAt(x, y).closed };
+  }
+
+  // Where the wheel has brought it, once it stays there: Chrome glides to the new place. (Its
+  // scrollend event comes half a second after the last turn of the wheel.) `before`: where it was.
+  const STILL_FRAMES = 3;
+  const NO_SCROLL_MS = 300;
+  const LONGEST_GLIDE_MS = 1000;
+
+  function scrollRest({ x, y, vertical = true, before }) {
+    const t = scrollTargetAt(x, y, vertical);
+    const place = () => ({ left: Math.round(t.scrollLeft), top: Math.round(t.scrollTop) });
+    const same = (a, b) => a.left === b.left && a.top === b.top;
+    return new Promise((resolve) => {
+      let last = before;
+      let still = 0;
+      let left = false;
+      const noScroll = setTimeout(() => { if (!left) resolve(place()); }, NO_SCROLL_MS);
+      const longest = setTimeout(() => resolve(place()), LONGEST_GLIDE_MS);
+      const look = () => {
+        const now = place();
+        left = left || !same(now, before);
+        still = left && same(now, last) ? still + 1 : 0;
+        last = now;
+        if (still < STILL_FRAMES) {
+          requestAnimationFrame(look);
+          return;
+        }
+        clearTimeout(noScroll);
+        clearTimeout(longest);
+        resolve(now);
+      };
+      look();
+    });
   }
 
   function scrollByScript({ x, y, dx, dy }) {
@@ -934,7 +967,7 @@
   globalThis.__deskuseDom = {
     version: VERSION,
     readPage, find, viewport, aim, elementOf, pointOf, hitTest, focused, focusRef, selectAllIn, formInput, pageText,
-    screenInfo, markFileInput, unmarkFileInput, scrollState, scrollByScript, take,
+    screenInfo, markFileInput, unmarkFileInput, scrollState, scrollRest, scrollByScript, take,
     closedFrameCount, changes, adoptRoot, adoptOwner,
   };
 })();

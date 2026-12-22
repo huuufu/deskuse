@@ -281,6 +281,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the tab is behind another one.
 - A screenshot of a tab behind another one no longer waits for frames that come
   once a second.
+- `chrome_scroll` returns when the page has come to rest instead of after 0.3
+  seconds, and at once in a tab behind another one. The answer says whether
+  anything moved, so that the AI notices the end of a page.
 - `chrome_open` and `chrome_navigate` return when Chrome reports that the page has
   loaded. They looked every 150 ms before. A "leave page?" dialog, or one that
   the new page opens, is reported at once; the call used to wait 20 seconds.
@@ -440,6 +443,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   behind another one, most of all right after the tab was opened. DeskUse now
   waits until the frame has seen the mouse, and has Chrome draw the tab if it
   does not.
+- Chrome extension: scrolling over a frame of another site scrolled the page
+  around it as well, or only the page while Chrome had not drawn the frame yet.
 - Chrome extension: a tab the AI has just opened stays in front when you switch to
   it. In its first second it was sent back behind your tab.
 - Chrome extension: dragging a tab out of the DeskUse group detaches the debugger

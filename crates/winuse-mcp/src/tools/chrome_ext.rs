@@ -109,6 +109,8 @@ pub(super) const WAIT_DESCRIPTION: &str = "How far the page has to be when the c
 
 const COVERED_NOTE: &str = "The element you named is covered by another one (covered_by), and the click went to what lies on top of it. If that was not what you meant, close or move the covering element first (a banner, a dialog, a menu) and click again.";
 
+const NOT_SCROLLED_NOTE: &str = "Nothing scrolled: this is the end in that direction, or there is nothing to scroll at this point. (A page that uses the wheel for something else has got it.)";
+
 const OPENED_TABS_NOTE: &str =
     "The page opened these tabs in the DeskUse group, behind; use their tab_id.";
 
@@ -1782,18 +1784,28 @@ impl ToolRegistry {
         let res = self
             .chrome_call(
                 "scroll",
-                tab.params(json!({ "x": seen["x"], "y": seen["y"], "delta_x": dx, "delta_y": dy })),
+                tab.params(json!({
+                    "x": seen["x"],
+                    "y": seen["y"],
+                    "delta_x": dx,
+                    "delta_y": dy,
+                    "picture_follows": wants_picture(args),
+                })),
                 CALL_TIMEOUT,
             )
             .await?;
-        let content = self
-            .chrome_after_action(
-                &tab,
-                args,
-                &res,
-                json!({ "scrolled": { "delta_x": dx, "delta_y": dy }, "method": res["method"] }),
-            )
-            .await?;
+        let mut done = json!({
+            "scrolled": { "delta_x": dx, "delta_y": dy },
+            "method": res["method"],
+        });
+        // Not known for a frame from another site.
+        if let Some(moved) = res["moved"].as_bool() {
+            done["moved"] = json!(moved);
+            if !moved {
+                done["note"] = json!(NOT_SCROLLED_NOTE);
+            }
+        }
+        let content = self.chrome_after_action(&tab, args, &res, done).await?;
         Ok((
             content,
             format!("scrolled Chrome tab {}", tab.id),
@@ -3397,6 +3409,33 @@ mod tests {
             json!({ "tag": "div", "role": "textbox", "name": "Dear" })
         );
         assert_eq!(element_for_model(&Value::Null), Value::Null);
+    }
+
+    /// The model hears when a scroll moved nothing, so that it does not go on scrolling at the
+    /// end of a page. Inside a frame from another site nobody can tell.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_scroll_says_whether_anything_moved() {
+        let (reg, _) = chrome_registry(|_| {});
+        for (moved, shown, noted) in [
+            (json!(true), json!(true), false),
+            (json!(false), json!(false), true),
+            (Value::Null, Value::Null, false),
+        ] {
+            let page = careful_extension("https://example.com/", Value::Null);
+            let _extension = FakeExtension::start(&reg, move |method, params| {
+                let answer = json!({ "method": "wheel", "moved": moved });
+                Ok(match method {
+                    "scroll" => with(fake_tab("https://example.com/"), answer),
+                    _ => page(method, params)?,
+                })
+            })
+            .await;
+            let res = reg.call("chrome_scroll", json!({ "tab_id": 1 })).await;
+            let done = &result_json(&res)["action"];
+            assert_eq!(done["moved"], shown);
+            assert_eq!(done["note"] == NOT_SCROLLED_NOTE, noted, "{done}");
+        }
     }
 
     /// An extension of an older version does not know `resolve`, or answers without the number

@@ -15,8 +15,8 @@
 //   person presses Resume in the popup.
 // * DeskUse (the server) takes every decision. This worker only checks that a request is for
 //   a tab of the group, that the person has not stopped it, and that the tab, the frames and
-//   the focused element are still what DeskUse checked (expect_origin / expect_url /
-//   expect_frames), right before it acts.
+//   the element at the point or with the focus are still what DeskUse checked (expect_origin /
+//   expect_url / expect_frames / expect_element), right before it acts.
 'use strict';
 
 const HOST_NAME = 'com.deskuse.chrome_bridge';
@@ -1379,6 +1379,12 @@ async function mainFrameRun(tabId, op, argsFor, deadline) {
 // page itself: refs handed out in the debugger's worlds would name other elements in the
 // extension's world, where the model's refs live.
 async function lookThroughFrames(tabId, op, point) {
+  return (await followFrames(tabId, op, point)).answer;
+}
+
+// The same, with the innermost frame it could look into (`frame`, `contextId`; none if the frame
+// at the point is unresolved).
+async function followFrames(tabId, op, point) {
   const session = sessions.get(tabId);
   if (!session) throw new BridgeError('PAGE_UNREACHABLE', 'The debugger is not attached to the tab.');
   const deadline = Date.now() + FRAME_LOOKUP_MS;
@@ -1394,12 +1400,14 @@ async function lookThroughFrames(tabId, op, point) {
     const around = urls.length ? { frames: [...urls] } : {};
     if (!res.hop) {
       const mouse = res.mouse_at === undefined ? {} : { mouse_at: res.mouse_at };
-      return { element: element ? { ...element, ...around } : null, ...mouse };
+      return { answer: { element: element ? { ...element, ...around } : null, ...mouse }, frame, contextId };
     }
     const unresolved = (href) => ({
-      element: {
-        ...element, ...around, frame_unresolved: true, frame_src: res.hop.src || '',
-        ...(href ? { frame_url: href } : {}),
+      answer: {
+        element: {
+          ...element, ...around, frame_unresolved: true, frame_src: res.hop.src || '',
+          ...(href ? { frame_url: href } : {}),
+        },
       },
     });
     if (mapPoints && !res.hop.box) return unresolved();
@@ -1414,7 +1422,7 @@ async function lookThroughFrames(tabId, op, point) {
     }
     if (next.plain) {
       const { cross_origin_frame: _closed, ...plain } = element;
-      return { element: { ...plain, ...around } };
+      return { answer: { element: { ...plain, ...around } } };
     }
     if (next.unresolved) return unresolved(next.href);
     urls.push(next.out.href);
@@ -1786,18 +1794,23 @@ async function wakeTab(tabId) {
   }
 }
 
-// Move the mouse to (x, y), and return when the page has seen it: what it does then (a menu that
-// opens, a label that changes) must have happened before the last look at the point.
+// Send a mouse move or a turn of the wheel, and return when the page has seen it.
 //
-// Chrome hands a move to the page with the next frame it draws: up to 32 ms later in a tab in
+// Chrome hands both to the page with the next frame it draws: up to 32 ms later in a tab in
 // front, up to a second later in one behind. Any other input makes it hand over what waits. The
 // character of the Escape key is such an input that no page ever gets: Chrome drops it between
 // the key's down and up events, which are not sent here.
-async function moveTo(call, x, y, modifiers) {
-  const moved = act(call, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers, button: 'none', buttons: 0 });
-  moved.catch(() => {});
+async function sendNow(call, event) {
+  const seen = act(call, 'Input.dispatchMouseEvent', event);
+  seen.catch(() => {});
   await act(call, 'Input.dispatchKeyEvent', { type: 'char', windowsVirtualKeyCode: 27 });
-  await moved;
+  await seen;
+}
+
+// What the page does when the mouse arrives (a menu that opens, a label that changes) must have
+// happened before the last look at the point.
+function moveTo(call, x, y, modifiers) {
+  return sendNow(call, { type: 'mouseMoved', x, y, modifiers, button: 'none', buttons: 0 });
 }
 
 // While the debugger is attached, Chrome shows a bar at the top of its windows, and the page gets
@@ -1873,6 +1886,9 @@ async function press(call, tabId, x, y, button, clickCount, mods) {
     await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: b, buttons: 0, clickCount: i, modifiers: mods });
   }
 }
+
+// How long Chrome glides after one turn of the wheel, in a frame that cannot be watched.
+const FRAME_GLIDE_MS = 250;
 
 // A tab that Chrome does not draw (behind the tab in front, or under another window) produces a
 // new frame only now and then, and Page.captureScreenshot waits for one. Two things make Chrome
@@ -2326,30 +2342,57 @@ const HANDLERS = {
   },
 
   async scroll(params, call) {
-    await ensureNotPaused();
-    const tab = await ownTab(params.tab_id);
-    checkExpected(tab, params);
-    const x = Number(params.x);
-    const y = Number(params.y);
     const dx = Number(params.delta_x) || 0;
     const dy = Number(params.delta_y) || 0;
-    const before = await inPage(tab.id, 'scrollState', { x, y, vertical: dy !== 0 });
-    // Chrome does not draw a hidden tab, and a wheel scroll waits for frames: scroll it by
-    // script. A visible tab gets a real wheel event (pages may react to the wheel itself).
-    if (before.visibility !== 'visible') {
-      await actInPage(call, 'scrollByScript', { x, y, dx, dy });
-      return { ...summary(await chrome.tabs.get(tab.id)), method: 'script' };
-    }
-    return withDebugger(call, tab.id, async () => {
-      await act(call, 'Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: dx, deltaY: dy, modifiers: 0 });
-      await sleep(300);
-      const after = await inPage(tab.id, 'scrollState', { x, y, vertical: dy !== 0 });
-      let method = 'wheel';
-      if (after.left === before.left && after.top === before.top) {
-        await actInPage(call, 'scrollByScript', { x, y, dx, dy });
-        method = 'script';
+    const at = { x: Number(params.x), y: Number(params.y), vertical: dy !== 0 };
+    return actOnTab(params, call, async (tab) => {
+      const before = await inPage(tab.id, 'scrollState', at);
+      const moved = (now) => now.left !== before.left || now.top !== before.top;
+      const byScript = async () => moved(await actInPage(call, 'scrollByScript', { ...at, dx, dy }));
+      const wheel = { type: 'mouseWheel', x: at.x, y: at.y, deltaX: dx, deltaY: dy, modifiers: 0 };
+      if (before.in_closed_frame) {
+        return withDebugger(call, tab.id, async () => {
+          if (!tab.active) {
+            const { frame, contextId } = await followFrames(tab.id, 'hitTest', at);
+            if (frame) {
+              const inside = { x: at.x - frame.topOff[0], y: at.y - frame.topOff[1], vertical: at.vertical, dx, dy };
+              const run = (op) => runInWorld(frame.target, contextId, op, inside, Date.now() + FRAME_STEP_MS).then((out) => out.result);
+              const from = await run('scrollState');
+              call.ensureLive();
+              const to = await run('scrollByScript');
+              return { method: 'script', moved: from.left !== to.left || from.top !== to.top, dialog: null };
+            }
+          }
+          // The wheel scrolls the frame; the page around it cannot see whether and how far. While
+          // Chrome has not drawn the frame, the page would scroll instead.
+          const r = await untilDialog(tab.id, (async () => {
+            await aimMouse(call, at, 0, false, () => aimAt(call, tab.id, { x: at.x, y: at.y }));
+            await sendNow(call, wheel);
+            await sleep(FRAME_GLIDE_MS);
+          })());
+          return { method: 'wheel', dialog: r.dialog || null };
+        });
       }
-      return { ...summary(await chrome.tabs.get(tab.id)), method };
+      // The wheel scrolls with the frames Chrome draws, and a tab nobody sees has few: that one is
+      // scrolled by script. (document.visibilityState does not tell which: while the debugger is
+      // attached, it is "visible" in every tab.)
+      const { state } = await chrome.windows.get(tab.windowId);
+      if (!tab.active || state === 'minimized') {
+        if (await byScript()) return { method: 'script', moved: true, dialog: null };
+        // There is nothing to scroll. The page may answer the wheel itself (a map, a slide show).
+        return withDebugger(call, tab.id, async () => {
+          const r = await untilDialog(tab.id, sendNow(call, wheel));
+          return { method: 'wheel', moved: false, dialog: r.dialog || null };
+        });
+      }
+      return withDebugger(call, tab.id, async () => {
+        const atRest = inPage(tab.id, 'scrollRest', { ...at, before });
+        atRest.catch(() => {});
+        const r = await untilDialog(tab.id, sendNow(call, wheel).then(() => atRest));
+        if (r.dialog) return { method: 'wheel', moved: false, dialog: r.dialog };
+        if (moved(r.value)) return { method: 'wheel', moved: true, dialog: null };
+        return { method: 'script', moved: await byScript(), dialog: null };
+      });
     });
   },
 
