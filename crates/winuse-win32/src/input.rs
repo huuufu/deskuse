@@ -11,6 +11,8 @@ use winuse_common::{
 };
 
 #[cfg(windows)]
+use crate::guards::aimed_at;
+#[cfg(windows)]
 use crate::rights::ensure_input_arrives;
 
 #[cfg(windows)]
@@ -58,9 +60,30 @@ pub struct LaunchAppResult {
 }
 
 /// Marks the events this program sends (`dwExtraInfo`), so that hooks, also those of another
-/// DeskUse on the same desktop, can tell them from input that other programs inject.
+/// DeskUse on the same desktop, can tell them from input that other programs inject. The lower
+/// half is free. Not more than 32 bits: the rest does not reach a hook.
 #[cfg(windows)]
-pub(crate) const INPUT_TAG: usize = 0x4B53_4544;
+const INPUT_TAG: u32 = 0x4B53_0000;
+
+/// The tag of an event that belongs to one place. The lower half says which server sent it.
+#[cfg(windows)]
+fn aimed_tag() -> usize {
+    // Process numbers are multiples of four. Zero would be an event without a place.
+    let server = (std::process::id() / 4) % 0xFFFF + 1;
+    (INPUT_TAG | server) as usize
+}
+
+/// Whether a DeskUse server has sent the event with this `dwExtraInfo`.
+#[cfg(windows)]
+pub(crate) fn from_a_server(tag: usize) -> bool {
+    tag as u32 & 0xFFFF_0000 == INPUT_TAG
+}
+
+/// Whether this server has sent it, for one place.
+#[cfg(windows)]
+pub(crate) fn aimed_by_this_server(tag: usize) -> bool {
+    tag as u32 == aimed_tag() as u32
+}
 
 /// How long the pointer stays where the server clicked before it goes back to the person.
 /// Programs read its position while they handle a click: to open a menu there, or to see
@@ -77,15 +100,12 @@ const DRAG_STEP_MS: u64 = 12;
 #[cfg(windows)]
 const TEXT_BATCH: usize = 128;
 
-/// Send one batch of input. Nothing else can come between its events, neither from a person
-/// nor from another program.
+/// Send one batch of input. Windows keeps the clicks and keys of others out of it, but the
+/// pointer can be moved in between, see `send_there`.
 #[cfg(windows)]
-fn send(runtime: &Arc<RuntimeState>, inputs: &[INPUT]) -> WinUseResult<()> {
-    let sent = {
-        let _own = runtime.enter_synthetic_input();
-        // SAFETY: a valid slice of INPUT structures and their size.
-        unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) }
-    };
+fn send(inputs: &[INPUT]) -> WinUseResult<()> {
+    // SAFETY: a valid slice of INPUT structures and their size.
+    let sent = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
     if sent as usize == inputs.len() {
         return Ok(());
     }
@@ -95,6 +115,56 @@ fn send(runtime: &Arc<RuntimeState>, inputs: &[INPUT]) -> WinUseResult<()> {
          person at the PC can change that."
             .into(),
     ))
+}
+
+/// How often something is sent again that did not come where it belongs, and how soon.
+#[cfg(windows)]
+const TRIES: u32 = 8;
+#[cfg(windows)]
+const TRY_AGAIN_AFTER: Duration = Duration::from_millis(2);
+
+/// The pointer does not stay where the server puts it.
+#[cfg(windows)]
+fn pulled_away() -> WinUseError {
+    WinUseError::Internal(
+        "The pointer was pulled away again and again while the mouse input went out, so it did not happen, or not all of it. Another program or the remote desktop client keeps moving the pointer. Look at the screen before you go on.".into(),
+    )
+}
+
+/// Send the press or the release of `held`, or both, and see to it that they happen at `place`.
+/// What comes somewhere else no program gets (`aimed_at`): then `all` of it is sent again, or
+/// only the release when the press was right. False when that does not help; nothing is held
+/// down then.
+#[cfg(windows)]
+fn send_there(
+    runtime: &Arc<RuntimeState>,
+    held: Held,
+    place: (i32, i32),
+    all: &[INPUT],
+) -> WinUseResult<bool> {
+    let generation = runtime.stop_generation();
+    let release = [held.input(true, Some(place))];
+    let mut next = all;
+    let mut down = false;
+    for _ in 0..TRIES {
+        let lost = aimed_at(place, || send(next))?;
+        if lost.press {
+            // Nothing has happened yet, so a person who takes over prevents it.
+            still_in_control(runtime, generation)?;
+            next = all;
+        } else if lost.release {
+            next = &release;
+            down = true;
+        } else {
+            return Ok(true);
+        }
+        tracing::debug!("a mouse button did not come where it belongs; sending it again");
+        thread::sleep(TRY_AGAIN_AFTER);
+    }
+    if down {
+        send(&[held.input(true, None)])?;
+    }
+    Ok(false)
 }
 
 /// Stop in the middle of a longer input when the person has taken over or stopped the AI
@@ -137,12 +207,17 @@ fn hold(runtime: &Arc<RuntimeState>, held: Held, at: Option<(i32, i32)>) -> WinU
     // The lock is never kept while input is sent: the hook that sees the input may be waiting
     // for it.
     HELD.lock().push(held);
-    let sent = send(runtime, &[held.input(false, at)]);
+    let press = [held.input(false, at)];
+    let sent = match at {
+        Some(place) => send_there(runtime, held, place, &press)
+            .and_then(|there| there.then_some(()).ok_or_else(pulled_away)),
+        None => send(&press),
+    };
     if sent.is_err() {
         HELD.lock().retain(|h| *h != held);
     } else if !HELD.lock().contains(&held) {
         // Let go by `release_held_input` before it was really down.
-        send(runtime, &[held.input(true, None)])?;
+        send(&[held.input(true, None)])?;
     }
     sent
 }
@@ -160,12 +235,20 @@ fn let_go(runtime: &Arc<RuntimeState>, held: Held, at: Option<(i32, i32)>) -> Wi
     if !was_held {
         return Ok(());
     }
-    let released = send(runtime, &[held.input(true, at)]).and_then(|()| ensure_input_arrives());
-    if released.is_err() {
-        HELD.lock().push(held);
-        release_later();
+    let release = [held.input(true, at)];
+    let released = match at {
+        Some(place) => send_there(runtime, held, place, &release),
+        None => send(&release).map(|()| true),
+    };
+    match released.and_then(|there| ensure_input_arrives().map(|()| there)) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(pulled_away()),
+        Err(e) => {
+            HELD.lock().push(held);
+            release_later();
+            Err(e)
+        }
     }
-    released
 }
 
 /// Windows did not take the release: a UAC prompt has come up, somebody has locked the PC, or a
@@ -359,12 +442,13 @@ fn mouse_input(flags: MOUSE_EVENT_FLAGS, at: Option<(i32, i32)>, data: i32) -> I
     let mut mi = MOUSEINPUT {
         mouseData: data as u32,
         dwFlags: flags,
-        dwExtraInfo: INPUT_TAG,
+        dwExtraInfo: INPUT_TAG as usize,
         ..Default::default()
     };
     if let Some((x, y)) = at {
         (mi.dx, mi.dy) = to_absolute_coords(x, y);
         mi.dwFlags |= MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+        mi.dwExtraInfo = aimed_tag();
     }
     INPUT {
         r#type: INPUT_MOUSE,
@@ -488,8 +572,9 @@ pub struct ClickStyle<'a> {
 }
 
 /// Click at physical desktop coordinates. The press and the release carry the position
-/// themselves: whatever moves the pointer in between, a hand on the mouse or a remote desktop
-/// client that repeats an old position, cannot redirect them.
+/// themselves, so whatever moves the pointer in between, a hand on the mouse or a remote desktop
+/// client that repeats an old position, cannot redirect them. In the rare case that it does,
+/// they are sent again (`send_there`).
 #[cfg(windows)]
 pub fn send_mouse_click(
     runtime: &Arc<RuntimeState>,
@@ -517,7 +602,9 @@ pub fn send_mouse_click(
                 thread::sleep(Duration::from_millis(25));
                 runtime.ensure_may_go_on()?;
             }
-            send(runtime, &click)?;
+            if !send_there(runtime, Held::Button(style.button), (x, y), &click)? {
+                return Err(pulled_away());
+            }
         }
     } else {
         let generation = runtime.stop_generation();
@@ -543,7 +630,7 @@ pub fn send_mouse_move(runtime: &Arc<RuntimeState>, x: i32, y: i32) -> WinUseRes
     *BORROWED.lock() = None;
     // Programs notice a movement, not a position: come from next to it.
     let aside = if x > 0 { x - 1 } else { x + 1 };
-    send(runtime, &[move_input((aside, y)), move_input((x, y))])
+    send(&[move_input((aside, y)), move_input((x, y))])
 }
 
 /// Send a left click straight to a control via PostMessage, without the pointer. False when the
@@ -624,7 +711,7 @@ pub fn send_unicode_text(
                 } else {
                     KEYEVENTF_UNICODE
                 },
-                dwExtraInfo: INPUT_TAG,
+                dwExtraInfo: INPUT_TAG as usize,
                 ..Default::default()
             },
         },
@@ -644,7 +731,7 @@ pub fn send_unicode_text(
                 other => other,
             })?;
         }
-        send(runtime, batch)?;
+        send(batch)?;
         batches += 1;
         typed += *chars;
         batch.clear();
@@ -712,7 +799,7 @@ pub fn send_hotkey(
             thread::sleep(Duration::from_millis(12));
             still_in_control(runtime, generation)?;
         }
-        send(runtime, &chord)?;
+        send(&chord)?;
     }
     Ok(())
 }
@@ -743,13 +830,32 @@ pub fn send_mouse_scroll(
         _ => (MOUSEEVENTF_WHEEL, -120),
     };
     // One event per notch, as a wheel sends them: some programs look only at the direction.
-    let notches = amount.clamp(1, 20) as usize;
-    let mut inputs = Vec::with_capacity(notches + 1 + keys.len() * 2);
-    inputs.extend(at.map(move_input));
-    inputs.extend(keys.iter().map(|&key| vk_input(key, false)));
-    inputs.extend(std::iter::repeat_n(mouse_input(flag, None, notch), notches));
-    inputs.extend(keys.iter().rev().map(|&key| vk_input(key, true)));
-    send(runtime, &inputs)?;
+    let turn = |notches: usize| -> Vec<INPUT> {
+        let mut inputs = Vec::with_capacity(notches + keys.len() * 2);
+        inputs.extend(keys.iter().map(|&key| vk_input(key, false)));
+        inputs.extend(std::iter::repeat_n(mouse_input(flag, at, notch), notches));
+        inputs.extend(keys.iter().rev().map(|&key| vk_input(key, true)));
+        inputs
+    };
+    let mut notches = amount.clamp(1, 20) as usize;
+    if let Some(place) = at {
+        // As with a click: what comes somewhere else is sent again.
+        for n in 0..=TRIES {
+            if n > 0 {
+                thread::sleep(TRY_AGAIN_AFTER);
+                runtime.ensure_may_go_on()?;
+            }
+            notches = aimed_at(place, || send(&turn(notches)))?.notches;
+            if notches == 0 {
+                break;
+            }
+        }
+        if notches > 0 {
+            return Err(pulled_away());
+        }
+    } else {
+        send(&turn(notches))?;
+    }
     if restore {
         give_back_pointer();
     }
@@ -816,7 +922,7 @@ pub fn send_mouse_drag(
         for step in 1..=steps {
             still_in_control(runtime, generation)?;
             let part = step as f64 / steps as f64;
-            send(runtime, &[move_input(along(path, part))])?;
+            send(&[move_input(along(path, part))])?;
             wait_until(whole.mul_f64(part));
         }
         wait_until(whole + DROP_REST);
@@ -1337,7 +1443,7 @@ pub fn launch_app_smart(target: &str, args: &[String]) -> WinUseResult<String> {
 /// One key event. It carries the scan code of the key as a keyboard would: remote desktop
 /// clients, virtual machines and games read that and not the virtual key.
 #[cfg(windows)]
-fn vk_input(vk: VIRTUAL_KEY, key_up: bool) -> INPUT {
+pub(crate) fn vk_input(vk: VIRTUAL_KEY, key_up: bool) -> INPUT {
     let mut flags = if key_up {
         KEYEVENTF_KEYUP
     } else {
@@ -1375,7 +1481,7 @@ fn vk_input(vk: VIRTUAL_KEY, key_up: bool) -> INPUT {
                 wVk: vk,
                 wScan: scan as u16,
                 dwFlags: flags,
-                dwExtraInfo: INPUT_TAG,
+                dwExtraInfo: INPUT_TAG as usize,
                 ..Default::default()
             },
         },

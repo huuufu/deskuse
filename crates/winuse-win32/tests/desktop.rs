@@ -8,7 +8,7 @@
 //! With `DESKUSE_TEST_SHOTS=<folder>` they save what a screen recorder would see.
 #![cfg(windows)]
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -24,7 +24,10 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
-use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE,
+    MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use winuse_common::{
     ControlGuardConfig, ControlSessionGuard, IsolationMode, LiveAction, LiveCue, PointerButton,
@@ -56,6 +59,8 @@ fn desktop() -> (MutexGuard<'static, ()>, &'static Arc<RuntimeState>) {
         pause(100);
         (runtime, guards)
     });
+    // Whatever interrupted the test before.
+    runtime.clear_user_yield();
     (turn, runtime)
 }
 
@@ -76,7 +81,8 @@ enum Got {
     Down(u32, i32, i32),
     Up(u32, i32, i32),
     Move(i32, i32),
-    Wheel(i32),
+    /// How far, and where.
+    Wheel(i32, i32, i32),
     Char(u16),
     /// Virtual key and scan code.
     Key(u16, u32),
@@ -123,7 +129,12 @@ unsafe extern "system" fn window_proc(
             let (x, y) = screen();
             Got::Move(x, y)
         }
-        WM_MOUSEWHEEL => Got::Wheel(i32::from((wparam.0 >> 16) as i16)),
+        // Here the position is already one of the screen.
+        WM_MOUSEWHEEL => Got::Wheel(
+            i32::from((wparam.0 >> 16) as i16),
+            i32::from(lparam.0 as i16),
+            i32::from((lparam.0 >> 16) as i16),
+        ),
         WM_CHAR => Got::Char(wparam.0 as u16),
         WM_KEYDOWN => Got::Key(wparam.0 as u16, (lparam.0 as u32 >> 16) & 0xff),
         PAINT => {
@@ -364,8 +375,90 @@ fn clicks_drags_and_the_wheel_arrive_on_the_exact_pixel() {
     send_mouse_scroll(runtime, Some(600), Some(400), "down", 3, &[], false).unwrap();
     pause(60);
     let mut wheel = window.take();
-    wheel.retain(|g| matches!(g, Got::Wheel(_)));
-    assert_eq!(wheel, vec![Got::Wheel(-120); 3]);
+    wheel.retain(|g| matches!(g, Got::Wheel(..)));
+    assert_eq!(wheel, vec![Got::Wheel(-120, 600, 400); 3]);
+}
+
+/// The client of a remote desktop session, or another program, moves the pointer again and
+/// again while the AI clicks, drags and scrolls.
+#[test]
+#[ignore = "moves the mouse of the real desktop"]
+fn everything_comes_to_its_place_while_something_pulls_at_the_pointer() {
+    let (_turn, runtime) = desktop();
+    let _home = Home(mouse());
+    let window = Window::open();
+    let _session = control(runtime);
+    let corner = (PLACE.right - 1, PLACE.bottom - 1);
+    let points: Vec<_> = (0..60)
+        .map(|n| (PLACE.left + n * 9 + 5, PLACE.top + n * 6 + 3))
+        .collect();
+    let done = AtomicBool::new(false);
+    std::thread::scope(|threads| {
+        threads.spawn(|| {
+            // One step back, so that there is always a movement.
+            let to = |x: i32, y: i32| {
+                let (wide, high) = unsafe {
+                    (
+                        GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                        GetSystemMetrics(SM_CYVIRTUALSCREEN),
+                    )
+                };
+                let (left, top) = unsafe {
+                    (
+                        GetSystemMetrics(SM_XVIRTUALSCREEN),
+                        GetSystemMetrics(SM_YVIRTUALSCREEN),
+                    )
+                };
+                INPUT {
+                    r#type: INPUT_MOUSE,
+                    Anonymous: INPUT_0 {
+                        mi: MOUSEINPUT {
+                            dx: (x - left) * 65_536 / wide + 1,
+                            dy: (y - top) * 65_536 / high + 1,
+                            dwFlags: MOUSEEVENTF_MOVE
+                                | MOUSEEVENTF_ABSOLUTE
+                                | MOUSEEVENTF_VIRTUALDESK,
+                            ..Default::default()
+                        },
+                    },
+                }
+            };
+            let pull = [to(corner.0 - 1, corner.1), to(corner.0, corner.1)];
+            while !done.load(Ordering::Acquire) {
+                unsafe { SendInput(&pull, std::mem::size_of::<INPUT>() as i32) };
+                pause(1);
+            }
+        });
+        let all = || -> winuse_common::WinUseResult<()> {
+            for &(x, y) in &points {
+                send_mouse_click(runtime, x, y, ONCE)?;
+                pause(4);
+            }
+            let path = [(400, 300), (700, 300)];
+            send_mouse_drag(runtime, &path, PointerButton::Right, 200, &[])?;
+            send_mouse_scroll(runtime, Some(600), Some(400), "up", 9, &[], false)
+        };
+        let went = all();
+        done.store(true, Ordering::Release);
+        went.unwrap();
+    });
+    pause(80);
+    let got = window.take();
+    let place_of = |wanted: u32| -> Vec<(i32, i32)> {
+        got.iter()
+            .filter_map(|g| match g {
+                Got::Down(m, x, y) | Got::Up(m, x, y) if *m == wanted => Some((*x, *y)),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(place_of(WM_LBUTTONDOWN), points);
+    assert_eq!(place_of(WM_LBUTTONUP), points);
+    assert_eq!(place_of(WM_RBUTTONDOWN), [(400, 300)]);
+    assert_eq!(place_of(WM_RBUTTONUP), [(700, 300)]);
+    let mut wheel = got.clone();
+    wheel.retain(|g| matches!(g, Got::Wheel(..)));
+    assert_eq!(wheel, vec![Got::Wheel(120, 600, 400); 9]);
 }
 
 #[test]

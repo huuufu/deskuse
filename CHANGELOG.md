@@ -314,8 +314,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   27 columns of a screen 1,920 pixels wide could not be hit at all.
 - A click is sent as one batch that moves the pointer, presses and releases, and
   a drag ends with one that moves it to the end and lets go. A hand on the mouse,
-  or a remote desktop client that repeats an old position, can no longer get
-  between the steps and redirect them.
+  or a remote desktop client that repeats an old position, can no longer redirect
+  them: a press, a release or a turn of the wheel that would happen somewhere else
+  is kept from the program there and sent again.
 - A person can interrupt a drag and a long text. Until now their input was not
   noticed before the whole action had been sent. The error says how much of the
   text was typed.

@@ -6,11 +6,13 @@ use winuse_common::{spawn_vital, ControlGuardConfig, EngineState, RuntimeState};
 
 #[cfg(windows)]
 use {
-    crate::input::{release_all_modifiers, release_held_input, INPUT_TAG},
+    crate::input::{
+        aimed_by_this_server, from_a_server, release_all_modifiers, release_held_input,
+    },
     crate::neighbours::{tell_the_neighbours, Letterbox},
     crate::overlay::start_live_overlay,
     crate::rights::window_out_of_reach,
-    crate::takeover::{Echoes, HandOnMouse},
+    crate::takeover::{Act, Aim, Echoes, HandOnMouse, Lost},
     parking_lot::Mutex,
     std::cell::RefCell,
     std::sync::OnceLock,
@@ -29,8 +31,9 @@ use {
         PeekMessageW, PostThreadMessageW, SetTimer, SetWindowsHookExW, TranslateMessage,
         UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE,
         SM_REMOTESESSION, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_HOTKEY, WM_KEYDOWN,
-        WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT,
-        WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_TIMER, WM_XBUTTONDOWN,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+        WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_TIMER,
+        WM_XBUTTONDOWN,
     },
 };
 
@@ -201,9 +204,11 @@ enum From {
 
 #[cfg(windows)]
 impl From {
-    fn of(runtime: &RuntimeState, injected: bool, tag: usize) -> Self {
+    /// The tag alone tells the input of a server. Whether one is sending something at this very
+    /// moment says nothing: a person, or an echo, can come in between.
+    fn of(injected: bool, tag: usize) -> Self {
         let count_remote = COUNT_REMOTE.load(Ordering::Acquire);
-        if runtime.is_synthetic_input_active() || tag == INPUT_TAG {
+        if from_a_server(tag) {
             Self::Machine
         } else if !injected {
             Self::Person
@@ -234,6 +239,24 @@ pub(crate) fn pointer_placed(x: i32, y: i32) {
     ECHOES.lock().placed(x, y, now_ms());
 }
 
+/// Where the button or the wheel belongs that the server is using.
+#[cfg(windows)]
+static AIM: Mutex<Aim> = Mutex::new(Aim::NOTHING);
+
+/// Send something for one place. Tells what has come somewhere else: the hook has kept it from
+/// every program, and it has to be sent again. Without hooks nobody can tell.
+#[cfg(windows)]
+pub(crate) fn aimed_at<E>(
+    place: (i32, i32),
+    send: impl FnOnce() -> Result<(), E>,
+) -> Result<Lost, E> {
+    *AIM.lock() = Aim::at(place);
+    // SendInput returns when the hook has seen all of it.
+    let sent = send();
+    let aim = std::mem::replace(&mut *AIM.lock(), Aim::NOTHING);
+    sent.map(|()| aim.lost)
+}
+
 #[cfg(windows)]
 #[derive(Default)]
 struct Hooks {
@@ -248,6 +271,12 @@ impl Hooks {
         // the calling thread runs a message loop, which low-level hooks need.
         let hooks = unsafe {
             LAST_HOOK_EVENT.store(GetTickCount(), Ordering::Release);
+            // Somebody has put the pointer where it is: maybe another server, whose echo is
+            // still to come.
+            let mut at = POINT::default();
+            if GetCursorPos(&mut at).is_ok() {
+                pointer_placed(at.x, at.y);
+            }
             let module = GetModuleHandleW(None).unwrap_or_default();
             Self {
                 mouse: SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_ll_proc), module, 0)
@@ -437,8 +466,37 @@ enum Verdict {
 #[cfg(windows)]
 fn on_mouse(runtime: &RuntimeState, msg: u32, info: &MSLLHOOKSTRUCT) -> Verdict {
     let (x, y, now) = (info.pt.x, info.pt.y, now_ms());
-    let from = From::of(runtime, info.flags & LLMHF_INJECTED != 0, info.dwExtraInfo);
+    let from = From::of(info.flags & LLMHF_INJECTED != 0, info.dwExtraInfo);
+    let verdict = judge(runtime, msg, info, (x, y, now), from);
+    // Windows takes a button to where the pointer is. So nobody moves it away while one is on
+    // its way: a hand on the mouse loses one small step.
+    if msg == WM_MOUSEMOVE && !AIM.lock().lets_move(x, y) {
+        return Verdict::Drop;
+    }
+    verdict
+}
+
+/// What becomes of a mouse event, and what it says about the person.
+#[cfg(windows)]
+fn judge(
+    runtime: &RuntimeState,
+    msg: u32,
+    info: &MSLLHOOKSTRUCT,
+    (x, y, now): (i32, i32, f64),
+    from: From,
+) -> Verdict {
     if from == From::Machine {
+        let act = match msg {
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => Some(Act::Press),
+            WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => Some(Act::Release),
+            WM_MOUSEWHEEL | WM_MOUSEHWHEEL => Some(Act::Notch),
+            _ => None,
+        };
+        if let Some(act) = act.filter(|_| aimed_by_this_server(info.dwExtraInfo)) {
+            if !AIM.lock().lets_pass(act, x, y) {
+                return Verdict::Drop;
+            }
+        }
         ECHOES.lock().placed(x, y, now);
         return Verdict::PassOn;
     }
@@ -457,15 +515,22 @@ fn on_mouse(runtime: &RuntimeState, msg: u32, info: &MSLLHOOKSTRUCT) -> Verdict 
                     GetSystemMetrics(SM_REMOTESESSION) != 0,
                 )
             };
-            if remote && ECHOES.lock().is_echo(x, y, now) {
-                // It would pull the pointer back to where it was a moment ago, out of the
-                // middle of a drag.
-                return Verdict::Drop;
-            }
             if !known {
                 return Verdict::PassOn;
             }
-            let moved = HAND.with_borrow_mut(|hand| hand.step(x - at.x, y - at.y, now));
+            let (dx, dy) = (x - at.x, y - at.y);
+            if remote && ECHOES.lock().is_echo(x, y, now) {
+                // It would pull the pointer back to where it was a moment ago, out of the
+                // middle of a drag. A hand on its way there is let through.
+                let hand_moves = HAND.with_borrow(|hand| hand.is_moving(now));
+                return if Echoes::pulls(dx, dy) && !hand_moves {
+                    Verdict::Drop
+                } else {
+                    Verdict::PassOn
+                };
+            }
+            let by_a_client = remote || from == From::Remote;
+            let moved = HAND.with_borrow_mut(|hand| hand.step(dx, dy, now, by_a_client));
             if moved {
                 person_acted(runtime, from, "physical mouse movement");
             }
@@ -486,7 +551,7 @@ unsafe extern "system" fn kbd_ll_proc(code: i32, wparam: WPARAM, lparam: LPARAM)
             let now = GetTickCount();
             // Whoever presses these, stopping is right. Only the keys of a server do not count.
             if STOP_KEYS.load(Ordering::Acquire)
-                && info.dwExtraInfo != INPUT_TAG
+                && !from_a_server(info.dwExtraInfo)
                 && completes_the_stop_keys(info.vkCode)
             {
                 // Not here: a hook that takes its time is removed.
@@ -498,7 +563,7 @@ unsafe extern "system" fn kbd_ll_proc(code: i32, wparam: WPARAM, lparam: LPARAM)
                 );
                 return CallNextHookEx(HHOOK::default(), code, wparam, lparam);
             }
-            match From::of(runtime, injected, info.dwExtraInfo) {
+            match From::of(injected, info.dwExtraInfo) {
                 From::Machine => LAST_OWN_KEY.store(now, Ordering::Release),
                 From::Remote
                     if now.wrapping_sub(LAST_OWN_KEY.load(Ordering::Acquire)) < KEY_ECHO_MS => {}

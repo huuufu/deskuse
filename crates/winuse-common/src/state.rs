@@ -114,8 +114,6 @@ pub struct RuntimeState {
     state: AtomicU8,
     isolation_mode: RwLock<IsolationMode>,
     locked_hwnd: AtomicIsize,
-    /// Batches of input that are being sent right now; see `enter_synthetic_input`.
-    synthetic_input: AtomicU32,
     ai_control_epoch: AtomicU64,
     total_actions: AtomicU64,
     /// Number of the last action that began, or of the last event that is not an action.
@@ -188,7 +186,6 @@ impl RuntimeState {
             state: AtomicU8::new(EngineState::Ready.to_u8()),
             isolation_mode: RwLock::new(default_mode),
             locked_hwnd: AtomicIsize::new(0),
-            synthetic_input: AtomicU32::new(0),
             ai_control_epoch: AtomicU64::new(0),
             total_actions: AtomicU64::new(0),
             last_action_id: AtomicU64::new(0),
@@ -731,9 +728,6 @@ impl RuntimeState {
         if self.active_control_sessions.load(Ordering::Acquire) == 0 {
             return;
         }
-        if self.is_synthetic_input_active() {
-            return;
-        }
         let mut cur = self.state.load(Ordering::Acquire);
         loop {
             let st = EngineState::from_u8(cur);
@@ -912,25 +906,9 @@ impl RuntimeState {
         )
     }
 
-    /// Marks one batch of input while it is sent, so that the hooks do not take it for a
-    /// person's. Hold it for the send call and no longer: input that arrives in the meantime
-    /// is not counted as a person's either, so a guard around a whole drag or a long text
-    /// would leave no way to interrupt them.
-    pub fn enter_synthetic_input(self: &Arc<Self>) -> SyntheticInputGuard {
-        self.synthetic_input.fetch_add(1, Ordering::AcqRel);
-        SyntheticInputGuard {
-            runtime: Arc::clone(self),
-        }
-    }
-
     #[inline]
     pub fn is_control_active(&self) -> bool {
         self.active_control_sessions.load(Ordering::Acquire) > 0
-    }
-
-    #[inline]
-    pub fn is_synthetic_input_active(&self) -> bool {
-        self.synthetic_input.load(Ordering::Acquire) > 0
     }
 
     pub fn isolation_mode(&self) -> IsolationMode {
@@ -1292,10 +1270,6 @@ impl Drop for ControlSessionGuard {
     }
 }
 
-pub struct SyntheticInputGuard {
-    runtime: Arc<RuntimeState>,
-}
-
 /// See `RuntimeState::enter_own_input`.
 pub struct OwnInputGuard {
     runtime: Arc<RuntimeState>,
@@ -1325,12 +1299,6 @@ fn own_input_precedes(
     }
     // Physical input strictly after the server's last input: a person is at the controls.
     last_human_ms <= last_own_ms
-}
-
-impl Drop for SyntheticInputGuard {
-    fn drop(&mut self) {
-        self.runtime.synthetic_input.fetch_sub(1, Ordering::AcqRel);
-    }
 }
 
 fn generate_pairing_code() -> PairingCodeInfo {
@@ -1469,7 +1437,6 @@ mod tests {
         // Nothing here is physical input: state, yield reason and cooldown are untouched.
         assert_eq!(rt.state(), EngineState::Ready);
         assert_eq!(rt.millis_since_human_input(), None);
-        assert!(!rt.is_synthetic_input_active());
 
         // After the window the server's input is no longer suspected.
         std::thread::sleep(Duration::from_millis(30));

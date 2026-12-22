@@ -4,6 +4,8 @@ use std::sync::Once;
 use winuse_common::{MonitorInfo, Rect, WindowInfo};
 
 #[cfg(windows)]
+use crate::input::vk_input;
+#[cfg(windows)]
 use windows::core::PWSTR;
 #[cfg(windows)]
 use windows::Win32::Foundation::{
@@ -29,10 +31,7 @@ use windows::Win32::UI::HiDpi::{
     MDT_EFFECTIVE_DPI,
 };
 #[cfg(windows)]
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    IsWindowEnabled, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-    VK_MENU,
-};
+use windows::Win32::UI::Input::KeyboardAndMouse::{IsWindowEnabled, SendInput, INPUT, VK_MENU};
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetAncestor, GetClassNameW, GetForegroundWindow, GetLastActivePopup,
@@ -1376,27 +1375,7 @@ pub fn focus_window(hwnd_val: isize) -> bool {
         }
 
         // 2. Fallback: light Alt key tap releases Windows foreground lock safely.
-        let inputs = [
-            INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wVk: VK_MENU,
-                        ..Default::default()
-                    },
-                },
-            },
-            INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wVk: VK_MENU,
-                        dwFlags: KEYEVENTF_KEYUP,
-                        ..Default::default()
-                    },
-                },
-            },
-        ];
+        let inputs = [vk_input(VK_MENU, false), vk_input(VK_MENU, true)];
         SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
         let _ = SetWindowPos(
             hwnd,
