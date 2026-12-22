@@ -10,6 +10,7 @@ const FIELDS = {
   'control_guard.overlay.motion': { group: 'overlay', name: 'web.set.motion', help: 'web.set.motion_help' },
   'control_guard.overlay.show_in_recordings': { group: 'overlay', name: 'web.set.recordings', help: 'web.set.recordings_help' },
   'control_guard.look_only': { group: 'control', name: 'web.set.look_only', help: 'web.set.look_only_help' },
+  'control_guard.prefer_background': { group: 'control', name: 'web.set.background', help: 'web.set.background_help' },
   'control_guard.enable_human_yield': { group: 'control', name: 'web.set.yield', help: 'web.set.yield_help' },
   'control_guard.count_remote_input': { group: 'control', name: 'web.set.remote', help: 'web.set.remote_help' },
   'control_guard.resume_after_idle_sec': { group: 'control', name: 'web.set.resume', help: 'web.set.resume_help', unit: 's' },
@@ -90,6 +91,7 @@ function change(f, value, from) {
 const LOOSEN_TEXT = {
   autonomous_mode: 'web.set.loosen_approvals',
   'control_guard.look_only': 'web.set.loosen_look',
+  'control_guard.prefer_background': 'web.set.loosen_background',
   'control_guard.enable_human_yield': 'web.set.loosen_yield',
   'control_guard.count_remote_input': 'web.set.loosen_remote',
   'control_guard.enable_global_hotkey': 'web.set.loosen_hotkey',

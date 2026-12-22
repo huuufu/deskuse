@@ -258,7 +258,11 @@ fn console_settings(
         return settings
             .locked("control_guard", LockedBy::CommandLine)
             .open("control_guard.look_only")
-            .applied_with(move |guards| runtime.set_look_only(guards.look_only));
+            .open("control_guard.prefer_background")
+            .applied_with(move |guards| {
+                runtime.set_look_only(guards.look_only);
+                runtime.set_prefers_background(guards.prefer_background);
+            });
     }
     settings.applied_with(move |guards| apply_live_settings(&runtime, guards))
 }
@@ -462,6 +466,7 @@ async fn main() -> Result<()> {
             let runtime = RuntimeState::new(cfg.isolation.default_mode);
             runtime.set_locale(locale);
             runtime.set_look_only(cfg.control_guard.look_only);
+            runtime.set_prefers_background(cfg.control_guard.prefer_background);
             let policy = Arc::new(PolicyEngine::load_or_create(
                 std::path::Path::new(&cfg.policy_path),
                 cfg.system_tools.allowed_roots.clone(),

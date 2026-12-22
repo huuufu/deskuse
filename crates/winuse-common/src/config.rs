@@ -177,6 +177,9 @@ pub struct ControlGuardConfig {
     /// The AI may look, but not change anything: no mouse, no keyboard, no windows, no
     /// programs, no commands, no files, nothing in the browser.
     pub look_only: bool,
+    /// Work with a window where it is, behind the person's own, whenever a call names one and it
+    /// can be done without the mouse and the keyboard. Otherwise the window comes to the front.
+    pub prefer_background: bool,
     /// Immediately yield control to user upon detecting real physical mouse/keyboard input.
     pub enable_human_yield: bool,
     /// Input that another program sends counts like that of the person at the PC. For people
@@ -203,6 +206,7 @@ impl Default for ControlGuardConfig {
     fn default() -> Self {
         Self {
             look_only: false,
+            prefer_background: false,
             enable_human_yield: true,
             count_remote_input: false,
             resume_after_idle_sec: 10,

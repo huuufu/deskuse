@@ -159,6 +159,10 @@ const FIELDS: &[Field] = &[
     Field::new("takeover", LOOK_ONLY, Kind::Bool)
         .live()
         .loosens(Loosens::Off),
+    // The hand of the person does not interrupt what happens in the background.
+    Field::new("takeover", "control_guard.prefer_background", Kind::Bool)
+        .live()
+        .loosens(Loosens::On),
     Field::new("takeover", "control_guard.enable_human_yield", Kind::Bool).loosens(Loosens::Off),
     Field::new("takeover", "control_guard.count_remote_input", Kind::Bool)
         .live()
@@ -770,6 +774,7 @@ mod tests {
             .collect();
         let expected = [
             ("control_guard.look_only", Loosens::Off),
+            ("control_guard.prefer_background", Loosens::On),
             ("control_guard.enable_human_yield", Loosens::Off),
             ("control_guard.count_remote_input", Loosens::Off),
             (

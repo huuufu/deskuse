@@ -130,10 +130,12 @@ impl Drop for DesktopGuardHandle {
 }
 
 /// Put the settings in force that can change while the server runs: whether the AI may touch
-/// anything, whose input interrupts it, the wait before control returns by itself, and what the
-/// overlay draws. The hooks and the hotkeys are set up once, when the guards start.
+/// anything, whether it leaves windows where they are, whose input interrupts it, the wait before
+/// control returns by itself, and what the overlay draws. The hooks and the hotkeys are set up
+/// once, when the guards start.
 pub fn apply_live_settings(runtime: &Arc<RuntimeState>, cfg: &ControlGuardConfig) {
     runtime.set_look_only(cfg.look_only);
+    runtime.set_prefers_background(cfg.prefer_background);
     runtime.set_resume_after_idle(resume_after_idle(cfg));
     #[cfg(windows)]
     {

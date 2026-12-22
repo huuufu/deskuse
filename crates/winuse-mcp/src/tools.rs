@@ -743,6 +743,30 @@ impl ToolRegistry {
         Ok(DispatchOutput::ok(content, summary, risk))
     }
 
+    /// A call that names a window and leaves open where to work with it: what the person prefers.
+    fn as_preferred(&self, name: &str, args: &Value) -> Option<Value> {
+        let in_a_window = matches!(
+            name,
+            "desktop_observe"
+                | "desktop_click"
+                | "desktop_type"
+                | "desktop_hotkey"
+                | "desktop_scroll"
+                | "desktop_read"
+                | "desktop_zoom"
+                | "desktop_wait"
+                | "batch"
+        ) && (arg_hwnd(args).is_some()
+            || text_arg(args, "target_window").is_some());
+        let open = args.get("background").is_none_or(Value::is_null);
+        let wanted = self.runtime.prefers_background() && self.is_host_desktop() && open;
+        (wanted && (in_a_window || name == "desktop_launch_app")).then(|| {
+            let mut args = args.clone();
+            args["background"] = json!(true);
+            args
+        })
+    }
+
     async fn dispatch_single(
         &self,
         name: &str,
@@ -760,6 +784,13 @@ impl ToolRegistry {
         // Default-deny allowlist for read-only introspection tools during emergency stop / human takeover / user yield.
         if !is_readonly_tool_call(name, args) {
             self.runtime.ensure_can_act()?;
+        }
+        if let Some(behind) = self.as_preferred(name, args) {
+            match Box::pin(self.dispatch_single(name, &behind)).await {
+                // Only real input does it, and nothing was done.
+                Err(WinUseError::NotSupported(_)) => {}
+                done => return done,
+            }
         }
         match name {
             // ======================== DESKTOP GUI TOOLS ========================

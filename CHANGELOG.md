@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that way. What takes the real mouse, a drag for example, is refused before
   anything is done. It also works while a window with administrator rights is in
   front.
+- "Work in the background where it can" in the settings of the console
+  (`control_guard.prefer_background`, off by default): windows stay where they
+  are whenever that works, without the AI having to ask for it. It holds at
+  once.
 - `find` names a control by what it says: `click` with `find: "Save"`, `type`
   with `find: "Your name"`, `drag` from `start_find` to `end_find`. No
   screenshot is needed before, which saves the model a whole turn. `role`,
@@ -154,7 +158,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`GET /api/local/frames/<id>`), and the action log page by page
   (`GET /api/local/actions`, up to 300 entries; the status has the last 30, the
   actions that run now and the list of the pictures).
-- 24 settings can be read and changed through the console's API
+- 25 settings can be read and changed through the console's API
   (`/api/local/settings`) and no longer only in `config.json`: the overlay, how a
   person takes over, the picture, the tool groups, approvals and the language.
   What is drawn on the desktop, look only, whose input counts, and the wait before

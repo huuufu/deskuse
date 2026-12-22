@@ -163,6 +163,8 @@ pub struct RuntimeState {
     last_own_input_ms: AtomicU64,
     /// See `set_look_only`.
     look_only: AtomicBool,
+    /// See `set_prefers_background`.
+    prefers_background: AtomicBool,
     /// See `set_hands_off`.
     hands_off: AtomicBool,
     /// See `set_call_on_desktop`.
@@ -238,6 +240,7 @@ impl RuntimeState {
             own_input_calls: AtomicU32::new(0),
             last_own_input_ms: AtomicU64::new(0),
             look_only: AtomicBool::new(false),
+            prefers_background: AtomicBool::new(false),
             hands_off: AtomicBool::new(false),
             on_desktop: RwLock::new(None),
             resume_after_ms: AtomicU64::new(0),
@@ -516,6 +519,15 @@ impl RuntimeState {
 
     pub fn is_look_only(&self) -> bool {
         self.look_only.load(Ordering::Acquire)
+    }
+
+    /// The person wants windows to stay where they are when the AI can work with them there.
+    pub fn set_prefers_background(&self, prefers: bool) {
+        self.prefers_background.store(prefers, Ordering::Release);
+    }
+
+    pub fn prefers_background(&self) -> bool {
+        self.prefers_background.load(Ordering::Acquire)
     }
 
     /// For tests that run on somebody's desktop: whatever they call, no key and no click

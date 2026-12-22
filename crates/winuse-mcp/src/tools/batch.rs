@@ -64,6 +64,9 @@ impl ToolRegistry {
         }
         let args = &args;
         let steps = &steps_to_run(args)?;
+        // Every step finds out by itself; this is for the picture at the end.
+        let preferred = self.as_preferred("batch", args);
+        let args = preferred.as_ref().unwrap_or(args);
         let mut desktop = self.desktop(steps.iter().any(step_needs_turn)).await?;
         self.runtime.ensure_can_act()?;
         // Stopping and resuming between two steps voids the rest: the person did not stop

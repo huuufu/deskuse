@@ -342,6 +342,7 @@ impl Drop for Form {
 
 /// The tools of a server, for one test at a time.
 struct Tools {
+    runtime: Arc<RuntimeState>,
     registry: Arc<ToolRegistry>,
     form: Form,
     _turn: MutexGuard<'static, ()>,
@@ -374,11 +375,12 @@ fn tools(may_touch: bool) -> Tools {
         cfg,
         Arc::clone(&runtime),
         policy,
-        ApprovalBroker::new(runtime),
+        ApprovalBroker::new(Arc::clone(&runtime)),
         isolation,
         ShellManager::new(),
     );
     Tools {
+        runtime,
         registry,
         form: Form::open(),
         _turn: turn,
@@ -763,6 +765,36 @@ async fn quietly_the_ai_works_behind_the_persons_window() {
         before,
         "the front window and the pointer are the person's"
     );
+}
+
+/// With the setting, a call that names a window leaves it where it is without being asked to,
+/// and says so. One that takes the real mouse is not refused for that.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "shows a window on the real desktop"]
+async fn quietly_windows_stay_behind_when_the_person_prefers_it() {
+    let tools = tools(true);
+    let before = theirs();
+    tools.runtime.set_prefers_background(true);
+    let seen = tools.ok(json!({"action": "observe"})).await;
+    assert_eq!(seen["background"], true, "{seen}");
+    let done = tools
+        .ok(json!({"action": "click", "find": "Save", "exact": true}))
+        .await;
+    assert_eq!(done["background"], true, "{done}");
+    assert_eq!(tools.form.says("command"), "106");
+    let steps = json!({"action": "batch", "steps": [
+        {"action": "type", "find": "your name", "role": "field", "text": "Ada", "clear_first": true},
+        {"action": "click", "find": "Save", "exact": true}
+    ]});
+    let all = tools.ok(steps).await;
+    assert_eq!(all["window"]["title"], "Test form for tools", "{all}");
+    assert_eq!(tools.form.says("command"), "106");
+    let read = tools
+        .ok(json!({"action": "find", "find": "your name", "role": "field"}))
+        .await;
+    assert_eq!(read["elements"][0]["value"], "Ada", "{read}");
+    tools.runtime.set_prefers_background(false);
+    assert_eq!(theirs(), before);
 }
 
 #[tokio::test(flavor = "multi_thread")]
