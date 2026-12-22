@@ -6,7 +6,6 @@
 
 use super::aim::{arg_hwnd, changed_meanwhile, is_same_control, Aimed, At, Care, Spot};
 use super::choose::Wants;
-use super::find::Wanted;
 use super::*;
 
 /// Whether window `hwnd` is `window`, a dialog of it, or something that floats above it and
@@ -1854,7 +1853,7 @@ impl ToolRegistry {
     /// Where the wheel turns when a call names no place: under the pointer if that is over
     /// `window`, else in the middle of it. Windows gives the wheel to the program under the
     /// pointer, which goes back to where the person had it after every click.
-    fn place_to_scroll(
+    pub(super) fn place_to_scroll(
         &self,
         window: Option<&WindowInfo>,
         label: &str,
@@ -1872,106 +1871,6 @@ impl ToolRegistry {
         let middle = window.rect.center();
         belongs(middle)?;
         Ok(Some(middle))
-    }
-
-    /// Scroll until something is in view: at once when its program can do that, else with the
-    /// mouse wheel until it comes up or the end is reached.
-    async fn scroll_to(
-        &self,
-        args: &Value,
-        wanted: &Wanted,
-        shown: Shown<'_>,
-    ) -> WinUseResult<Done> {
-        const LABEL: &str = "desktop_scroll";
-        /// Longest search with the wheel.
-        const LONGEST: Duration = Duration::from_secs(20);
-        // What else the call says is where the wheel turns.
-        let mut place = args.clone();
-        if let Some(place) = place.as_object_mut() {
-            place.remove("find");
-        }
-        let aimed = self
-            .aim(&Spot::of(&place)?, Care::Pointer, LABEL, &shown)
-            .await?;
-        self.refuse_sensitive(aimed.window.as_ref(), "Scrolling")?;
-        let window = self.window_to_search(aimed.asked.as_ref().or(aimed.window.as_ref()))?;
-        let mut fits = self.look_for(&window, wanted).await?;
-        let mut how = "it was in view already".to_string();
-        if fits.none() && self.bring_into_view(&window, wanted).await? {
-            fits = self.look_for(&window, wanted).await?;
-            how = "scrolled right to it".into();
-        }
-        let place = match aimed.point {
-            None if !aimed.behind => self.place_to_scroll(Some(&window), LABEL)?,
-            None => window.rect.is_valid().then(|| window.rect.center()),
-            place => place,
-        };
-        let input = ScrollInput {
-            element: None,
-            screen_xy: place,
-            direction: arg_str(args, "direction").unwrap_or("down").to_string(),
-            amount: notches_arg(args),
-            modifiers: Vec::new(),
-        };
-        let until = Instant::now() + LONGEST;
-        let effects = self.last_effects_until();
-        let mut turns = 0;
-        let mut at_the_end = false;
-        while fits.none() && Instant::now() < until {
-            self.runtime.ensure_can_act()?;
-            let settled = if aimed.behind {
-                self.scroll_behind(&input, &aimed).await?;
-                self.settle_behind(Patience::AfterInput).await
-            } else {
-                self.before_action().await;
-                self.isolation.active().scroll(&input).await?;
-                self.settle(Some(window.hwnd), Patience::AfterInput).await
-            };
-            turns += 1;
-            let still = settled.is_some_and(|s| s.changed.is_none());
-            if still && Instant::now() >= effects {
-                at_the_end = true;
-                break;
-            }
-            if still {
-                // The view that the last action opens may not be there yet.
-                self.next_look_at(Some(&window), Instant::now(), effects)
-                    .await?;
-            }
-            fits = self.look_for(&window, wanted).await?;
-            how = format!("turned the wheel {turns} times ({})", input.direction);
-        }
-        let el = match fits.all.into_iter().next() {
-            Some(el) => el,
-            None => {
-                let (title, program) = (self.safe_window_title(&window), &window.process_name);
-                let (what, way) = (wanted.describe(), &input.direction);
-                return Err(WinUseError::ElementNotFound(if at_the_end {
-                    format!("Nothing in window '{title}' ({program}) says {what}. The view was scrolled {way} as far as it goes. Call observe to see what is there.")
-                } else {
-                    format!("{what} has not come up in window '{title}' ({program}) after {turns} turns of the wheel ({way}), and there is more to come. The same call goes on from here; a larger 'amount' goes faster.")
-                }));
-            }
-        };
-        shown.aim(Some(el.rect.center()), Some(&el));
-        let detail = format!("{} is in view: {how}", wanted.describe());
-        let out = ActionOutcome::new("scroll_to", detail);
-        let seen = Aimed {
-            known: Some(el),
-            ..Aimed::default()
-        };
-        let content = self
-            .finalize_gui_result(
-                args,
-                self.outcome(&out, &seen),
-                aimed.refocused.clone(),
-                Some(window.hwnd),
-                Some(Patience::AfterInput),
-                true,
-            )
-            .await;
-        shown.done();
-        Ok((content, out.detail, RiskLevel::L1Low))
     }
 
     /// Drag from one point to another, straight or along a path.

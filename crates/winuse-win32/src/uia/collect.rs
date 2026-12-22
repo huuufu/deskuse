@@ -175,9 +175,19 @@ impl Questions {
         })
     }
 
+    /// What can be seen, and used or read.
+    pub fn wanted(&self) -> &IUIAutomationCondition {
+        &self.wanted
+    }
+
+    /// The same outside of the visible part of a list or a page.
+    pub fn out_of_sight(&self) -> &IUIAutomationCondition {
+        &self.out_of_sight
+    }
+
     /// `question`, only for controls whose name contains `text` or whose id is `text`. The
     /// program sorts out the others itself, which takes about half the time.
-    unsafe fn only(
+    pub unsafe fn only(
         uia: &IUIAutomation,
         question: &IUIAutomationCondition,
         text: &str,

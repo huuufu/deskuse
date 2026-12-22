@@ -805,15 +805,19 @@ Scrolls by an amount, or, with `find`, until something is in view.
 - **Policy level:** L1. No policy-engine evaluation (so no keyword rules and no rate limit); sensitive windows and the server's own windows are refused with `POLICY_DENIED`.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
 - **By an amount:** an element is scrolled with the UI Automation ScrollPattern when possible, otherwise with the mouse wheel on it; with `x`, `y` the wheel is turned at that point. With neither, it is turned under the pointer if that is over the window (the target, or the one in front), else in the middle of it.
-- **With `find`:** if the control is in view already, nothing is scrolled. If the program can scroll it into view itself, it is asked to. Otherwise the wheel is turned in `direction`, `amount` notches at a time, until the control shows, nothing moves any more, or 20 seconds have passed. The wheel turns at `x`, `y` if given, else under the pointer or in the middle of the window, as above. `modifiers` are not used.
+- **With `find`:** if the control is in view already, nothing is scrolled. If the program can scroll it into view itself, it is asked to. Otherwise the list is looked through in `direction`, until the control shows, the end is reached, or 20 seconds have passed. `modifiers` are not used.
+  - **How it moves:** the program is asked to move its view. Where that does nothing, the wheel is turned. One turn goes less far than the view is long, so no entry goes by unseen.
+  - **A list in order** (by name or by number, up or down) is not gone through: it is moved to where the entry has to be, which takes a few looks also with 10,000 entries. Without `direction` that can be further up as well.
+  - **Where:** the view at `x`, `y` if given. Else the one in the middle of the window, then the others. The wheel turns over what looks like a list, the largest one first.
+  - **A browser that other windows cover completely** brings no new entries. Nothing is scrolled then, and the error says so.
 - **Answer:** see [The answer to an action](#the-answer-to-an-action). With `find`, `hit` is the control that was found.
-- **Notable errors:** `ELEMENT_NOT_FOUND` (with `find`: the end was reached, or there is more and the same call goes on from here; the message says which), `STALE_ELEMENT`, `STALE_OBSERVATION_ID`, `FOCUS_FAILED`, `INPUT_BLOCKED`, `LOOK_ONLY`, `POLICY_DENIED`, `USER_CONTROL`, `CONTROL_RETURNED`.
+- **Notable errors:** `ELEMENT_NOT_FOUND` (with `find`: the end was reached, there is more and the same call goes on from here, or nothing there scrolls; the message says which and what to do), `NOT_SUPPORTED` (with `find`: a covered browser), `STALE_ELEMENT`, `STALE_OBSERVATION_ID`, `FOCUS_FAILED`, `INPUT_BLOCKED`, `LOOK_ONLY`, `POLICY_DENIED`, `USER_CONTROL`, `CONTROL_RETURNED`.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `find`, `role`, `near`, `exact` | | no | | Scroll until this is in view; see [Naming a target](#naming-a-target). |
 | `direction` | string: `up`, `down`, `left`, `right` | no | `down` | Scroll direction. |
-| `amount` | integer, 1 to 20 | no | `4` | Wheel notches. |
+| `amount` | integer, 1 to 20 | no | `4` | Wheel notches. With `find`: at most so many at a time; without it, as many as the view allows. |
 | `element_id` | integer | no | | Element to scroll. It goes before `find`. |
 | `x`, `y` | number | no | | Point to scroll at. |
 | `observation_id` | string | no | latest | Picture the number or point refers to. |

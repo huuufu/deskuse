@@ -54,7 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   steps of a batch need no `wait` in between. When nothing was done in the last
   2.5 seconds, the answer comes at once.
 - The action `find` lists what fits without touching anything. `scroll` with
-  `find` scrolls until it is in view.
+  `find` scrolls until it is in view, also in lists that make their entries only
+  then. In a list that is in order it goes right to where the entry has to be.
 - `type` takes more than text for a field: for a drop-down list the text of one of
   its entries, which is clicked then, for a slider a number, and for a date or a
   time `2026-12-24`, `18:05` or `2026-12-24T18:05`. Each part of a date goes to

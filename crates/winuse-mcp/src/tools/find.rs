@@ -446,6 +446,50 @@ pub(super) struct Controls {
     pub complete: bool,
 }
 
+/// The places in the text of a window where `wanted` is written, or what it has to be near to.
+pub(super) fn places_in(lines: &[TextLine], wanted: &Wanted, hwnd: isize) -> Vec<ElementNode> {
+    // Words that are nowhere as they are written are looked for as they may have been read.
+    let sought: Vec<(&String, bool)> = [Some(&wanted.text), wanted.near.as_ref()]
+        .into_iter()
+        .flatten()
+        .map(|words| (words, !lines.iter().any(|l| l.part(words, false).is_some())))
+        .collect();
+    lines
+        .iter()
+        .filter_map(|line| {
+            // Whatever says more than the text is shown whole, so that "Save" and "Save as" can
+            // be told apart, but only its own words are hit.
+            let mut parts = sought.iter();
+            let (part, name) = parts.find_map(|(words, loosely)| line.part(words, *loosely))?;
+            Some(ElementNode {
+                name,
+                control_type: "OcrText".into(),
+                rect: part.rect,
+                is_enabled: true,
+                source: "ocr".into(),
+                hwnd,
+                ..ElementNode::default()
+            })
+        })
+        .collect()
+}
+
+/// Controls with the names an observation would show, secrets removed: what is hidden everywhere
+/// else cannot be guessed by looking for it.
+pub(super) fn shown_names(
+    policy: &PolicyEngine,
+    mut controls: Vec<ElementNode>,
+) -> Vec<ElementNode> {
+    for el in &mut controls {
+        el.name = policy.redact_text(&el.name);
+        // A password field can be found like any other control, so that an action on it is
+        // refused by the policy. What is in it is never known here.
+        let value = el.value.take().filter(|_| !el.is_password);
+        el.value = value.map(|v| policy.redact_text(&v));
+    }
+    controls
+}
+
 impl ToolRegistry {
     /// Look for a control in a window: among those with such a name, then among all of them
     /// (names that are written in an unusual way, and what fields contain), and then in the
@@ -565,34 +609,8 @@ impl ToolRegistry {
         window: &WindowInfo,
         wanted: &Wanted,
     ) -> Option<Vec<ElementNode>> {
-        let (text, near) = (wanted.text.clone(), wanted.near.clone());
-        let hwnd = window.hwnd;
         let lines = self.read_window(window).await?;
-        // Words that are nowhere as they are written are looked for as they may have been read.
-        let sought: Vec<(&String, bool)> = [Some(&text), near.as_ref()]
-            .into_iter()
-            .flatten()
-            .map(|words| (words, !lines.iter().any(|l| l.part(words, false).is_some())))
-            .collect();
-        let places = lines
-            .iter()
-            .filter_map(|line| {
-                // Whatever says more than the text is shown whole, so that "Save" and "Save
-                // as" can be told apart, but only its own words are hit.
-                let mut parts = sought.iter();
-                let (part, name) = parts.find_map(|(words, loosely)| line.part(words, *loosely))?;
-                Some(ElementNode {
-                    name,
-                    control_type: "OcrText".into(),
-                    rect: part.rect,
-                    is_enabled: true,
-                    source: "ocr".into(),
-                    hwnd,
-                    ..ElementNode::default()
-                })
-            })
-            .collect();
-        Some(places)
+        Some(places_in(&lines, wanted, window.hwnd))
     }
 
     /// The text in the visible part of a window and what floats above it, from its pixels: those
@@ -614,18 +632,9 @@ impl ToolRegistry {
             .ok()
     }
 
-    /// Controls with the names an observation would show, secrets removed: what is hidden
-    /// everywhere else cannot be guessed by looking for it.
+    /// Controls with the names an observation would show; see [`shown_names`].
     pub(super) fn shown_names(&self, controls: Vec<ElementNode>) -> Vec<ElementNode> {
-        let mut controls = controls;
-        for el in &mut controls {
-            el.name = self.policy.redact_text(&el.name);
-            // A password field can be found like any other control, so that an action on it is
-            // refused by the policy. What is in it is never known here.
-            let value = el.value.take().filter(|_| !el.is_password);
-            el.value = value.map(|v| self.policy.redact_text(&v));
-        }
-        controls
+        shown_names(&self.policy, controls)
     }
 
     /// The window in which a call looks for something: the one it asked for, or the one in

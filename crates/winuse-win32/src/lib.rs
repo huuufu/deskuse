@@ -29,6 +29,7 @@ pub mod page;
 pub mod parent;
 #[cfg(windows)]
 pub mod rights;
+pub mod seek;
 #[cfg(windows)]
 pub mod settle;
 pub mod single_instance;
@@ -68,6 +69,7 @@ pub use page::*;
 pub use parent::*;
 #[cfg(windows)]
 pub use rights::*;
+pub use seek::*;
 #[cfg(windows)]
 pub use settle::*;
 pub use single_instance::*;

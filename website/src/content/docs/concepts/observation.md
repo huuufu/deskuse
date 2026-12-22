@@ -161,7 +161,7 @@ The server looks into the named window, or into the one in front, and clicks the
 - **Twins.** `role` limits the search to one kind of control (`button`, `link`, `field`, `checkbox`, `radio`, `combobox`, `tab`, `menuitem`, `item`, `slider`, `text`). `near` picks the one closest to another text, for example "Delete" near "Invoice 42". `nth` picks by number.
 - **Several fit equally well.** The call ends with `AMBIGUOUS` and lists them with their numbers. Nothing is clicked. When nothing fits, the error is `ELEMENT_NOT_FOUND`.
 - **Not there yet.** What the last action may still bring is waited for: a menu that opens, a dialog, the next page, a button that is still grey. That lasts until 2.5 seconds after the last action; without a recent action the answer comes at once.
-- **Out of sight.** A control that its program knows but does not show, for example further down in a list, is scrolled into view first. `scroll` with `find` turns the wheel until it comes up.
+- **Out of sight.** A control that its program knows but does not show, for example further down in a list, is scrolled into view first. `scroll` with `find` looks through a list that makes its entries only when they come into view.
 - **In a menu.** An entry of a menu that is closed is not on the screen. In a program whose menus Windows draws, `find` tells the way to it, and `click` with `menu: "File > Export as PDF"` chooses it without opening the menu ([entries of menus](../reference/tools.md#entries-of-menus)).
 - **Only in the pixels.** When no control says the words, the window is read with OCR and the words themselves are hit.
 

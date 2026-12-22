@@ -1,0 +1,866 @@
+//! `scroll` with `find`: looks for something that is not in view, the way a person goes through
+//! a list.
+//!
+//! Three ways, from the quickest to the one that always works: the program brings it into view
+//! when it knows it; the program moves its views when it is asked to; and the wheel is turned.
+//! Where to go next is decided by [`Seek`], so that nothing goes by unseen.
+
+use super::aim::{Aimed, Care, Spot};
+use super::desktop::{arg_str, Done};
+use super::find::{shown_names, Wanted};
+use super::*;
+
+const LABEL: &str = "desktop_scroll";
+/// Longest search.
+const LONGEST: Duration = Duration::from_secs(20);
+/// Notches of the wheel that are sent at once.
+const AT_ONCE: i32 = 20;
+/// How long a program may take to show the effect of the wheel.
+const TURNS_WITHIN: Duration = Duration::from_millis(250);
+/// The same for one that has not told everything yet.
+const TELLS_WITHIN: Duration = Duration::from_millis(1_500);
+/// How long a list may take that gets more entries when it has come to its end.
+const LOADS_MORE: Duration = Duration::from_millis(600);
+/// It has come to rest when two looks this far apart see the same.
+const BETWEEN_LOOKS: Duration = Duration::from_millis(15);
+
+/// How a call wants to have it searched.
+#[derive(Debug, Clone)]
+struct Way {
+    /// Where the call says to scroll.
+    place: Option<(i32, i32)>,
+    direction: String,
+    /// The call has not named a direction.
+    either: bool,
+    /// Most notches at a time, when the call says so.
+    most: Option<i32>,
+    behind: bool,
+    until: Instant,
+}
+
+impl Way {
+    fn across(&self) -> bool {
+        matches!(self.direction.as_str(), "left" | "right")
+    }
+
+    fn back(&self) -> bool {
+        matches!(self.direction.as_str(), "up" | "left")
+    }
+
+    fn opposite(&self) -> &'static str {
+        match self.direction.as_str() {
+            "up" => "down",
+            "left" => "right",
+            "right" => "left",
+            _ => "up",
+        }
+    }
+
+    /// The direction in which `by` pixels lead.
+    fn towards(&self, by: i32) -> &'static str {
+        match (self.across(), by < 0) {
+            (false, false) => "down",
+            (false, true) => "up",
+            (true, false) => "right",
+            (true, true) => "left",
+        }
+    }
+}
+
+/// What a window shows now.
+#[derive(Debug, Clone, Default)]
+struct Shows {
+    controls: Vec<ElementNode>,
+    /// What can be read, when the program tells next to nothing.
+    lines: Option<Vec<TextLine>>,
+    /// The program has told everything it knows.
+    complete: bool,
+}
+
+impl Shows {
+    /// Everything that says something, with its place.
+    fn all(&self) -> Vec<ElementNode> {
+        let words = self.lines.iter().flatten().map(|line| ElementNode {
+            name: line.text.clone(),
+            rect: line.rect,
+            ..ElementNode::default()
+        });
+        self.controls.iter().cloned().chain(words).collect()
+    }
+
+    fn is_the_same_as(&self, other: &Self) -> bool {
+        let places = |shows: &Self| -> Vec<(Rect, String)> {
+            let all = shows.all().into_iter();
+            all.map(|el| (el.rect, el.name)).collect()
+        };
+        places(self) == places(other)
+    }
+}
+
+/// What has come of turning the wheel.
+enum Effect {
+    Nothing,
+    /// The program shows something else.
+    Shows(Shows),
+    /// It is drawn differently, and the program tells nothing of it. From now on it is read.
+    IsDrawn(Shows),
+}
+
+fn is_entry(el: &ElementNode) -> bool {
+    matches!(
+        el.control_type.as_str(),
+        "ListItem" | "DataItem" | "TreeItem"
+    )
+}
+
+/// The parts of a window that may be lists, the most likely one first: those with entries, then
+/// those in which several things stand under each other, and at last the window as a whole. With
+/// `place` only the one that is there. `across`: lists that go from left to right.
+fn lists_in(
+    controls: &[ElementNode],
+    place: Option<(i32, i32)>,
+    window: Rect,
+    across: bool,
+) -> Vec<Rect> {
+    /// Nobody waits until the wheel was turned everywhere.
+    const MOST: usize = 4;
+    // As if every list went down.
+    let turned = |r: Rect| match across {
+        true => Rect::new(r.top, r.left, r.bottom, r.right),
+        false => r,
+    };
+    let whole = turned(window);
+    let (entries, others): (Vec<_>, Vec<_>) = controls.iter().partition(|el| is_entry(el));
+    let mut lists: Vec<Rect> = Vec::new();
+    for at in entries.into_iter().map(|el| turned(el.rect)) {
+        let beside = |list: &Rect| at.left < list.right && at.right > list.left;
+        match lists.iter_mut().find(|list| beside(list)) {
+            Some(list) => *list = list.union(at),
+            None => lists.push(at),
+        }
+    }
+    // A page can have a list of which it says nothing but the texts in it. Fields under each
+    // other are a form.
+    let is_field = |el: &&ElementNode| {
+        let kind = el.control_type.as_str();
+        matches!(
+            kind,
+            "Edit" | "Document" | "ComboBox" | "Slider" | "Spinner" | "MenuItem"
+        )
+    };
+    let others = others.into_iter().filter(|el| !is_field(el));
+    let mut others: Vec<Rect> = others.map(|el| turned(el.rect)).collect();
+    others.retain(|at| at.height() * 4 <= whole.height());
+    others.sort_by_key(|at| at.top);
+    let mut columns: Vec<(usize, Rect)> = Vec::new();
+    for at in others {
+        let under = |(_, column): &&mut (usize, Rect)| {
+            let gap = at.top - column.bottom;
+            (at.left - column.left).abs() <= 2 && gap * 5 <= whole.height()
+        };
+        match columns.iter_mut().find(under) {
+            Some((rows, column)) => {
+                *rows += 1;
+                *column = column.union(at);
+            }
+            None => columns.push((1, at)),
+        }
+    }
+    let apart = |column: &Rect| !lists.iter().any(|list| list.intersects(column));
+    let mut columns: Vec<Rect> = columns
+        .into_iter()
+        .filter(|(rows, _)| *rows >= 3)
+        .map(|(_, column)| column)
+        .filter(apart)
+        .collect();
+    for some in [&mut lists, &mut columns] {
+        some.sort_by_key(|list| std::cmp::Reverse(list.area()));
+    }
+    lists.append(&mut columns);
+    let mut lists: Vec<Rect> = lists.into_iter().map(turned).collect();
+    match place {
+        Some((x, y)) => {
+            lists.retain(|list| list.contains(x, y));
+            lists.push(window);
+            lists.truncate(1);
+        }
+        None => {
+            lists.truncate(MOST - 1);
+            lists.push(window);
+        }
+    }
+    lists
+}
+
+/// A place in a list where the wheel does nothing but scroll it. Over a field with a list or a
+/// slider it chooses another value.
+fn place_in(list: Rect, controls: &[ElementNode]) -> Option<(i32, i32)> {
+    let is_changed = |x: i32, y: i32| {
+        controls.iter().any(|el| {
+            let kind = el.control_type.as_str();
+            matches!(kind, "ComboBox" | "Slider" | "Spinner") && el.rect.contains(x, y)
+        })
+    };
+    let at = |x: i32, y: i32| {
+        let (w, h) = (list.width() * x / 8, list.height() * y / 8);
+        (list.left + w, list.top + h)
+    };
+    let places = [4, 2, 6, 1, 7].into_iter();
+    let mut places = places.flat_map(|y| [4, 2, 6, 1, 7].map(|x| at(x, y)));
+    places.find(|&(x, y)| !is_changed(x, y))
+}
+
+/// What goes by in the part `list` of a window.
+fn rows_in(shows: &Shows, list: Rect, across: bool) -> Vec<Row> {
+    let goes_by = |el: &&ElementNode| {
+        let (x, y) = el.rect.center();
+        let (length, whole) = match across {
+            true => (el.rect.width(), list.width()),
+            false => (el.rect.height(), list.height()),
+        };
+        list.contains(x, y) && length * 2 <= whole
+    };
+    let rows: Vec<ElementNode> = shows.all().into_iter().filter(|el| goes_by(&el)).collect();
+    Row::all_of(&rows, across)
+}
+
+/// How many notches of the wheel go `by` pixels at most, and one at least.
+fn notches_for(by: i32, one_moves: Option<i32>, list: i32, most: Option<i32>) -> i32 {
+    let Some(one_moves) = one_moves.filter(|&moves| moves > 0) else {
+        // Nobody knows yet how far it goes.
+        return 1;
+    };
+    let notches = (by.unsigned_abs() as i32 / one_moves).max(1);
+    // What the call says is about looking through a list, not about going to a place in it.
+    match most.filter(|_| by.abs() <= list) {
+        Some(most) => notches.min(most.max(1)),
+        None => notches,
+    }
+}
+
+impl ToolRegistry {
+    /// Scroll until something is in view.
+    pub(super) async fn scroll_to(
+        &self,
+        args: &Value,
+        wanted: &Wanted,
+        shown: Shown<'_>,
+    ) -> WinUseResult<Done> {
+        // What else the call says is where to scroll.
+        let mut place = args.clone();
+        if let Some(place) = place.as_object_mut() {
+            place.remove("find");
+        }
+        let aimed = self
+            .aim(&Spot::of(&place)?, Care::Pointer, LABEL, &shown)
+            .await?;
+        self.refuse_sensitive(aimed.window.as_ref(), "Scrolling")?;
+        let window = self.window_to_search(aimed.asked.as_ref().or(aimed.window.as_ref()))?;
+        let direction = arg_str(args, "direction");
+        let way = Way {
+            place: aimed.point,
+            direction: direction.unwrap_or("down").to_string(),
+            either: direction.is_none(),
+            most: args
+                .get("amount")
+                .and_then(Value::as_i64)
+                .map(|n| n.clamp(1, i64::from(AT_ONCE)) as i32),
+            behind: aimed.behind,
+            until: Instant::now() + LONGEST,
+        };
+        let (el, how) = self.look_everywhere(&window, wanted, &way).await?;
+        shown.aim(Some(el.rect.center()), Some(&el));
+        let detail = format!("{} is in view: {how}", wanted.describe());
+        let out = ActionOutcome::new("scroll_to", detail);
+        let seen = Aimed {
+            known: Some(el),
+            ..Aimed::default()
+        };
+        let content = self
+            .finalize_gui_result(
+                args,
+                self.outcome(&out, &seen),
+                aimed.refocused.clone(),
+                Some(window.hwnd),
+                Some(Patience::AfterInput),
+                true,
+            )
+            .await;
+        shown.done();
+        Ok((content, out.detail, RiskLevel::L1Low))
+    }
+
+    /// Find it in view, or bring it there. Returns also how that was done.
+    async fn look_everywhere(
+        &self,
+        window: &WindowInfo,
+        wanted: &Wanted,
+        way: &Way,
+    ) -> WinUseResult<(ElementNode, String)> {
+        let effects = self.last_effects_until();
+        let mut has_scrolled = false;
+        loop {
+            let looked = Instant::now();
+            let first = |fits: find::Fits| fits.all.into_iter().next();
+            if let Some(el) = first(self.look_for(window, wanted).await?) {
+                return Ok((el, "it was in view already".into()));
+            }
+            if self.bring_into_view(window, wanted).await? {
+                if let Some(el) = first(self.look_for(window, wanted).await?) {
+                    return Ok((el, "scrolled right to it".into()));
+                }
+            }
+            let is_blind = way.behind && {
+                let hwnd = window.hwnd;
+                tokio::task::spawn_blocking(move || has_stopped_drawing(hwnd))
+                    .await
+                    .unwrap_or(false)
+            };
+            if is_blind {
+                return Err(self.brings_nothing_new(window, wanted));
+            }
+            let mut ended = self.ask_to_look_through(window, wanted, way).await?;
+            // A page gets longer when somebody comes to its end, and does not always tell that
+            // there is more. The wheel goes on then.
+            let may_go_on = ended == Passage::End && is_page(window.hwnd);
+            if ended == Passage::NoView || may_go_on {
+                has_scrolled |= may_go_on;
+                ended = self.turn_the_wheel(window, wanted, way, may_go_on).await?;
+            }
+            match ended {
+                Passage::Found(_) => {
+                    if let Some(el) = first(self.look_for(window, wanted).await?) {
+                        return Ok((el, format!("looked through the list ({})", way.direction)));
+                    }
+                }
+                Passage::End => has_scrolled = true,
+                Passage::NotYet => return Err(self.not_in_view(window, wanted, way, &ended)),
+                Passage::NoView => {}
+            }
+            // The view that the last action opens may not be there yet.
+            if Instant::now() >= effects {
+                let ended = if has_scrolled { Passage::End } else { ended };
+                return Err(self.not_in_view(window, wanted, way, &ended));
+            }
+            self.next_look_at(Some(window), looked, effects).await?;
+        }
+    }
+
+    /// Why something did not come into view, and what to do about it.
+    fn not_in_view(
+        &self,
+        window: &WindowInfo,
+        wanted: &Wanted,
+        way: &Way,
+        ended: &Passage,
+    ) -> WinUseError {
+        let (title, program) = (self.safe_window_title(window), &window.process_name);
+        let (what, to, other) = (wanted.describe(), &way.direction, way.opposite());
+        let which = match way.place {
+            None => ", and 'x' and 'y' say which list is meant when there are several",
+            Some(_) => "",
+        };
+        WinUseError::ElementNotFound(match ended {
+            Passage::NotYet => format!(
+                "{what} has not come up in window '{title}' ({program}) after {} s of scrolling {to}, and there is more to come. The same call goes on from here.",
+                LONGEST.as_secs()
+            ),
+            Passage::NoView => {
+                let real = match way.behind {
+                    true => ", or call it again with background=false: some programs take only the real wheel",
+                    false => "",
+                };
+                format!("Nothing in window '{title}' ({program}) says {what}, and nothing there scrolls {to}: neither the wheel nor asking the program has moved anything. A list may stand at its end already; direction='{other}' looks the other way. If there is another one to look through, say where it is with 'x' and 'y'{real}. observe shows what is there.")
+            }
+            _ => format!("Nothing in window '{title}' ({program}) says {what}. The view was scrolled {to} as far as it goes; direction='{other}' looks the other way{which}. Call observe to see what is there."),
+        })
+    }
+
+    /// For a browser that nobody can see: it does not draw, and a list in it stays as it is.
+    fn brings_nothing_new(&self, window: &WindowInfo, wanted: &Wanted) -> WinUseError {
+        WinUseError::NotSupported(format!(
+            "Nothing in window '{}' ({}) says {}. Other windows cover it completely. A browser does not draw then, so a list in it shows nothing new, and nothing was scrolled. Ask the person to leave a strip of the window visible, or call again with background=false.",
+            self.safe_window_title(window),
+            window.process_name,
+            wanted.describe()
+        ))
+    }
+
+    /// Ask the program to move its views, until one of them shows it.
+    async fn ask_to_look_through(
+        &self,
+        window: &WindowInfo,
+        wanted: &Wanted,
+        way: &Way,
+    ) -> WinUseResult<Passage> {
+        if !self.is_host_desktop() {
+            return Ok(Passage::NoView);
+        }
+        self.runtime.ensure_can_act()?;
+        let hwnd = window.hwnd;
+        if way.behind && is_held_by_a_dialog(hwnd) {
+            return Err(behind::held_by_a_dialog());
+        }
+        let quest = Quest {
+            hwnd,
+            text: wanted.text.clone(),
+            place: way.place,
+            direction: way.direction.clone(),
+            either_way: way.either,
+            limit: way.until.saturating_duration_since(Instant::now()),
+        };
+        let point = way.place.unwrap_or_else(|| window.rect.center());
+        self.show_the_wheel(point, &way.direction);
+        let (policy, wanted) = (Arc::clone(&self.policy), wanted.clone());
+        let pick = move |controls: &[ElementNode]| {
+            let named = shown_names(&policy, controls.to_vec());
+            let best = wanted.fits(&named).all.into_iter().next()?;
+            named.iter().position(|el| *el == best)
+        };
+        let look = move |runtime: &RuntimeState| {
+            let go_on = || runtime.ensure_may_go_on().is_ok();
+            // One that does not answer is left to the wheel.
+            Ok(uia_look_through(quest, pick, &go_on).unwrap_or(Passage::NoView))
+        };
+        let ended = if way.behind {
+            self.act_behind(hwnd, look).await?
+        } else {
+            self.runtime.ensure_may_touch()?;
+            self.before_action().await;
+            let runtime = Arc::clone(&self.runtime);
+            tokio::task::spawn_blocking(move || look(&runtime))
+                .await
+                .map_err(|e| WinUseError::Internal(e.to_string()))??
+        };
+        // It has also ended when somebody stopped it.
+        self.runtime.ensure_can_act()?;
+        Ok(ended)
+    }
+
+    /// Turn the wheel until it comes up, over one list after the other, or `only_once` in the middle
+    /// of the window.
+    async fn turn_the_wheel(
+        &self,
+        window: &WindowInfo,
+        wanted: &Wanted,
+        way: &Way,
+        only_once: bool,
+    ) -> WinUseResult<Passage> {
+        let until = Instant::now() + TELLS_WITHIN;
+        let mut shows = self.what_shows(window, false).await?;
+        while !shows.complete && Instant::now() < until {
+            tokio::time::sleep(BETWEEN_LOOKS).await;
+            shows = self.what_shows(window, false).await?;
+        }
+        let mut has_moved = false;
+        let lists = match only_once {
+            true => vec![window.rect],
+            false => lists_in(&shows.all(), way.place, window.rect, way.across()),
+        };
+        for list in lists {
+            let passage = self.turn_over(window, wanted, way, list, &mut shows);
+            match passage.await? {
+                Passage::End => has_moved = true,
+                Passage::NoView => {}
+                found_or_late => return Ok(found_or_late),
+            }
+        }
+        Ok(match has_moved {
+            true => Passage::End,
+            false => Passage::NoView,
+        })
+    }
+
+    /// The same over one of them. `shows` is what the window shows now.
+    async fn turn_over(
+        &self,
+        window: &WindowInfo,
+        wanted: &Wanted,
+        way: &Way,
+        list: Rect,
+        shows: &mut Shows,
+    ) -> WinUseResult<Passage> {
+        let place = self.place_of_the_list(window, way, list, shows)?;
+        if place.is_none() && self.is_host_desktop() {
+            return Ok(Passage::NoView);
+        }
+        let length = match way.across() {
+            true => list.width(),
+            false => list.height(),
+        };
+        let mut seek = Seek::new(&wanted.text, length, way.back(), way.either);
+        let mut one_moves = None;
+        let (mut moved, mut has_moved, mut waited) = (0, false, false);
+        loop {
+            let rows = rows_in(shows, list, way.across());
+            if let Some(el) = self.found_in(window, wanted, shows).await {
+                return Ok(Passage::Found(Box::new(el)));
+            }
+            if Instant::now() >= way.until {
+                return Ok(Passage::NotYet);
+            }
+            let by = match seek.next(rows.clone(), moved) {
+                Step::By(by) => by,
+                Step::End if has_moved => return Ok(Passage::End),
+                Step::End => return Ok(Passage::NoView),
+            };
+            let notches = notches_for(by, one_moves, length, way.most);
+            if !way.behind {
+                self.before_action().await;
+            }
+            let to = way.towards(by);
+            if !self.send_notches(window, way, place, to, notches).await? {
+                return Ok(Passage::NoView);
+            }
+            let mut effect = self.what_comes(window, way, shows, TURNS_WITHIN).await?;
+            if matches!(effect, Effect::Nothing) && has_moved && !waited {
+                // It may only be late, or there will be more in a moment.
+                waited = true;
+                tokio::time::sleep(LOADS_MORE).await;
+                self.send_notches(window, way, place, to, notches).await?;
+                effect = self.what_comes(window, way, shows, LOADS_MORE).await?;
+            }
+            let now = match effect {
+                Effect::Nothing => {
+                    moved = 0;
+                    continue;
+                }
+                Effect::Shows(now) => {
+                    has_moved = true;
+                    now
+                }
+                Effect::IsDrawn(now) => now,
+            };
+            // Entries that have moved the other way were drawn a little differently.
+            let shift = shift_between(&rows, &rows_in(&now, list, way.across()));
+            let shift = shift.filter(|shift| shift.signum() == by.signum());
+            if let Some(far) = shift.map(|shift| (shift.abs() / notches).max(1)) {
+                // At the end of a list, or while it still glides, a turn goes less far.
+                one_moves = Some(one_moves.map_or(far, |known: i32| known.max(far)));
+            }
+            // When everything has gone by, it went at least as far as the list is long.
+            let far = one_moves.map_or(length, |one| one.saturating_mul(notches));
+            moved = shift.unwrap_or(far * by.signum());
+            waited = false;
+            tracing::debug!("{notches} notches of the wheel moved it by {moved} of {by}");
+            *shows = now;
+        }
+    }
+
+    /// What is wanted, when a look has seen it. A program that tells no entries at all, because
+    /// there are too many of them, is asked for this one.
+    async fn found_in(
+        &self,
+        window: &WindowInfo,
+        wanted: &Wanted,
+        shows: &Shows,
+    ) -> Option<ElementNode> {
+        let mut fits = wanted.fits(&shows.controls);
+        if let Some(lines) = shows.lines.as_deref().filter(|_| fits.none()) {
+            let read = find::places_in(lines, wanted, window.hwnd);
+            fits = wanted.fits(&self.shown_names(read));
+        } else if fits.none() && !shows.controls.iter().any(is_entry) {
+            let named = Only::Named(wanted.text.clone());
+            let told = self.controls_of(window, Some(named)).await.all;
+            fits = wanted.fits(&self.shown_names(told));
+        }
+        fits.all.into_iter().next()
+    }
+
+    /// Where the wheel turns: at the place the call names, else about in the middle of the list.
+    /// `None` when it would do something else there.
+    fn place_of_the_list(
+        &self,
+        window: &WindowInfo,
+        way: &Way,
+        list: Rect,
+        shows: &Shows,
+    ) -> WinUseResult<Option<(i32, i32)>> {
+        if way.place.is_some() {
+            return Ok(way.place);
+        }
+        let Some(place) = place_in(list, &shows.controls) else {
+            return Ok(None);
+        };
+        if way.behind {
+            return Ok(Some(place));
+        }
+        let there = window_from_point(place.0, place.1);
+        let is_there = self
+            .verify_point_matches_target_window(place, there.as_ref(), Some(window.hwnd), LABEL)
+            .is_ok();
+        match self.is_host_desktop() && is_there {
+            true => Ok(Some(place)),
+            false => self.place_to_scroll(Some(window), LABEL),
+        }
+    }
+
+    /// Turn the wheel by so many notches. False when the window takes none.
+    async fn send_notches(
+        &self,
+        window: &WindowInfo,
+        way: &Way,
+        place: Option<(i32, i32)>,
+        direction: &'static str,
+        notches: i32,
+    ) -> WinUseResult<bool> {
+        self.runtime.ensure_can_act()?;
+        let portions = |notches: i32| {
+            let whole = std::iter::repeat_n(AT_ONCE, (notches / AT_ONCE) as usize);
+            whole.chain(Some(notches % AT_ONCE).filter(|&rest| rest > 0))
+        };
+        if !way.behind {
+            for amount in portions(notches) {
+                let input = ScrollInput {
+                    element: None,
+                    screen_xy: place,
+                    direction: direction.to_string(),
+                    amount,
+                    modifiers: Vec::new(),
+                };
+                self.isolation.active().scroll(&input).await?;
+            }
+            return Ok(true);
+        }
+        let hwnd = window.hwnd;
+        let point = place.unwrap_or_else(|| window.rect.center());
+        let surface = surface_at(hwnd, point);
+        self.show_the_wheel(point, direction);
+        let gets_it = get_root_window_hwnd(surface);
+        if gets_it != hwnd {
+            // A dialog of the program lies there. One that must not be seen gets nothing.
+            let there = get_window_info(gets_it).ok_or(WinUseError::WindowNotFound(gets_it))?;
+            self.window_to_search(Some(&there))?;
+        }
+        self.act_behind(hwnd, move |runtime| {
+            if is_held_by_a_dialog(surface) {
+                return Err(behind::held_by_a_dialog());
+            }
+            for amount in portions(notches) {
+                if !post_wheel(runtime, surface, point, direction, amount)? {
+                    return Ok(false);
+                }
+                // A window has room for some thousand messages.
+                is_window_answering(surface, Duration::from_millis(500));
+            }
+            Ok(true)
+        })
+        .await
+    }
+
+    /// Show the person where something is scrolled. The real wheel does that by itself.
+    fn show_the_wheel(&self, point: (i32, i32), direction: &str) {
+        let input = ScrollInput {
+            direction: direction.to_string(),
+            ..ScrollInput::default()
+        };
+        let (dx, dy) = input.way();
+        self.runtime.cue(LiveCue::Scroll {
+            point: Some(point),
+            dx,
+            dy,
+        });
+    }
+
+    /// What a window shows, by what its program tells. `read`, or when that is next to nothing:
+    /// what its pixels say as well.
+    async fn what_shows(&self, window: &WindowInfo, read: bool) -> WinUseResult<Shows> {
+        if !self.is_host_desktop() {
+            let driver = self.isolation.active();
+            let seen = driver.observe(None, 0, true, None, false).await?;
+            return Ok(Shows {
+                controls: self.shown_names(seen.elements),
+                lines: None,
+                complete: true,
+            });
+        }
+        let told = self.controls_of(window, None).await;
+        let controls = self.shown_names(told.all);
+        let enough = self.cfg.capture.ocr_min_uia_elements.max(1);
+        let lines = match read || controls_that_tell(&controls) < enough {
+            true => Some(self.read_window(window).await.unwrap_or_default()),
+            false => None,
+        };
+        Ok(Shows {
+            controls,
+            lines,
+            complete: told.complete,
+        })
+    }
+
+    /// What a window shows after the wheel was turned, when that has come to rest. Something new
+    /// has to come `within` this time.
+    async fn what_comes(
+        &self,
+        window: &WindowInfo,
+        way: &Way,
+        before: &Shows,
+        within: Duration,
+    ) -> WinUseResult<Effect> {
+        let at_rest = || async {
+            match way.behind {
+                true => self.settle_behind(Patience::BetweenSteps).await,
+                false => {
+                    let hwnd = Some(window.hwnd);
+                    self.settle(hwnd, Patience::BetweenSteps).await
+                }
+            }
+        };
+        if before.lines.is_some() {
+            // Reading is slow, so it waits until there is something to read.
+            at_rest().await;
+            let now = self.what_shows(window, true).await?;
+            return Ok(match before.is_the_same_as(&now) {
+                true => Effect::Nothing,
+                false => Effect::Shows(now),
+            });
+        }
+        // One that never tells everything is not waited for every time.
+        let patience = match before.complete {
+            true => TELLS_WITHIN,
+            false => within,
+        };
+        let glides = is_page(window.hwnd);
+        let started = Instant::now();
+        let mut last: Option<Shows> = None;
+        loop {
+            let looked = Instant::now();
+            let now = self.what_shows(window, false).await?;
+            let is_new = !before.is_the_same_as(&now);
+            let all_told = now.complete;
+            // A program that takes its time to answer has drawn everything meanwhile, but for a
+            // page, which glides to where it goes.
+            let stays = (!glides && looked.elapsed() >= 2 * BETWEEN_LOOKS)
+                || last.as_ref().is_some_and(|last| last.is_the_same_as(&now));
+            if is_new && all_told && stays {
+                return Ok(Effect::Shows(now));
+            }
+            last = is_new.then_some(now);
+            let limit = if all_told { within } else { patience };
+            if started.elapsed() >= limit {
+                break;
+            }
+            tokio::time::sleep(BETWEEN_LOOKS).await;
+        }
+        if let Some(last) = last {
+            return Ok(Effect::Shows(last));
+        }
+        let looks_different = at_rest().await.is_some_and(|s| s.changed.is_some());
+        Ok(match looks_different && self.is_host_desktop() {
+            true => Effect::IsDrawn(self.what_shows(window, true).await?),
+            false => Effect::Nothing,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn control(name: &str, kind: &str, at: [i32; 4]) -> ElementNode {
+        ElementNode {
+            name: name.into(),
+            control_type: kind.into(),
+            rect: Rect::new(at[0], at[1], at[2], at[3]),
+            ..ElementNode::default()
+        }
+    }
+
+    /// The middle of the window was not on the list, and the wheel turned over a label.
+    #[test]
+    fn the_wheel_turns_over_the_list_and_not_beside_it() {
+        let row = |kind: &str, x: i32, n: i32| {
+            control(
+                &format!("{x} {n}"),
+                kind,
+                [x, 40 + n * 20, x + 100, 60 + n * 20],
+            )
+        };
+        let window = Rect::new(0, 0, 1000, 800);
+        let mut all: Vec<ElementNode> = (0..4).map(|n| row("ListItem", 0, n)).collect();
+        all.extend((0..10).map(|n| row("ListItem", 300, n)));
+        all.extend((0..10).map(|n| row("Text", 310, n)));
+        all.extend((0..5).map(|n| row("Text", 600, n)));
+        all.push(control("All files", "Text", [120, 100, 280, 120]));
+        let (small, large) = (Rect::new(0, 40, 100, 120), Rect::new(300, 40, 400, 240));
+        let texts = Rect::new(600, 40, 700, 140);
+        let lists = |all: &[ElementNode], place| lists_in(all, place, window, false);
+        // The texts of the entries are no list of their own.
+        assert_eq!(lists(&all, None), [large, small, texts, window]);
+        assert_eq!(lists(&all, Some((50, 50))), [small]);
+        assert_eq!(lists(&all, Some((900, 700))), [window]);
+        assert_eq!(lists(&all[29..], None), [window]);
+        // Pictures side by side.
+        let strip: Vec<ElementNode> = (0..5)
+            .map(|n| control(&n.to_string(), "Text", [n * 110, 90, n * 110 + 100, 120]))
+            .collect();
+        let whole = Rect::new(0, 90, 540, 120);
+        assert_eq!(lists_in(&strip, None, window, true), [whole, window]);
+        assert_eq!(lists(&strip, None), [window]);
+        // Only what moves with it is looked at.
+        let shows = Shows {
+            controls: all,
+            ..Shows::default()
+        };
+        assert_eq!(rows_in(&shows, small, false).len(), 4);
+    }
+
+    /// A list to choose from takes another entry when the wheel is turned over it.
+    #[test]
+    fn the_wheel_changes_no_value() {
+        let form = Rect::new(0, 0, 800, 400);
+        assert_eq!(place_in(form, &[]), Some((400, 200)));
+        let city = control("City", "ComboBox", [50, 180, 750, 220]);
+        let size = control("Size", "Slider", [0, 90, 800, 110]);
+        assert_eq!(place_in(form, &[city.clone(), size]), Some((400, 300)));
+        let label = control("City", "Text", [380, 190, 420, 210]);
+        assert_eq!(place_in(form, &[label]), Some((400, 200)));
+        assert_eq!(place_in(city.rect, &[city]), None);
+    }
+
+    #[test]
+    fn a_turn_of_the_wheel_goes_no_further_than_it_may() {
+        // The first one tells how far one notch goes.
+        assert_eq!(notches_for(227, None, 260, None), 1);
+        assert_eq!(notches_for(227, Some(100), 260, None), 2);
+        assert_eq!(notches_for(-227, Some(48), 260, None), 4);
+        assert_eq!(notches_for(50, Some(100), 260, None), 1);
+        assert_eq!(notches_for(26_000, Some(100), 260, Some(2)), 260);
+        assert_eq!(notches_for(800, Some(100), 900, Some(2)), 2);
+    }
+
+    /// The errors said that a list had come to its end when nothing had moved at all, and that
+    /// larger steps would help where they did the harm.
+    #[tokio::test]
+    async fn the_answer_says_what_was_done_and_what_helps() {
+        let (reg, _) = super::super::tests::make_registry();
+        let window = WindowInfo {
+            title: "Orders".into(),
+            process_name: "orders.exe".into(),
+            ..WindowInfo::default()
+        };
+        let wanted = Wanted::of(&json!({"find": "Miller"}), "").unwrap().unwrap();
+        let mut way = Way {
+            place: None,
+            direction: "down".into(),
+            either: true,
+            most: None,
+            behind: true,
+            until: Instant::now(),
+        };
+        let said = |way: &Way, ended| reg.not_in_view(&window, &wanted, way, &ended).to_string();
+        let nothing = said(&way, Passage::NoView);
+        assert!(nothing.contains("nothing there scrolls down"), "{nothing}");
+        assert!(nothing.contains("background=false") && !nothing.contains("as far as"));
+        let end = said(&way, Passage::End);
+        assert!(end.contains("as far as it goes") && end.contains("direction='up'"));
+        assert!(said(&way, Passage::NotYet).contains("The same call goes on from here"));
+        way.behind = false;
+        way.direction = "left".into();
+        assert!(!said(&way, Passage::NoView).contains("background"));
+        assert!(said(&way, Passage::End).contains("direction='right'"));
+        for ended in [Passage::NoView, Passage::End, Passage::NotYet] {
+            assert!(!said(&way, ended).contains("amount"));
+        }
+    }
+}

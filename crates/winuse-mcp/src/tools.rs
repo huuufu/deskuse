@@ -40,21 +40,22 @@ use winuse_win32::{
     get_root_window_hwnd, get_window_info, has_classic_menu, has_more_rights, has_stopped_drawing,
     has_title_bar, is_a_server, is_ai_host_browser_window, is_browser_window, is_classic_control,
     is_deaf_when_covered, is_held_by_a_dialog, is_hwnd_owned_by_or_same, is_in_the_title_bar,
-    is_menu_open, is_page, is_pair_of_arrows, is_point_on_any_monitor, is_qt, is_window_busy,
-    is_window_same_app_foreground, is_windows_forms, is_wpf, keyboard_focus_in, let_it_take_keys,
-    list_monitors, list_windows, monitor_index_for_hwnd, monitor_of_window, move_slider,
-    observe_desktop, observe_place, observe_place_behind, page_at, place_in_menu_bar,
+    is_menu_open, is_page, is_pair_of_arrows, is_point_on_any_monitor, is_qt, is_window_answering,
+    is_window_busy, is_window_same_app_foreground, is_windows_forms, is_wpf, keyboard_focus_in,
+    let_it_take_keys, list_monitors, list_windows, monitor_index_for_hwnd, monitor_of_window,
+    move_slider, observe_desktop, observe_place, observe_place_behind, page_at, place_in_menu_bar,
     place_on_window, pointer_position, post_click, post_keys, post_text, post_wheel,
-    program_that_opens, put_behind, read_behind, read_place, show_behind, since_last_input,
-    surface_at, take_turn, type_into, uia_control_under, uia_element_at_point_checked,
-    uia_focused_element_checked, uia_for_text, uia_give_focus, uia_invoke_element,
-    uia_is_in_open_list, uia_open_element, uia_read_text, uia_read_window, uia_scroll_element,
-    uia_scroll_into_view, uia_set_value, uia_value_of, virtual_screen_rect, wait_for_change,
-    wait_for_looks, wait_until_at_rest, wait_until_read, wait_until_settled, watch_from_now,
-    window_from_point, ChordActivation, Clipboard, ControlAt, FieldKind, FieldText, Fill, ForText,
-    Hands, InPage, Into, KeepsFront, Look, MenuEntry, MenuWay, Moment, MomentField, ObserveParams,
-    Only, Patience, PointProbe, ProbeError, Settled, TextLine, TextOf, Turn, UiaActionError,
-    UiaCollectRequest, WorksBehind, IS_CLOSED, IS_OPEN, WINDOW_PLACES,
+    program_that_opens, put_behind, read_behind, read_place, shift_between, show_behind,
+    since_last_input, surface_at, take_turn, type_into, uia_control_under,
+    uia_element_at_point_checked, uia_focused_element_checked, uia_for_text, uia_give_focus,
+    uia_invoke_element, uia_is_in_open_list, uia_look_through, uia_open_element, uia_read_text,
+    uia_read_window, uia_scroll_element, uia_scroll_into_view, uia_set_value, uia_value_of,
+    virtual_screen_rect, wait_for_change, wait_for_looks, wait_until_at_rest, wait_until_read,
+    wait_until_settled, watch_from_now, window_from_point, ChordActivation, Clipboard, ControlAt,
+    FieldKind, FieldText, Fill, ForText, Hands, InPage, Into, KeepsFront, Look, MenuEntry, MenuWay,
+    Moment, MomentField, ObserveParams, Only, Passage, Patience, PointProbe, ProbeError, Quest,
+    Row, Seek, Settled, Step, TextLine, TextOf, Turn, UiaActionError, UiaCollectRequest,
+    WorksBehind, IS_CLOSED, IS_OPEN, WINDOW_PLACES,
 };
 
 mod aim;
@@ -71,6 +72,7 @@ mod programs;
 mod read;
 mod recipes;
 mod schema;
+mod scroll;
 mod trace;
 mod wait;
 

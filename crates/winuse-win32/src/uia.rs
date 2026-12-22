@@ -9,6 +9,8 @@ use winuse_common::{spawn_vital, ElementNode, Rect};
 mod collect;
 #[cfg(windows)]
 mod fields;
+#[cfg(windows)]
+mod views;
 pub use collect::{IS_CLOSED, IS_OPEN};
 #[cfg(windows)]
 pub use fields::{
@@ -118,9 +120,8 @@ use windows::Win32::UI::Accessibility::{
     UIA_InvokePatternId, UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId,
     UIA_IsTextPatternAvailablePropertyId, UIA_LegacyIAccessiblePatternId,
     UIA_ListItemControlTypeId, UIA_MenuBarControlTypeId, UIA_MenuControlTypeId,
-    UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId,
-    UIA_ScrollHorizontallyScrollablePropertyId, UIA_ScrollPatternId, UIA_ScrollPatternNoScroll,
-    UIA_ScrollVerticallyScrollablePropertyId, UIA_SelectionItemPatternId, UIA_TabItemControlTypeId,
+    UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId, UIA_ScrollPatternId,
+    UIA_ScrollPatternNoScroll, UIA_SelectionItemPatternId, UIA_TabItemControlTypeId,
     UIA_TextPatternId, UIA_TogglePatternId, UIA_ToolBarControlTypeId, UIA_TreeItemControlTypeId,
     UIA_ValuePatternId, UIA_ValueValuePropertyId, UIA_CONTROLTYPE_ID, UIA_E_NOTSUPPORTED,
     UIA_E_TIMEOUT, UIA_PATTERN_ID,
@@ -285,6 +286,12 @@ enum UiaCommand {
         cancel: Arc<AtomicBool>,
         reply: mpsc::Sender<Result<&'static str, String>>,
     },
+    LookThrough {
+        quest: Quest,
+        pick: Pick,
+        cancel: Arc<AtomicBool>,
+        reply: mpsc::Sender<Result<Passage, String>>,
+    },
     ElementAtPoint {
         x: i32,
         y: i32,
@@ -332,6 +339,35 @@ enum UiaCommand {
 
 /// Chooses one of several controls by its position in the list.
 type Pick = Box<dyn Fn(&[ElementNode]) -> Option<usize> + Send>;
+
+/// What to look for in the parts of a window that scroll.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Quest {
+    pub hwnd: isize,
+    /// What it says. A program can be asked for it by name, and in a list that is in order it
+    /// shows where it has to be.
+    pub text: String,
+    /// Only the view at this point of the screen.
+    pub place: Option<(i32, i32)>,
+    /// `up`, `down`, `left` or `right`.
+    pub direction: String,
+    /// Nobody has asked for this direction, so it can be the other one when that is known.
+    pub either_way: bool,
+    pub limit: Duration,
+}
+
+/// How the search has ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Passage {
+    /// It can be seen now.
+    Found(Box<ElementNode>),
+    /// Everything on this way has been shown.
+    End,
+    /// The time was up, and there is more.
+    NotYet,
+    /// Nothing there scrolls when the program is asked to.
+    NoView,
+}
 
 /// Dedicated persistent STA COM thread keeping a warm `IUIAutomation` instance alive (eliminates COM init overhead).
 struct PersistentUiaWorker {
@@ -705,6 +741,31 @@ fn ask_to_read<T>(
     })
 }
 
+/// Look through the parts of a window that scroll until `pick` chooses one of the controls that
+/// can be seen in them, or `quest.limit` is over.
+pub fn uia_look_through(
+    quest: Quest,
+    pick: impl Fn(&[ElementNode]) -> Option<usize> + Send + 'static,
+    carry_on: &dyn Fn() -> bool,
+) -> Result<Passage, String> {
+    let limit = quest.limit + Duration::from_secs(3);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (reply_tx, reply_rx) = mpsc::channel();
+    worker()
+        .tx
+        .send(UiaCommand::LookThrough {
+            quest,
+            pick: Box::new(pick),
+            cancel: Arc::clone(&cancel),
+            reply: reply_tx,
+        })
+        .map_err(|_| "UIA worker channel closed".to_string())?;
+    answer_within(&reply_rx, limit, carry_on).unwrap_or_else(|| {
+        cancel.store(true, Ordering::Release);
+        Err("the program did not answer in time".to_string())
+    })
+}
+
 /// Attempt cursorless UIA ScrollPattern::Scroll on the target element.
 pub fn uia_scroll_element(
     control: ControlAt,
@@ -1043,6 +1104,9 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                     UiaCommand::Scroll { reply, .. } => {
                         let _ = reply.send(Err("IUIAutomation unavailable".into()));
                     }
+                    UiaCommand::LookThrough { reply, .. } => {
+                        let _ = reply.send(Err("IUIAutomation unavailable".into()));
+                    }
                     UiaCommand::ElementAtPoint { reply, .. } => {
                         let _ = reply.send(Err(ProbeError::Failed(
                             "IUIAutomation unavailable".to_string(),
@@ -1129,6 +1193,23 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                     }
                     use_control(&control);
                     let _ = reply.send(scroll_impl(uia, control, &direction, amount, &cancel));
+                }
+                UiaCommand::LookThrough {
+                    quest,
+                    pick,
+                    cancel,
+                    reply,
+                } => {
+                    if cancel.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    let ended = match questions.as_ref() {
+                        Some(questions) => {
+                            views::look_through(uia, questions, &quest, &*pick, &cancel)
+                        }
+                        None => Err("IUIAutomation unavailable".to_string()),
+                    };
+                    let _ = reply.send(ended);
                 }
                 UiaCommand::ElementAtPoint {
                     x,
@@ -1793,26 +1874,8 @@ unsafe fn view_around(
     control: ControlAt,
     across: bool,
 ) -> windows::core::Result<Option<(IUIAutomationElement, Rect)>> {
-    let property = match across {
-        true => UIA_ScrollHorizontallyScrollablePropertyId,
-        false => UIA_ScrollVerticallyScrollablePropertyId,
-    };
-    let root = uia.ElementFromHandle(HWND(control.hwnd as *mut std::ffi::c_void))?;
-    let scrolls = uia.CreatePropertyCondition(property, &VARIANT::from(true))?;
-    let places = uia.CreateCacheRequest()?;
-    places.AddProperty(UIA_BoundingRectanglePropertyId)?;
-    let all = root.FindAllBuildCache(TreeScope_Subtree, &scrolls, &places)?;
+    let mut views = views::views_of(uia, control.hwnd, across)?;
     let (x, y) = control.rect.center();
-    let mut views = Vec::new();
-    for n in 0..all.Length()? {
-        let el = all.GetElement(n)?;
-        let at = el.CachedBoundingRectangle()?;
-        let at = Rect::new(at.left, at.top, at.right, at.bottom);
-        if at.is_valid() {
-            views.push((el, at));
-        }
-    }
-    views.sort_by_key(|(_, at)| at.area());
     let around = views.iter().position(|(_, at)| at.contains(x, y));
     let last = views.len().checked_sub(1);
     Ok(around.or(last).map(|n| views.swap_remove(n)))

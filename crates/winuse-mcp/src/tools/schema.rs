@@ -416,7 +416,7 @@ Key rules for reliable GUI control: \
             "keys": { "type": "array", "items": { "type": "string" }, "description": "Shortcut keys, e.g. ['ctrl','f'] or ['enter']." },
             "repeat": { "type": "integer", "minimum": 1, "maximum": REPEAT_MAX, "default": 1, "description": "For hotkey: press the keys this many times." },
             "direction": { "type": "string", "enum": ["up", "down", "left", "right"], "default": "down" },
-            "amount": { "type": "integer", "minimum": 1, "maximum": 20, "default": 4 }
+            "amount": { "type": "integer", "minimum": 1, "maximum": 20, "default": 4, "description": "For scroll: notches of the wheel. Not needed with find." }
         }),
         ends_of_a_drag(),
         json!({
@@ -602,7 +602,7 @@ pub(super) fn build_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
         }), window_args(), background_arg(), answer_args()], &["keys"]), false, false),
         tool_def("desktop_scroll", "Scroll an element via UIA ScrollPattern or mouse wheel at (x, y), or with find until something is in view. Returns a fresh post-action screenshot by default.", takes(&[json!({
             "direction": { "type": "string", "enum": ["up", "down", "left", "right"], "default": "down" },
-            "amount": { "type": "integer", "minimum": 1, "maximum": 20, "default": 4 }
+            "amount": { "type": "integer", "minimum": 1, "maximum": 20, "default": 4, "description": "Notches of the wheel. Not needed with find." }
         }), target_args(), window_args(), modifier_args(), background_arg(), answer_args(), json!({
             "find": { "type": "string", "description": "Scroll until this is in view, instead of by an amount." }
         })], &[]), false, false),
