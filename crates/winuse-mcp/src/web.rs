@@ -1125,12 +1125,14 @@ mod tests {
     fn run_sends_what_the_page_shows() {
         let run = function_of(console_js("recipes.js"), "runRecipe");
         assert!(run.contains("text: r.text"));
-        // Only this, and opening the view, takes in other steps than those that they have read.
-        assert!(run.contains("else loadRecipes(true);"));
+        // Only opening the view, or being told that it has changed, takes in other steps than
+        // those that they have read.
+        assert!(run.contains("if (why === 'RECIPE_CHANGED') changed = r.name;"));
+        assert!(run.contains("else loadRecipes(false, changed);"));
         let fresh = CONSOLE_JS
             .iter()
             .map(|(_, js)| js.matches("loadRecipes(true)").count());
-        assert_eq!(fresh.sum::<usize>(), 2);
+        assert_eq!(fresh.sum::<usize>(), 1);
         // An argument that a click has must not stand for the name of another action.
         let step = function_of(console_js("recipes.js"), "recipeStep");
         assert!(step.contains("step.action === 'click' ? take('button', BUTTON)"));

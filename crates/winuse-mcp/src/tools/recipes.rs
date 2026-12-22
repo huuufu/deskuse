@@ -6,6 +6,7 @@
 //! again and may ask the person.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
@@ -229,7 +230,8 @@ fn in_words(value: &Value) -> Option<String> {
 }
 
 impl KeptStep {
-    fn of(step: &Value) -> Self {
+    /// `behind`: the recipe runs in the background. A step that says otherwise is told.
+    fn of(step: &Value, behind: bool) -> Self {
         let step = &merge_unified_args(step);
         let action = action_name("deskuse", step);
         let given = step.as_object().into_iter().flatten();
@@ -237,6 +239,11 @@ impl KeptStep {
             .filter(|(name, _)| !NOT_TOLD.contains(&name.as_str()))
             .filter_map(|(name, value)| Some((name.clone(), in_words(value)?)))
             .collect();
+
+        let own = step.get("background").and_then(Value::as_bool);
+        if let Some(own) = own.filter(|own| *own != behind) {
+            more.insert("background".into(), own.to_string());
+        }
 
         let way = menus::way_of(step).ok().flatten();
         let target = match way.filter(|_| action == "click") {
@@ -287,32 +294,41 @@ impl KeptStep {
 impl Recipes {
     /// All of them for the person, the newest first.
     pub fn kept(&self) -> Vec<Kept> {
-        let mut all: Vec<Kept> = self
+        let mut all: Vec<(Option<SystemTime>, Kept)> = self
             .files()
             .into_iter()
             .filter_map(|(file, text, recipe)| self.read(&file, text, recipe))
             .collect();
-        all.sort_by_key(|recipe| recipe.age_sec);
-        all
+        all.sort_by_key(|(changed, _)| std::cmp::Reverse(*changed));
+        all.into_iter().map(|(_, recipe)| recipe).collect()
     }
 
     /// None for a file that its own name does not lead to: nothing could run or delete it.
-    fn read(&self, file: &Path, text: String, recipe: Recipe) -> Option<Kept> {
+    fn read(
+        &self,
+        file: &Path,
+        text: String,
+        recipe: Recipe,
+    ) -> Option<(Option<SystemTime>, Kept)> {
         let name_of = |path: &Path| Some(path.file_name()?.to_string_lossy().to_lowercase());
         if name_of(&self.file(&recipe.name).ok()?) != name_of(file) {
             return None;
         }
         let changed = std::fs::metadata(file).and_then(|about| about.modified());
-        let age = changed.ok().and_then(|at| at.elapsed().ok());
-        Some(Kept {
+        let changed = changed.ok();
+        let age = changed.and_then(|at| at.elapsed().ok());
+        let behind = recipe.background == Some(true);
+        let step = |step| KeptStep::of(step, behind);
+        let kept = Kept {
             values: gaps(&recipe.steps).into_iter().collect(),
-            steps: recipe.steps.iter().map(KeptStep::of).collect(),
+            steps: recipe.steps.iter().map(step).collect(),
             age_sec: age.unwrap_or_default().as_secs(),
             text,
             name: recipe.name,
             target_window: recipe.target_window,
-            background: recipe.background == Some(true),
-        })
+            background: behind,
+        };
+        Some((changed, kept))
     }
 
     /// False when there is none of this name.
@@ -610,7 +626,7 @@ mod tests {
         );
         let copy = json!({"action": "hotkey", "keys": ["control", "c"], "target_window": "Ledger"});
         assert_eq!(
-            json!(KeptStep::of(&copy)),
+            json!(KeptStep::of(&copy, false)),
             json!({"action": "hotkey", "target": "Ledger", "says": "Ctrl + C"})
         );
         assert!(recipe["text"].as_str().unwrap().contains("clear_first"));
@@ -674,7 +690,21 @@ mod tests {
                 json!({"action": "notify", "target": "Done", "says": ""}),
             ),
         ] {
-            assert_eq!(json!(KeptStep::of(&step)), told, "{step}");
+            assert_eq!(json!(KeptStep::of(&step, false)), told, "{step}");
+        }
+        // One that takes the mouse of the person, in a recipe that says it does not. And the
+        // other way round.
+        for (own, recipe, told) in [
+            (json!(false), true, json!("false")),
+            (json!(true), false, json!("true")),
+            (json!(true), true, Value::Null),
+            (json!(false), false, Value::Null),
+            (Value::Null, true, Value::Null),
+        ] {
+            let step =
+                json!({"action": "drag", "start_find": "a", "end_find": "b", "background": own});
+            let more = &json!(KeptStep::of(&step, recipe))["more"]["background"];
+            assert_eq!(*more, told, "{step} {recipe}");
         }
     }
 

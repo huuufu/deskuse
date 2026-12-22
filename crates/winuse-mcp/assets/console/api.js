@@ -45,8 +45,9 @@ const REFUSED_TEXT = {
 // POST to a local control endpoint. Returns the answer, or null when it did not work; the
 // person has been told then. An answer that says what was wrong with each part of the request
 // ("errors") is for the caller to show where it belongs. A button that waits for its answer
-// sends no second request; that is null as well, and there is nothing to tell.
-async function post(path, body, busyBtn) {
+// sends no second request; that is null as well, and there is nothing to tell. `refused` gets
+// the code of a refusal.
+async function post(path, body, busyBtn, refused) {
   if (!getToken()) { showLock(); return null; }
   const own = press;
   if (busyBtn) {
@@ -65,6 +66,7 @@ async function post(path, body, busyBtn) {
       // Endpoints answer 200 with { ok: false } when they could not do it (no tunnel, say).
       if (answer && answer.ok === false && !answer.errors) {
         failure = REFUSED_TEXT[answer.refused] || ERROR_TEXT[answer.refused] || ERROR_KIND[answer.refused] || failure;
+        if (refused) refused(answer.refused);
         answer = null;
       }
     }

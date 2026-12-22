@@ -295,6 +295,7 @@
   "web.recipes.sample": "Do that again in one batch, and keep it as a recipe. Make what changes every time a value.",
   "web.recipes.run": "Run",
   "web.recipes.behind": "in the background",
+  "web.recipes.in_front": "in front, with your mouse and keyboard",
   "web.recipes.started": "The recipe is running",
   "web.recipes.paused": "DeskUse is paused. Press Resume, then run it again.",
   "web.recipes.changed": "Nothing was run: this recipe was changed or deleted after the page had read it. The list is up to date now.",

@@ -4,13 +4,16 @@
 // row whose button undoes what was just done says with data-focus where the focus goes instead.
 function syncList(list, items, keyOf, stampOf, build) {
   const known = list.rowsByKey || (list.rowsByKey = new Map());
-  const seen = new Set();
+  const seen = new Set(items.map(keyOf));
   const filled = known.size > 0;
+  // First of all, so that no other row has to move for it: one that moves loses the focus.
+  for (const [key, row] of known) {
+    if (!seen.has(key)) { row.remove(); known.delete(key); }
+  }
   let anchor = list.firstChild;
   for (const item of items) {
     const key = keyOf(item);
     const stamp = I18N.lang() + '|' + stampOf(item);
-    seen.add(key);
     let row = known.get(key);
     if (!row || row.stamp !== stamp) {
       const next = build(item, row);
@@ -27,9 +30,6 @@ function syncList(list, items, keyOf, stampOf, build) {
     }
     if (row === anchor) anchor = anchor.nextSibling;
     else list.insertBefore(row, anchor);
-  }
-  for (const [key, row] of known) {
-    if (!seen.has(key)) { row.remove(); known.delete(key); }
   }
 }
 

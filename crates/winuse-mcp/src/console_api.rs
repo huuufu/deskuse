@@ -312,6 +312,12 @@ async fn h_run_recipe(
     Json(req): Json<RunRecipeReq>,
 ) -> Result<Json<Value>, StatusCode> {
     ensure_local_console_access(&headers, peer, &st, LocalAccessLevel::HumanControlOnly)?;
+    // First of all, so that whoever is told to press Run again has the right steps before them.
+    let tools = Arc::clone(st.dispatcher.tools());
+    let ready = match tools.ready_recipe(&req.name, &req.text, Value::Object(req.values)) {
+        Ok(ready) => ready,
+        Err(why) => return Ok(Json(json!({ "ok": false, "refused": why }))),
+    };
     if refused_after_own_input(&st, "to run a recipe") {
         return Ok(Json(json!({ "ok": false, "refused": "own_input" })));
     }
@@ -319,11 +325,6 @@ async fn h_run_recipe(
     if let Err(why) = may.and_then(|()| st.runtime.ensure_may_touch()) {
         return Ok(Json(json!({ "ok": false, "refused": why.code() })));
     }
-    let tools = Arc::clone(st.dispatcher.tools());
-    let ready = match tools.ready_recipe(&req.name, &req.text, Value::Object(req.values)) {
-        Ok(ready) => ready,
-        Err(why) => return Ok(Json(json!({ "ok": false, "refused": why }))),
-    };
     tokio::spawn(async move { tools.run_recipe(ready).await });
     Ok(Json(json!({ "ok": true })))
 }

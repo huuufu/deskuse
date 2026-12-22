@@ -7,26 +7,32 @@ let recipesAt = 0; // when they were asked for
 const openRecipes = new Set();
 const readRecipes = new Set(); // whose steps the person has had before them
 let recipeCards = 0; // how many were made: each has an id of its own
+let recipesHeld = 0; // a card has gone, and another one is in its place: no click counts until then
 
 // The page reads the list again by itself, too. Then the steps that the person has read stay as
 // they are: Run sends those, and the server refuses them when the file has others by now.
-// `fresh`: they have opened the view, or were told that it is read again.
-async function loadRecipes(fresh) {
+// `fresh`: they have opened the view. `told`: the one that they were just told has changed; it
+// gets its new steps in the place where it is.
+async function loadRecipes(fresh, told) {
   recipesAt = Date.now();
   try {
     const d = await getJson('/api/local/recipes');
     if (d) {
       const now = d.recipes || [];
       const before = fresh || !recipes ? [] : recipes;
+      // Nothing moves under the pointer: a new one comes last until the view is opened again.
+      const place = (r) => { const n = before.findIndex((b) => b.name === r.name); return n < 0 ? before.length : n; };
+      now.sort((a, b) => place(a) - place(b));
       if (fresh) { readRecipes.clear(); for (const name of openRecipes) readRecipes.add(name); }
       // Nobody loses the field they are typing in: the next letters would be keys of the page.
       const field = document.activeElement.closest('.recipe input');
       const typedIn = (r) => !!field && $('recipeList').rowsByKey.get(r.name).contains(field);
       recipes = now.map((r) => {
         const old = before.find((b) => b.name === r.name);
-        const stays = old && old.text !== r.text && (readRecipes.has(r.name) || typedIn(r));
+        const stays = old && old.text !== r.text && r.name !== told && (readRecipes.has(r.name) || typedIn(r));
         return stays ? Object.assign(old, { age_sec: r.age_sec }) : r;
-      }).concat(before.filter((b) => typedIn(b) && !now.some((r) => r.name === b.name)));
+      }).concat(before.filter((b) => typedIn(b) && b.name !== told && !now.some((r) => r.name === b.name)));
+      if (before.some((b) => !recipes.some((r) => r.name === b.name))) recipesHeld = Date.now() + SETTLE_MS;
     }
   } catch (_) {}
   renderRecipes();
@@ -63,8 +69,10 @@ function recipeStep(step, values) {
   if (step.into != null) { text.append(' \u2192'); add(step.action === 'drag' ? 'step-about' : 'recipe-says mono', step.into); }
   if (take('press_enter', { true: 'Enter' })) text.append(' + ', el('kbd', '', 'Enter'));
   const clears = take('clear_first', { true: 'web.recipes.clear_first' });
+  // Only a step that is another way than its recipe says so.
+  const where = take('background', { true: 'web.recipes.behind', false: 'web.recipes.in_front' });
   const rest = Object.entries(more).map(([name, value]) => value === 'true' ? name : name + ': ' + value);
-  add('recipe-rest', (clears ? [t(clears)] : []).concat(rest).join(' \u00b7 '));
+  add('recipe-rest', [clears, where].filter(Boolean).map((key) => t(key)).concat(rest).join(' \u00b7 '));
   li.append(mark, text);
   return li;
 }
@@ -93,6 +101,7 @@ function recipeCard(r, old) {
     // The steps may have changed under the hands of the person. What they typed stays.
     const typed = old && old.inputs.find((known) => known[0] === name);
     if (typed) input.value = typed[1].value;
+    if (typed && typed[1] === document.activeElement) input.dataset.focus = '';
     label.append(el('span', '', name), input);
     run.appendChild(label);
     return [name, input];
@@ -106,7 +115,7 @@ function recipeCard(r, old) {
   drop.title = t('web.recipes.delete');
   drop.appendChild(icon('i-trash'));
   run.append(start, drop);
-  run.addEventListener('submit', (e) => { e.preventDefault(); runRecipe(r, Object.fromEntries(li.inputs.map(([name, input]) => [name, input.value])), start); });
+  run.addEventListener('submit', (e) => { e.preventDefault(); if (Date.now() >= recipesHeld) runRecipe(r, Object.fromEntries(li.inputs.map(([name, input]) => [name, input.value])), start); });
 
   const more = el('div', 'recipe-more');
   more.id = id;
@@ -137,9 +146,11 @@ function renderRecipes() {
     (heads[Math.min(at, heads.length - 1)] || $('main')).focus({ preventScroll: true });
   }
 }
-// The text goes along: what runs is what the person has read, or nothing.
+// The text goes along: what runs is what the person has read, or nothing. Only when they are
+// told that it has changed do the new steps come in.
 async function runRecipe(r, values, btn) {
-  if (await post('/api/local/recipes/run', { name: r.name, text: r.text, values: values }, btn)) { toast('web.recipes.started'); go('live'); } else loadRecipes(true);
+  let changed;
+  if (await post('/api/local/recipes/run', { name: r.name, text: r.text, values: values }, btn, (why) => { if (why === 'RECIPE_CHANGED') changed = r.name; })) { toast('web.recipes.started'); go('live'); } else loadRecipes(false, changed);
 }
 async function deleteRecipe(r, btn) {
   if (await post('/api/local/recipes/delete', { name: r.name }, btn)) toast('web.recipes.deleted');

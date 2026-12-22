@@ -295,6 +295,7 @@
   "web.recipes.sample": "把刚才的操作合成一个批处理再做一次，并保存为配方。每次会变的内容留成可以填写的值。",
   "web.recipes.run": "运行",
   "web.recipes.behind": "在后台运行",
+  "web.recipes.in_front": "在最前面，使用你的鼠标和键盘",
   "web.recipes.started": "配方已开始运行",
   "web.recipes.paused": "DeskUse 已暂停。请先点“恢复”，再运行一次。",
   "web.recipes.changed": "没有运行：这个配方在本页显示之后被修改或删除了。列表已经更新。",
