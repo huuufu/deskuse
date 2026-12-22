@@ -19,6 +19,11 @@
 //! frame itself marked `frame_unresolved` when it cannot look into it. The site rules apply to
 //! every one of those addresses, and the address list goes back to the extension with the
 //! action, which refuses to act if the point or the focus has moved into other frames since.
+//!
+//! The element that was rated goes back with the action as well (`expect_element`: its ref, tag,
+//! role, type and name). The extension looks again right before the press: when another element
+//! lies at the point or has the focus by then, or the element says something else, nothing is
+//! pressed and the call ends with `STALE_ELEMENT`.
 
 use super::*;
 use winuse_browser::ext_bridge::{bridge_error, BridgeErrorBody, ChromeExtClient};
