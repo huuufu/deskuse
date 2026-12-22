@@ -342,11 +342,15 @@ function stepRow(step) {
   return li;
 }
 function batchSummary(g) {
-  const failed = g.steps.filter((s) => s.status && s.status !== 'ok').length;
-  const parts = [stepsText(g.steps.length)];
+  const failed = g.steps.filter((s) => s.status && isFailed(s)).length;
+  // It can also end before its first step, for example when another AI app has the desktop.
+  const why = !failed && batchFailed(g) ? errorText(g.whole) : '';
+  const parts = why && !g.steps.length ? [] : [stepsText(g.steps.length)];
   if (failed) parts.push(t('web.act.failed_n', { n: numberText(failed) }));
+  if (why) parts.push(why);
   return parts.join(' · ');
 }
+const batchFailed = (g) => !!g.whole && isFailed(g.whole);
 function batchBlock(g, old) {
   const li = old || el('li', 'batch');
   if (!old) {
@@ -354,10 +358,12 @@ function batchBlock(g, old) {
     li.appendChild(el('ol', 'batch-steps'));
   }
   const running = !!g.run && !g.whole;
-  li.dataset.status = running ? 'run' : 'ok';
+  li.dataset.status = running ? 'run' : (batchFailed(g) ? 'error' : 'ok');
   const time = el('span', 'step-ms', g.whole ? msText(g.whole.elapsed_ms) : '');
   if (running) time.dataset.since = String(g.run.at);
-  li.firstChild.replaceChildren(icon('i-layers'), el('b', '', t('web.action.batch')), el('span', 'batch-sum', batchSummary(g)), time);
+  const sum = el('span', 'batch-sum', batchSummary(g));
+  sum.title = sum.textContent;
+  li.firstChild.replaceChildren(icon('i-layers'), el('b', '', t('web.action.batch')), sum, time);
   syncList(li.lastChild, g.steps, stepKey, stepStamp, stepRow);
   return li;
 }

@@ -1173,6 +1173,15 @@ mod tests {
         assert!(step.contains("Object.entries(more)"));
     }
 
+    /// A batch that ended before its first step has no step that says why.
+    #[test]
+    fn a_batch_that_failed_as_a_whole_says_why() {
+        let live = console_js("live.js");
+        assert!(function_of(live, "batchBlock").contains("(batchFailed(g) ? 'error' : 'ok')"));
+        let summary = function_of(live, "batchSummary");
+        assert!(summary.contains("!failed && batchFailed(g) ? errorText(g.whole)"));
+    }
+
     /// The body of a function at the top level of a script.
     fn function_of<'a>(script: &'a str, name: &str) -> &'a str {
         script

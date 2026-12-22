@@ -77,7 +77,7 @@ function logBatch(g, old) {
     li.append(head, el('ol', 'log-steps'));
   }
   const at = g.whole || g.steps[0];
-  const failed = g.steps.some(isFailed) || (g.whole && isFailed(g.whole));
+  const failed = g.steps.some(isFailed) || batchFailed(g);
   li.dataset.status = failed ? 'error' : 'ok';
   li.firstChild.replaceChildren(
     el('span', 'log-time', clockText(at.timestamp)), icon('i-chev', 'icon log-chev'), icon('i-layers'),

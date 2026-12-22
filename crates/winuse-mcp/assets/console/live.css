@@ -91,6 +91,7 @@
 .step[data-status="run"] .kind-ico { background: none; }
 .batch-head { display: flex; align-items: baseline; gap: .5rem; padding: .6rem .5rem .2rem; font-size: var(--gwu-text-sm); }
 .batch-head .icon { align-self: center; width: 1rem; height: 1rem; color: var(--gwu-text-muted); }
+.batch[data-status="error"] .batch-head .icon { color: var(--gwu-danger-text); }
 .batch-head b { font-weight: var(--gwu-weight-strong); }
 .batch-sum { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--gwu-text-muted); text-overflow: ellipsis; white-space: nowrap; }
 .batch { padding-bottom: .4rem; }
