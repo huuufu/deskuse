@@ -66,6 +66,7 @@ fn change(
             client.id
         ));
     }
+    let other_settings = client.has_other_settings(places, start);
     let done = match remove {
         true => client.disconnect(places, start),
         false => client.connect(places, start),
@@ -73,9 +74,13 @@ fn change(
     match (done, remove) {
         (Ok(State::NotAdded), true) => Ok("DeskUse was not in it.".into()),
         (Ok(_), true) => Ok("DeskUse is not in it any more.".into()),
+        (Ok(State::Added), false) if other_settings => Ok(
+            "starts DeskUse with this configuration file now. Its other options stay. Start it again."
+                .into(),
+        ),
         (Ok(State::Added), false) => Ok("has DeskUse already.".into()),
         (Ok(State::Moved { command }), false) => Ok(format!(
-            "starts this deskuse.exe now, instead of {command}. Its other settings stay. Start it again."
+            "its entry starts this deskuse.exe with 'serve --stdio' now. It was: {command}. Its other options stay. Start it again."
         )),
         (Ok(State::Other { command }), false) => Ok(format!(
             "added in place of {command}. Start it again, and it has the tool 'deskuse'."
@@ -104,7 +109,7 @@ fn list(here: &[Found], temporary: bool) {
         let state = match &client.state {
             State::NotAdded => "DeskUse is not in it".to_string(),
             State::Added => "has DeskUse".to_string(),
-            State::Moved { command } => format!("starts another deskuse.exe: {command}"),
+            State::Moved { command } => format!("its entry is out of date: {command}"),
             State::Other { command } => format!("its entry 'deskuse' is something else: {command}"),
             State::Unreadable { why } => format!("its file cannot be read: {why}"),
         };
@@ -167,7 +172,15 @@ mod tests {
 
         has(r#"{"command": "D:\\old\\deskuse.exe", "args": ["serve", "--stdio"]}"#);
         let said = run(true, false).unwrap();
-        assert!(said.contains(r"instead of D:\old\deskuse.exe"), "{said}");
+        assert!(said.contains(r"It was: D:\old\deskuse.exe."), "{said}");
+        let mut strict = start.clone();
+        strict
+            .args
+            .extend(["--config".into(), r"D:\strict.json".into()]);
+        let said = change(cursor, &places, &strict, true, false).unwrap();
+        assert!(said.contains("this configuration file"), "{said}");
+        let said = change(cursor, &places, &strict, true, false).unwrap();
+        assert_eq!(said, "has DeskUse already.");
         assert!(run(true, true).unwrap().contains("not in it any more"));
         assert_eq!(run(true, true).unwrap(), "DeskUse was not in it.");
 

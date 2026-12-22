@@ -25,6 +25,9 @@ const ENTRY: &str = "deskuse";
 const ADDRESSES: [&str; 3] = ["url", "httpUrl", "serverUrl"];
 /// The words that make this program a server for a client on the same PC.
 const SERVING: [&str; 2] = ["serve", "--stdio"];
+const CONFIG: &str = "--config";
+/// The end of the name of the file as it was before.
+const COPY: &str = "before-deskuse";
 
 /// What to do with a program that is not in a place of its own.
 pub const TEMPORARY: &str = "This deskuse.exe runs from a temporary folder, which Windows clears. Unpack it into a folder that stays and start it there.";
@@ -316,7 +319,7 @@ impl Start {
         let program = std::env::current_exe().context("locating deskuse.exe")?;
         let mut args = SERVING.map(String::from).to_vec();
         if let Some(config) = config {
-            args.push("--config".into());
+            args.push(CONFIG.into());
             args.push(std::path::absolute(config)?.display().to_string());
         }
         Ok(Self {
@@ -326,14 +329,51 @@ impl Start {
         })
     }
 
+    /// The file with the settings that it names, if it does.
+    fn config(&self) -> Option<&str> {
+        let at = self.args.iter().position(|arg| arg == CONFIG)?;
+        self.args.get(at + 1).map(String::as_str)
+    }
+
+    /// The arguments of an entry with what they need for this: the words that make it a server,
+    /// and the file with the settings when one is asked for. The other options stay.
+    fn on(&self, args: &[String]) -> Vec<String> {
+        let mut args = match serves(args) {
+            true => args.to_vec(),
+            false => serving(args),
+        };
+        let Some(config) = self.config() else {
+            return args;
+        };
+        let named = |arg: &String| arg == CONFIG || arg.starts_with(&format!("{CONFIG}="));
+        let at = args.iter().position(named).unwrap_or(args.len());
+        // Its value can stand in the same argument or in the next one.
+        let end = args.len().min(match args.get(at) {
+            Some(arg) if arg == CONFIG => at + 2,
+            _ => at + 1,
+        });
+        args.splice(at..end, [CONFIG.to_string(), config.to_string()]);
+        args
+    }
+
     /// What it means for DeskUse that a client starts `command` with `args`.
     fn compare(&self, places: &Places, command: &str, args: &[String]) -> State {
-        let name = |path: &str| {
-            let name = Path::new(path.trim()).file_stem().unwrap_or_default();
-            name.to_string_lossy().to_ascii_lowercase()
+        // A script of this name is something that the person has made.
+        let program = |path: &str| {
+            let path = Path::new(path.trim());
+            let runs = |end: &OsStr| end.eq_ignore_ascii_case("exe");
+            let name = path
+                .file_stem()
+                .filter(|_| path.extension().is_none_or(runs));
+            name.map(|name| name.to_string_lossy().to_ascii_lowercase())
         };
-        let command = command.to_string();
-        if name(&command) != ENTRY && name(&command) != name(&self.command) {
+        let mut command = command.to_string();
+        let name = program(&command);
+        if name.as_deref() != Some(ENTRY) && (name.is_none() || name != program(&self.command)) {
+            return State::Other { command };
+        }
+        if let Some(task) = subcommand(args).filter(|task| *task != SERVING[0]) {
+            command += &format!(" {task}");
             return State::Other { command };
         }
         match (self.is_this(places, &command), serves(args)) {
@@ -363,6 +403,19 @@ impl Start {
         let file = file.and_then(|file| real(&file));
         file.is_some() && file == real(Path::new(&self.command))
     }
+}
+
+/// What `deskuse.exe` is to do with these arguments.
+fn subcommand(args: &[String]) -> Option<&str> {
+    let mut args = args.iter().map(String::as_str);
+    while let Some(arg) = args.next() {
+        match arg {
+            CONFIG | "--lang" => drop(args.next()),
+            option if option.starts_with('-') => {}
+            task => return Some(task),
+        }
+    }
+    None
 }
 
 fn serves(args: &[String]) -> bool {
@@ -406,9 +459,20 @@ impl Client {
         }
     }
 
+    fn parsed(&self, places: &Places) -> Result<Value> {
+        self.kind.parse(without_mark(&read(&self.file(places))?))
+    }
+
+    /// Whether `start` names a file with settings, and the entry of this client another one or
+    /// none.
+    pub fn has_other_settings(&self, places: &Places, start: &Start) -> bool {
+        let args = self.parsed(places);
+        let args = args.map(|all| args_of(&all[self.kind.servers()][ENTRY]));
+        start.config().is_some() && args.is_ok_and(|args| start.on(&args) != args)
+    }
+
     pub fn state(&self, places: &Places, start: &Start) -> State {
-        let all = read(&self.file(places)).and_then(|text| self.kind.parse(without_mark(&text)));
-        match all {
+        match self.parsed(places) {
             Ok(all) => self.state_in(&all, places, start),
             Err(why) => State::Unreadable {
                 why: format!("{why:#}"),
@@ -434,16 +498,17 @@ impl Client {
 
     /// Have this client start this program. What was there tells how: nothing happens to an
     /// entry that does so already, one that starts another `deskuse.exe` gets the new place and
-    /// keeps the rest, and one that is something else is replaced. The answer is what was there.
+    /// keeps the rest, and one that is something else is replaced. A file with settings that
+    /// `start` names gets into the entry in any case. The answer is what was there.
     pub fn connect(&self, places: &Places, start: &Start) -> Result<State, NotMade> {
         if start.temporary {
             return Err(NotMade::new(Problem::Temporary, TEMPORARY));
         }
         let before = self.state(places, start);
         match (&before, self.kind) {
-            (State::Added, _) => return Ok(before),
+            (State::Added, _) if !self.has_other_settings(places, start) => return Ok(before),
             (_, Kind::ClaudeCode) => self.tell_claude(places, start, &before)?,
-            (State::Moved { .. }, _) => {
+            (State::Added | State::Moved { .. }, _) => {
                 self.change(places, start, &before, State::Added, |text| {
                     self.with_place(text, start)
                 })?
@@ -494,7 +559,7 @@ impl Client {
     fn with_place(&self, text: &str, start: &Start) -> Result<String> {
         let all = self.kind.parse(text)?;
         let args = args_of(&all[self.kind.servers()][ENTRY]);
-        let args = (!serves(&args)).then(|| serving(&args));
+        let args = Some(start.on(&args)).filter(|new| *new != args);
         if let Kind::Toml = self.kind {
             return codex::with_place(text, &start.command, args.as_deref());
         }
@@ -533,12 +598,30 @@ impl Client {
         }
         // The file may be a link to one in another folder, and has to stay that.
         let file = std::fs::canonicalize(&file).unwrap_or(file);
-        // With DeskUse in it already, the copy from before is the better one.
-        if matches!(before, State::NotAdded | State::Other { .. }) && !old.trim().is_empty() {
+        if !old.trim().is_empty() && self.is_worth_a_copy(&file, old, before) {
             keep(&file, &whole)?;
         }
         let mark = &whole[..whole.len() - old.len()];
         Ok(write(&file, &[mark, &new].concat())?)
+    }
+
+    /// Whether what is in the file belongs into the copy next to it. The copy is there for what
+    /// a person has written, so it is from before DeskUse came into the file.
+    fn is_worth_a_copy(&self, file: &Path, text: &str, before: &State) -> bool {
+        let Ok(copy) = std::fs::read_to_string(beside(file, COPY)) else {
+            // An entry that somebody has written by hand, for example.
+            return true;
+        };
+        let has_entry = |text: &str| {
+            let all = self.kind.parse(without_mark(text));
+            all.is_ok_and(|all| !all[self.kind.servers()][ENTRY].is_null())
+        };
+        match before {
+            // An entry that DeskUse has replaced is nowhere else.
+            State::NotAdded => has_entry(text) || !has_entry(&copy),
+            State::Other { .. } => true,
+            _ => false,
+        }
     }
 
     fn is_now(&self, wanted: State, places: &Places, start: &Start) -> Result<(), NotMade> {
@@ -586,13 +669,10 @@ impl Client {
         }
         run_claude(places, &["mcp", "remove", "--scope", "user", ENTRY])?;
         let added = match before {
-            State::Moved { .. } => {
+            State::Added | State::Moved { .. } => {
                 let mut entry = old.clone();
                 entry["command"] = json!(start.command);
-                let args = args_of(old);
-                if !serves(&args) {
-                    entry["args"] = json!(serving(&args));
-                }
+                entry["args"] = json!(start.on(&args_of(old)));
                 add_json(&entry)
             }
             _ => add(),
@@ -733,7 +813,7 @@ fn beside(file: &Path, end: &str) -> PathBuf {
 
 /// Keep what is in a file next to it.
 fn keep(file: &Path, text: &str) -> Result<PathBuf> {
-    let copy = beside(file, "before-deskuse");
+    let copy = beside(file, COPY);
     std::fs::write(&copy, text).with_context(|| format!("writing {}", copy.display()))?;
     Ok(copy)
 }
@@ -1022,6 +1102,7 @@ mod tests {
     }
 
     const CODEX: &str = r".codex\config.toml";
+    const CURSOR: &str = r".cursor\mcp.json";
     const PROGRAM: &str = r"C:\Tools\deskuse\deskuse.exe";
     const OLD: &str = r"D:\old\deskuse.exe";
     const TABLE: &str = "[mcp_servers.deskuse]\ncommand = 'C:\\Tools\\deskuse\\deskuse.exe'\nargs = [\"serve\", \"--stdio\"]\ntool_timeout_sec = 120\n";
@@ -1158,7 +1239,30 @@ mod tests {
         let same = same.display().to_string();
         assert_eq!(start.compare(&home.0, &same, &args), State::Added);
         assert_eq!(start.compare(&home.0, OLD, &args), moved(OLD));
-        assert_eq!(start.compare(&home.0, "npx", &args), other("npx"));
+        // What the person has made themselves is not a deskuse.exe in another place.
+        for name in ["npx", r"C:\bin\deskuse.cmd", r"D:\w\deskuse.py", ".exe"] {
+            assert_eq!(start.compare(&home.0, name, &args), other(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_program_that_is_to_do_something_else_is_no_server_of_ours() {
+        let home = Home::new("task");
+        let rate = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+            start().compare(&home.0, OLD, &args)
+        };
+        let agent = other(&format!("{OLD} guest-agent"));
+        assert_eq!(rate(&["guest-agent", "--token", "x"]), agent);
+        assert_eq!(rate(&["--config", "serve", "guest-agent"]), agent);
+        for args in [
+            &[][..],
+            &["serve"],
+            &["--lang", "ja", "serve"],
+            &["--stdio"],
+        ] {
+            assert!(matches!(rate(args), State::Moved { .. }), "{args:?}");
+        }
     }
 
     #[test]
@@ -1347,8 +1451,79 @@ mod tests {
         home.disconnect("codex").unwrap();
         assert_eq!(home.text(copy), theirs);
         assert_eq!(home.text(CODEX), "");
+        // Their entry is only in the copy now, and stays there.
         home.codex("model = 'x'\n");
-        assert_eq!(home.text(copy), "model = 'x'\n");
+        assert_eq!(home.text(copy), theirs);
+
+        std::fs::remove_file(home.0.home.join(copy)).unwrap();
+        home.codex("model = 'x'\n");
+        home.codex("model = 'y'\n");
+        assert_eq!(
+            home.text(copy),
+            "model = 'y'\n",
+            "nothing of theirs is lost"
+        );
+    }
+
+    /// Whoever has set it up by hand has an entry of their own, and no copy of it.
+    #[test]
+    fn an_entry_from_a_person_is_kept_when_it_is_taken_out() {
+        let home = Home::new("by-hand");
+        let theirs =
+            format!("{TABLE}enabled_tools = ['deskuse']\n[mcp_servers.deskuse.env]\nA = 'b'\n");
+        home.file(CODEX, &theirs);
+        assert_eq!(home.disconnect("codex").unwrap(), State::Added);
+        assert_eq!(home.text(CODEX), "");
+        assert_eq!(home.text(r".codex\config.toml.before-deskuse"), theirs);
+    }
+
+    #[test]
+    fn a_file_with_settings_that_is_asked_for_gets_into_every_entry() {
+        let strict = r"D:\work\strict.json";
+        let mut wanted = start();
+        wanted.args.extend([CONFIG.into(), strict.into()]);
+        let args = |text: &str| text.split(' ').map(String::from).collect::<Vec<_>>();
+        for (there, then) in [
+            ("serve --stdio", format!("serve --stdio --config {strict}")),
+            (
+                "serve --stdio --full-tools",
+                format!("serve --stdio --full-tools --config {strict}"),
+            ),
+            (
+                "--config C:\\a.json serve --stdio",
+                format!("--config {strict} serve --stdio"),
+            ),
+            (
+                "serve --config=C:\\a.json --stdio",
+                format!("serve --config {strict} --stdio"),
+            ),
+            (
+                "serve --stdio --config",
+                format!("serve --stdio --config {strict}"),
+            ),
+        ] {
+            assert_eq!(wanted.on(&args(there)), args(&then), "{there}");
+            assert_eq!(start().on(&args(there)), args(there), "nobody asked");
+        }
+
+        let home = Home::new("settings");
+        let cursor = Client::by_id("cursor").unwrap();
+        for file in [CODEX, CURSOR] {
+            std::fs::create_dir_all(home.0.home.join(file).parent().unwrap()).unwrap();
+        }
+        for client in [Client::by_id("codex").unwrap(), cursor] {
+            client.connect(&home.0, &start()).unwrap();
+            assert!(!client.has_other_settings(&home.0, &start()));
+            assert!(client.has_other_settings(&home.0, &wanted));
+            assert_eq!(client.connect(&home.0, &wanted).unwrap(), State::Added);
+            assert!(!client.has_other_settings(&home.0, &wanted));
+            assert!(home
+                .text(match client.id {
+                    "codex" => CODEX,
+                    _ => CURSOR,
+                })
+                .contains("strict.json"));
+        }
     }
 
     #[test]
