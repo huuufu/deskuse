@@ -783,6 +783,7 @@ impl ToolRegistry {
             settled = tokio::task::spawn_blocking(move || {
                 wait_until_settled(
                     region,
+                    hwnd,
                     patience,
                     || is_window_busy(hwnd.unwrap_or(0)),
                     || runtime.ensure_may_go_on().is_ok(),

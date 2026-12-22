@@ -515,6 +515,80 @@ pub fn window_root_hwnd(hwnd_val: isize) -> isize {
     hwnd_val
 }
 
+/// A visible top-level window: what can be read without asking it or its program anything.
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct TopLevel {
+    pub hwnd: isize,
+    /// The window it belongs to in the end: itself, or for a dialog the main window.
+    pub main: isize,
+    pub rect: Rect,
+}
+
+/// All visible top-level windows, in a fraction of a millisecond.
+#[cfg(windows)]
+pub(crate) fn top_level_windows() -> Vec<TopLevel> {
+    unsafe extern "system" fn note(hwnd: HWND, list: LPARAM) -> BOOL {
+        let list = &mut *(list.0 as *mut Vec<TopLevel>);
+        let mut at = RECT::default();
+        if IsWindowVisible(hwnd).as_bool() && GetWindowRect(hwnd, &mut at).is_ok() {
+            list.push(TopLevel {
+                hwnd: hwnd.0 as isize,
+                main: main_window_of(hwnd.0 as isize),
+                rect: Rect::new(at.left, at.top, at.right, at.bottom),
+            });
+        }
+        BOOL(1)
+    }
+    let mut list: Vec<TopLevel> = Vec::with_capacity(256);
+    // SAFETY: the callback gets the list back that is passed here, only during the call.
+    unsafe {
+        let _ = EnumWindows(Some(note), LPARAM(&raw mut list as isize));
+    }
+    list
+}
+
+/// The window a dialog or a menu belongs to in the end; an ordinary window is its own.
+#[cfg(windows)]
+pub(crate) fn main_window_of(hwnd: isize) -> isize {
+    // SAFETY: a plain call.
+    let main = unsafe { GetAncestor(HWND(hwnd as *mut std::ffi::c_void), GA_ROOTOWNER) };
+    if main.0.is_null() {
+        hwnd
+    } else {
+        main.0 as isize
+    }
+}
+
+/// The top-level window at a point of the screen, 0 when there is none.
+#[cfg(windows)]
+pub(crate) fn top_level_window_at((x, y): (i32, i32)) -> isize {
+    // SAFETY: plain calls.
+    unsafe {
+        let there = WindowFromPoint(POINT { x, y });
+        if there.0.is_null() {
+            0
+        } else {
+            GetAncestor(there, GA_ROOT).0 as isize
+        }
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn foreground_window() -> isize {
+    // SAFETY: a plain call.
+    unsafe { GetForegroundWindow().0 as isize }
+}
+
+/// The process a window belongs to, 0 when the window is gone.
+#[cfg(windows)]
+pub(crate) fn pid_of(hwnd: isize) -> u32 {
+    let mut pid = 0;
+    // SAFETY: fills in the number.
+    unsafe { GetWindowThreadProcessId(HWND(hwnd as *mut std::ffi::c_void), Some(&mut pid)) };
+    pid
+}
+
 /// Check whether `candidate_hwnd` belongs to the same top-level window or owner/modal chain as `target_hwnd`.
 /// Unlike a PID check, two independent top-level windows of the same process (e.g. two Chrome windows)
 /// return `false`.

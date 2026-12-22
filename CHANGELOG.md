@@ -57,6 +57,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `point` shows the person where something is: the drawn pointer goes there and
   a frame marks it, with a few words of the AI. Nothing is clicked or moved, so
   it also works while the AI may only look.
+- Only the program that is worked with decides when the picture after an action
+  is taken. A progress sign that turns in another window, or a clock, no longer
+  holds it up.
 - Live overlay: while the AI works, DeskUse draws a pointer of its own that flies
   to where the AI acts, with a soft light around it and the words "Controlling
   the pointer". Clicks, drags, scrolling, typing and shortcuts each have their

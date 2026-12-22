@@ -203,9 +203,10 @@ impl ToolRegistry {
                 Some(window) => get_window_info(window.hwnd).map_or(window.rect, |w| w.rect),
                 None => self.region_of(None),
             };
+            let hwnd = window.map(|w| w.hwnd);
             let runtime = Arc::clone(&self.runtime);
             seen = tokio::task::spawn_blocking(move || {
-                wait_for_change(region, left, || runtime.ensure_can_act().is_ok())
+                wait_for_change(region, hwnd, left, || runtime.ensure_can_act().is_ok())
             })
             .await
             .ok()

@@ -58,6 +58,10 @@ static STATE: Mutex<State> = Mutex::new(State::Closed);
 /// The connection broke: the screen mode changed, or another desktop is on the screen.
 struct Lost;
 
+/// Which connection it is. What has changed is only known as long as one lasts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Connection(u64);
+
 struct Desktop {
     factory: IDXGIFactory1,
     outputs: Vec<Output>,
@@ -126,15 +130,17 @@ fn close_when_idle(id: u64) {
 
 /// Use the connection if there is one. A lost one is closed and opened again in the
 /// background.
-fn with_desktop<T>(use_it: impl FnOnce(&mut Desktop) -> Result<Option<T>, Lost>) -> Option<T> {
+fn with_desktop<T>(
+    use_it: impl FnOnce(Connection, &mut Desktop) -> Result<Option<T>, Lost>,
+) -> Option<T> {
     let mut state = STATE.lock();
-    let State::Open(_, desktop) = &mut *state else {
+    let State::Open(id, desktop) = &mut *state else {
         drop(state);
         warm_up();
         return None;
     };
     desktop.used = Instant::now();
-    match use_it(desktop) {
+    match use_it(Connection(*id), desktop) {
         Ok(result) => result,
         Err(Lost) => {
             *state = State::Closed;
@@ -150,20 +156,19 @@ pub(crate) fn grab(rect: Rect) -> Option<Vec<u8>> {
     if !rect.is_valid() {
         return None;
     }
-    with_desktop(|desktop| desktop.grab(rect))
+    with_desktop(|_, desktop| desktop.grab(rect))
 }
 
-/// Forget what has changed so far. The next [`next_change`] reports only what comes after
-/// this. False when changes cannot be seen here.
-pub(crate) fn forget_changes() -> bool {
-    with_desktop(|desktop| {
+/// Forget what has changed so far. The next [`next_change`] with the connection that is
+/// returned reports only what comes after this. `None` when changes cannot be seen here.
+pub(crate) fn forget_changes() -> Option<Connection> {
+    with_desktop(|connection, desktop| {
         desktop.check()?;
         for output in &mut desktop.outputs {
             output.catch_up()?;
         }
-        Ok(Some(()))
+        Ok(Some(connection))
     })
-    .is_some()
 }
 
 /// What happened on the screen.
@@ -176,10 +181,20 @@ pub(crate) enum Change {
 
 /// Wait at most `wait` for a change inside `region`. Only pixels that really look different
 /// count: many programs draw the same picture again, and the overlay, which no screenshot
-/// contains, moves too. `None` when changes cannot be seen here.
-pub(crate) fn next_change(region: Rect, wait: Duration) -> Option<Change> {
-    with_desktop(|desktop| {
+/// contains, moves too. `counts` can leave places out of account. `None` when changes cannot be
+/// seen here: there is no connection, it is another one than `since`, or `region` lies on a
+/// monitor that is not watched.
+pub(crate) fn next_change(
+    since: Connection,
+    region: Rect,
+    wait: Duration,
+    counts: &dyn Fn(Rect) -> bool,
+) -> Option<Change> {
+    with_desktop(|connection, desktop| {
         desktop.check()?;
+        if connection != since || !desktop.sees(region) {
+            return Ok(None);
+        }
         let mut parts: Vec<&mut Output> = desktop
             .outputs
             .iter_mut()
@@ -193,7 +208,7 @@ pub(crate) fn next_change(region: Rect, wait: Duration) -> Option<Change> {
             for output in &mut parts {
                 let wait = if alone { left.as_millis() as u32 } else { 0 };
                 for place in output.next(wait)?.into_iter().flatten() {
-                    if let Some(inside) = place.intersection(region) {
+                    if let Some(inside) = place.intersection(region).filter(|p| counts(*p)) {
                         seen = Some(seen.map_or(inside, |s| s.union(inside)));
                     }
                 }
@@ -201,7 +216,7 @@ pub(crate) fn next_change(region: Rect, wait: Duration) -> Option<Change> {
             if let Some(place) = seen {
                 return Ok(Some(Change::At(place)));
             }
-            if left.is_zero() || parts.is_empty() {
+            if left.is_zero() {
                 return Ok(Some(Change::Nothing));
             }
             if !alone {
@@ -243,15 +258,21 @@ impl Desktop {
         }
     }
 
-    fn grab(&mut self, rect: Rect) -> Result<Option<Vec<u8>>, Lost> {
-        self.check()?;
-        let covered: i64 = self
+    /// Whether everything of `rect` that is on a monitor can be seen from here. A monitor that
+    /// stands upright, or one its driver does not hand out, cannot.
+    fn sees(&self, rect: Rect) -> bool {
+        let seen: i64 = self
             .outputs
             .iter()
             .filter_map(|o| o.rect.intersection(rect))
             .map(|r| r.area())
             .sum();
-        if covered == 0 || (covered < rect.area() && !self.all) {
+        seen > 0 && (seen >= rect.area() || self.all)
+    }
+
+    fn grab(&mut self, rect: Rect) -> Result<Option<Vec<u8>>, Lost> {
+        self.check()?;
+        if !self.sees(rect) {
             return Ok(None);
         }
         for output in &mut self.outputs {

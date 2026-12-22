@@ -4,7 +4,9 @@
 //! button that only changes its colour and too short for a menu that slides open. So the
 //! changes on the screen are watched: wait for the first one, then for a moment without any.
 //!
-//! Three things keep that from waiting for nothing:
+//! Four things keep that from waiting for nothing:
+//! * only the program that is worked with counts, and what it brings to the front: a progress
+//!   sign that turns in another window has nothing to do with the action;
 //! * a blinking text cursor is not a change;
 //! * a program that is still working (its window does not answer, or the pointer says so) gets
 //!   more time, also when nothing has changed yet;
@@ -19,8 +21,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use winuse_common::Rect;
 
-use crate::dpi::is_window_answering;
-use crate::duplication::{forget_changes, next_change, Change};
+use crate::dpi::{
+    foreground_window, is_window_answering, main_window_of, pid_of, top_level_window_at,
+    top_level_windows, TopLevel,
+};
+use crate::duplication::{forget_changes, next_change, Change, Connection};
 
 /// Without any change by then, the action had no visible effect.
 const FIRST_CHANGE_MS: f64 = 140.0;
@@ -175,19 +180,94 @@ struct Animated {
 }
 
 static ANIMATED: Mutex<Option<Animated>> = Mutex::new(None);
+/// What there was at the last [`watch_from_now`]. `None` when changes could not be watched.
+static BEFORE: Mutex<Option<Before>> = Mutex::new(None);
+/// When the screen was last seen to be at rest.
+static AT_REST: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// What there was right before an action.
+#[derive(Debug, Clone)]
+struct Before {
+    /// Changes are only known as long as this connection lasts.
+    connection: Connection,
+    front: isize,
+    windows: Vec<TopLevel>,
+}
 
 /// Call this right before an action: what has changed on the screen so far is not its effect.
 /// False when changes cannot be watched here (yet).
 pub fn watch_from_now() -> bool {
-    forget_changes()
+    let before = forget_changes().map(|connection| Before {
+        connection,
+        front: foreground_window(),
+        windows: top_level_windows(),
+    });
+    let watched = before.is_some();
+    *BEFORE.lock() = before;
+    watched
+}
+
+/// Whose changes are the effect of an action on a window.
+struct Concerned<'a> {
+    /// The process, and the main window, of the one that is acted on.
+    pid: u32,
+    main: isize,
+    before: &'a Before,
+}
+
+impl<'a> Concerned<'a> {
+    /// `None` when any change counts.
+    fn by(window: Option<isize>, before: &'a Before) -> Option<Self> {
+        let hwnd = window.filter(|&h| h != 0)?;
+        let pid = pid_of(hwnd);
+        (pid != 0).then(|| Self {
+            pid,
+            main: main_window_of(hwnd),
+            before,
+        })
+    }
+
+    fn at(&self, place: Rect) -> bool {
+        let (right, bottom) = (place.right - 1, place.bottom - 1);
+        [
+            place.center(),
+            (place.left, place.top),
+            (right, place.top),
+            (place.left, bottom),
+            (right, bottom),
+        ]
+        .into_iter()
+        .any(|point| {
+            let there = top_level_window_at(point);
+            self.concerns(point, there, pid_of(there), foreground_window())
+        })
+    }
+
+    /// Whether a change at this point has to do with the action. `there` is the window that is
+    /// at the point now: one of the program, one that has come to the front, or one that was
+    /// not there before. Where the window itself was, or a dialog of it, any change counts: it
+    /// may have been closed, and what was behind it shows.
+    fn concerns(&self, (x, y): (i32, i32), there: isize, its_pid: u32, front: isize) -> bool {
+        let inside = |r: Rect| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+        let windows = &self.before.windows;
+        there == 0
+            || its_pid == self.pid
+            || (there == front && front != self.before.front)
+            || !windows.iter().any(|w| w.hwnd == there)
+            || windows
+                .iter()
+                .any(|w| w.main == self.main && inside(w.rect))
+    }
 }
 
 /// Wait until `region` has come to rest. Call [`watch_from_now`] right before the action, so
-/// that only its own effect counts. `busy` tells whether the program is
-/// still working, `carry_on` whether to go on at all. `None` when the changes on this screen
-/// cannot be watched.
+/// that only its own effect counts. With `window`, only changes in the program it belongs to
+/// count, and in windows that have opened or come to the front since. `busy` tells whether
+/// the program is still working, `carry_on` whether to go on at all. `None` when the changes on
+/// this screen cannot be watched.
 pub fn wait_until_settled(
     region: Rect,
+    window: Option<isize>,
     patience: Patience,
     busy: impl Fn() -> bool,
     carry_on: impl Fn() -> bool,
@@ -199,12 +279,15 @@ pub fn wait_until_settled(
         .as_ref()
         .filter(|a| a.seen.elapsed() < REMEMBER)
         .map(|a| a.place);
+    let before = BEFORE.lock().clone()?;
     let mut judge = Judge::new(region, patience, animated);
+    let concerned = Concerned::by(window, &before);
+    let counts = |place: Rect| concerned.as_ref().is_none_or(|c| c.at(place));
     let mut wait = 1.0;
     let at_rest = loop {
         // In slices, so that a stop does not have to wait.
         let slice = Duration::from_secs_f64(f64::min(wait, 40.0) / 1_000.0);
-        if let Change::At(place) = next_change(region, slice)? {
+        if let Change::At(place) = next_change(before.connection, region, slice, &counts)? {
             judge.change(now(), place);
         }
         if !carry_on() {
@@ -212,7 +295,10 @@ pub fn wait_until_settled(
         }
         match judge.verdict(now(), &busy) {
             Verdict::Wait(ms) => wait = ms,
-            Verdict::AtRest => break true,
+            Verdict::AtRest => {
+                *AT_REST.lock() = Some(Instant::now());
+                break true;
+            }
             Verdict::StillMoving => break false,
         }
     };
@@ -229,14 +315,24 @@ pub fn wait_until_settled(
     })
 }
 
-/// Wait at most `limit` for something in `region` to look different. What has changed since
+/// Wait at most `limit` for something in `region` to look different, with `window` only what
+/// concerns it, as for [`wait_until_settled`]. What has changed since
 /// [`watch_from_now`] or the last wait counts, so nothing is missed in between. A text cursor
 /// does not count. `None` when the changes on this screen cannot be watched.
-pub fn wait_for_change(region: Rect, limit: Duration, carry_on: impl Fn() -> bool) -> Option<bool> {
+pub fn wait_for_change(
+    region: Rect,
+    window: Option<isize>,
+    limit: Duration,
+    carry_on: impl Fn() -> bool,
+) -> Option<bool> {
     let until = Instant::now() + limit;
+    let before = BEFORE.lock().clone()?;
+    let concerned = Concerned::by(window, &before);
+    let counts = |place: Rect| concerned.as_ref().is_none_or(|c| c.at(place));
     loop {
         let left = until.saturating_duration_since(Instant::now());
-        match next_change(region, left.min(Duration::from_millis(40)))? {
+        let slice = left.min(Duration::from_millis(40));
+        match next_change(before.connection, region, slice, &counts)? {
             Change::At(place) if !is_caret(place) => return Some(true),
             _ if left.is_zero() || !carry_on() => return Some(false),
             _ => {}
@@ -275,6 +371,46 @@ mod tests {
 
     fn at(x: i32, y: i32, w: i32, h: i32) -> Rect {
         Rect::new(x, y, x + w, y + h)
+    }
+
+    /// A spinner that turned in another program made every action wait for the longest time,
+    /// and the answer said that the screen kept changing.
+    #[test]
+    fn only_what_has_to_do_with_the_program_counts() {
+        let window = |hwnd: isize, main: isize, rect: Rect| TopLevel { hwnd, main, rect };
+        let before = Before {
+            connection: Connection::default(),
+            front: 10,
+            windows: vec![
+                window(11, 10, at(300, 300, 200, 100)),
+                window(10, 10, at(100, 100, 800, 600)),
+                window(20, 20, at(0, 0, 1920, 1000)),
+            ],
+        };
+        let editor = Concerned {
+            pid: 1,
+            main: 10,
+            before: &before,
+        };
+        let (inside, outside) = ((400, 350), (1500, 500));
+        assert!(editor.concerns(inside, 10, 1, 10));
+        assert!(!editor.concerns(outside, 20, 2, 10), "another program");
+        assert!(editor.concerns(outside, 30, 2, 10), "a window that is new");
+        assert!(editor.concerns(outside, 20, 2, 20), "it came to the front");
+        assert!(editor.concerns(outside, 12, 1, 10), "a menu of the program");
+        assert!(editor.concerns(inside, 20, 2, 10), "it was closed there");
+        assert!(editor.concerns(outside, 0, 0, 10), "nobody knows");
+        // The window in front does not count when it was in front before, and is another one.
+        let behind = Concerned {
+            pid: 2,
+            main: 20,
+            before: &before,
+        };
+        assert!(behind.concerns(outside, 20, 2, 10));
+        assert!(
+            behind.concerns(inside, 10, 1, 10),
+            "it lies over the window"
+        );
     }
 
     /// Play changes (time, place) against a judge that looks when it said it would. Returns

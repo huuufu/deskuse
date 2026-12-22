@@ -678,7 +678,7 @@ fn warm_up() {
 fn settle(patience: Patience, after: impl FnOnce() + Send + 'static) -> Settled {
     assert!(watch_from_now());
     let acting = std::thread::spawn(after);
-    let settled = wait_until_settled(PLACE, patience, || false, || true).unwrap();
+    let settled = wait_until_settled(PLACE, None, patience, || false, || true).unwrap();
     acting.join().unwrap();
     settled
 }

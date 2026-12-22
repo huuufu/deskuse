@@ -336,6 +336,7 @@ impl IsolationDriver for HostDriver {
                     .then(|| {
                         wait_until_settled(
                             virtual_screen_rect(),
+                            Some(hwnd),
                             Patience::BetweenSteps,
                             || is_window_busy(hwnd),
                             || rt.ensure_may_go_on().is_ok(),
