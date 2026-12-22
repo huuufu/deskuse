@@ -6,9 +6,11 @@ use serde::Serialize;
 use tokio::sync::{broadcast, oneshot};
 use uuid::Uuid;
 use winuse_common::{
-    ApprovalDecisionKind, ApprovalResolution, ApprovalTicket, RuntimeEvent, RuntimeState,
-    UtcTimestamp, WinUseError, WinUseResult,
+    ApprovalDecisionKind, ApprovalResolution, ApprovalTicket, LocalizedText, RuntimeEvent,
+    RuntimeState, UtcTimestamp, WinUseError, WinUseResult,
 };
+
+use crate::asking::{action_in_words, rule_in_words};
 
 struct PendingApproval {
     ticket: ApprovalTicket,
@@ -333,19 +335,23 @@ impl ApprovalBroker {
         let opened_generation = self.runtime.stop_generation();
 
         let ticket_id = Uuid::new_v4().to_string();
-        let ticket = ApprovalTicket {
+        let risk_rule = risk_rule.into();
+        let mut ticket = ApprovalTicket {
             ticket_id: ticket_id.clone(),
             created_at: UtcTimestamp::now(),
             tool_name: tool_name.into(),
             summary: summary.into(),
+            said: LocalizedText::default(),
             reason: reason.into(),
-            risk_rule: risk_rule.into(),
+            why: rule_in_words(&risk_rule),
+            risk_rule,
             target_process: target_process.into(),
             target_window_title: target_window_title.into(),
             grant_scope_key,
             timeout_sec,
             preview_image_b64,
         };
+        ticket.said = action_in_words(&ticket);
 
         let (tx, mut rx) = oneshot::channel();
         self.pending.insert(
@@ -674,8 +680,10 @@ mod tests {
             created_at: UtcTimestamp::now(),
             tool_name: "shell_start".to_string(),
             summary: "run: Remove-Item z".to_string(),
+            said: LocalizedText::default(),
             reason: "cleanup".to_string(),
             risk_rule: "high_risk_shell_command".to_string(),
+            why: LocalizedText::default(),
             target_process: "system".to_string(),
             target_window_title: String::new(),
             grant_scope_key: Some("shell:mutating".to_string()),

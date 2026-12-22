@@ -22,53 +22,8 @@ function resolveApproval(id, decision, btn, why) {
   if (decision === 'deny' && why) body.feedback = why;
   return post('/api/local/approvals/' + encodeURIComponent(id), body, btn);
 }
-// The server says what is asked for in a line for the log. Here are those lines as sentences in
-// the language of the page. What a line quotes is taken over whole.
-const named = (name) => t('web.ask.named', { name: name });
-const spot = (x, y) => t('web.ask.point', { x: x, y: y });
-const chord = (keys) => t('web.ask.press', { keys: keys.split('+').map((k) => k.charAt(0).toUpperCase() + k.slice(1)).join(' + ') });
-const CLICKS = { left1: 'web.ask.click', left2: 'web.ask.click_double', right1: 'web.ask.click_right' };
-const ASKS = [
-  [/^click (\w+) x(\d+)(?: on (?:#\d+ )?'(.*)')?(?: at \((-?\d+), (-?\d+)\))?$/s, (m) => CLICKS[m[1] + m[2]] && (m[3] || m[4]) && t(CLICKS[m[1] + m[2]], { what: m[3] ? named(m[3]) : spot(m[4], m[5]) })],
-  [/^click-to-focus \((-?\d+), (-?\d+)\)/, (m) => t('web.ask.click', { what: spot(m[1], m[2]) })],
-  [/^click '(.+)' in Chrome$/s, (m) => t('web.ask.click', { what: named(m[1]) })],
-  [/^tick '(.+)' in Chrome$/s, (m) => t('web.ask.tick', { what: named(m[1]) })],
-  [/^type (\d+) char(?:s \(enter=(\w+)\)|acters in Chrome)$/, (m) => t(m[2] === 'true' ? 'web.ask.type_enter' : 'web.ask.type', { n: numberText(m[1]) })],
-  [/^hotkey (.+)$/, (m) => chord(m[1])],
-  [/^press (.+) in Chrome$/, (m) => chord(m[1])],
-  [/^drag \((-?\d+),(-?\d+)\) -> \((-?\d+),(-?\d+)\)$/, (m) => t('web.ask.drag', { a: m[1] + ', ' + m[2], b: m[3] + ', ' + m[4] })],
-  [/^close hwnd=/, (m, a) => t('web.ask.close', { what: named(a.target_window_title || a.target_process) })],
-  [/^launch (?:'([^']*)'$)?/, (m, a) => t('web.ask.launch', { what: m[1] || a.summary.slice(7) })],
-  [/^cwd: (.+)$/s, (m) => t('web.ask.folder', { what: m[1] })],
-  [/^(?:open|navigate Chrome to) '(.+?)'(?: in Chrome)?$/s, (m) => t('web.ask.open', { what: m[1] })],
-  [/^switch isolation mode from '(.*)' to '(.*)'$/, (m) => t('web.ask.mode', { a: m[1], b: m[2] })],
-  [/^run JavaScript in (.*?):\n(.*)$/s, (m) => t('web.ask.js', { site: m[1] }) + '\n' + m[2]],
-  [/^upload (\d+) file\(s\) to (.*?):\n(.*)$/s, (m) => t('web.ask.upload', { n: numberText(m[1]), site: m[2] }) + '\n' + m[3]],
-  [/^answer OK to "(.*)" in Chrome$/s, (m) => t('web.ask.dialog', { what: named(m[1]) })],
-  [/^set a form field in Chrome$/, () => t('web.ask.field')],
-  [/^stdin\([^)]*\): (.*)$/s, (m) => m[1]]
-];
-// What is asked for, whole. A command stands alone, without the word the log puts before it.
-function requestText(a) {
-  const text = String(a.summary || '');
-  for (const [form, say] of ASKS) {
-    const m = form.exec(text), said = m && say(m, a);
-    if (said) return said;
-  }
-  return actionName(a) === 'shell_start' ? text.replace(/^run: /, '') : text;
-}
-// Why DeskUse asks, by the name of the rule that made it ask.
-const RULES = {
-  high_risk_process_click: 'web.rule.process', high_risk_process_type: 'web.rule.process',
-  high_risk_element_click: 'web.rule.element', high_risk_element_key: 'web.rule.element',
-  messaging_send_enter: 'web.rule.send', messaging_send_hotkey: 'web.rule.send',
-  high_risk_hotkey: 'web.rule.hotkey', window_close: 'web.rule.close', isolation_mode_switch: 'web.rule.mode',
-  loopback_url_launch: 'web.rule.loopback', loopback_url_navigate: 'web.rule.loopback',
-  script_interpreter_launch: 'web.rule.script', whitelisted_app_risky_args: 'web.rule.script', non_whitelisted_app_launch: 'web.rule.app',
-  shell_input_control: 'web.rule.input', high_risk_shell_command: 'web.rule.shell',
-  activation_key_unverified: 'web.rule.blind', chrome_frame_unresolved: 'web.rule.blind',
-  chrome_upload: 'web.rule.upload', chrome_javascript: 'web.rule.js'
-};
+// What is asked for, whole, as a sentence in the language of the page.
+const requestText = (a) => I18N.pick(a.said, String(a.summary || ''));
 function buildApproval(a) {
   const node = $('tplApproval').content.firstElementChild.cloneNode(true);
   const id = String(a.ticket_id || '');
@@ -112,7 +67,7 @@ function renderApprovals() {
     show(q('.a-program').parentNode, !!a.target_process && a.target_process !== 'system');
     setText(q('.a-window'), String(a.target_window_title || ''));
     show(q('.a-window-row'), !!a.target_window_title);
-    setText(q('.a-rule'), RULES[a.risk_rule] ? t(RULES[a.risk_rule]) : String(a.risk_rule || '').replace(/_/g, ' '));
+    setText(q('.a-rule'), I18N.pick(a.why, String(a.risk_rule || '').replace(/_/g, ' ')));
     setText(q('.a-reason'), String(a.reason || t('web.approval.no_reason')));
     show(q('.a-reason-note'), !!a.reason);
     // "Allow similar" exists only for actions that can get a grant.

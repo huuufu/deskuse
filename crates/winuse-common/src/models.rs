@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::clock::UtcTimestamp;
+use crate::i18n::LocalizedText;
 
 /// Bounds of a mouse drag's duration. The tool schema advertises exactly this range; the tool
 /// layer and the input layer both clamp to it (the guest agent receives the value directly).
@@ -340,9 +341,17 @@ pub struct ApprovalTicket {
     pub ticket_id: String,
     pub created_at: UtcTimestamp,
     pub tool_name: String,
+    /// The action in the words of the log.
     pub summary: String,
+    /// The action as a sentence, for the person.
+    #[serde(default)]
+    pub said: LocalizedText,
+    /// Why the model wants it, in its own words.
     pub reason: String,
     pub risk_rule: String,
+    /// Why DeskUse asks. Empty for a rule without words of its own.
+    #[serde(default, skip_serializing_if = "LocalizedText::is_empty")]
+    pub why: LocalizedText,
     pub target_process: String,
     pub target_window_title: String,
     pub grant_scope_key: Option<String>,

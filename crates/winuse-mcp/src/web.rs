@@ -1438,9 +1438,8 @@ mod tests {
         assert!(approvals.contains("const APPROVE_SETTLE_MS = 800;"));
     }
 
-    /// A request is a sentence in the language of the page, and so is the reason why DeskUse
-    /// asks. The rules are listed by the name the policy gives them; the line of the server
-    /// stays readable under the details.
+    /// Every rule that makes DeskUse ask says why in words. The rules are listed by the name the
+    /// policy gives them; the line of the server stays readable under the details.
     #[test]
     fn every_rule_that_asks_is_explained() {
         let approvals = console_js("approvals.js");
@@ -1456,8 +1455,10 @@ mod tests {
         }
         assert!(rules.len() > 15, "{rules:?}");
         for rule in rules {
-            assert!(approvals.contains(&format!("{rule}: 'web.rule.")), "{rule}");
+            let why = winuse_security::rule_in_words(&rule);
+            assert!(!why.is_empty(), "{rule}");
         }
+        assert!(approvals.contains("setText(q('.a-rule'), I18N.pick(a.why, "));
         assert!(approvals.contains("'\\n' + String(a.summary || ''));"));
         assert!(CONSOLE_HTML.contains("<p class=\"mono a-raw\"></p>"));
     }
@@ -1469,15 +1470,9 @@ mod tests {
     fn an_approval_shows_the_whole_command() {
         let approvals = console_js("approvals.js");
         assert!(approvals.contains("setText(q('.approval-summary'), requestText(a));"));
-        let request_code = approvals
-            .split("function requestText(")
-            .nth(1)
-            .and_then(|rest| rest.split("\n}").next())
-            .expect("requestText");
-        assert!(request_code.contains("const text = String(a.summary || '');"));
-        assert!(request_code.contains(
-            "return actionName(a) === 'shell_start' ? text.replace(/^run: /, '') : text;"
-        ));
+        // The sentence comes from the server, which tests that it holds all of the command.
+        assert!(approvals
+            .contains("const requestText = (a) => I18N.pick(a.said, String(a.summary || ''));"));
         assert!(CONSOLE_HTML.contains("data-i18n=\"web.approval.more\""));
         let page = console_page(Locale::EN);
         let rule = page

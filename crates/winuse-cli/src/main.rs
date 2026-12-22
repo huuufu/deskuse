@@ -89,10 +89,10 @@ enum Commands {
         /// Override tunnel mode: auto | tsnet | tailscale | quick | named | none
         #[arg(long, value_enum)]
         tunnel: Option<CliTunnelMode>,
-        /// Disable Win32 global hotkey / human-yield hooks / amber border (headless mode)
+        /// Run without the emergency-stop hotkeys, the hooks that notice you at the mouse and keyboard, and the live overlay
         #[arg(long)]
         no_guards: bool,
-        /// Disable native Win32 MessageBox approval popups (use web console /ui instead)
+        /// Do not ask for approvals in a Windows dialog (answer them in the console; with --stdio they are denied when the time is over)
         #[arg(long)]
         no_native_dialog: bool,
         /// Disable native Windows system tray icon
@@ -470,17 +470,17 @@ async fn main() -> Result<()> {
             let shell = ShellManager::new();
             let shell_for_shutdown = Arc::clone(&shell);
 
-            if !cfg.autonomous_mode && !no_native_dialog && !stdio {
+            // A server that an app has started has no console: the dialog is the only place
+            // to answer there.
+            if !cfg.autonomous_mode && !no_native_dialog {
                 let broker_ref = Arc::clone(&approvals);
                 let runtime_for_dialog = Arc::clone(&runtime);
                 let ttl = policy.session_grant_ttl_sec();
                 approvals.set_native_prompt_hook(move |ticket| {
                     let question = ApprovalQuestion {
                         locale,
-                        summary: &ticket.summary,
-                        reason: &ticket.reason,
-                        rule: &ticket.risk_rule,
-                        seconds: ticket.timeout_sec,
+                        ticket: &ticket,
+                        console: !(stdio || is_stdio),
                     };
                     let id = &ticket.ticket_id;
                     let answer =

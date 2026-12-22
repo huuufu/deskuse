@@ -5,31 +5,56 @@
 //! answer to Enter, to Esc, to closing the window and to no answer at all, and the question
 //! goes away when it was answered somewhere else or nobody waits for the answer any more.
 
-use winuse_common::{ApprovalDecisionKind, Locale};
+use winuse_common::{ApprovalDecisionKind, ApprovalTicket, Locale};
 
 /// What the person is asked.
 pub struct ApprovalQuestion<'a> {
     pub locale: Locale,
-    /// What is going to happen: a command, or what is clicked.
-    pub summary: &'a str,
-    /// Why, in the words of the model. May be empty.
-    pub reason: &'a str,
-    /// The rule of the policy that asks for an approval.
-    pub rule: &'a str,
-    /// Without an answer the action is denied after so many seconds.
-    pub seconds: u64,
+    pub ticket: &'a ApprovalTicket,
+    /// The server has a console, which shows the whole text and can allow similar actions.
+    pub console: bool,
 }
 
 impl ApprovalQuestion<'_> {
-    /// Both texts at a length that fits. A dialog grows with its text and cannot scroll: a long
-    /// command would push the buttons off the screen. It gets the beginning and the end, and
-    /// says where the whole text is.
-    fn texts(&self) -> (String, String) {
-        let cut = |hidden: usize| self.locale.tf("dialog.approval_cut", &[("count", &hidden)]);
-        (
-            dialog_text(self.summary, 900, 600, 250, cut),
-            dialog_text(self.reason, 400, 300, 60, cut),
-        )
+    /// What is going to happen and where, why DeskUse asks, and why the model wants it. A
+    /// dialog grows with its text and cannot scroll: a long command would push the buttons off
+    /// the screen. It gets the beginning and the end, and a note about the rest.
+    fn content(&self) -> String {
+        let (locale, ticket) = (self.locale, self.ticket);
+        let note = if self.console {
+            "dialog.approval_cut"
+        } else {
+            "dialog.approval_cut_here"
+        };
+        let cut = |hidden: usize| locale.tf(note, &[("count", &hidden)]);
+        let mut parts = vec![dialog_text(ticket.said.resolve(locale), 900, 600, 250, cut)];
+        let (title, program) = (&ticket.target_window_title, &ticket.target_process);
+        if !title.trim().is_empty() {
+            let title = dialog_text(title, 120, 90, 20, |_| "\u{2026}".into());
+            let place = [("title", &title as _), ("program", program as _)];
+            parts.push(locale.tf("dialog.approval_window", &place));
+        }
+        let why = ticket.why.resolve(locale);
+        if !why.is_empty() {
+            parts.push(why.to_string());
+        }
+        let reason = dialog_text(&ticket.reason, 400, 300, 60, cut);
+        if !reason.trim().is_empty() {
+            let reason = reason.trim();
+            parts.push(locale.tf("dialog.approval_reason", &[("reason", &reason)]));
+        }
+        parts.join("\n\n")
+    }
+
+    /// What stands behind "Details".
+    fn details(&self) -> String {
+        let rule = [("risk_rule", &self.ticket.risk_rule as _)];
+        let mut text = self.locale.tf("dialog.approval_rule", &rule);
+        if self.console {
+            text.push('\n');
+            text.push_str(self.locale.t("dialog.approval_similar"));
+        }
+        text
     }
 }
 
@@ -198,35 +223,23 @@ mod windows_dialog {
     ) -> Option<ApprovalDecisionKind> {
         let show = task_dialog()?;
         let t = |key: &'static str| question.locale.t(key);
-        let (summary, reason) = question.texts();
-        let reason = reason.trim();
+        let seconds = question.ticket.timeout_sec;
         let mut open = Open {
             question,
             still_open,
-            until: Instant::now() + Duration::from_secs(question.seconds),
-            shown: question.seconds,
+            until: Instant::now() + Duration::from_secs(seconds),
+            shown: seconds,
         };
-        let content = if reason.is_empty() {
-            summary
-        } else {
-            let why = question
-                .locale
-                .tf("dialog.approval_reason", &[("reason", &reason)]);
-            format!("{summary}\n\n{why}")
-        };
-        let rule = question
-            .locale
-            .tf("dialog.approval_rule", &[("risk_rule", &question.rule)]);
         let (title, main) = (
             wide(t("title.approval_dialog")),
             wide(t("dialog.approval_question")),
         );
-        let (content, rule) = (wide(&content), wide(&rule));
+        let (content, details) = (wide(&question.content()), wide(&question.details()));
         let (more, less) = (
             wide(t("dialog.approval_more")),
             wide(t("dialog.approval_less")),
         );
-        let footer = wide(&open.footer(question.seconds));
+        let footer = wide(&open.footer(seconds));
         let (allow, deny) = (
             wide(t("dialog.approval_allow")),
             wide(t("dialog.approval_deny")),
@@ -249,7 +262,7 @@ mod windows_dialog {
             cButtons: buttons.len() as u32,
             pButtons: buttons.as_ptr(),
             nDefaultButton: DENY,
-            pszExpandedInformation: PCWSTR(rule.as_ptr()),
+            pszExpandedInformation: PCWSTR(details.as_ptr()),
             pszExpandedControlText: PCWSTR(less.as_ptr()),
             pszCollapsedControlText: PCWSTR(more.as_ptr()),
             pszFooter: PCWSTR(footer.as_ptr()),
@@ -300,7 +313,7 @@ mod windows_dialog {
                     let icon = icon(size).0 as isize;
                     SendMessageW(dialog, WM_SETICON, WPARAM(which as usize), LPARAM(icon));
                 }
-                let seconds = open.question.seconds.clamp(1, 60_000) as isize;
+                let seconds = open.question.ticket.timeout_sec.clamp(1, 60_000) as isize;
                 tell(TDM_SET_PROGRESS_BAR_RANGE.0, 0, seconds << 16);
                 tell(TDM_SET_PROGRESS_BAR_POS.0, seconds as usize, 0);
                 // Amber, like everything here that waits for the person.
@@ -329,15 +342,13 @@ mod windows_dialog {
 
     /// The same question where there is no task dialog.
     pub(super) fn ask_in_a_message_box(question: &ApprovalQuestion<'_>) -> ApprovalDecisionKind {
-        let (summary, reason) = question.texts();
-        let body = question.locale.tf(
-            "dialog.approval_body",
-            &[
-                ("summary", &summary),
-                ("reason", &reason),
-                ("risk_rule", &question.rule),
-            ],
-        );
+        let locale = question.locale;
+        let body = [
+            locale.t("dialog.approval_question"),
+            &question.content(),
+            locale.t("dialog.approval_yes_no"),
+        ]
+        .join("\n\n");
         let (title, body) = (
             wide(question.locale.t("title.approval_dialog")),
             wide(&body),
@@ -387,6 +398,53 @@ mod tests {
         assert_eq!(native_dialog_answer(Kind::Timeout, true), Kind::Timeout);
     }
 
+    /// What, where, why DeskUse asks and why the model wants it, each only when it is known.
+    #[test]
+    fn the_dialog_says_what_and_where_and_why() {
+        let mut ticket = ApprovalTicket {
+            ticket_id: "t".into(),
+            created_at: winuse_common::UtcTimestamp::now(),
+            tool_name: "desktop_click".into(),
+            summary: "click left x1 on 'Delete'".into(),
+            said: winuse_common::LocalizedText::render(|_| "Click Delete".into()),
+            reason: " The person asked me to. ".into(),
+            risk_rule: "high_risk_element_click".into(),
+            why: winuse_common::LocalizedText::render(|_| "It says delete.".into()),
+            target_process: "explorer.exe".into(),
+            target_window_title: "Downloads".into(),
+            grant_scope_key: None,
+            timeout_sec: 60,
+            preview_image_b64: None,
+        };
+        let ask = |ticket: &ApprovalTicket, console| {
+            let question = ApprovalQuestion {
+                locale: Locale::EN,
+                ticket,
+                console,
+            };
+            (question.content(), question.details())
+        };
+        let (content, details) = ask(&ticket, true);
+        let parts: Vec<&str> = content.split("\n\n").collect();
+        assert_eq!(parts[0], "Click Delete");
+        assert!(parts[1].contains("Downloads") && parts[1].contains("explorer.exe"));
+        assert_eq!(parts[2], "It says delete.");
+        assert!(parts[3].ends_with("The person asked me to."), "{content}");
+        assert!(details.contains("high_risk_element_click") && details.contains("console"));
+
+        // A command has no window, and an app that started the server no console.
+        ticket.said = winuse_common::LocalizedText::render(|_| "x".repeat(2_000));
+        (ticket.why, ticket.reason) = Default::default();
+        ticket.target_window_title.clear();
+        let (content, details) = ask(&ticket, false);
+        assert!(
+            !content.contains("\n\n") && !content.contains("console"),
+            "{content}"
+        );
+        assert!(content.contains("1150 characters"), "{content}");
+        assert!(!details.contains("console"), "{details}");
+    }
+
     /// Security review S-04: the dialog (like the console) showed the first 90 characters of
     /// a shell command. It now gets the whole text when that fits a message box, and the
     /// beginning and the end otherwise.
@@ -417,12 +475,14 @@ mod tests {
         let shown = dialog_text(&wide, 900, 600, 250, note);
         assert!(shown.contains("[150 not shown]"));
         // Every locale has the note, with its placeholder.
-        for loc in winuse_common::Locale::all() {
-            let text = loc.tf("dialog.approval_cut", &[("count", &123)]);
-            assert!(
-                text.contains("123") && !text.contains("{count}"),
-                "{loc}: {text}"
-            );
+        for loc in Locale::all() {
+            for key in ["dialog.approval_cut", "dialog.approval_cut_here"] {
+                let text = loc.tf(key, &[("count", &123)]);
+                assert!(
+                    text.contains("123") && !text.contains("{count}"),
+                    "{loc}: {text}"
+                );
+            }
         }
     }
 }

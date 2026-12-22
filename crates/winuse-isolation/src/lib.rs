@@ -1333,6 +1333,8 @@ mod tests {
             }
             // While the AI may only look, nothing reaches the driver, and nothing is shown.
             runtime.set_look_only(true);
+            let told = shown.try_recv();
+            assert!(matches!(told, Ok(LiveCue::State { .. })), "{told:?}");
             let refused = [
                 driver.click(&click).await,
                 driver.move_pointer(1, 2).await,
