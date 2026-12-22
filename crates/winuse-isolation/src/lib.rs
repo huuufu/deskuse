@@ -7,8 +7,8 @@ use base64::Engine;
 use serde::Serialize;
 use serde_json::{json, Value};
 use winuse_common::{
-    display_chord, AppConfig, IsolationMode, LiveCue, ObservationResult, RuntimeState, WinUseError,
-    WinUseResult, WindowInfo,
+    display_chord, AppConfig, ElementNode, IsolationMode, LiveCue, ObservationResult, RuntimeState,
+    WinUseError, WinUseResult, WindowInfo,
 };
 use winuse_security::{is_loopback_http_url, PolicyEngine};
 use winuse_win32::{
@@ -16,8 +16,9 @@ use winuse_win32::{
     is_valid_child_of_root, is_window_busy, launch_app_with_options, list_windows, observe_desktop,
     observe_fast_visual, post_background_click, post_background_text, send_hotkey,
     send_mouse_click, send_mouse_drag, send_mouse_move, send_mouse_scroll, send_unicode_text,
-    uia_invoke_element, uia_scroll_element, uia_set_value, virtual_screen_rect, wait_until_settled,
-    watch_from_now, ClickStyle, ControlAt, ObserveParams, Patience, UiaActionError,
+    uia_focused_element_checked, uia_invoke_element, uia_scroll_element, uia_set_value,
+    virtual_screen_rect, wait_until_settled, watch_from_now, ClickStyle, ControlAt, ObserveParams,
+    Patience, UiaActionError,
 };
 
 mod input;
@@ -83,6 +84,22 @@ pub trait IsolationDriver: Send + Sync {
     ) -> WinUseResult<ActionOutcome>;
     async fn clipboard_read(&self) -> WinUseResult<String>;
     async fn clipboard_write(&self, text: &str) -> WinUseResult<()>;
+}
+
+/// After a click that puts the focus somewhere: is it where text may go? The label of a field
+/// passes the focus on to it, so the control that was clicked says nothing about that. A
+/// password field is refused, and so is a control nobody can tell anything about.
+fn ensure_focus_takes_text(focused: Result<Option<ElementNode>, String>) -> WinUseResult<()> {
+    match focused {
+        Ok(Some(control)) if control.is_password => Err(WinUseError::PolicyDenied(
+            "The click put the keyboard focus into a password field; nothing was typed. Let the person fill it in (request_human)."
+                .into(),
+        )),
+        Ok(_) => Ok(()),
+        Err(why) => Err(WinUseError::StaleElement(format!(
+            "Could not check which control has the keyboard focus after the click ({why}); nothing was typed. Call observe again."
+        ))),
+    }
 }
 
 /// Run something that blocks (input, UI Automation) away from the threads that serve requests.
@@ -347,6 +364,7 @@ impl IsolationDriver for HostDriver {
                     std::thread::sleep(Duration::from_millis(55));
                 }
                 rt.ensure_may_go_on()?;
+                ensure_focus_takes_text(uia_focused_element_checked())?;
             }
             let press = |keys: &[&str]| -> WinUseResult<()> {
                 let keys: Vec<String> = keys.iter().map(|k| (*k).to_string()).collect();
@@ -986,6 +1004,21 @@ impl IsolationManager {
 mod tests {
     use super::*;
     use winuse_common::PointerButton;
+
+    /// Clicking the label "Password" of a web form puts the focus into the password field. The
+    /// label itself is harmless, so the text went there.
+    #[test]
+    fn a_label_does_not_lead_text_into_a_password_field() {
+        let control = |is_password: bool| ElementNode {
+            is_password,
+            ..Default::default()
+        };
+        let code = |focused| ensure_focus_takes_text(focused).map_err(|e| e.code());
+        assert_eq!(code(Ok(Some(control(true)))), Err("POLICY_DENIED"));
+        assert_eq!(code(Err("no answer".into())), Err("STALE_ELEMENT"));
+        assert_eq!(code(Ok(Some(control(false)))), Ok(()));
+        assert_eq!(code(Ok(None)), Ok(()));
+    }
 
     /// A driver that does nothing and says so.
     struct Idle(IsolationMode);

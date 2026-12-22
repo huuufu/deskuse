@@ -114,7 +114,6 @@ impl Wanted {
             let near = plain(near);
             let said: Vec<(u8, Rect)> = controls
                 .iter()
-                .filter(|el| !el.is_password)
                 .filter_map(|el| Some((likeness(&near, false, el)?, el.rect)))
                 .collect();
             let best = said.iter().map(|(how, _)| *how).min();
@@ -126,7 +125,6 @@ impl Wanted {
         let mut fits: Vec<(Rank, &ElementNode)> = controls
             .iter()
             .filter(|el| self.role.is_empty() || self.role.contains(&el.control_type.as_str()))
-            .filter(|el| !el.is_password)
             .filter_map(|el| {
                 let far = match &anchors {
                     None => 0,
@@ -484,7 +482,10 @@ impl ToolRegistry {
         let mut controls = controls;
         for el in &mut controls {
             el.name = self.policy.redact_text(&el.name);
-            el.value = el.value.as_deref().map(|v| self.policy.redact_text(v));
+            // A password field can be found like any other control, so that an action on it is
+            // refused by the policy. What is in it is never known here.
+            let value = el.value.take().filter(|_| !el.is_password);
+            el.value = value.map(|v| self.policy.redact_text(&v));
         }
         controls
     }
@@ -840,6 +841,20 @@ mod tests {
             .contains("unknown role 'gizmo'"));
     }
 
+    /// Typing into "Password" went to the label of that name, because password fields were left
+    /// out: the label was clicked, and the text landed in whatever had the focus.
+    #[test]
+    fn a_password_field_is_what_its_name_means() {
+        let mut secret = control("Password", "Edit", 100);
+        secret.is_password = true;
+        let all = [control("Password", "Text", 0), secret];
+        let typing = wanted(json!({"find": "password"})).for_text();
+        let Found::One(el) = typing.choose(typing.fits(&all)) else {
+            panic!("the field");
+        };
+        assert!(el.is_password);
+    }
+
     #[test]
     fn text_goes_into_the_field_and_not_into_its_label() {
         let all = [
@@ -856,13 +871,10 @@ mod tests {
     }
 
     #[test]
-    fn a_control_and_the_text_inside_of_it_are_one_and_passwords_are_none() {
+    fn a_control_and_the_text_inside_of_it_are_one() {
         let entry = control("Documents", "ListItem", 0);
         let inside = placed("Documents", "ListItem", Rect::new(20, 14, 50, 30));
         assert_eq!(found(json!({"find": "documents"}), &[entry, inside]), [0]);
-        let mut secret = control("Password", "Edit", 0);
-        secret.is_password = true;
-        assert_eq!(found(json!({"find": "password"}), &[secret]), NOTHING);
         // By its id, or by what is in it, when the name says something else.
         let mut field = control("Search", "Edit", 5);
         field.automation_id = "TxtQuery".into();
