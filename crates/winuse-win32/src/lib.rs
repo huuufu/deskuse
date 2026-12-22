@@ -18,6 +18,8 @@ pub mod menus;
 pub mod neighbours;
 pub mod observe;
 pub mod ocr;
+#[cfg(windows)]
+pub mod opens;
 pub mod overlay;
 #[cfg(windows)]
 pub mod parent;
@@ -52,6 +54,8 @@ pub use menus::*;
 pub use neighbours::*;
 pub use observe::*;
 pub use ocr::*;
+#[cfg(windows)]
+pub use opens::*;
 #[cfg(windows)]
 pub use parent::*;
 #[cfg(windows)]

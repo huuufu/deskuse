@@ -434,6 +434,16 @@ pub(crate) fn last_input() -> Option<u32> {
         .then_some(last.dwTime)
 }
 
+/// How long ago the last input of this desktop was, whoever it is from: also from a program for
+/// remote control, and what a window with more rights got. `None` when Windows does not say.
+#[cfg(windows)]
+pub fn since_last_input() -> Option<std::time::Duration> {
+    // SAFETY: a plain call.
+    let now = unsafe { GetTickCount() };
+    let ms = now.wrapping_sub(last_input()?);
+    Some(std::time::Duration::from_millis(u64::from(ms)))
+}
+
 /// This server has sent something that no hook gets to see. That is no sign that they are gone.
 #[cfg(windows)]
 pub(crate) fn sent_unseen() {

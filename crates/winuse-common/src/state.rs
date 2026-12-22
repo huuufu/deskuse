@@ -1044,6 +1044,15 @@ impl RuntimeState {
         }
     }
 
+    /// How long ago this server has sent input. `None` when it has sent none.
+    pub fn since_own_input(&self) -> Option<Duration> {
+        if self.own_input_calls.load(Ordering::Acquire) > 0 {
+            return Some(Duration::ZERO);
+        }
+        let last = self.last_own_input_ms.load(Ordering::Acquire);
+        (last != 0).then(|| Duration::from_millis(self.now_ms().saturating_sub(last)))
+    }
+
     fn stamp_own_input(&self) {
         self.last_own_input_ms
             .store(self.now_ms(), Ordering::Release);
