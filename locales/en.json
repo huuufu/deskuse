@@ -277,7 +277,7 @@
   "web.approvals.off.title": "DeskUse does not ask before risky actions",
   "web.approvals.off.desc": "High-risk actions run at once. Only what matches the always-denied list is refused, and that list is a pattern filter, not a sandbox.",
   "web.approvals.on.title": "DeskUse asks before risky actions",
-  "web.approvals.on.desc": "They wait for your answer, here or in a Windows dialog. Writing files and ordinary commands still run without asking.",
+  "web.approvals.on.desc": "They wait for your answer, here or in a Windows dialog. Ordinary commands and writing files still run without asking, except for files that tell an AI client what to start.",
   "web.approvals.learn": "What runs without asking",
   "web.approvals.change": "Change",
 
