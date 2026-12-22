@@ -1890,7 +1890,9 @@ mod tests {
                 ));
                 assert!(text.contains("Approve once ('Always allow')"));
                 assert!(text.contains("POLICY_DENIED"));
-                // The four numbered rules are still there.
+                // Some clients cut a longer description off.
+                assert!(text.chars().count() < 4_096, "{}", text.chars().count());
+                // The numbered rules are still there.
                 for rule in [
                     "Key rules for reliable GUI control: (1) Pass target_window",
                     "(2) Every GUI action automatically returns a fresh composited screenshot",
@@ -1947,7 +1949,7 @@ mod tests {
             compact_tool_mode: false,
             ..Default::default()
         });
-        assert_eq!(defs.len(), 35);
+        assert_eq!(defs.len(), 36);
         let banned = [
             "high-speed",
             "ripgrep-speed",
@@ -2110,7 +2112,7 @@ mod tests {
             compact_tool_mode: false,
             ..on.clone()
         });
-        assert_eq!(full.len(), 35 + chrome_ext::CHROME_ACTIONS.len());
+        assert_eq!(full.len(), 36 + chrome_ext::CHROME_ACTIONS.len());
         for d in full
             .iter()
             .filter(|d| d["name"].as_str().unwrap_or("").starts_with("chrome_"))
@@ -2153,7 +2155,7 @@ mod tests {
             compact_tool_mode: false,
             ..on.clone()
         });
-        assert_eq!(full.len(), 35 + chrome_ext::CHROME_ACTIONS.len() - 1);
+        assert_eq!(full.len(), 36 + chrome_ext::CHROME_ACTIONS.len() - 1);
 
         let mut no_files = on.clone();
         no_files.system_tools.chrome_allow_javascript = true;

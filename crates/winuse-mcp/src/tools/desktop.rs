@@ -42,15 +42,15 @@ fn modifiers_arg(args: &Value) -> WinUseResult<Vec<String>> {
     }
 }
 
-/// `path`: the points between the start and the end of a drag, as `[[x, y], ...]`.
-fn path_arg(args: &Value) -> WinUseResult<Vec<(f64, f64)>> {
+/// `via`: the points between the start and the end of a drag, as `[[x, y], ...]`.
+fn via_arg(args: &Value) -> WinUseResult<Vec<(f64, f64)>> {
     const MOST: usize = 200;
-    let points = match args.get("path") {
+    let points = match args.get("via") {
         None | Some(Value::Null) => return Ok(Vec::new()),
         Some(Value::Array(points)) if points.len() <= MOST => points,
         _ => {
             return Err(WinUseError::InvalidParams(format!(
-                "'path' must be a list of at most {MOST} points like [[100, 200], [150, 220]]"
+                "'via' must be a list of at most {MOST} points like [[100, 200], [150, 220]]"
             )))
         }
     };
@@ -60,9 +60,7 @@ fn path_arg(args: &Value) -> WinUseResult<Vec<(f64, f64)>> {
             let x = point.get(0).and_then(Value::as_f64);
             let y = point.get(1).and_then(Value::as_f64);
             x.zip(y).ok_or_else(|| {
-                WinUseError::InvalidParams(format!(
-                    "'path' has a point that is not [x, y]: {point}"
-                ))
+                WinUseError::InvalidParams(format!("'via' has a point that is not [x, y]: {point}"))
             })
         })
         .collect()
@@ -1379,7 +1377,7 @@ impl ToolRegistry {
             hwnd: None,
             ..Spot::named(args, "end_element_id", "end_x", "end_y")
         };
-        let through = path_arg(args)?;
+        let through = via_arg(args)?;
         for (spot, name) in [(&start, "start"), (&end, "end")] {
             if spot.at == At::Nothing {
                 return Err(WinUseError::InvalidParams(format!(

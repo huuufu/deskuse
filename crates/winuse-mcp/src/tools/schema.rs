@@ -30,13 +30,70 @@ pub(super) fn approval_mode_description(cfg: &AppConfig) -> &'static str {
     }
 }
 
+/// Several groups of properties as one.
+fn merged(groups: &[Value]) -> serde_json::Map<String, Value> {
+    groups
+        .iter()
+        .filter_map(Value::as_object)
+        .flat_map(|group| group.clone())
+        .collect()
+}
+
+/// The schema of a tool with these groups of parameters.
+fn takes(groups: &[Value], required: &[&str]) -> Value {
+    let mut schema = json!({ "type": "object", "properties": merged(groups) });
+    if !required.is_empty() {
+        schema["required"] = json!(required);
+    }
+    schema
+}
+
+/// How a call says which window it means.
+fn window_args() -> Value {
+    json!({
+        "target_window": { "type": "string", "description": "Part of the window title or process name." },
+        "hwnd": { "type": "integer" }
+    })
+}
+
+/// How a call says which control it means.
+fn target_args() -> Value {
+    json!({
+        "element_id": { "type": "integer", "description": "Number of a control from observe." },
+        "x": { "type": "number", "description": "In the pixels of the last picture." },
+        "y": { "type": "number" },
+        "observation_id": { "type": "string", "description": "The picture that element_id or x and y are from, when it is not the last one." }
+    })
+}
+
+/// What every action on the desktop takes besides its own parameters.
+fn answer_args() -> Value {
+    json!({
+        "return_screenshot": { "type": "boolean", "default": true },
+        "wait_after_ms": { "type": "integer", "maximum": 3000, "description": "Take the screenshot after exactly this time instead of when the screen has come to rest." },
+        "reason": { "type": "string" }
+    })
+}
+
+/// Keys that are held during an action with the mouse.
+fn modifier_args() -> Value {
+    json!({
+        "modifiers": { "type": "array", "items": { "type": "string", "enum": ["ctrl", "shift", "alt", "win"] }, "description": "Keys held during the action." }
+    })
+}
+
+fn hold_arg() -> Value {
+    json!({ "type": "integer", "minimum": 0, "maximum": HOLD_MS_MAX, "description": "Hold the button or the keys this long." })
+}
+
 pub(super) fn winuse_super_tool_def(cfg: &AppConfig) -> Value {
-    let mut groups = vec!["GUI Computer Use (observe/focus_window/click/type/hotkey/scroll/drag/window_control/launch_app/clipboard/wait/batch)"];
+    let mut groups = vec!["GUI Computer Use (observe/focus_window/click/move/type/hotkey/scroll/drag/window_control/launch_app/clipboard/wait/batch)"];
     let mut allowed_actions: Vec<&'static str> = vec![
         "observe",
         "list_windows",
         "focus_window",
         "click",
+        "move",
         "type",
         "hotkey",
         "scroll",
@@ -112,9 +169,9 @@ pub(super) fn winuse_super_tool_def(cfg: &AppConfig) -> Value {
     let description = format!(
         "Unified all-in-one Windows 11 autonomous control tool ({}). {} \
 Key rules for reliable GUI control: \
-(1) Pass target_window (e.g. 'LINE', 'WeChat', 'Chrome', 'Notepad') or exact hwnd on click/type/hotkey/scroll/drag/batch so WinUse verifies foreground focus before acting, preventing browser prompts from stealing focus. \
-(2) Every GUI action automatically returns a fresh composited screenshot (respecting lock_target and active monitor) with an observation_id while preserving SoM elements from the last observe — pass observation_id when clicking coordinates or element_id from an earlier frame. \
-(3) Use action='batch' with steps:[...] to execute multi-step sequences (focus -> hotkey -> type -> wait) in a single call and receive the updated screenshot at the end. \
+(1) Pass target_window (e.g. 'LINE', 'WeChat', 'Chrome', 'Notepad') or exact hwnd on click/type/hotkey/scroll/drag/batch: that window is brought to the front and checked before anything is sent, so a browser prompt cannot take the input. \
+(2) Every GUI action automatically returns a fresh composited screenshot with an observation_id, taken when the screen has come to rest; do not observe or wait after it. 'screen' says whether anything changed and where, 'hit' what was hit. Numbers of the last observe stay valid; pass observation_id to use coordinates or element_id of an earlier picture. \
+(3) Use action='batch' with steps:[...] to execute multi-step sequences (focus -> hotkey -> type -> wait) in a single call and receive the updated screenshot at the end. Between steps the screen is waited for. \
 (4) observe captures the whole monitor selected by monitor_index; target_window only brings that window to the foreground first. To capture a single window, pass hwnd or pin it with window_control lock_target.",
         groups.join(" | "),
         approval_mode_description(cfg)
@@ -128,6 +185,7 @@ Key rules for reliable GUI control: \
             "hwnd": { "type": "integer", "description": "Exact Win32 window handle (takes precedence over batch target_window)." },
             "observation_id": { "type": "string", "description": "Observation ID anchoring coordinates or element_id." },
             "element_id": { "type": "integer", "description": "SoM element ID from observe." },
+            "on_fail": { "type": "string", "enum": ["stop", "continue"], "description": "What the batch does when this step fails; stop by default." },
             "x": { "type": "number", "description": "Screenshot X coordinate." },
             "y": { "type": "number", "description": "Screenshot Y coordinate." },
             "button": { "type": "string", "enum": ["left", "right", "middle"] },
@@ -137,14 +195,20 @@ Key rules for reliable GUI control: \
             "clear_first": { "type": "boolean" },
             "press_enter": { "type": "boolean" },
             "keys": { "type": "array", "items": { "type": "string" } },
+            "modifiers": { "type": "array", "items": { "type": "string" } },
+            "hold_ms": { "type": "integer" },
+            "repeat": { "type": "integer" },
             "direction": { "type": "string", "enum": ["up", "down", "left", "right"] },
             "amount": { "type": "integer", "minimum": 1, "maximum": 20 }
         }),
         json!({
             "start_x": { "type": "number" },
             "start_y": { "type": "number" },
+            "start_element_id": { "type": "integer" },
             "end_x": { "type": "number" },
             "end_y": { "type": "number" },
+            "end_element_id": { "type": "integer" },
+            "via": { "type": "array", "items": { "type": "array", "items": { "type": "number" } } },
             "duration_ms": { "type": "integer", "minimum": DRAG_DURATION_MS_MIN, "maximum": DRAG_DURATION_MS_MAX },
             "width": { "type": "integer" },
             "height": { "type": "integer" },
@@ -197,7 +261,7 @@ Key rules for reliable GUI control: \
             "observation_id": { "type": "string", "description": "Optional observation_id from an earlier observe or post-action screenshot to anchor coordinates and element_id." },
             "steps": {
                 "type": "array",
-                "description": "For action='batch': ordered list of up to 25 sub-actions, e.g. [{\"action\":\"focus_window\",\"target_window\":\"WeChat\"},{\"action\":\"hotkey\",\"keys\":[\"ctrl\",\"f\"]},{\"action\":\"type\",\"text\":\"Alice\"},{\"action\":\"wait\",\"ms\":500}].",
+                "description": "For action='batch': ordered list of up to 50 sub-actions, e.g. [{\"action\":\"focus_window\",\"target_window\":\"WeChat\"},{\"action\":\"hotkey\",\"keys\":[\"ctrl\",\"f\"]},{\"action\":\"type\",\"text\":\"Alice\",\"press_enter\":true}].",
                 "items": step_item_schema
             },
             "x": { "type": "number", "description": "Screenshot X coordinate (in returned image pixel space)." },
@@ -206,18 +270,24 @@ Key rules for reliable GUI control: \
             "button": { "type": "string", "enum": ["left", "right", "middle"], "default": "left" },
             "clicks": { "type": "integer", "minimum": 1, "maximum": 3, "default": 1 },
             "prefer_cursorless": { "type": "boolean", "default": true },
+            "modifiers": { "type": "array", "items": { "type": "string" }, "description": "Keys held during click, scroll and drag: ctrl, shift, alt, win." },
+            "hold_ms": { "type": "integer", "minimum": 0, "maximum": HOLD_MS_MAX, "description": "For click and hotkey: hold the button or the keys this long." },
             "text": { "type": "string", "description": "Unicode text to type or write to clipboard." },
-            "clear_first": { "type": "boolean", "default": false },
+            "clear_first": { "type": "boolean", "default": false, "description": "For type: replace what is in the field. Otherwise the text is added at the end." },
             "press_enter": { "type": "boolean", "default": false },
             "keys": { "type": "array", "items": { "type": "string" }, "description": "Shortcut keys, e.g. ['ctrl','f'] or ['enter']." },
+            "repeat": { "type": "integer", "minimum": 1, "maximum": REPEAT_MAX, "default": 1, "description": "For hotkey: press the keys this many times." },
             "direction": { "type": "string", "enum": ["up", "down", "left", "right"], "default": "down" },
             "amount": { "type": "integer", "minimum": 1, "maximum": 20, "default": 4 }
         }),
         json!({
-            "start_x": { "type": "number" },
+            "start_x": { "type": "number", "description": "For drag. Both ends can also be numbered controls: start_element_id, end_element_id." },
             "start_y": { "type": "number" },
+            "start_element_id": { "type": "integer" },
             "end_x": { "type": "number" },
             "end_y": { "type": "number" },
+            "end_element_id": { "type": "integer" },
+            "via": { "type": "array", "items": { "type": "array", "items": { "type": "number" } }, "description": "For drag: points to pass on the way, [[x, y], ...]." },
             "duration_ms": { "type": "integer", "minimum": DRAG_DURATION_MS_MIN, "maximum": DRAG_DURATION_MS_MAX, "default": DRAG_DURATION_MS_DEFAULT, "description": "Drag duration in ms; values outside the range are clamped." },
             "width": { "type": "integer" },
             "height": { "type": "integer" },
@@ -229,8 +299,8 @@ Key rules for reliable GUI control: \
             "include_som": { "type": "boolean", "default": true },
             "include_ocr": { "type": "boolean", "description": include_ocr_description(cfg) },
             "draw_grid": { "type": "boolean", "default": false },
-            "return_screenshot": { "type": "boolean", "description": "Attach fresh composited screenshot after GUI action (default true for click/type/hotkey/scroll/drag/focus_window/batch)." },
-            "wait_after_ms": { "type": "integer", "default": 180, "description": "Delay in ms before capturing post-action screenshot." },
+            "return_screenshot": { "type": "boolean", "description": "Attach fresh composited screenshot after GUI action (default true; false for the steps of a batch, for clipboard, and for a wait of a fixed time)." },
+            "wait_after_ms": { "type": "integer", "description": "Take the screenshot after exactly this many ms instead of when the screen has come to rest." },
             "ms": { "type": "integer", "default": 800 },
             "wait_for_window_title": { "type": "string" },
             "timeout_ms": { "type": "integer" },
@@ -295,7 +365,7 @@ Key rules for reliable GUI control: \
             "new_window": { "type": "boolean", "description": "For chrome_open: open the tab in a new (unfocused) Chrome window." },
             "history": { "type": "string", "enum": ["back", "forward", "reload"], "description": "For chrome_navigate instead of url." },
             "ref": { "type": "string", "description": "Element ref (e.g. e12) from chrome_read_page or chrome_find." },
-            "modifiers": { "type": "array", "items": { "type": "string" }, "description": "For chrome_click: ctrl, shift, alt, meta." },
+            "modifiers": { "type": "array", "items": { "type": "string" }, "description": "Keys held during click, scroll, drag and chrome_click: ctrl, shift, alt, win (chrome_click: meta)." },
             "scope": { "type": "string", "enum": ["interactive", "all"], "description": "For chrome_read_page." },
             "query": { "type": "string", "description": "For chrome_find: words to look for." },
             "value": { "type": "string", "description": "For chrome_form_input: text, option, or true/false." },
@@ -349,15 +419,44 @@ pub(super) fn build_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
 
     let mut defs = vec![
         winuse_super_tool_def(cfg),
-        // 14 GUI Computer Use tools
+        // 15 GUI Computer Use tools
         tool_def("desktop_status", "Inspect DeskUse engine state, isolation backends, monitor topology, capture timings, and recent actions.", json!({"type":"object","properties":{"recent_limit":{"type":"integer","minimum":1,"maximum":STATUS_RECENT_ACTIONS_MAX,"default":STATUS_RECENT_ACTIONS_DEFAULT,"description":"How many of the most recent actions to return."}}}), true, false),
         tool_def("desktop_list_windows", "List visible top-level windows with hwnd, title, process name, bounding rect, and responsiveness.", json!({"type":"object","properties":{"filter":{"type":"string","description":"Optional case-insensitive substring: only windows whose title or process name contains it are listed."}}}), true, false),
         tool_def("desktop_observe", "Screen/window capture (including popup/dropdown overlays) + UIA controls + optional offline WinRT OCR + PII redaction + Set-of-Mark numbered screenshot. Captures the whole monitor selected by monitor_index unless hwnd is given or a window is pinned with lock_target; target_window only brings that window to the foreground before the capture.", json!({"type":"object","properties":{"hwnd":{"type":"integer","description":"Capture only this window."},"target_window":{"type":"string","description":"Window title or process name substring to bring to the foreground before capturing. The screenshot still covers the whole monitor (monitor_index), not just that window."},"monitor_index":{"type":"integer","default":0,"description":"Monitor to capture when no hwnd is given (see desktop_status for the monitor list)."},"include_som":{"type":"boolean","default":true},"include_ocr":{"type":"boolean","description":include_ocr_description(cfg)},"draw_grid":{"type":"boolean","default":false}},"additionalProperties":false}), true, false),
-        tool_def("desktop_click", "Click a SoM element_id or screenshot coordinates (x, y). Verifies target_window foreground focus and returns a fresh post-action screenshot by default.", json!({"type":"object","properties":{"element_id":{"type":"integer"},"x":{"type":"number"},"y":{"type":"number"},"observation_id":{"type":"string"},"target_window":{"type":"string"},"hwnd":{"type":"integer"},"button":{"type":"string","enum":["left","right","middle"],"default":"left"},"clicks":{"type":"integer","minimum":1,"maximum":3,"default":1},"prefer_cursorless":{"type":"boolean","default":true},"return_screenshot":{"type":"boolean","default":true},"wait_after_ms":{"type":"integer","default":180},"reason":{"type":"string"}},"additionalProperties":false}), false, false),
-        tool_def("desktop_type", "Type Unicode text (CJK/English/Emoji) into an element_id, optional (x, y) point, or focused input. Verifies target_window focus and returns a fresh post-action screenshot by default.", json!({"type":"object","properties":{"text":{"type":"string"},"element_id":{"type":"integer"},"x":{"type":"number"},"y":{"type":"number"},"observation_id":{"type":"string"},"target_window":{"type":"string"},"hwnd":{"type":"integer"},"clear_first":{"type":"boolean","default":false},"press_enter":{"type":"boolean","default":false},"prefer_cursorless":{"type":"boolean","default":true},"return_screenshot":{"type":"boolean","default":true},"wait_after_ms":{"type":"integer","default":180},"reason":{"type":"string"}},"required":["text"],"additionalProperties":false}), false, false),
-        tool_def("desktop_hotkey", "Send a keyboard shortcut chord (e.g. ['ctrl','f'], ['ctrl','c'], ['enter']). Verifies target_window focus and returns a fresh post-action screenshot by default.", json!({"type":"object","properties":{"keys":{"type":"array","items":{"type":"string"},"minItems":1},"target_window":{"type":"string"},"hwnd":{"type":"integer"},"return_screenshot":{"type":"boolean","default":true},"wait_after_ms":{"type":"integer","default":180},"reason":{"type":"string"}},"required":["keys"],"additionalProperties":false}), false, false),
-        tool_def("desktop_scroll", "Scroll an element via UIA ScrollPattern or mouse wheel at (x, y). Returns a fresh post-action screenshot by default.", json!({"type":"object","properties":{"direction":{"type":"string","enum":["up","down","left","right"],"default":"down"},"amount":{"type":"integer","minimum":1,"maximum":20,"default":4},"element_id":{"type":"integer"},"x":{"type":"number"},"y":{"type":"number"},"observation_id":{"type":"string"},"target_window":{"type":"string"},"hwnd":{"type":"integer"},"return_screenshot":{"type":"boolean","default":true},"wait_after_ms":{"type":"integer","default":180},"reason":{"type":"string"}},"additionalProperties":false}), false, false),
-        tool_def("desktop_drag", "Drag smoothly between screenshot coordinates (start_x, start_y) and (end_x, end_y). Yields on physical user input and returns a fresh post-action screenshot.", json!({"type":"object","properties":{"start_x":{"type":"number"},"start_y":{"type":"number"},"end_x":{"type":"number"},"end_y":{"type":"number"},"observation_id":{"type":"string"},"target_window":{"type":"string"},"hwnd":{"type":"integer"},"button":{"type":"string","enum":["left","right","middle"],"default":"left"},"duration_ms":{"type":"integer","minimum":DRAG_DURATION_MS_MIN,"maximum":DRAG_DURATION_MS_MAX,"default":DRAG_DURATION_MS_DEFAULT,"description":"Drag duration in ms; values outside the range are clamped."},"return_screenshot":{"type":"boolean","default":true},"wait_after_ms":{"type":"integer","default":180},"reason":{"type":"string"}},"required":["start_x","start_y","end_x","end_y"],"additionalProperties":false}), false, false),
+        tool_def("desktop_click", "Click a SoM element_id or screenshot coordinates (x, y). Verifies target_window foreground focus and returns a fresh post-action screenshot by default.", takes(&[target_args(), window_args(), json!({
+            "button": { "type": "string", "enum": ["left", "right", "middle"], "default": "left" },
+            "clicks": { "type": "integer", "minimum": 1, "maximum": 3, "default": 1 },
+            "hold_ms": hold_arg(),
+            "prefer_cursorless": { "type": "boolean", "default": true }
+        }), modifier_args(), answer_args()], &[]), false, false),
+        tool_def("desktop_move", "Rest the mouse pointer on something without clicking, for menus and hints that open by themselves. Returns a fresh post-action screenshot by default.", takes(&[target_args(), window_args(), answer_args()], &[]), false, false),
+        tool_def("desktop_type", "Type Unicode text (CJK/English/Emoji) into an element_id, optional (x, y) point, or focused input. Verifies target_window focus and returns a fresh post-action screenshot by default.", takes(&[json!({
+            "text": { "type": "string" },
+            "clear_first": { "type": "boolean", "default": false, "description": "Replace what is in the field. Otherwise the text is added at the end." },
+            "press_enter": { "type": "boolean", "default": false },
+            "prefer_cursorless": { "type": "boolean", "default": true }
+        }), target_args(), window_args(), answer_args()], &["text"]), false, false),
+        tool_def("desktop_hotkey", "Send a keyboard shortcut chord (e.g. ['ctrl','f'], ['ctrl','c'], ['enter']), once, several times or held. Verifies target_window focus and returns a fresh post-action screenshot by default.", takes(&[json!({
+            "keys": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+            "repeat": { "type": "integer", "minimum": 1, "maximum": REPEAT_MAX, "default": 1 },
+            "hold_ms": hold_arg()
+        }), window_args(), answer_args()], &["keys"]), false, false),
+        tool_def("desktop_scroll", "Scroll an element via UIA ScrollPattern or mouse wheel at (x, y). Returns a fresh post-action screenshot by default.", takes(&[json!({
+            "direction": { "type": "string", "enum": ["up", "down", "left", "right"], "default": "down" },
+            "amount": { "type": "integer", "minimum": 1, "maximum": 20, "default": 4 }
+        }), target_args(), window_args(), modifier_args(), answer_args()], &[]), false, false),
+        tool_def("desktop_drag", "Drag smoothly from one place to another: screenshot coordinates (start_x, start_y) and (end_x, end_y), or numbered controls. Yields on physical user input and returns a fresh post-action screenshot.", takes(&[json!({
+            "start_x": { "type": "number" },
+            "start_y": { "type": "number" },
+            "start_element_id": { "type": "integer" },
+            "end_x": { "type": "number" },
+            "end_y": { "type": "number" },
+            "end_element_id": { "type": "integer" },
+            "via": { "type": "array", "items": { "type": "array", "items": { "type": "number" } }, "description": "Points to pass on the way, [[x, y], ...]." },
+            "observation_id": { "type": "string" },
+            "button": { "type": "string", "enum": ["left", "right", "middle"], "default": "left" },
+            "duration_ms": { "type": "integer", "minimum": DRAG_DURATION_MS_MIN, "maximum": DRAG_DURATION_MS_MAX, "default": DRAG_DURATION_MS_DEFAULT, "description": "Drag duration in ms; values outside the range are clamped." }
+        }), window_args(), modifier_args(), answer_args()], &[]), false, false),
         tool_def("desktop_window_control", "Control a window by hwnd or target_window: focus, minimize, maximize, restore, close, move_resize, lock_target, unlock_target.", json!({"type":"object","properties":{"hwnd":{"type":"integer"},"target_window":{"type":"string"},"action":{"type":"string","enum":["focus","minimize","maximize","restore","close","move_resize","lock_target","unlock_target"]},"x":{"type":"integer"},"y":{"type":"integer"},"width":{"type":"integer"},"height":{"type":"integer"},"return_screenshot":{"type":"boolean"},"wait_after_ms":{"type":"integer"},"reason":{"type":"string"}},"required":["action"],"additionalProperties":false}), false, false),
         tool_def("desktop_launch_app", "Launch a Windows app (MSIX-safe de-elevated launch via explorer.exe when needed) or open an https:// URL.", json!({"type":"object","properties":{"target":{"type":"string"},"args":{"type":"array","items":{"type":"string"}},"return_screenshot":{"type":"boolean","default":false},"wait_after_ms":{"type":"integer"},"reason":{"type":"string"}},"required":["target"],"additionalProperties":false}), false, false),
         tool_def("desktop_clipboard", "Read (PII-redacted) or write text to the Windows clipboard.", json!({"type":"object","properties":{"action":{"type":"string","enum":["read","write"]},"text":{"type":"string"},"reason":{"type":"string"}},"required":["action"],"additionalProperties":false}), false, false),

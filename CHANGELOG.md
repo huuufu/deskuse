@@ -30,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `move` rests the pointer on something, for menus and hints that open by
   themselves. `click`, `scroll` and `drag` take `modifiers` (Ctrl, Shift, Alt,
   Win), `click` and `hotkey` take `hold_ms`, `hotkey` takes `repeat`, and `drag`
-  follows a `path` and can start and end at numbered controls.
+  passes through the points in `via` and can start and end at numbered controls.
 - The answer to an action says what was hit, whether anything on the screen
   changed, and where.
 - `on_fail: "continue"` for a step of a batch. A batch takes 50 steps instead
