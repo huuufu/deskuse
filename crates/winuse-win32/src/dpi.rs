@@ -966,14 +966,42 @@ pub fn is_ai_host_browser_window(win: &WindowInfo) -> bool {
 }
 
 /// Compute the bounding rectangle covering a target window AND any visible floating popups/dropdowns
-/// genuinely belonging to that window (e.g., WeChat Qt search dropdowns, owned dialogs, context menus),
-/// while excluding Windows shell chrome (taskbar/desktop) and unrelated main windows of the same process.
+/// genuinely belonging to that window (see [`floating_popups`]).
 #[cfg(windows)]
 pub fn union_process_visible_rect(hwnd_val: isize) -> Option<Rect> {
-    let base = get_window_info(hwnd_val)?;
-    if !base.rect.is_valid() {
+    let base = get_window_info(hwnd_val)?.rect;
+    if !base.is_valid() {
         return None;
     }
+    let union = floating_popups(hwnd_val)
+        .into_iter()
+        .fold(base, |u, (_, r)| {
+            Rect::new(
+                u.left.min(r.left),
+                u.top.min(r.top),
+                u.right.max(r.right),
+                u.bottom.max(r.bottom),
+            )
+        });
+    // Clamp to virtual screen bounds, there is nothing to capture outside.
+    let vscreen = virtual_screen_rect();
+    let clamped = Rect::new(
+        union.left.max(vscreen.left),
+        union.top.max(vscreen.top),
+        union.right.min(vscreen.right),
+        union.bottom.min(vscreen.bottom),
+    );
+    Some(if clamped.is_valid() { clamped } else { base })
+}
+
+/// The visible windows that float above a window and genuinely belong to it, topmost first:
+/// owned dialogs, context menus, dropdowns and lists of suggestions. The Windows shell (taskbar,
+/// desktop) and other main windows of the same process are not among them.
+#[cfg(windows)]
+pub fn floating_popups(hwnd_val: isize) -> Vec<(isize, Rect)> {
+    let Some(base) = get_window_info(hwnd_val).filter(|w| w.rect.is_valid()) else {
+        return Vec::new();
+    };
     let target_hwnd = HWND(hwnd_val as *mut std::ffi::c_void);
     let target_root_owner = unsafe { GetAncestor(target_hwnd, GA_ROOTOWNER) };
     let target_pid = base.pid;
@@ -984,7 +1012,7 @@ pub fn union_process_visible_rect(hwnd_val: isize) -> Option<Rect> {
         target_root_owner: HWND,
         pid: u32,
         base_rect: Rect,
-        union: Rect,
+        popups: Vec<(isize, Rect)>,
         seen_target: bool,
     }
     let mut ctx = Ctx {
@@ -992,7 +1020,7 @@ pub fn union_process_visible_rect(hwnd_val: isize) -> Option<Rect> {
         target_root_owner,
         pid: target_pid,
         base_rect,
-        union: base_rect,
+        popups: Vec::new(),
         seen_target: false,
     };
 
@@ -1071,12 +1099,7 @@ pub fn union_process_visible_rect(hwnd_val: isize) -> Option<Rect> {
                 && r.bottom >= c.base_rect.top - 400
                 && r.top <= c.base_rect.bottom + 400;
             if near {
-                c.union = Rect::new(
-                    c.union.left.min(r.left),
-                    c.union.top.min(r.top),
-                    c.union.right.max(r.right),
-                    c.union.bottom.max(r.bottom),
-                );
+                c.popups.push((hwnd.0 as isize, r));
             }
         }
         BOOL(1)
@@ -1085,21 +1108,12 @@ pub fn union_process_visible_rect(hwnd_val: isize) -> Option<Rect> {
     unsafe {
         let _ = EnumWindows(Some(enum_cb), LPARAM(&mut ctx as *mut Ctx as isize));
     }
-    let union = ctx.union;
+    ctx.popups
+}
 
-    // Clamp to virtual screen bounds so BitBlt stays strictly valid.
-    let vscreen = virtual_screen_rect();
-    let clamped = Rect::new(
-        union.left.max(vscreen.left),
-        union.top.max(vscreen.top),
-        union.right.min(vscreen.right),
-        union.bottom.min(vscreen.bottom),
-    );
-    if clamped.is_valid() {
-        Some(clamped)
-    } else {
-        Some(base_rect)
-    }
+#[cfg(not(windows))]
+pub fn floating_popups(_hwnd_val: isize) -> Vec<(isize, Rect)> {
+    Vec::new()
 }
 
 #[cfg(not(windows))]
@@ -1297,7 +1311,7 @@ unsafe fn read_window_title(hwnd: HWND) -> String {
 }
 
 #[cfg(windows)]
-unsafe fn read_window_class(hwnd: HWND) -> String {
+pub(crate) unsafe fn read_window_class(hwnd: HWND) -> String {
     let mut buf = [0u16; 256];
     let copied = GetClassNameW(hwnd, &mut buf);
     if copied <= 0 {

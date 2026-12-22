@@ -32,6 +32,7 @@ use winuse_win32::{
     get_window_info, is_ai_host_browser_window, is_hwnd_owned_by_or_same, is_point_on_any_monitor,
     is_window_same_app_foreground, list_monitors, monitor_index_for_hwnd,
     uia_element_at_point_checked, uia_focused_element_checked, window_from_point, ChordActivation,
+    PointProbe, ProbeError,
 };
 
 mod chrome_ext;
@@ -4251,7 +4252,8 @@ mod tests {
                 Ok(Some(live("Search", false))),
                 Ok(Some(live("Master password", true))),
                 Ok(None),
-                Err("UIA point probe timed out after 400ms".to_string()),
+                Err(ProbeError::TimedOut("no answer in 400ms".into())),
+                Err(ProbeError::Failed("E_ACCESSDENIED".into())),
             ] {
                 let err = reg
                     .validate_element_freshness(&obs, &cached, Some(protected), &probe)
@@ -4896,10 +4898,26 @@ mod tests {
             hwnd: 0, // Even when element hwnd is 0, obs.target_hwnd (5001) must be enforced!
             ..Default::default()
         };
+        let timed_out = Err(ProbeError::TimedOut("no answer in 400ms".into()));
         let timeout_err = reg
-            .validate_element_freshness(&obs, &el, None, &Err("UIA point probe timed out".into()))
+            .validate_element_freshness(&obs, &el, None, &timed_out)
             .unwrap_err();
         assert_eq!(timeout_err.code(), "STALE_ELEMENT");
+        assert!(timeout_err.to_string().contains("no answer in 400ms"));
+        // An error instead of a control: refused for a control that UI Automation knew
+        // before. For text that was read from pixels it means nothing; the window decides.
+        let failed = Err(ProbeError::Failed("E_FAIL".into()));
+        let known = ElementNode {
+            source: "uia".to_string(),
+            ..el.clone()
+        };
+        for (el, reason) in [(&known, "E_FAIL"), (&el, "no live window")] {
+            let err = reg
+                .validate_element_freshness(&obs, el, None, &failed)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(reason), "{err}");
+        }
 
         // P1-4 + P1-5: Occluded window at target coordinates (hwnd 9999 != expected 5001) MUST fail closed.
         let covering_win = WindowInfo {

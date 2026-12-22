@@ -11,7 +11,7 @@ use winuse_common::{
 use winuse_security::{redact_image_regions, PolicyEngine};
 
 use crate::capture::{capture_screen_or_window, encode_image, resize_fast};
-use crate::dpi::{get_foreground_window_info, get_window_info, list_windows};
+use crate::dpi::{floating_popups, get_foreground_window_info, get_window_info, list_windows};
 use crate::ocr::run_winrt_ocr_bgra;
 use crate::som::draw_som_overlay;
 use crate::uia::{
@@ -260,8 +260,17 @@ pub fn observe_desktop(
     sensitive_readings.extend(sensitive_windows_now(policy));
 
     // Collect UIA controls via persistent STA worker thread.
+    let root_hwnd = params
+        .hwnd
+        .filter(|&h| h != 0)
+        .or_else(|| active_window.as_ref().map(|w| w.hwnd))
+        .unwrap_or(0);
     let uia_resp = collect_uia_elements(UiaCollectRequest {
         hwnd: params.hwnd,
+        popups: floating_popups(root_hwnd)
+            .iter()
+            .map(|(hwnd, _)| *hwnd)
+            .collect(),
         capture_rect,
         max_elements: cfg.som_max_elements,
         max_depth: cfg.uia_max_depth,
@@ -280,11 +289,6 @@ pub fn observe_desktop(
     // that follow (see `password_rects_for_fast_visual`). An empty answer is not stored: it
     // may just mean that UI Automation did not answer in time.
     if !uia_resp.password_rects.is_empty() {
-        let root_hwnd = params
-            .hwnd
-            .filter(|&h| h != 0)
-            .or_else(|| active_window.as_ref().map(|w| w.hwnd))
-            .unwrap_or(0);
         remember_password_rects(&LAST_PASSWORD_RECTS, root_hwnd, &uia_resp.password_rects);
     }
 

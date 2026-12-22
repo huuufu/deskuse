@@ -1,0 +1,591 @@
+//! Finds the controls of a window.
+//!
+//! UI Automation is asked one question: all controls that are on the screen and can be used,
+//! with everything that is needed about them. The answer is put together inside the program
+//! and arrives in one piece. Walking the tree instead asks for every property of every
+//! control on its own, which is thousands of calls from one process to another for one
+//! window. The walk is still here for programs that do not answer the big question in time.
+
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use windows::core::{Interface, BSTR, VARIANT};
+use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetAncestor, GetForegroundWindow, WindowFromPoint, GA_ROOT,
+};
+use winuse_common::{ElementNode, Rect};
+
+use super::{UiaCollectRequest, UiaCollectResponse};
+use crate::dpi::read_window_class;
+
+/// How long the big question may take before the walk takes over.
+const BULK_LIMIT: Duration = Duration::from_millis(1_200);
+/// A window that needed longer is not asked again for this long.
+const REMEMBER_SLOW: Duration = Duration::from_secs(60);
+/// Browsers and programs built on them prepare their tree when somebody asks for the first
+/// time. Fewer controls than this in the first answer mean that it was not ready yet.
+const BROWSER_NOT_READY: usize = 12;
+const BROWSER_NEEDS: Duration = Duration::from_millis(220);
+/// Longest text of a control that is passed on.
+const VALUE_MAX_CHARS: usize = 200;
+/// Controls smaller than this cannot be hit.
+const SMALLEST: i32 = 6;
+
+/// Control types a person can click, type into or choose, and their names for the model.
+const INTERACTIVE: [(UIA_CONTROLTYPE_ID, &str); 15] = [
+    (UIA_ButtonControlTypeId, "Button"),
+    (UIA_CheckBoxControlTypeId, "CheckBox"),
+    (UIA_ComboBoxControlTypeId, "ComboBox"),
+    (UIA_EditControlTypeId, "Edit"),
+    (UIA_HyperlinkControlTypeId, "Link"),
+    (UIA_ListItemControlTypeId, "ListItem"),
+    (UIA_MenuItemControlTypeId, "MenuItem"),
+    (UIA_RadioButtonControlTypeId, "RadioButton"),
+    (UIA_SliderControlTypeId, "Slider"),
+    (UIA_SpinnerControlTypeId, "Spinner"),
+    (UIA_SplitButtonControlTypeId, "SplitButton"),
+    (UIA_TabItemControlTypeId, "TabItem"),
+    (UIA_TreeItemControlTypeId, "TreeItem"),
+    (UIA_DataItemControlTypeId, "DataItem"),
+    (UIA_DocumentControlTypeId, "Document"),
+];
+
+pub(super) fn is_interactive_control_type(id: i32) -> bool {
+    INTERACTIVE.iter().any(|(t, _)| t.0 == id)
+}
+
+pub(super) fn control_type_name(id: i32) -> &'static str {
+    if id == UIA_TextControlTypeId.0 {
+        return "Text";
+    }
+    INTERACTIVE
+        .iter()
+        .find(|(t, _)| t.0 == id)
+        .map_or("Control", |(_, name)| name)
+}
+
+const PATTERNS: [(UIA_PROPERTY_ID, &str); 5] = [
+    (UIA_IsInvokePatternAvailablePropertyId, "Invoke"),
+    (UIA_IsTogglePatternAvailablePropertyId, "Toggle"),
+    (UIA_IsSelectionItemPatternAvailablePropertyId, "Select"),
+    (UIA_IsValuePatternAvailablePropertyId, "Value"),
+    (UIA_IsScrollPatternAvailablePropertyId, "Scroll"),
+];
+
+/// The questions, prepared once per thread.
+pub(super) struct Questions {
+    /// Limits how long an answer may take (Windows 8 and later).
+    limits: Option<IUIAutomation2>,
+    /// Everything that is needed about a control.
+    pub details: IUIAutomationCacheRequest,
+    /// On the screen, and either usable, a text, or a password field.
+    wanted: IUIAutomationCondition,
+}
+
+impl Questions {
+    /// # Safety
+    /// On the thread that made `uia`.
+    pub unsafe fn new(uia: &IUIAutomation) -> windows::core::Result<Self> {
+        let details = uia.CreateCacheRequest()?;
+        for property in [
+            UIA_NamePropertyId,
+            UIA_ControlTypePropertyId,
+            UIA_BoundingRectanglePropertyId,
+            UIA_IsPasswordPropertyId,
+            UIA_IsEnabledPropertyId,
+            UIA_AutomationIdPropertyId,
+            UIA_ClassNamePropertyId,
+            UIA_NativeWindowHandlePropertyId,
+            UIA_ValueValuePropertyId,
+        ]
+        .into_iter()
+        .chain(PATTERNS.map(|(id, _)| id))
+        {
+            details.AddProperty(property)?;
+        }
+        // Only the answers, no connection to the control that would have to be kept.
+        details.SetAutomationElementMode(AutomationElementMode_None)?;
+        let control_view = uia.ControlViewCondition()?;
+        details.SetTreeFilter(&control_view)?;
+
+        let is = |property, value: VARIANT| uia.CreatePropertyCondition(property, &value);
+        let mut kinds = vec![
+            Some(is(UIA_IsPasswordPropertyId, VARIANT::from(true))?),
+            Some(is(
+                UIA_ControlTypePropertyId,
+                VARIANT::from(UIA_TextControlTypeId.0),
+            )?),
+        ];
+        for (kind, _) in INTERACTIVE {
+            kinds.push(Some(is(UIA_ControlTypePropertyId, VARIANT::from(kind.0))?));
+        }
+        let wanted = uia.CreateAndConditionFromNativeArray(&[
+            Some(control_view),
+            Some(is(UIA_IsOffscreenPropertyId, VARIANT::from(false))?),
+            Some(uia.CreateOrConditionFromNativeArray(&kinds)?),
+        ])?;
+        Ok(Self {
+            limits: uia.cast().ok(),
+            details,
+            wanted,
+        })
+    }
+
+    /// The next answers may take this long. A program that hangs would hold the thread for
+    /// 20 seconds otherwise.
+    pub fn limit(&self, time: Duration) {
+        if let Some(limits) = &self.limits {
+            let ms = time.as_millis() as u32;
+            // SAFETY: sets two numbers of an object of this thread.
+            unsafe {
+                let _ = limits.SetConnectionTimeout(ms.min(500));
+                let _ = limits.SetTransactionTimeout(ms);
+            }
+        }
+    }
+}
+
+thread_local! {
+    /// Windows that did not answer the big question in time.
+    static SLOW: RefCell<Vec<(isize, Instant)>> = const { RefCell::new(Vec::new()) };
+    /// Browser windows that were asked before.
+    static ASKED: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
+}
+
+fn is_slow(hwnd: isize) -> bool {
+    SLOW.with_borrow_mut(|slow| {
+        slow.retain(|(_, since)| since.elapsed() < REMEMBER_SLOW);
+        slow.iter().any(|(h, _)| *h == hwnd)
+    })
+}
+
+fn is_new_browser_window(hwnd: isize) -> bool {
+    // SAFETY: reads the class name of a window that may be gone.
+    let class = unsafe { read_window_class(HWND(hwnd as *mut std::ffi::c_void)) };
+    class.starts_with("Chrome_WidgetWin")
+        && ASKED.with_borrow_mut(|asked| {
+            let new = !asked.contains(&hwnd);
+            if new {
+                if asked.len() >= 64 {
+                    asked.remove(0);
+                }
+                asked.push(hwnd);
+            }
+            new
+        })
+}
+
+/// The controls of the requested windows.
+///
+/// # Safety
+/// On the thread that made `uia`.
+pub(super) unsafe fn collect(
+    uia: &IUIAutomation,
+    questions: Option<&Questions>,
+    req: &UiaCollectRequest,
+    cancel: &AtomicBool,
+) -> UiaCollectResponse {
+    let started = Instant::now();
+    let deadline = started + Duration::from_millis(req.timeout_ms.max(300));
+    let mut found = Found::default();
+    let mut complete = true;
+    let main = req.hwnd.unwrap_or(0);
+    let main = if main != 0 {
+        main
+    } else {
+        GetForegroundWindow().0 as isize
+    };
+    // What floats above the window (an open menu, a list of suggestions) comes first: it is
+    // what the next action is about.
+    for hwnd in req.popups.iter().copied().chain([main]) {
+        if cancel.load(Ordering::Acquire) || Instant::now() >= deadline {
+            complete = false;
+            break;
+        }
+        let root = if hwnd == 0 {
+            uia.GetRootElement()
+        } else {
+            uia.ElementFromHandle(HWND(hwnd as *mut std::ffi::c_void))
+        };
+        let Ok(root) = root else {
+            complete = false;
+            continue;
+        };
+        let answered = match questions {
+            Some(questions) if hwnd != 0 && !is_slow(hwnd) => {
+                ask(questions, &root, hwnd, req, deadline, &mut found)
+            }
+            _ => false,
+        };
+        if !answered {
+            complete &= walk(uia, root, hwnd, req, deadline, cancel, &mut found);
+        }
+    }
+    UiaCollectResponse {
+        elements: choose(found.elements, req.max_elements),
+        password_rects: found.password_rects,
+        complete,
+        elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
+    }
+}
+
+#[derive(Default)]
+struct Found {
+    elements: Vec<ElementNode>,
+    password_rects: Vec<Rect>,
+}
+
+impl Found {
+    /// Keep a control if it is worth showing.
+    fn add(&mut self, node: ElementNode, capture: Rect) {
+        let r = node.rect;
+        if !r.is_valid() || !r.intersects(&capture) {
+            return;
+        }
+        if node.is_password {
+            self.password_rects.push(r);
+        }
+        let said = !node.name.is_empty();
+        let useful = if node.is_interactive {
+            said || !node.automation_id.is_empty() || !node.patterns.is_empty()
+        } else {
+            said && node.control_type == "Text"
+        };
+        // Something that fills the picture is a background, not a target.
+        let background = r.area() >= (capture.area() * 9 / 10).max(1);
+        if useful && !background && r.width() >= SMALLEST && r.height() >= SMALLEST {
+            self.elements.push(node);
+        }
+    }
+}
+
+/// Ask the big question. False when there was no answer; the walk has to do it then.
+unsafe fn ask(
+    questions: &Questions,
+    root: &IUIAutomationElement,
+    hwnd: isize,
+    req: &UiaCollectRequest,
+    deadline: Instant,
+    found: &mut Found,
+) -> bool {
+    let first_time = is_new_browser_window(hwnd);
+    let mut again = first_time;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        questions.limit(left.min(BULK_LIMIT).max(Duration::from_millis(100)));
+        let answer = root
+            .FindAllBuildCache(TreeScope_Subtree, &questions.wanted, &questions.details)
+            .and_then(|all| all.Length().map(|n| (all, n)));
+        let (all, count) = match answer {
+            Ok(answer) => answer,
+            Err(e) => {
+                tracing::debug!("UI Automation bulk query failed ({e}); walking the tree");
+                SLOW.with_borrow_mut(|slow| slow.push((hwnd, Instant::now())));
+                return false;
+            }
+        };
+        let room = left > BROWSER_NEEDS * 3;
+        if again && room && (count as usize) < BROWSER_NOT_READY {
+            again = false;
+            std::thread::sleep(BROWSER_NEEDS);
+            continue;
+        }
+        for n in 0..count {
+            if let Some(node) = all
+                .GetElement(n)
+                .ok()
+                .and_then(|el| describe(&el, req.hwnd))
+            {
+                found.add(node, req.capture_rect);
+            }
+        }
+        return true;
+    }
+}
+
+/// A control as an answer describes it. Nothing is asked again. `None` when the answer lacks
+/// what matters most.
+pub(super) unsafe fn describe(
+    el: &IUIAutomationElement,
+    window: Option<isize>,
+) -> Option<ElementNode> {
+    let at = el.CachedBoundingRectangle().ok()?;
+    let rect = Rect::new(at.left, at.top, at.right, at.bottom);
+    let kind = el.CachedControlType().map(|c| c.0).unwrap_or(0);
+    let is_password = el.CachedIsPassword().ok()?.as_bool();
+    let is_interactive = is_interactive_control_type(kind);
+    let text = |answer: windows::core::Result<BSTR>| {
+        answer
+            .map(|b| b.to_string().trim().to_string())
+            .unwrap_or_default()
+    };
+    let native_hwnd = el
+        .CachedNativeWindowHandle()
+        .map(|h| h.0 as isize)
+        .unwrap_or(0);
+    let has = |id| {
+        el.GetCachedPropertyValue(id)
+            .ok()
+            .and_then(|v| bool::try_from(&v).ok())
+            .unwrap_or(false)
+    };
+    let patterns: Vec<String> = PATTERNS
+        .iter()
+        .filter(|(id, _)| is_interactive && has(*id))
+        .map(|(_, name)| (*name).to_string())
+        .collect();
+    let value = (is_interactive && !is_password)
+        .then(|| el.GetCachedPropertyValue(UIA_ValueValuePropertyId).ok())
+        .flatten()
+        .and_then(|v| BSTR::try_from(&v).ok())
+        .filter(|v| !v.is_empty() && v.len() <= VALUE_MAX_CHARS)
+        .map(|v| v.to_string());
+    Some(ElementNode {
+        element_id: 0,
+        name: text(el.CachedName()),
+        control_type: control_type_name(kind).to_string(),
+        automation_id: text(el.CachedAutomationId()),
+        class_name: text(el.CachedClassName()),
+        value,
+        rect,
+        image_rect: rect,
+        is_enabled: el.CachedIsEnabled().map(|b| b.as_bool()).unwrap_or(true),
+        is_password,
+        is_interactive,
+        source: "uia".to_string(),
+        patterns,
+        hwnd: window_of(native_hwnd, window, rect),
+        native_hwnd,
+        runtime_id: Vec::new(),
+    })
+}
+
+/// The top-level window a control belongs to: by its own handle, by what the caller knows, or
+/// by what is on the screen at its centre.
+unsafe fn window_of(native: isize, known: Option<isize>, rect: Rect) -> isize {
+    let root = |hwnd: HWND| {
+        let root = GetAncestor(hwnd, GA_ROOT);
+        if root.0.is_null() {
+            hwnd.0 as isize
+        } else {
+            root.0 as isize
+        }
+    };
+    if native != 0 {
+        return root(HWND(native as *mut std::ffi::c_void));
+    }
+    if let Some(known) = known.filter(|&h| h != 0) {
+        return known;
+    }
+    let (x, y) = rect.center();
+    let hit = WindowFromPoint(POINT { x, y });
+    if hit.0.is_null() {
+        0
+    } else {
+        root(hit)
+    }
+}
+
+/// Walk the tree from control to control, as long as the time lasts. True when it was walked
+/// to the end.
+unsafe fn walk(
+    uia: &IUIAutomation,
+    root: IUIAutomationElement,
+    hwnd: isize,
+    req: &UiaCollectRequest,
+    deadline: Instant,
+    cancel: &AtomicBool,
+    found: &mut Found,
+) -> bool {
+    const MOST_VISITED: usize = 1_400;
+    const MOST_CHILDREN: usize = 120;
+    let Ok(walker) = uia.ControlViewWalker() else {
+        return false;
+    };
+    let window = req.hwnd.or((hwnd != 0).then_some(hwnd));
+    let mut visited = 0;
+    let mut stack = vec![(root, 0u32)];
+    while let Some((node, depth)) = stack.pop() {
+        if cancel.load(Ordering::Acquire)
+            || Instant::now() >= deadline
+            || visited >= MOST_VISITED
+            || found.elements.len() >= req.max_elements * 2
+        {
+            return false;
+        }
+        visited += 1;
+        let hidden = node.CurrentIsOffscreen().is_ok_and(|b| b.as_bool());
+        if hidden && depth > 0 {
+            continue;
+        }
+        if let Some(described) = describe_live(&node, window) {
+            found.add(described, req.capture_rect);
+        }
+        if depth < req.max_depth {
+            let mut children = Vec::new();
+            let mut next = walker.GetFirstChildElement(&node);
+            while let Ok(child) = next {
+                next = walker.GetNextSiblingElement(&child);
+                children.push((child, depth + 1));
+                if children.len() >= MOST_CHILDREN {
+                    break;
+                }
+            }
+            stack.extend(children.into_iter().rev());
+        }
+    }
+    true
+}
+
+/// A control, asked about property by property. `None` when it does not say where it is or
+/// whether it is a password field.
+unsafe fn describe_live(el: &IUIAutomationElement, window: Option<isize>) -> Option<ElementNode> {
+    let at = el.CurrentBoundingRectangle().ok()?;
+    let rect = Rect::new(at.left, at.top, at.right, at.bottom);
+    let kind = el.CurrentControlType().map(|c| c.0).unwrap_or(0);
+    let is_password = el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false);
+    let is_interactive = is_interactive_control_type(kind);
+    let text = |answer: windows::core::Result<BSTR>| {
+        answer
+            .map(|b| b.to_string().trim().to_string())
+            .unwrap_or_default()
+    };
+    let native_hwnd = el
+        .CurrentNativeWindowHandle()
+        .map(|h| h.0 as isize)
+        .unwrap_or(0);
+    let has = |id| {
+        el.GetCurrentPropertyValue(id)
+            .ok()
+            .and_then(|v| bool::try_from(&v).ok())
+            .unwrap_or(false)
+    };
+    let patterns: Vec<String> = PATTERNS
+        .iter()
+        .filter(|(id, _)| is_interactive && has(*id))
+        .map(|(_, name)| (*name).to_string())
+        .collect();
+    let value = (!is_password && patterns.iter().any(|p| p == "Value"))
+        .then(|| el.GetCurrentPropertyValue(UIA_ValueValuePropertyId).ok())
+        .flatten()
+        .and_then(|v| BSTR::try_from(&v).ok())
+        .filter(|v| !v.is_empty() && v.len() <= VALUE_MAX_CHARS)
+        .map(|v| v.to_string());
+    Some(ElementNode {
+        element_id: 0,
+        name: text(el.CurrentName()),
+        control_type: control_type_name(kind).to_string(),
+        automation_id: text(el.CurrentAutomationId()),
+        class_name: text(el.CurrentClassName()),
+        value,
+        rect,
+        image_rect: rect,
+        is_enabled: el.CurrentIsEnabled().map(|b| b.as_bool()).unwrap_or(true),
+        is_password,
+        is_interactive,
+        source: "uia".to_string(),
+        patterns,
+        hwnd: window_of(native_hwnd, window, rect),
+        native_hwnd,
+        runtime_id: Vec::new(),
+    })
+}
+
+/// At most `most` controls, numbered from 1 in the order in which they were found. When
+/// there are more, what can be used goes before plain text.
+fn choose(all: Vec<ElementNode>, most: usize) -> Vec<ElementNode> {
+    let usable = all.iter().filter(|e| e.is_interactive).count();
+    let (mut usable_left, mut text_left) = (most.min(usable), most.saturating_sub(usable));
+    let mut chosen: Vec<ElementNode> = Vec::with_capacity(all.len().min(most));
+    for mut node in all {
+        let left = if node.is_interactive {
+            &mut usable_left
+        } else {
+            &mut text_left
+        };
+        if *left == 0 {
+            continue;
+        }
+        *left -= 1;
+        node.element_id = chosen.len() as u32 + 1;
+        chosen.push(node);
+    }
+    chosen
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(name: &str, kind: &str, rect: Rect) -> ElementNode {
+        ElementNode {
+            name: name.into(),
+            control_type: kind.into(),
+            is_interactive: !matches!(kind, "Text" | "Control"),
+            rect,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn what_can_be_used_goes_before_text_when_there_is_too_much() {
+        let place = Rect::new(0, 0, 50, 20);
+        let all: Vec<_> = (0..30)
+            .map(|n| {
+                node(
+                    &n.to_string(),
+                    if n % 3 == 0 { "Button" } else { "Text" },
+                    place,
+                )
+            })
+            .collect();
+        let names = |chosen: &[ElementNode]| -> Vec<String> {
+            chosen.iter().map(|e| e.name.clone()).collect()
+        };
+        // Ten buttons and twenty texts: room for everything, for some texts, for no text.
+        assert_eq!(choose(all.clone(), 100).len(), 30);
+        let some = choose(all.clone(), 13);
+        assert_eq!(some.len(), 13);
+        assert_eq!(some.iter().filter(|e| e.is_interactive).count(), 10);
+        assert_eq!(names(&some)[..5], ["0", "1", "2", "3", "4"]);
+        let few = choose(all, 4);
+        assert_eq!(names(&few), ["0", "3", "6", "9"]);
+        // Numbered in their order, from 1.
+        let ids: Vec<u32> = some.iter().map(|e| e.element_id).collect();
+        assert_eq!(ids, (1..=13).collect::<Vec<u32>>());
+    }
+
+    #[test]
+    fn only_controls_worth_showing_are_kept_but_every_password_field_is_noted() {
+        let capture = Rect::new(0, 0, 1000, 800);
+        let mut found = Found::default();
+        let mut add = |n: ElementNode| found.add(n, capture);
+        add(node("Save", "Button", Rect::new(10, 10, 90, 40)));
+        add(node("", "Button", Rect::new(100, 10, 190, 40))); // says nothing about itself
+        add(node("", "Text", Rect::new(200, 10, 290, 40)));
+        add(node("Label", "Text", Rect::new(300, 10, 390, 40)));
+        add(node("Group", "Control", Rect::new(300, 10, 390, 40)));
+        add(node("Page", "Document", Rect::new(0, 0, 1000, 790))); // the background
+        add(node("Tiny", "Button", Rect::new(0, 0, 5, 30)));
+        add(node("Outside", "Button", Rect::new(1200, 10, 1290, 40)));
+        let mut secret = node("", "Edit", Rect::new(10, 100, 200, 104));
+        secret.is_password = true;
+        add(secret);
+        let names: Vec<_> = found.elements.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["Save", "Label"]);
+        assert_eq!(found.password_rects, [Rect::new(10, 100, 200, 104)]);
+    }
+
+    #[test]
+    fn every_interactive_type_has_a_name() {
+        for (id, name) in INTERACTIVE {
+            assert!(is_interactive_control_type(id.0));
+            assert_eq!(control_type_name(id.0), name);
+        }
+        assert!(!is_interactive_control_type(UIA_TextControlTypeId.0));
+        assert_eq!(control_type_name(UIA_PaneControlTypeId.0), "Control");
+    }
+}

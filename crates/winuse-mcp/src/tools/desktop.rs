@@ -147,7 +147,7 @@ impl ToolRegistry {
         som_obs: &ObservationResult,
         target_el: &ElementNode,
         point_win: Option<&WindowInfo>,
-        live_el_probe: &Result<Option<ElementNode>, String>,
+        live_el_probe: &PointProbe,
     ) -> WinUseResult<()> {
         self.validate_element_age(som_obs, target_el)?;
         // Everything below compares the cached element with the control that is under its
@@ -202,10 +202,13 @@ impl ToolRegistry {
         som_obs: &ObservationResult,
         target_el: &ElementNode,
         point_win: Option<&WindowInfo>,
-        live_el_probe: &Result<Option<ElementNode>, String>,
+        live_el_probe: &PointProbe,
     ) -> WinUseResult<()> {
         let live_el = match live_el_probe {
             Ok(opt) => opt.as_ref(),
+            // Text that was read from the pixels of a program which UI Automation cannot see
+            // into: that it still cannot is no news. The window is compared below.
+            Err(ProbeError::Failed(_)) if target_el.source == "ocr" => None,
             Err(probe_err) => {
                 if self.is_host_desktop() {
                     return Err(WinUseError::StaleElement(format!(
@@ -976,15 +979,9 @@ impl ToolRegistry {
         let (point_win, uia_probe) = if self.is_host_desktop() {
             let win = screen_xy.and_then(|(sx, sy)| window_from_point(sx, sy));
             let _checking = phase("check");
-            let probe = if let Some((sx, sy)) = screen_xy {
-                match tokio::task::spawn_blocking(move || uia_element_at_point_checked(sx, sy))
-                    .await
-                {
-                    Ok(res) => res,
-                    Err(e) => Err(format!("UIA point probe task failed: {e}")),
-                }
-            } else {
-                Ok(None)
+            let probe = match screen_xy {
+                Some(point) => probe_point(point).await,
+                None => Ok(None),
             };
             (win, probe)
         } else {
@@ -1007,7 +1004,10 @@ impl ToolRegistry {
         if let (Some(obs), Some(el)) = (som_obs.as_ref(), target_el.as_ref()) {
             self.validate_element_freshness(obs, el, point_win.as_ref(), &uia_probe)?;
         } else if self.is_host_desktop() && screen_xy.is_some() {
-            if let Err(ref probe_err) = uia_probe {
+            // A program that does not answer in time hangs or is in the middle of
+            // something. One that answers with an error has no usable support for UI
+            // Automation, and can be clicked all the same.
+            if let Err(ProbeError::TimedOut(ref probe_err)) = uia_probe {
                 return Err(WinUseError::StaleElement(format!(
                     "Real-time UIA safety probe timed out at target coordinates ({probe_err}); call observe again."
                 )));
@@ -1171,13 +1171,7 @@ impl ToolRegistry {
             if self.is_host_desktop() {
                 let _checking = phase("check");
                 let win = window_from_point(sx, sy);
-                let probe =
-                    match tokio::task::spawn_blocking(move || uia_element_at_point_checked(sx, sy))
-                        .await
-                    {
-                        Ok(res) => res,
-                        Err(e) => Err(format!("UIA point probe task failed: {e}")),
-                    };
+                let probe = probe_point((sx, sy)).await;
                 (win, probe)
             } else {
                 (None, Ok(None))
@@ -1202,9 +1196,10 @@ impl ToolRegistry {
         if let (Some(obs), Some(el)) = (som_obs.as_ref(), target_el.as_ref()) {
             self.validate_element_freshness(obs, el, point_win.as_ref(), &uia_probe)?;
         } else if self.is_host_desktop() && probe_xy.is_some() {
+            // Any error: whether the field takes a password is not known then.
             if let Err(ref probe_err) = uia_probe {
                 return Err(WinUseError::StaleElement(format!(
-                    "Real-time UIA safety probe timed out before typing ({probe_err}); call observe again."
+                    "The control at the target could not be checked before typing ({probe_err}); call observe again, or focus the field and type without a target."
                 )));
             }
         }
@@ -1494,15 +1489,7 @@ impl ToolRegistry {
                     "desktop_scroll",
                 )?;
                 if let (Some(obs), Some(el)) = (som_obs.as_ref(), target_el.as_ref()) {
-                    let (sx, sy) = xy;
-                    let uia_probe = match tokio::task::spawn_blocking(move || {
-                        uia_element_at_point_checked(sx, sy)
-                    })
-                    .await
-                    {
-                        Ok(res) => res,
-                        Err(e) => Err(format!("UIA point probe task failed: {e}")),
-                    };
+                    let uia_probe = probe_point(xy).await;
                     self.validate_element_freshness(obs, el, point_win.as_ref(), &uia_probe)?;
                 }
                 let Some(ref pw) = point_win else {
@@ -2035,6 +2022,17 @@ pub(super) fn with_activation_rating(
         .filter(|el| presses_enter || !is_text_field(el))
         .filter_map(|el| policy.evaluate_activation_key(el))
         .fold(decision, stricter_decision)
+}
+
+/// Ask UI Automation what is at a point of the screen.
+pub(super) async fn probe_point((x, y): (i32, i32)) -> PointProbe {
+    tokio::task::spawn_blocking(move || uia_element_at_point_checked(x, y))
+        .await
+        .unwrap_or_else(|e| {
+            Err(ProbeError::Failed(format!(
+                "UIA point probe task failed: {e}"
+            )))
+        })
 }
 
 /// Outcome of the focus probe that precedes a `type` call without a target. The focused

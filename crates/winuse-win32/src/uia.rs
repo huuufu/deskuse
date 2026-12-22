@@ -5,6 +5,9 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use winuse_common::{ElementNode, Rect};
 
+#[cfg(windows)]
+mod collect;
+
 const UIA_STATE_PENDING: u8 = 0;
 const UIA_STATE_STARTED: u8 = 1;
 const UIA_STATE_CANCELLED: u8 = 2;
@@ -84,24 +87,20 @@ use windows::Win32::System::Com::{
 };
 #[cfg(windows)]
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
+    CUIAutomation, CUIAutomation8, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
     IUIAutomationScrollPattern, IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern,
     IUIAutomationValuePattern, ScrollAmount_LargeDecrement, ScrollAmount_LargeIncrement,
     ScrollAmount_NoAmount, ScrollAmount_SmallDecrement, ScrollAmount_SmallIncrement,
-    TreeScope_Subtree, UIA_ButtonControlTypeId, UIA_CheckBoxControlTypeId,
-    UIA_ComboBoxControlTypeId, UIA_DataItemControlTypeId, UIA_DocumentControlTypeId,
-    UIA_EditControlTypeId, UIA_HyperlinkControlTypeId, UIA_InvokePatternId,
-    UIA_IsPasswordPropertyId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
-    UIA_RadioButtonControlTypeId, UIA_ScrollPatternId, UIA_SelectionItemPatternId,
-    UIA_SliderControlTypeId, UIA_SplitButtonControlTypeId, UIA_TabItemControlTypeId,
-    UIA_TextControlTypeId, UIA_TogglePatternId, UIA_TreeItemControlTypeId, UIA_ValuePatternId,
+    TreeScope_Subtree, UIA_InvokePatternId, UIA_IsPasswordPropertyId, UIA_ScrollPatternId,
+    UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
 };
-#[cfg(windows)]
-use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, WindowFromPoint, GA_ROOT};
 
 #[derive(Debug, Clone)]
 pub struct UiaCollectRequest {
+    /// The window to look into; the foreground window when it is `None`.
     pub hwnd: Option<isize>,
+    /// Windows that float above it and belong to it: an open menu, a list of suggestions.
+    pub popups: Vec<isize>,
     pub capture_rect: Rect,
     pub max_elements: usize,
     pub max_depth: u32,
@@ -112,8 +111,42 @@ pub struct UiaCollectRequest {
 pub struct UiaCollectResponse {
     pub elements: Vec<ElementNode>,
     pub password_rects: Vec<Rect>,
+    /// Everything was looked at. When it is false there may be password fields that are not
+    /// in `password_rects`.
+    pub complete: bool,
     pub elapsed_ms: f64,
 }
+
+impl UiaCollectResponse {
+    fn nothing(elapsed_ms: f64) -> Self {
+        Self {
+            elements: Vec::new(),
+            password_rects: Vec::new(),
+            complete: false,
+            elapsed_ms,
+        }
+    }
+}
+
+/// Why a probe has no answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProbeError {
+    /// The program did not answer in time: it hangs, or is busy.
+    TimedOut(String),
+    /// UI Automation answered with an error.
+    Failed(String),
+}
+
+impl std::fmt::Display for ProbeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TimedOut(why) | Self::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+/// The control at a point of the screen; `Ok(None)` when UI Automation says there is none.
+pub type PointProbe = Result<Option<ElementNode>, ProbeError>;
 
 enum UiaCommand {
     Collect {
@@ -147,7 +180,7 @@ enum UiaCommand {
         x: i32,
         y: i32,
         cancel: Arc<AtomicBool>,
-        reply: mpsc::Sender<Option<ElementNode>>,
+        reply: mpsc::Sender<PointProbe>,
     },
     /// Keeps the thread busy; lets the tests stand in for a slow UI Automation call without
     /// depending on a real window.
@@ -256,37 +289,51 @@ impl PersistentUiaWorker {
     }
 }
 
-/// Collect interactive UIA controls via the persistent STA COM worker with strict timeout.
-pub fn collect_uia_elements(req: UiaCollectRequest) -> UiaCollectResponse {
-    let timeout = Duration::from_millis(req.timeout_ms.max(400) + 250);
+/// A search for controls that is under way on the UI Automation thread.
+#[must_use]
+pub struct Collecting {
+    cancel: Arc<AtomicBool>,
+    reply: Option<mpsc::Receiver<UiaCollectResponse>>,
+    until: Instant,
+    started: Instant,
+}
+
+/// Start to look for the controls of a window. The caller can do something else in the
+/// meantime and [`Collecting::wait`] for them later.
+pub fn start_collecting(req: UiaCollectRequest) -> Collecting {
+    let started = Instant::now();
+    let until = started + Duration::from_millis(req.timeout_ms.max(400) + 250);
     let cancel = Arc::new(AtomicBool::new(false));
     let (reply_tx, reply_rx) = mpsc::channel();
-    if worker()
-        .tx
-        .send(UiaCommand::Collect {
-            req,
-            cancel: Arc::clone(&cancel),
-            reply: reply_tx,
+    let sent = worker().tx.send(UiaCommand::Collect {
+        req,
+        cancel: Arc::clone(&cancel),
+        reply: reply_tx,
+    });
+    Collecting {
+        cancel,
+        reply: sent.is_ok().then_some(reply_rx),
+        until,
+        started,
+    }
+}
+
+impl Collecting {
+    pub fn wait(self) -> UiaCollectResponse {
+        let answer = self.reply.as_ref().and_then(|reply| {
+            let left = self.until.saturating_duration_since(Instant::now());
+            reply.recv_timeout(left).ok()
+        });
+        answer.unwrap_or_else(|| {
+            self.cancel.store(true, Ordering::Release);
+            UiaCollectResponse::nothing(self.started.elapsed().as_secs_f64() * 1000.0)
         })
-        .is_err()
-    {
-        return UiaCollectResponse {
-            elements: Vec::new(),
-            password_rects: Vec::new(),
-            elapsed_ms: 0.0,
-        };
     }
-    match reply_rx.recv_timeout(timeout) {
-        Ok(res) => res,
-        Err(_) => {
-            cancel.store(true, Ordering::Release);
-            UiaCollectResponse {
-                elements: Vec::new(),
-                password_rects: Vec::new(),
-                elapsed_ms: timeout.as_secs_f64() * 1000.0,
-            }
-        }
-    }
+}
+
+/// The controls of a window, on the UI Automation thread and with a time limit.
+pub fn collect_uia_elements(req: UiaCollectRequest) -> UiaCollectResponse {
+    start_collecting(req).wait()
 }
 
 /// Attempt cursorless UIA Invoke / Toggle / SelectionItem on the target element.
@@ -389,35 +436,33 @@ pub fn uia_scroll_element(
     }
 }
 
-/// Inspect the UIA control located at physical screen coordinates `(x, y)` (400ms budget),
-/// explicitly distinguishing "no UIA control at point" (`Ok(None)`) from STA timeout (`Err`).
-pub fn uia_element_at_point_checked(x: i32, y: i32) -> Result<Option<ElementNode>, String> {
+/// Longest wait for the answer of a probe.
+const PROBE_LIMIT: Duration = Duration::from_millis(400);
+
+/// The control at `(x, y)` in screen pixels. The answer arrives in one piece and within
+/// [`PROBE_LIMIT`], or it is an error: "unknown" is never reported as "nothing there".
+pub fn uia_element_at_point_checked(x: i32, y: i32) -> PointProbe {
     let cancel = Arc::new(AtomicBool::new(false));
     let (reply_tx, reply_rx) = mpsc::channel();
-    if worker()
-        .tx
-        .send(UiaCommand::ElementAtPoint {
-            x,
-            y,
-            cancel: Arc::clone(&cancel),
-            reply: reply_tx,
-        })
-        .is_err()
-    {
-        return Err("UIA worker channel closed".to_string());
+    let sent = worker().tx.send(UiaCommand::ElementAtPoint {
+        x,
+        y,
+        cancel: Arc::clone(&cancel),
+        reply: reply_tx,
+    });
+    if sent.is_err() {
+        return Err(ProbeError::Failed("UIA worker channel closed".into()));
     }
-    match reply_rx.recv_timeout(Duration::from_millis(400)) {
-        Ok(opt) => Ok(opt),
-        Err(_) => {
-            cancel.store(true, Ordering::Release);
-            Err("UIA point probe timed out after 400ms".to_string())
-        }
-    }
+    reply_rx.recv_timeout(PROBE_LIMIT).unwrap_or_else(|_| {
+        cancel.store(true, Ordering::Release);
+        Err(ProbeError::TimedOut(
+            "UIA point probe timed out after 400ms".into(),
+        ))
+    })
 }
 
-/// Inspect the UIA control located at physical screen coordinates `(x, y)`.
-/// Convenience wrapper returning `None` on timeout; security-sensitive freshness checks should use
-/// `uia_element_at_point_checked` to fail-closed on timeout.
+/// The control at `(x, y)`, or `None` when there is none or it is unknown. Checks that decide
+/// something use [`uia_element_at_point_checked`].
 pub fn uia_element_at_point(x: i32, y: i32) -> Option<ElementNode> {
     uia_element_at_point_checked(x, y).ok().flatten()
 }
@@ -451,7 +496,7 @@ pub fn uia_focused_element_checked() -> FocusProbe {
     {
         return Err("UIA worker channel closed".to_string());
     }
-    match reply_rx.recv_timeout(Duration::from_millis(400)) {
+    match reply_rx.recv_timeout(PROBE_LIMIT) {
         Ok(answer) => answer,
         Err(_) => {
             cancel.store(true, Ordering::Release);
@@ -460,29 +505,58 @@ pub fn uia_focused_element_checked() -> FocusProbe {
     }
 }
 
-/// Screen rectangles of the password fields inside window `hwnd` that intersect `capture_rect`.
+/// A question about the password fields of a window that is under way.
+#[must_use]
+pub struct PasswordQuery {
+    asked: Instant,
+    reply: PasswordReply,
+}
+
+enum PasswordReply {
+    Coming(mpsc::Receiver<Option<Vec<Rect>>>),
+    Known(Result<Vec<Rect>, String>),
+}
+
+impl PasswordQuery {
+    /// Wait for the answer until `timeout_ms` after the question was asked (0: do not wait).
+    /// `Err` means the answer is unknown: the query has not finished yet, an earlier one is
+    /// still running, or UI Automation failed. Callers must not read that as "no password
+    /// fields". A query that is not finished when its caller stops waiting runs on; its
+    /// answer is kept and returned by [`uia_last_password_field_answer`].
+    pub fn wait(self, timeout_ms: u64) -> Result<Vec<Rect>, String> {
+        let reply = match self.reply {
+            PasswordReply::Coming(reply) => reply,
+            PasswordReply::Known(answer) => return answer,
+        };
+        let limit = Duration::from_millis(timeout_ms);
+        match reply.recv_timeout(limit.saturating_sub(self.asked.elapsed())) {
+            Ok(Some(rects)) => Ok(rects),
+            Ok(None) => Err("UIA password-field query failed".to_string()),
+            Err(_) => Err(format!(
+                "UIA password-field query has not finished after {timeout_ms}ms"
+            )),
+        }
+    }
+}
+
+/// Ask for the screen rectangles of the password fields inside window `hwnd` that intersect
+/// `capture_rect`.
 ///
 /// This is one `FindAll` query with an `IsPassword` condition, which UI Automation evaluates
 /// on the provider side, so it is far cheaper than walking the tree. The fast post-action
-/// screenshot uses it to mask password fields without a full observation.
-///
-/// The caller waits at most `timeout_ms` (0 = do not wait at all). `Err` means the answer is
-/// unknown: the query has not finished yet, an earlier one is still running, or UI Automation
-/// failed. Callers must not read that as "no password fields". A query that is not finished
-/// when its caller stops waiting runs on; its answer is kept and returned by
-/// `uia_last_password_field_answer`. Only one query runs at a time.
+/// screenshot uses it to mask password fields without a full observation. Only one query runs
+/// at a time.
+pub fn uia_ask_password_fields(hwnd: isize, capture_rect: Rect) -> PasswordQuery {
+    ask_password_fields_on(password_worker(), &PASSWORD_QUERY, hwnd, capture_rect)
+}
+
+/// Ask and wait: see [`uia_ask_password_fields`] and [`PasswordQuery::wait`].
 pub fn uia_password_field_rects(
     hwnd: isize,
     capture_rect: Rect,
     timeout_ms: u64,
 ) -> Result<Vec<Rect>, String> {
-    password_field_rects_on(
-        password_worker(),
-        &PASSWORD_QUERY,
-        hwnd,
-        capture_rect,
-        timeout_ms,
-    )
+    uia_ask_password_fields(hwnd, capture_rect).wait(timeout_ms)
 }
 
 /// The answer of the last password-field query that finished, if it was about window `hwnd`.
@@ -491,21 +565,27 @@ pub fn uia_last_password_field_answer(hwnd: isize) -> Option<PasswordFieldAnswer
     last_password_field_answer_in(&PASSWORD_QUERY, hwnd)
 }
 
-fn password_field_rects_on(
+fn ask_password_fields_on(
     worker: &PersistentUiaWorker,
     state: &'static Mutex<PasswordQueryState>,
     hwnd: isize,
     capture_rect: Rect,
-    timeout_ms: u64,
-) -> Result<Vec<Rect>, String> {
+) -> PasswordQuery {
+    let asked = Instant::now();
+    let known = |answer| PasswordQuery {
+        asked,
+        reply: PasswordReply::Known(answer),
+    };
     if hwnd == 0 {
-        return Ok(Vec::new());
+        return known(Ok(Vec::new()));
     }
     let id = {
         let mut state = state.lock();
         if let Some((_, since)) = state.running {
             if since.elapsed() < PASSWORD_QUERY_STUCK_AFTER {
-                return Err("an earlier UIA password-field query is still running".to_string());
+                return known(Err(
+                    "an earlier UIA password-field query is still running".to_string()
+                ));
             }
         }
         state.next_id += 1;
@@ -513,26 +593,20 @@ fn password_field_rects_on(
         state.next_id
     };
     let (reply_tx, reply_rx) = mpsc::channel();
-    if worker
-        .tx
-        .send(UiaCommand::PasswordRects {
-            id,
-            state,
-            hwnd,
-            capture_rect,
-            reply: reply_tx,
-        })
-        .is_err()
-    {
+    let sent = worker.tx.send(UiaCommand::PasswordRects {
+        id,
+        state,
+        hwnd,
+        capture_rect,
+        reply: reply_tx,
+    });
+    if sent.is_err() {
         finish_password_query(state, id, None);
-        return Err("UIA worker channel closed".to_string());
+        return known(Err("UIA worker channel closed".to_string()));
     }
-    match reply_rx.recv_timeout(Duration::from_millis(timeout_ms)) {
-        Ok(Some(rects)) => Ok(rects),
-        Ok(None) => Err("UIA password-field query failed".to_string()),
-        Err(_) => Err(format!(
-            "UIA password-field query has not finished after {timeout_ms}ms"
-        )),
+    PasswordQuery {
+        asked,
+        reply: PasswordReply::Coming(reply_rx),
     }
 }
 
@@ -586,26 +660,38 @@ impl IsolatedPasswordQuery {
         capture_rect: Rect,
         timeout_ms: u64,
     ) -> Result<Vec<Rect>, String> {
-        password_field_rects_on(&self.worker, self.state, hwnd, capture_rect, timeout_ms)
+        ask_password_fields_on(&self.worker, self.state, hwnd, capture_rect).wait(timeout_ms)
     }
 }
+
+/// A pattern call may take as long as the program needs to handle it, for example until a
+/// dialog that it opened is closed.
+#[cfg(windows)]
+const ACTION_LIMIT: Duration = Duration::from_secs(20);
 
 #[cfg(windows)]
 fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        // The newer object can limit how long an answer takes; Windows 7 has only the older.
         let automation: Option<IUIAutomation> =
-            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok();
+            CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)
+                .or_else(|_| CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER))
+                .ok();
+        let questions = automation
+            .as_ref()
+            .and_then(|uia| collect::Questions::new(uia).ok());
+        let limit = |time| {
+            if let Some(questions) = &questions {
+                questions.limit(time);
+            }
+        };
 
         for cmd in rx {
             let Some(ref uia) = automation else {
                 match cmd {
                     UiaCommand::Collect { reply, .. } => {
-                        let _ = reply.send(UiaCollectResponse {
-                            elements: Vec::new(),
-                            password_rects: Vec::new(),
-                            elapsed_ms: 0.0,
-                        });
+                        let _ = reply.send(UiaCollectResponse::nothing(0.0));
                     }
                     UiaCommand::Invoke { reply, .. } | UiaCommand::SetValue { reply, .. } => {
                         let _ = reply.send(Err(UiaActionError::FallbackAllowed(
@@ -616,7 +702,9 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                         let _ = reply.send(Err("IUIAutomation unavailable".into()));
                     }
                     UiaCommand::ElementAtPoint { reply, .. } => {
-                        let _ = reply.send(None);
+                        let _ = reply.send(Err(ProbeError::Failed(
+                            "IUIAutomation unavailable".to_string(),
+                        )));
                     }
                     #[cfg(test)]
                     UiaCommand::Stall { duration, started } => {
@@ -642,7 +730,7 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                     if cancel.load(Ordering::Acquire) {
                         continue;
                     }
-                    let res = collect_impl(uia, &req, &cancel);
+                    let res = collect::collect(uia, questions.as_ref(), &req, &cancel);
                     let _ = reply.send(res);
                 }
                 UiaCommand::Invoke {
@@ -655,6 +743,7 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                     if exec_state.load(Ordering::Acquire) == UIA_STATE_CANCELLED {
                         continue;
                     }
+                    limit(ACTION_LIMIT);
                     let _ = reply.send(invoke_impl(uia, hwnd, rect, &name, &exec_state));
                 }
                 UiaCommand::SetValue {
@@ -667,6 +756,7 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                     if exec_state.load(Ordering::Acquire) == UIA_STATE_CANCELLED {
                         continue;
                     }
+                    limit(ACTION_LIMIT);
                     let _ = reply.send(set_value_impl(uia, hwnd, rect, &text, &exec_state));
                 }
                 UiaCommand::Scroll {
@@ -680,6 +770,7 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                     if cancel.load(Ordering::Acquire) {
                         continue;
                     }
+                    limit(ACTION_LIMIT);
                     let _ = reply.send(scroll_impl(uia, hwnd, rect, &direction, amount, &cancel));
                 }
                 UiaCommand::ElementAtPoint {
@@ -691,7 +782,8 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                     if cancel.load(Ordering::Acquire) {
                         continue;
                     }
-                    let _ = reply.send(element_at_point_impl(uia, x, y));
+                    limit(PROBE_LIMIT);
+                    let _ = reply.send(element_at_point_impl(uia, questions.as_ref(), x, y));
                 }
                 #[cfg(test)]
                 UiaCommand::Stall { duration, started } => {
@@ -706,6 +798,7 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                     reply,
                 } => {
                     let started = Instant::now();
+                    limit(PASSWORD_QUERY_STUCK_AFTER);
                     let rects = password_rects_impl(uia, hwnd, capture_rect);
                     let answer = rects.clone().map(|rects| PasswordFieldAnswer {
                         hwnd,
@@ -720,217 +813,11 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                     if cancel.load(Ordering::Acquire) {
                         continue;
                     }
-                    let _ = reply.send(focused_element_impl(uia));
+                    limit(PROBE_LIMIT);
+                    let _ = reply.send(focused_element_impl(uia, questions.as_ref()));
                 }
             }
         }
-    }
-}
-
-#[cfg(windows)]
-unsafe fn collect_impl(
-    uia: &IUIAutomation,
-    req: &UiaCollectRequest,
-    cancel: &AtomicBool,
-) -> UiaCollectResponse {
-    let t0 = Instant::now();
-    let deadline = t0 + Duration::from_millis(req.timeout_ms.max(300));
-    let mut elements: Vec<ElementNode> = Vec::with_capacity(req.max_elements.min(128));
-    let mut password_rects: Vec<Rect> = Vec::new();
-
-    let root_elem: Option<IUIAutomationElement> = if let Some(hwnd_val) = req.hwnd {
-        uia.ElementFromHandle(HWND(hwnd_val as *mut std::ffi::c_void))
-            .ok()
-    } else {
-        let fg = windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow();
-        if !fg.0.is_null() {
-            uia.ElementFromHandle(fg)
-                .ok()
-                .or_else(|| uia.GetRootElement().ok())
-        } else {
-            uia.GetRootElement().ok()
-        }
-    };
-
-    let Some(root) = root_elem else {
-        return UiaCollectResponse {
-            elements,
-            password_rects,
-            elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
-        };
-    };
-
-    let Ok(walker) = uia.ControlViewWalker() else {
-        return UiaCollectResponse {
-            elements,
-            password_rects,
-            elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
-        };
-    };
-
-    let mut visited = 0usize;
-    let max_visit = 1400usize;
-    let mut stack: Vec<(IUIAutomationElement, u32)> = Vec::with_capacity(64);
-    stack.push((root, 0));
-
-    while let Some((node, depth)) = stack.pop() {
-        if cancel.load(Ordering::Acquire)
-            || Instant::now() >= deadline
-            || visited >= max_visit
-            || elements.len() >= req.max_elements
-        {
-            break;
-        }
-        visited += 1;
-
-        let is_offscreen = node
-            .CurrentIsOffscreen()
-            .map(|b| b.as_bool())
-            .unwrap_or(false);
-        if is_offscreen && depth > 0 {
-            continue;
-        }
-
-        if let Ok(br) = node.CurrentBoundingRectangle() {
-            let rect = Rect::new(br.left, br.top, br.right, br.bottom);
-            if rect.is_valid() && rect.intersects(&req.capture_rect) {
-                let is_password = node
-                    .CurrentIsPassword()
-                    .map(|b| b.as_bool())
-                    .unwrap_or(false);
-                if is_password {
-                    password_rects.push(rect);
-                }
-
-                let ctrl_type_id = node.CurrentControlType().map(|c| c.0).unwrap_or(0);
-                let name = node
-                    .CurrentName()
-                    .map(|b| b.to_string())
-                    .unwrap_or_default();
-                let is_enabled = node.CurrentIsEnabled().map(|b| b.as_bool()).unwrap_or(true);
-                let is_interactive = is_interactive_control_type(ctrl_type_id);
-
-                if (is_interactive
-                    || (!name.trim().is_empty() && ctrl_type_id == UIA_TextControlTypeId.0))
-                    && rect.width() >= 6
-                    && rect.height() >= 6
-                    && rect.area() < (req.capture_rect.area() * 9 / 10).max(1)
-                {
-                    let automation_id = node
-                        .CurrentAutomationId()
-                        .map(|b| b.to_string())
-                        .unwrap_or_default();
-                    let class_name = node
-                        .CurrentClassName()
-                        .map(|b| b.to_string())
-                        .unwrap_or_default();
-                    let native_hwnd = node
-                        .CurrentNativeWindowHandle()
-                        .map(|h| h.0 as isize)
-                        .unwrap_or(0);
-                    let hwnd = if native_hwnd != 0 {
-                        let root = GetAncestor(HWND(native_hwnd as *mut std::ffi::c_void), GA_ROOT);
-                        if !root.0.is_null() {
-                            root.0 as isize
-                        } else {
-                            native_hwnd
-                        }
-                    } else if let Some(req_h) = req.hwnd.filter(|&h| h != 0) {
-                        req_h
-                    } else {
-                        let (cx, cy) = rect.center();
-                        let hit = WindowFromPoint(POINT { x: cx, y: cy });
-                        if !hit.0.is_null() {
-                            let root = GetAncestor(hit, GA_ROOT);
-                            if !root.0.is_null() {
-                                root.0 as isize
-                            } else {
-                                hit.0 as isize
-                            }
-                        } else {
-                            0
-                        }
-                    };
-
-                    let mut patterns = Vec::new();
-                    let mut value = None;
-                    if is_interactive {
-                        if node.GetCurrentPattern(UIA_InvokePatternId).is_ok() {
-                            patterns.push("Invoke".to_string());
-                        }
-                        if node.GetCurrentPattern(UIA_TogglePatternId).is_ok() {
-                            patterns.push("Toggle".to_string());
-                        }
-                        if node.GetCurrentPattern(UIA_SelectionItemPatternId).is_ok() {
-                            patterns.push("Select".to_string());
-                        }
-                        if let Ok(unk) = node.GetCurrentPattern(UIA_ValuePatternId) {
-                            patterns.push("Value".to_string());
-                            if !is_password {
-                                if let Ok(vp) = unk.cast::<IUIAutomationValuePattern>() {
-                                    if let Ok(v) = vp.CurrentValue() {
-                                        let s = v.to_string();
-                                        if !s.is_empty() && s.len() <= 200 {
-                                            value = Some(s);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if node.GetCurrentPattern(UIA_ScrollPatternId).is_ok() {
-                            patterns.push("Scroll".to_string());
-                        }
-                    }
-
-                    if !name.trim().is_empty() || !automation_id.is_empty() || !patterns.is_empty()
-                    {
-                        elements.push(ElementNode {
-                            element_id: (elements.len() + 1) as u32,
-                            name: name.trim().to_string(),
-                            control_type: control_type_name(ctrl_type_id).to_string(),
-                            automation_id,
-                            class_name,
-                            value,
-                            rect,
-                            image_rect: rect,
-                            is_enabled,
-                            is_password,
-                            is_interactive,
-                            source: "uia".to_string(),
-                            patterns,
-                            hwnd,
-                            native_hwnd,
-                            runtime_id: Vec::new(),
-                        });
-                    }
-                }
-            }
-        }
-
-        if depth < req.max_depth {
-            if let Ok(mut child) = walker.GetFirstChildElement(&node) {
-                let mut children = Vec::new();
-                loop {
-                    children.push(child.clone());
-                    match walker.GetNextSiblingElement(&child) {
-                        Ok(next) => child = next,
-                        Err(_) => break,
-                    }
-                    if children.len() >= 120 {
-                        break;
-                    }
-                }
-                for c in children.into_iter().rev() {
-                    stack.push((c, depth + 1));
-                }
-            }
-        }
-    }
-
-    UiaCollectResponse {
-        elements,
-        password_rects,
-        elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
     }
 }
 
@@ -1144,31 +1031,57 @@ unsafe fn scroll_impl(
 }
 
 #[cfg(windows)]
-unsafe fn element_at_point_impl(uia: &IUIAutomation, x: i32, y: i32) -> Option<ElementNode> {
-    let el = uia.ElementFromPoint(POINT { x, y }).ok()?;
-    describe_element(&el, x, y, "uia_point")
+unsafe fn element_at_point_impl(
+    uia: &IUIAutomation,
+    questions: Option<&collect::Questions>,
+    x: i32,
+    y: i32,
+) -> PointProbe {
+    let Some(questions) = questions else {
+        return Err(ProbeError::Failed("UI Automation is not ready".into()));
+    };
+    let found = uia.ElementFromPointBuildCache(POINT { x, y }, &questions.details);
+    match found {
+        Ok(el) => match collect::describe(&el, None) {
+            Some(node) => Ok(Some(ElementNode {
+                source: "uia_point".to_string(),
+                ..node
+            })),
+            None => Err(ProbeError::Failed(
+                "the control at this point could not be described".into(),
+            )),
+        },
+        // No error and no control: there is none.
+        Err(e) if e.code().0 == 0 => Ok(None),
+        Err(e) => Err(ProbeError::Failed(format!(
+            "UI Automation could not name the control at this point (0x{:08X})",
+            e.code().0 as u32
+        ))),
+    }
 }
 
 #[cfg(windows)]
-unsafe fn focused_element_impl(uia: &IUIAutomation) -> FocusProbe {
-    let el = match uia.GetFocusedElement() {
+unsafe fn focused_element_impl(
+    uia: &IUIAutomation,
+    questions: Option<&collect::Questions>,
+) -> FocusProbe {
+    let Some(questions) = questions else {
+        return Err("UI Automation is not ready".to_string());
+    };
+    let el = match uia.GetFocusedElementBuildCache(&questions.details) {
         Ok(el) => el,
         Err(e) => return focus_lookup_failure(e.code().0),
     };
     // The one property the caller needs this probe for, read on its own so that a failure
-    // is seen (the shared `describe_element` turns it into `false`).
+    // is seen.
     let is_password = el
-        .CurrentIsPassword()
+        .CachedIsPassword()
         .map(|b| b.as_bool())
         .map_err(|e| e.code().0);
-    // Without a native window handle the owning window is looked up at the control's center.
-    let described = match el.CurrentBoundingRectangle() {
-        Ok(br) => {
-            let (cx, cy) = Rect::new(br.left, br.top, br.right, br.bottom).center();
-            describe_element(&el, cx, cy, "uia_focus")
-        }
-        Err(_) => None,
-    };
+    let described = collect::describe(&el, None).map(|node| ElementNode {
+        source: "uia_focus".to_string(),
+        ..node
+    });
     focus_probe_answer(is_password, described)
 }
 
@@ -1207,73 +1120,6 @@ fn focus_probe_answer(
         described.ok_or_else(|| "the focused control could not be described".to_string())?;
     node.is_password = is_password;
     Ok(Some(node))
-}
-
-/// Properties of one live UIA element as an `ElementNode`. `(x, y)` is the screen point used
-/// to find the owning top-level window when the element has no native window handle.
-#[cfg(windows)]
-unsafe fn describe_element(
-    el: &IUIAutomationElement,
-    x: i32,
-    y: i32,
-    source: &str,
-) -> Option<ElementNode> {
-    let br = el.CurrentBoundingRectangle().ok()?;
-    let rect = Rect::new(br.left, br.top, br.right, br.bottom);
-    let ctrl_type_id = el.CurrentControlType().map(|c| c.0).unwrap_or(0);
-    let name = el.CurrentName().map(|b| b.to_string()).unwrap_or_default();
-    let automation_id = el
-        .CurrentAutomationId()
-        .map(|b| b.to_string())
-        .unwrap_or_default();
-    let class_name = el
-        .CurrentClassName()
-        .map(|b| b.to_string())
-        .unwrap_or_default();
-    let is_enabled = el.CurrentIsEnabled().map(|b| b.as_bool()).unwrap_or(true);
-    let is_password = el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false);
-    let native_hwnd = el
-        .CurrentNativeWindowHandle()
-        .map(|h| h.0 as isize)
-        .unwrap_or(0);
-    let hwnd = if native_hwnd != 0 {
-        let root = GetAncestor(HWND(native_hwnd as *mut std::ffi::c_void), GA_ROOT);
-        if !root.0.is_null() {
-            root.0 as isize
-        } else {
-            native_hwnd
-        }
-    } else {
-        let hit = WindowFromPoint(POINT { x, y });
-        if !hit.0.is_null() {
-            let root = GetAncestor(hit, GA_ROOT);
-            if !root.0.is_null() {
-                root.0 as isize
-            } else {
-                hit.0 as isize
-            }
-        } else {
-            0
-        }
-    };
-    Some(ElementNode {
-        element_id: 0,
-        name: name.trim().to_string(),
-        control_type: control_type_name(ctrl_type_id).to_string(),
-        automation_id,
-        class_name,
-        value: None,
-        rect,
-        image_rect: rect,
-        is_enabled,
-        is_password,
-        is_interactive: is_interactive_control_type(ctrl_type_id),
-        source: source.to_string(),
-        patterns: Vec::new(),
-        hwnd,
-        native_hwnd,
-        runtime_id: Vec::new(),
-    })
 }
 
 /// Most password fields reported for one window; a login form has one or two.
@@ -1316,64 +1162,6 @@ unsafe fn password_rects_impl(
         }
     }
     Some(rects)
-}
-
-#[cfg(windows)]
-fn is_interactive_control_type(id: i32) -> bool {
-    matches!(
-        id,
-        x if x == UIA_ButtonControlTypeId.0
-            || x == UIA_CheckBoxControlTypeId.0
-            || x == UIA_ComboBoxControlTypeId.0
-            || x == UIA_EditControlTypeId.0
-            || x == UIA_HyperlinkControlTypeId.0
-            || x == UIA_ListItemControlTypeId.0
-            || x == UIA_MenuItemControlTypeId.0
-            || x == UIA_RadioButtonControlTypeId.0
-            || x == UIA_SliderControlTypeId.0
-            || x == UIA_SplitButtonControlTypeId.0
-            || x == UIA_TabItemControlTypeId.0
-            || x == UIA_TreeItemControlTypeId.0
-            || x == UIA_DataItemControlTypeId.0
-            || x == UIA_DocumentControlTypeId.0
-    )
-}
-
-#[cfg(windows)]
-fn control_type_name(id: i32) -> &'static str {
-    if id == UIA_ButtonControlTypeId.0 {
-        "Button"
-    } else if id == UIA_EditControlTypeId.0 {
-        "Edit"
-    } else if id == UIA_HyperlinkControlTypeId.0 {
-        "Link"
-    } else if id == UIA_MenuItemControlTypeId.0 {
-        "MenuItem"
-    } else if id == UIA_TabItemControlTypeId.0 {
-        "TabItem"
-    } else if id == UIA_ListItemControlTypeId.0 {
-        "ListItem"
-    } else if id == UIA_TreeItemControlTypeId.0 {
-        "TreeItem"
-    } else if id == UIA_CheckBoxControlTypeId.0 {
-        "CheckBox"
-    } else if id == UIA_RadioButtonControlTypeId.0 {
-        "RadioButton"
-    } else if id == UIA_ComboBoxControlTypeId.0 {
-        "ComboBox"
-    } else if id == UIA_SliderControlTypeId.0 {
-        "Slider"
-    } else if id == UIA_SplitButtonControlTypeId.0 {
-        "SplitButton"
-    } else if id == UIA_DocumentControlTypeId.0 {
-        "Document"
-    } else if id == UIA_TextControlTypeId.0 {
-        "Text"
-    } else if id == UIA_DataItemControlTypeId.0 {
-        "DataItem"
-    } else {
-        "Control"
-    }
 }
 
 #[cfg(test)]
