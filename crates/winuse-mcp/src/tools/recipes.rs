@@ -316,8 +316,16 @@ fn ensure_repeatable(steps: &[Value]) -> WinUseResult<()> {
     for (index, step) in steps.iter().enumerate() {
         // As it is carried out: the arguments may be inside of `params`.
         let step = &merge_unified_args(step);
+        let action = action_name("deskuse", step);
+        if action.starts_with("chrome_") {
+            // Its elements have numbers of their own every time a page is read.
+            return Err(WinUseError::InvalidParams(format!(
+                "this cannot be kept as a recipe: step {} works in a page of Chrome, where 'ref' and 'tab_id' are only valid now",
+                index + 1
+            )));
+        }
         // A window is moved to a place on the screen, which is the same tomorrow.
-        let moves_window = action_name("deskuse", step) == "window_control";
+        let moves_window = action == "window_control";
         let key = ONLY_NOW.iter().find(|key| {
             step.get(**key).is_some_and(|v| !v.is_null())
                 && !(moves_window && matches!(**key, "x" | "y"))
@@ -519,6 +527,7 @@ mod tests {
                 json!({"action": "click", "params": {"element_id": 4}}),
                 "'element_id'",
             ),
+            (json!({"action": "chrome_click", "ref": "e4"}), "'ref'"),
         ] {
             let why = ensure_repeatable(&[json!({"action": "wait"}), step]).unwrap_err();
             let why = why.to_string();
