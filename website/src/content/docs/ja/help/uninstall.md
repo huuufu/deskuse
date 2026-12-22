@@ -53,7 +53,7 @@ C:\Tools\deskuse\deskuse.exe chrome-uninstall
 
 ネイティブ メッセージング ホストの登録と拡張機能のフォルダーが削除され、`config.json` の Chrome ツールがオフになります。そのあと、`chrome://extensions` で「DeskUse Browser Bridge」を削除します（Edge に読み込んでいた場合は `edge://extensions` でも削除します）。
 
-すでにプログラムを削除してしまった場合は、手動で片付けます。`%LOCALAPPDATA%\DeskUse` の `chrome-extension`、`chrome-host`、`chrome-bridge` フォルダー（データフォルダーが別の場所にあっても、ここに作られます）と、`HKCU\Software\Google\Chrome\NativeMessagingHosts`、`HKCU\Software\Microsoft\Edge\NativeMessagingHosts`、`HKCU\Software\Chromium\NativeMessagingHosts` の下にある `com.deskuse.chrome_bridge` キーを削除してください。詳しくは [Chrome 拡張機能のガイド](../guides/chrome-extension.md#uninstall)（英語）を参照してください。
+すでにプログラムを削除してしまった場合は、手動で片付けます。`%LOCALAPPDATA%\DeskUse` の `chrome-extension`、`chrome-host`、`chrome-bridge` フォルダー（データフォルダーが別の場所にあっても、ここに作られます）と、`HKCU\Software\Google\Chrome\NativeMessagingHosts`、`HKCU\Software\Microsoft\Edge\NativeMessagingHosts`、`HKCU\Software\Chromium\NativeMessagingHosts` の下にある `com.deskuse.chrome_bridge` キーを削除してください。詳しくは [Chrome 拡張機能のガイド](../guides/chrome-extension.md#uninstall)を参照してください。
 
 ## 4. プログラムフォルダーを削除する
 

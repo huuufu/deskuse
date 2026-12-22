@@ -49,7 +49,7 @@ DeskUse 2.2.0 确实存在不足：审批提示默认关闭，隔离模式能力
 
 **OCR 语言。** Windows OCR 只能识别你的 Windows 用户已安装的语言。扫描版 PDF 无法读取：PDF 只做文本提取。见[离线 OCR](../concepts/observation.md#4-offline-ocr)。
 
-**你已登录的 Chrome。** 通过调试端口的 Chrome 相关操作（`browser_*`）需要你自己带远程调试端口启动的 Chrome，而从 Chrome 136 起，这个端口只对单独的 `--user-data-dir` 配置文件有效，不能用你日常使用的那个。所以用这种方式时，“使用我已登录的 Chrome”实际上指的是你为 AI 另外登录的第二个配置文件。点击和填写表单走的是普通的屏幕操作，不经过调试端口。见[通过调试端口使用 Chrome](../guides/chrome-cdp.md)。Chrome 扩展（`chrome_*`，2.1.0 新增，默认关闭）则在你日常使用的 Chrome 里、“DeskUse”标签页组中的标签页上工作，但有它自己的限制，见 [Chrome 扩展](../guides/chrome-extension.md#limits)（英文）。
+**你已登录的 Chrome。** 通过调试端口的 Chrome 相关操作（`browser_*`）需要你自己带远程调试端口启动的 Chrome，而从 Chrome 136 起，这个端口只对单独的 `--user-data-dir` 配置文件有效，不能用你日常使用的那个。所以用这种方式时，“使用我已登录的 Chrome”实际上指的是你为 AI 另外登录的第二个配置文件。点击和填写表单走的是普通的屏幕操作，不经过调试端口。见[通过调试端口使用 Chrome](../guides/chrome-cdp.md)。Chrome 扩展（`chrome_*`，2.1.0 新增，默认关闭）则在你日常使用的 Chrome 里、“DeskUse”标签页组中的标签页上工作，但有它自己的限制，见 [Chrome 扩展](../guides/chrome-extension.md#limits)。
 
 **紧急停止快捷键。** 只有在 Windows 允许服务器注册时，<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 才有效。如果它已被其他程序或另一个 DeskUse 副本占用，注册会失败。在 HTTP 模式下，控制台会提示这一点，这时可以改用控制台和托盘里的按钮来停止 AI；stdio 副本只会记一条日志。在两种模式下，你也可以在 AI 点击或输入时动一下鼠标，然后按状态条里的**停止**。使用 `--no-guards` 时没有任何快捷键。见[紧急停止](../concepts/human-control.md#emergency-stop)。
 

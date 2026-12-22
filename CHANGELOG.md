@@ -183,6 +183,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   effects off in Windows nothing flies.
 - That pill has a Stop button. It can only stop: Resume stays in the extension's
   popup, where no web page can press it.
+- The guide to the Chrome extension is also in Simplified Chinese and Japanese.
 - `wait` for `chrome_open` and `chrome_navigate`: `interactive` returns when the
   page can be read and used, while pictures and frames still load; `complete`,
   the default, waits for those too.

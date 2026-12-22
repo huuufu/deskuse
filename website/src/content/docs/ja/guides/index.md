@@ -24,6 +24,7 @@ sidebar:
 
 - [レシピ](./recipes.md)：うまくいった手順に名前を付けて残し、別の値でもう一度実行します。
 - [Office 文書](./office-documents.md)：Excel、Word、PDF、CSV ファイルを読み取り、`.xlsx` と `.docx` のファイルを新規作成します。
+- [Chrome 拡張機能](./chrome-extension.md)：サインイン済みの普段の Chrome のタブで、マウスを動かさずに、AI にバックグラウンドで作業させます。
 - [Chrome](./chrome-cdp.md)：リモートデバッグ用のポートを付けて自分で起動した Chrome のタブを使います。
 
 ## 実行とビルド

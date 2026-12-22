@@ -53,7 +53,7 @@ C:\Tools\deskuse\deskuse.exe chrome-uninstall
 
 它会删除原生消息主机的注册项和扩展文件夹，并在 `config.json` 中关闭 Chrome 工具。然后在 `chrome://extensions` 中移除“DeskUse Browser Bridge”（如果在 Edge 中加载过，也在 `edge://extensions` 中移除）。
 
-如果你已经删掉了程序，就手动清理：`%LOCALAPPDATA%\DeskUse` 下的 `chrome-extension`、`chrome-host`、`chrome-bridge` 文件夹（即使数据目录在别处，它们也在这里），以及 `HKCU\Software\Google\Chrome\NativeMessagingHosts`、`HKCU\Software\Microsoft\Edge\NativeMessagingHosts`、`HKCU\Software\Chromium\NativeMessagingHosts` 下的 `com.deskuse.chrome_bridge` 项。参见 [Chrome 扩展指南](../guides/chrome-extension.md#uninstall)（英文）。
+如果你已经删掉了程序，就手动清理：`%LOCALAPPDATA%\DeskUse` 下的 `chrome-extension`、`chrome-host`、`chrome-bridge` 文件夹（即使数据目录在别处，它们也在这里），以及 `HKCU\Software\Google\Chrome\NativeMessagingHosts`、`HKCU\Software\Microsoft\Edge\NativeMessagingHosts`、`HKCU\Software\Chromium\NativeMessagingHosts` 下的 `com.deskuse.chrome_bridge` 项。参见 [Chrome 扩展指南](../guides/chrome-extension.md#uninstall)。
 
 ## 4. 删除程序目录
 

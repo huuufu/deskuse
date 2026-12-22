@@ -139,7 +139,7 @@ claude mcp add --transport stdio ^
 | **文件** | 列出、读取、写入、编辑、搜索 | 文件工具拒绝向 `C:\Windows`、`C:\Program Files` 以及另外四个系统文件夹写入；Shell 命令不受这条规则约束。 |
 | **文档** | 读取 Excel、Word、PDF 文本和 CSV；写入 `.xlsx` 和 `.docx` | 不需要安装 Office。写入时会直接替换同名的已有文件，不会询问；不能就地编辑，也不能读取扫描版 PDF。 |
 | **浏览器** | 在 Chrome 中列出标签页、打开地址、读取页面文本 | 只适用于你自己用调试端口启动的 Chrome，而 Chrome 136 及以后的版本只为单独的配置文件开放这个端口：不是你日常用的 Chrome（日常的 Chrome 见下一行）。未测试。[教程][docs-chrome]。 |
-| **你的 Chrome** | 在后台打开、读取、点击、输入、填写表单并截图，对象是你日常使用、已登录的 Chrome | 需要 DeskUse 扩展（2.1.0 或更高版本）：默认关闭，要先运行 `deskuse.exe chrome-install`，再在 Chrome 中加载该扩展（「开发者模式」，「加载已解压的扩展程序」）。只在「DeskUse」标签组的标签页中生效；银行、支付和加密货币交易所网站以及密码框会被拒绝；运行 JavaScript 默认关闭，需要你自己开启。已在一台装有 Chrome 158 的电脑上测试。[教程（英文）][docs-chrome-ext]。 |
+| **你的 Chrome** | 在后台打开、读取、点击、输入、填写表单并截图，对象是你日常使用、已登录的 Chrome | 需要 DeskUse 扩展（2.1.0 或更高版本）：默认关闭，要先运行 `deskuse.exe chrome-install`，再在 Chrome 中加载该扩展（「开发者模式」，「加载已解压的扩展程序」）。只在「DeskUse」标签页组的标签页中生效；银行、支付和加密货币交易所网站以及密码框会被拒绝；运行 JavaScript 默认关闭，需要你自己开启。已在一台装有 Chrome 158 的电脑上测试。[教程][docs-chrome-ext]。 |
 
 默认情况下，客户端只看到一个工具 `deskuse`，所以允许它一次，就等于允许了全部操作，包括 Shell 命令。加上 `--full-tools` 后，服务器会列出 41 个工具：`deskuse` 加上 40 个细分工具（[参考][docs-tools]）。`batch` 批量步骤默认会以一张截图和最前面窗口的标题结束，即使其中没有任何步骤涉及屏幕。
 
@@ -287,7 +287,7 @@ cargo build --release --locked -p winuse-cli
 [docs-remote]: https://huuufu.github.io/deskuse/zh-cn/guides/remote-access/
 [docs-strict]: https://huuufu.github.io/deskuse/zh-cn/guides/strict-approvals/
 [docs-chrome]: https://huuufu.github.io/deskuse/zh-cn/guides/chrome-cdp/
-[docs-chrome-ext]: https://huuufu.github.io/deskuse/guides/chrome-extension/
+[docs-chrome-ext]: https://huuufu.github.io/deskuse/zh-cn/guides/chrome-extension/
 [docs-vm]: https://huuufu.github.io/deskuse/zh-cn/guides/run-in-a-vm/
 [docs-build]: https://huuufu.github.io/deskuse/zh-cn/guides/build-from-source/
 [docs-clients]: https://huuufu.github.io/deskuse/zh-cn/clients/

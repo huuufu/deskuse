@@ -139,7 +139,7 @@ claude mcp add --transport stdio ^
 | **ファイル** | 一覧表示、読み取り、書き込み、編集、検索 | ファイルツールは、`C:\Windows`、`C:\Program Files` とほかの 4 つのシステムフォルダーの下への書き込みを拒否します。このルールはシェルコマンドには適用されません。 |
 | **文書** | Excel、Word、PDF（テキスト）、CSV の読み取り。`.xlsx` と `.docx` の書き込み | Office は不要です。同じ名前のファイルがあると、確認せずに置き換えます。既存のファイルをその場で編集することはできず、スキャンした PDF も読み取れません。 |
 | **ブラウザー** | Chrome でのタブの一覧表示、アドレスを開く操作、ページのテキストの読み取り | 対象は、デバッグ用のポートを付けて自分で起動した Chrome だけです。Chrome 136 以降はこのポートを別のプロファイルでしか開かないため、普段の Chrome は使えません（普段の Chrome は次の行をご覧ください）。未検証です。[ガイド][docs-chrome]をご覧ください。 |
-| **あなたの Chrome** | 普段使っているサインイン済みの Chrome を、バックグラウンドで開く・読む・クリックする・入力する・フォームに記入する・スクリーンショットを撮る | DeskUse 拡張機能（2.1.0 以降）が必要です。初期状態ではオフで、`deskuse.exe chrome-install` を実行し、Chrome に拡張機能を読み込みます（「デベロッパー モード」、「パッケージ化されていない拡張機能を読み込む」）。動作するのは「DeskUse」タブグループのタブだけで、銀行・決済・暗号資産取引所のサイトとパスワード欄は拒否され、JavaScript の実行は自分でオンにしない限りオフのままです。Chrome 158 を使った 1 台のパソコンで検証しました。[ガイド（英語）][docs-chrome-ext]をご覧ください。 |
+| **あなたの Chrome** | 普段使っているサインイン済みの Chrome を、バックグラウンドで開く・読む・クリックする・入力する・フォームに記入する・スクリーンショットを撮る | DeskUse 拡張機能（2.1.0 以降）が必要です。初期状態ではオフで、`deskuse.exe chrome-install` を実行し、Chrome に拡張機能を読み込みます（「デベロッパー モード」、「パッケージ化されていない拡張機能を読み込む」）。動作するのは「DeskUse」タブグループのタブだけで、銀行・決済・暗号資産取引所のサイトとパスワード欄は拒否され、JavaScript の実行は自分でオンにしない限りオフのままです。Chrome 158 を使った 1 台のパソコンで検証しました。[ガイド][docs-chrome-ext]をご覧ください。 |
 
 既定では、クライアントに見えるツールは統合ツール `deskuse` の 1 つだけです。そのため、一度許可すると、シェルコマンドを含むすべてのアクションを許可したことになります。`--full-tools` を付けると、サーバーは 41 個のツール（`deskuse` と 40 個の個別ツール）を一覧に出します（[リファレンス][docs-tools]）。複数の手順をまとめる `batch` は、どの手順も画面に触れない場合でも、既定では最後にスクリーンショットと前面のウィンドウのタイトルを返します。
 
@@ -287,7 +287,7 @@ cargo build --release --locked -p winuse-cli
 [docs-remote]: https://huuufu.github.io/deskuse/ja/guides/remote-access/
 [docs-strict]: https://huuufu.github.io/deskuse/ja/guides/strict-approvals/
 [docs-chrome]: https://huuufu.github.io/deskuse/ja/guides/chrome-cdp/
-[docs-chrome-ext]: https://huuufu.github.io/deskuse/guides/chrome-extension/
+[docs-chrome-ext]: https://huuufu.github.io/deskuse/ja/guides/chrome-extension/
 [docs-vm]: https://huuufu.github.io/deskuse/ja/guides/run-in-a-vm/
 [docs-build]: https://huuufu.github.io/deskuse/ja/guides/build-from-source/
 [docs-clients]: https://huuufu.github.io/deskuse/ja/clients/

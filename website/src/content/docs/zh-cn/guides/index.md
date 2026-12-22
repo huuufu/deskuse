@@ -24,6 +24,7 @@ sidebar:
 
 - [配方](./recipes.md)：用一个名称保存有效的步骤，再换上别的值重新运行。
 - [Office 文档](./office-documents.md)：读取 Excel、Word、PDF 和 CSV 文件，并新建 `.xlsx` 和 `.docx` 文件。
+- [Chrome 扩展](./chrome-extension.md)：让 AI 在你自己已登录的 Chrome 的标签页里工作，在后台进行，不动你的鼠标。
 - [Chrome](./chrome-cdp.md)：使用你用远程调试端口启动的 Chrome 中的标签页。
 
 ## 运行和构建
