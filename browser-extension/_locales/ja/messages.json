@@ -70,7 +70,7 @@
     "message": "ガイド"
   },
   "hint": {
-    "message": "DeskUse は「DeskUse」タブグループのタブだけを操作します。タブをこのグループに入れると DeskUse に任せ、外に出すと取り戻せます。"
+    "message": "DeskUse は「DeskUse」タブグループのタブだけを操作します。タブをこのグループに入れると DeskUse が操作できるようになり、外に出すと操作できなくなります。"
   },
   "livePointer": {
     "message": "マウスポインターを操作中"
