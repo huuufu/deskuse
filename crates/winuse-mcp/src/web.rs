@@ -1220,6 +1220,20 @@ mod tests {
         assert!(function_of(console_js("main.js"), "renderAll").contains(loads));
     }
 
+    /// A card is found by its id, its buttons say which recipe they are about, and the keyboard
+    /// goes on where a deleted one was.
+    #[test]
+    fn the_cards_of_the_recipes_can_be_told_apart() {
+        let recipes = console_js("recipes.js");
+        let card = function_of(recipes, "recipeCard");
+        assert!(card.contains("const id = 'recipe-' + recipeCards++;"));
+        for label in ["(start, 'web.recipes.run')", "(drop, 'web.recipes.delete')"] {
+            assert!(card.contains(&format!("labelled{label}")), "{label}");
+        }
+        let render = function_of(recipes, "renderRecipes");
+        assert!(render.contains("|| $('main')).focus("));
+    }
+
     /// The body of a function at the top level of a script.
     fn function_of<'a>(script: &'a str, name: &str) -> &'a str {
         script

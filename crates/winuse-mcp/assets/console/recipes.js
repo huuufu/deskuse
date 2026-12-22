@@ -5,6 +5,7 @@ const RECIPES_EVERY_MS = 3000;
 let recipes = null; // null: not known
 let recipesAt = 0; // when they were asked for
 const openRecipes = new Set();
+let recipeCards = 0; // how many were made: each has an id of its own
 
 async function loadRecipes() {
   recipesAt = Date.now();
@@ -54,7 +55,8 @@ function recipeStep(step, values) {
 function recipeCard(r, old) {
   const li = el('li', 'recipe');
   const open = openRecipes.has(r.name);
-  const id = 'recipe-' + recipes.indexOf(r);
+  const id = 'recipe-' + recipeCards++;
+  const labelled = (btn, key) => btn.setAttribute('aria-label', t(key) + ' \u00b7 ' + visible(r.name));
   const head = button('recipe-head', '', () => {
     if (openRecipes.has(r.name)) openRecipes.delete(r.name); else openRecipes.add(r.name);
     const now = openRecipes.has(r.name);
@@ -82,8 +84,9 @@ function recipeCard(r, old) {
   const start = el('button', 'btn btn--sm btn--primary');
   start.type = 'submit';
   start.append(icon('i-play', 'icon icon--fill'), el('span', '', t('web.recipes.run')));
+  labelled(start, 'web.recipes.run');
   const drop = button('ibtn', null, () => confirmFirst(t('web.recipes.delete_title', { name: visible(r.name) }), t('web.recipes.delete_text'), t('web.recipes.delete'), () => deleteRecipe(r, drop)));
-  drop.setAttribute('aria-label', t('web.recipes.delete'));
+  labelled(drop, 'web.recipes.delete');
   drop.title = t('web.recipes.delete');
   drop.appendChild(icon('i-trash'));
   run.append(start, drop);
@@ -106,11 +109,17 @@ function recipeCard(r, old) {
 function renderRecipes() {
   if (view !== 'recipes' || !recipes) return;
   const list = $('recipeList');
+  const at = Array.from(list.children).findIndex((row) => row.contains(document.activeElement));
   // While a value is typed in, the row stays as it is. Only its age goes on.
   syncList(list, recipes, (r) => r.name, (r) => r.text, recipeCard);
   for (const r of recipes) setText(list.rowsByKey.get(r.name).querySelector('.recipe-head .muted'), visible([r.target_window, stepsText(r.steps.length), agoText(r.age_sec)].filter(Boolean).join(' · ')));
   show(list, recipes.length > 0);
   show($('recipesNone'), !recipes.length);
+  // The card with the focus is gone. It goes on where that was, or to the view.
+  if (at >= 0 && !list.contains(document.activeElement)) {
+    const heads = list.querySelectorAll('.recipe-head');
+    (heads[Math.min(at, heads.length - 1)] || $('main')).focus({ preventScroll: true });
+  }
 }
 // The text goes along: what runs is what the person has read, or nothing.
 async function runRecipe(r, values, btn) {
