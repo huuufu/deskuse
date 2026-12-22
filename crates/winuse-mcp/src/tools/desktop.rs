@@ -5,7 +5,17 @@
 //! really under a point, and the picture that answers an action.
 
 use super::aim::{arg_hwnd, Aimed, At, Care, Spot};
+use super::find::Wanted;
 use super::*;
+
+/// Whether window `hwnd` is `window`, a dialog of it, or something that floats above it and
+/// belongs to it, such as an open menu.
+fn is_part_of(hwnd: isize, window: isize) -> bool {
+    is_hwnd_owned_by_or_same(hwnd, window)
+        || floating_popups(window)
+            .iter()
+            .any(|(popup, _)| *popup == hwnd)
+}
 
 /// What a handler returns: the content of the answer, a line for the log, and the risk.
 pub(super) type Done = (Vec<Value>, String, RiskLevel);
@@ -220,7 +230,7 @@ impl ToolRegistry {
                 screen_xy.0, screen_xy.1
             )));
         };
-        if !is_hwnd_owned_by_or_same(pw.hwnd, exp) {
+        if !is_part_of(pw.hwnd, exp) {
             return Err(WinUseError::StaleElement(format!(
                 "Target coordinate ({},{}) for {action_label} is occluded by window '{}' ({}, hwnd={}) instead of expected target hwnd={exp}; dismiss/move the covering window or call observe again.",
                 screen_xy.0, screen_xy.1, self.safe_window_title(pw), pw.process_name, pw.hwnd
@@ -233,14 +243,18 @@ impl ToolRegistry {
     /// isolation mode, has not been occluded/replaced by another window, and matches the live
     /// UIA element at its screen center (prevents TOCTOU click/type spoofing).
     /// Fails closed if the real-time UIA point probe times out.
+    ///
+    /// Without `som_obs` the element was looked up just now.
     pub(super) fn validate_element_freshness(
         &self,
-        som_obs: &ObservationResult,
+        som_obs: Option<&ObservationResult>,
         target_el: &ElementNode,
         point_win: Option<&WindowInfo>,
         live_el_probe: &PointProbe,
     ) -> WinUseResult<()> {
-        self.validate_element_age(som_obs, target_el)?;
+        if let Some(som_obs) = som_obs {
+            self.validate_element_age(som_obs, target_el)?;
+        }
         // Everything below compares the cached element with the control that is under its
         // position NOW. If that position has meanwhile come to lie in a protected or
         // sensitive window (another tab of the same browser window showing the console, a
@@ -290,7 +304,7 @@ impl ToolRegistry {
     /// control at its position. Only called for a window that may be acted on.
     pub(super) fn validate_element_against_live_control(
         &self,
-        som_obs: &ObservationResult,
+        som_obs: Option<&ObservationResult>,
         target_el: &ElementNode,
         point_win: Option<&WindowInfo>,
         live_el_probe: &PointProbe,
@@ -313,7 +327,7 @@ impl ToolRegistry {
         let expected_hwnd = if target_el.hwnd != 0 {
             target_el.hwnd
         } else {
-            som_obs.target_hwnd.unwrap_or(0)
+            som_obs.and_then(|o| o.target_hwnd).unwrap_or(0)
         };
         if self.is_host_desktop() && expected_hwnd != 0 {
             let live_hwnd = point_win
@@ -321,7 +335,7 @@ impl ToolRegistry {
                 .filter(|&h| h != 0)
                 .or_else(|| live_el.map(|e| e.hwnd).filter(|&h| h != 0));
             match live_hwnd {
-                Some(lh) if is_hwnd_owned_by_or_same(lh, expected_hwnd) => {}
+                Some(lh) if is_part_of(lh, expected_hwnd) => {}
                 Some(lh) => {
                     return Err(WinUseError::StaleElement(format!(
                         "SoM element #{} belongs to hwnd={} but live window at target coordinates is hwnd={}; call observe again.",
@@ -342,6 +356,13 @@ impl ToolRegistry {
                     "SoM element #{} is now a password input; refusing stale action.",
                     target_el.element_id
                 )));
+            }
+            // Text that was read from pixels says nothing about the control behind it: in a
+            // program that draws everything itself, that is the whole window.
+            if target_el.source == "ocr"
+                && !(live.is_interactive && live.control_type != "Document")
+            {
+                return Ok(());
             }
             let cached_name = target_el.name.trim().to_lowercase();
             let live_name = live.name.trim().to_lowercase();
@@ -470,7 +491,7 @@ impl ToolRegistry {
                         )
                     })
                     .collect();
-                Err(WinUseError::AmbiguousWindow(format!(
+                Err(WinUseError::Ambiguous(format!(
                     "Multiple windows matched target_window='{q}'; specify exact 'hwnd' or a more specific 'target_window'. Candidates: [{}]",
                     listing.join("; ")
                 )))
@@ -728,7 +749,7 @@ impl ToolRegistry {
     }
 
     /// The part of the screen in which the effect of an action on window `hwnd` shows.
-    fn region_of(&self, hwnd: Option<isize>) -> winuse_common::Rect {
+    fn region_of(&self, hwnd: Option<isize>) -> Rect {
         let pinned = self.runtime.locked_hwnd().and_then(get_window_info);
         if let Some(window) = pinned {
             return window.rect;
@@ -1088,10 +1109,10 @@ impl ToolRegistry {
         const LABEL: &str = "desktop_click";
         self.wait_for_the_person().await?;
         let shown = Shown::start(&self.runtime, LiveAction::Click);
-        let spot = Spot::of(args);
+        let spot = Spot::of(args)?;
         if spot.at == At::Nothing {
             return Err(WinUseError::InvalidParams(
-                "click requires 'element_id' or both '(x, y)' coordinates".into(),
+                "click requires 'find', 'element_id' or both '(x, y)' coordinates".into(),
             ));
         }
         let mut input = ClickInput {
@@ -1117,6 +1138,7 @@ impl ToolRegistry {
             input.button.as_str(),
             input.clicks,
             match (&aimed.known, aimed.point) {
+                (Some(el), _) if el.element_id == 0 => format!("'{}'", el.name),
                 (Some(el), _) => format!("#{} '{}'", el.element_id, el.name),
                 (None, point) => format!("{point:?}"),
             }
@@ -1154,10 +1176,10 @@ impl ToolRegistry {
         const LABEL: &str = "desktop_move";
         self.wait_for_the_person().await?;
         let shown = Shown::start(&self.runtime, LiveAction::Hover);
-        let spot = Spot::of(args);
+        let spot = Spot::of(args)?;
         if spot.at == At::Nothing {
             return Err(WinUseError::InvalidParams(
-                "move requires 'element_id' or both '(x, y)' coordinates".into(),
+                "move requires 'find', 'element_id' or both '(x, y)' coordinates".into(),
             ));
         }
         let aimed = self.aim(&spot, Care::Pointer, LABEL, &shown).await?;
@@ -1192,7 +1214,7 @@ impl ToolRegistry {
             .ok_or_else(|| WinUseError::InvalidParams("missing 'text'".into()))?;
         let press_enter = arg_bool(args, "press_enter").unwrap_or(false);
         let reason = arg_str(args, "reason").unwrap_or("type text");
-        let spot = Spot::of(args);
+        let spot = Spot::of(args)?.for_text();
         let mut aimed = self.aim(&spot, Care::Text, LABEL, &shown).await?;
 
         // A place that is clicked to focus it is rated like a click there.
@@ -1287,7 +1309,7 @@ impl ToolRegistry {
         };
         let spot = Spot {
             at: At::Nothing,
-            ..Spot::of(args)
+            ..Spot::of(args)?
         };
         let mut aimed = self.aim(&spot, Care::Keys, LABEL, &shown).await?;
         self.refuse_sensitive(aimed.window.as_ref(), "Sending keys to")?;
@@ -1339,7 +1361,10 @@ impl ToolRegistry {
         const LABEL: &str = "desktop_scroll";
         self.wait_for_the_person().await?;
         let shown = Shown::start(&self.runtime, LiveAction::Scroll);
-        let spot = Spot::of(args);
+        let spot = Spot::of(args)?;
+        if let At::Named(wanted) = &spot.at {
+            return self.scroll_to(args, wanted, shown).await;
+        }
         let aimed = self.aim(&spot, Care::Pointer, LABEL, &shown).await?;
         self.refuse_sensitive(aimed.window.as_ref(), "Scrolling")?;
         let input = ScrollInput {
@@ -1365,23 +1390,107 @@ impl ToolRegistry {
         Ok((content, out.detail, RiskLevel::L1Low))
     }
 
+    /// Scroll until something is in view: at once when its program can do that, else with the
+    /// mouse wheel until it comes up or the end is reached.
+    async fn scroll_to(
+        &self,
+        args: &Value,
+        wanted: &Wanted,
+        shown: Shown<'_>,
+    ) -> WinUseResult<Done> {
+        const LABEL: &str = "desktop_scroll";
+        /// Longest search with the wheel.
+        const LONGEST: Duration = Duration::from_secs(20);
+        // What else the call says is where the wheel turns.
+        let mut place = args.clone();
+        if let Some(place) = place.as_object_mut() {
+            place.remove("find");
+        }
+        let aimed = self
+            .aim(&Spot::of(&place)?, Care::Pointer, LABEL, &shown)
+            .await?;
+        self.refuse_sensitive(aimed.window.as_ref(), "Scrolling")?;
+        let window = self.window_to_search(aimed.asked.as_ref().or(aimed.window.as_ref()))?;
+        let mut fits = self.look_for(&window, wanted, true).await?;
+        let mut how = "it was in view already".to_string();
+        if fits.none() && self.bring_into_view(&window, wanted).await? {
+            fits = self.look_for(&window, wanted, true).await?;
+            how = "scrolled right to it".into();
+        }
+        let input = ScrollInput {
+            element: None,
+            screen_xy: Some(aimed.point.unwrap_or_else(|| window.rect.center())),
+            direction: arg_str(args, "direction").unwrap_or("down").to_string(),
+            amount: args.get("amount").and_then(Value::as_i64).unwrap_or(5) as i32,
+            modifiers: Vec::new(),
+        };
+        let until = Instant::now() + LONGEST;
+        let mut turns = 0;
+        while fits.none() && Instant::now() < until {
+            self.runtime.ensure_can_act()?;
+            self.before_action().await;
+            self.isolation.active().scroll(&input).await?;
+            let settled = self.settle(Some(window.hwnd), Patience::AfterInput).await;
+            turns += 1;
+            if settled.is_some_and(|s| s.changed.is_none()) {
+                break;
+            }
+            fits = self.look_for(&window, wanted, true).await?;
+            how = format!("turned the wheel {turns} times ({})", input.direction);
+        }
+        let el = match fits.all.into_iter().next() {
+            Some(el) => el,
+            None => {
+                return Err(WinUseError::ElementNotFound(format!(
+                    "Nothing in window '{}' ({}) says {}. The view was scrolled {} as far as it goes. Call observe to see what is there.",
+                    self.safe_window_title(&window),
+                    window.process_name,
+                    wanted.describe(),
+                    input.direction
+                )))
+            }
+        };
+        shown.aim(Some(el.rect.center()), Some(&el));
+        let out = ActionOutcome {
+            method: "scroll_to".into(),
+            detail: format!("{} is in view: {how}", wanted.describe()),
+            spawned_pid: None,
+        };
+        let seen = Aimed {
+            known: Some(el),
+            ..Aimed::default()
+        };
+        let content = self
+            .finalize_gui_result(
+                args,
+                self.outcome(&out, &seen),
+                aimed.refocused.clone(),
+                Some(window.hwnd),
+                Some(Patience::AfterInput),
+                true,
+            )
+            .await;
+        shown.done();
+        Ok((content, out.detail, RiskLevel::L1Low))
+    }
+
     /// Drag from one point to another, straight or along a path.
     pub(super) async fn drag(&self, args: &Value) -> WinUseResult<Done> {
         const LABEL: &str = "desktop_drag";
         self.wait_for_the_person().await?;
         let shown = Shown::start(&self.runtime, LiveAction::Drag);
-        let start = Spot::named(args, "start_element_id", "start_x", "start_y");
+        let start = Spot::with_prefix(args, "start_")?;
         let end = Spot {
             // The window is in front once the start was looked at.
             window: None,
             hwnd: None,
-            ..Spot::named(args, "end_element_id", "end_x", "end_y")
+            ..Spot::with_prefix(args, "end_")?
         };
         let through = via_arg(args)?;
         for (spot, name) in [(&start, "start"), (&end, "end")] {
             if spot.at == At::Nothing {
                 return Err(WinUseError::InvalidParams(format!(
-                    "missing {name}_x and {name}_y (or {name}_element_id)"
+                    "missing {name}_x and {name}_y (or {name}_find, or {name}_element_id)"
                 )));
             }
         }

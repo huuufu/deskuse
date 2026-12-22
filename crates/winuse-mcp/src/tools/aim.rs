@@ -6,20 +6,23 @@
 //! used, and if it has moved it is looked up again in its window.
 
 use super::desktop::{focused_control_for_untargeted_typing, probe_point};
+use super::find::Wanted;
 use super::*;
 
 /// Where a call points.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) enum At {
     Nothing,
     /// A numbered control of an observation.
     Element(u32),
+    /// A control that is called by what it says.
+    Named(Wanted),
     /// A place in the picture of an observation.
     Picture(f64, f64),
 }
 
 /// What a call says about its target.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(super) struct Spot<'a> {
     pub window: Option<&'a str>,
     pub hwnd: Option<isize>,
@@ -28,24 +31,38 @@ pub(super) struct Spot<'a> {
 }
 
 impl<'a> Spot<'a> {
-    pub fn of(args: &'a Value) -> Self {
-        Self::named(args, "element_id", "x", "y")
+    /// The target of a call: `element_id`, `find`, or `x` and `y`, in this order.
+    pub fn of(args: &'a Value) -> WinUseResult<Self> {
+        Self::with_prefix(args, "")
     }
 
-    /// A target whose arguments have names of their own, such as the end of a drag.
-    pub fn named(args: &'a Value, element: &str, x: &str, y: &str) -> Self {
-        let id = args.get(element).and_then(Value::as_u64);
-        let at = match (id, parse_coord_f64(args, x), parse_coord_f64(args, y)) {
-            (Some(id), _, _) => At::Element(id as u32),
-            (None, Some(x), Some(y)) => At::Picture(x, y),
-            _ => At::Nothing,
+    /// A target whose arguments have a word in front, such as `end_x` of a drag.
+    pub fn with_prefix(args: &'a Value, prefix: &str) -> WinUseResult<Self> {
+        let place = |axis: &str| parse_coord_f64(args, &format!("{prefix}{axis}"));
+        let id = args.get(format!("{prefix}element_id"));
+        let at = if let Some(id) = id.and_then(Value::as_u64) {
+            At::Element(id as u32)
+        } else if let Some(wanted) = Wanted::of(args, prefix)? {
+            At::Named(wanted)
+        } else if let (Some(x), Some(y)) = (place("x"), place("y")) {
+            At::Picture(x, y)
+        } else {
+            At::Nothing
         };
-        Self {
+        Ok(Self {
             window: args.get("target_window").and_then(Value::as_str),
             hwnd: arg_hwnd(args),
             observation: args.get("observation_id").and_then(Value::as_str),
             at,
+        })
+    }
+
+    /// Text is going to be typed there.
+    pub fn for_text(mut self) -> Self {
+        if let At::Named(wanted) = self.at {
+            self.at = At::Named(wanted.for_text());
         }
+        self
     }
 }
 
@@ -137,13 +154,13 @@ impl ToolRegistry {
         // is touched.
         let elements = self.resolve_observation_for_element(spot.observation)?;
         let picture = self.resolve_observation_for_coords(spot.observation)?;
-        let known = match spot.at {
+        let mut known = match spot.at {
             At::Element(id) => Some(
                 elements
                     .as_ref()
                     .and_then(|o| o.find_element(id))
                     .cloned()
-                    .ok_or(WinUseError::ElementNotFound(id))?,
+                    .ok_or_else(|| WinUseError::no_element(id))?,
             ),
             _ => None,
         };
@@ -151,10 +168,19 @@ impl ToolRegistry {
         let (asked, refocused) = self
             .ensure_target_window_foreground(spot.window, spot.hwnd, to_the_keyboard, true)
             .await?;
-        let point = match (&known, spot.at) {
+        let mut expected = spot.hwnd.or_else(|| asked.as_ref().map(|w| w.hwnd));
+        // A control that is called by its name was seen just now, not in an observation.
+        let mut observed = elements.filter(|_| known.is_some());
+        if let At::Named(wanted) = &spot.at {
+            let window = self.window_to_search(asked.as_ref())?;
+            known = Some(self.find_one(&window, wanted).await?);
+            expected = expected.or(Some(window.hwnd));
+            observed = None;
+        }
+        let point = match (&known, &spot.at) {
             (Some(el), _) => Some(el.rect.center()),
             (None, At::Picture(x, y)) => Some(match &picture {
-                Some(o) => o.image_to_screen_f64(x, y),
+                Some(o) => o.image_to_screen_f64(*x, *y),
                 None => (x.round() as i32, y.round() as i32),
             }),
             _ => None,
@@ -171,25 +197,23 @@ impl ToolRegistry {
         };
         if !self.is_host_desktop() {
             // In a guest the agent there looks at its own desktop.
-            if let (Some(obs), Some(el)) = (&elements, &aimed.known) {
+            if let (Some(obs), Some(el)) = (&observed, &aimed.known) {
                 self.validate_element_age(obs, el)?;
             }
             return Ok(aimed);
         }
 
         let _checking = phase("check");
-        let expected = spot
-            .hwnd
-            .or_else(|| aimed.asked.as_ref().map(|w| w.hwnd))
+        let expected = expected
             .or_else(|| self.runtime.locked_hwnd())
             .or_else(|| picture.as_ref().and_then(|o| o.target_hwnd));
-        match (elements, aimed.known.take(), point) {
-            (Some(obs), Some(el), _) => {
-                self.aim_at_control(&obs, el, expected, label, &mut aimed)
+        match (aimed.known.take(), point) {
+            (Some(el), _) => {
+                self.aim_at_control(observed.as_deref(), el, expected, label, &mut aimed)
                     .await?;
                 shown.aim(aimed.point, aimed.known.as_ref());
             }
-            (_, _, Some(point)) => {
+            (None, Some(point)) => {
                 self.validate_host_screen_point(point, label)?;
                 let seen = look_at(point).await;
                 self.verify_point_matches_target_window(
@@ -244,7 +268,7 @@ impl ToolRegistry {
         label: &str,
         shown: &Shown<'_>,
     ) -> WinUseResult<Aimed> {
-        if let (true, At::Picture(x, y)) = (self.is_host_desktop(), spot.at) {
+        if let (true, &At::Picture(x, y)) = (self.is_host_desktop(), &spot.at) {
             let picture = self.resolve_observation_for_coords(spot.observation)?;
             let point = match &picture {
                 Some(o) => o.image_to_screen_f64(x, y),
@@ -280,10 +304,11 @@ impl ToolRegistry {
         Ok(window)
     }
 
-    /// Find a place where a control of an observation can be hit now.
+    /// Find a place where a control can be hit now. `obs` is the observation it is from, if
+    /// it was not looked up just now.
     async fn aim_at_control(
         &self,
-        obs: &ObservationResult,
+        obs: Option<&ObservationResult>,
         el: ElementNode,
         expected: Option<isize>,
         label: &str,
@@ -293,12 +318,16 @@ impl ToolRegistry {
         let (el, seen, point) = match first {
             Ok((point, seen)) => (el, seen, point),
             Err(WinUseError::StaleElement(why)) => {
+                // One that was looked up just now is where it is; something covers it.
+                let Some(obs) = obs else {
+                    return Err(WinUseError::StaleElement(why));
+                };
                 let home = expected.or(Some(el.hwnd).filter(|&h| h != 0));
                 let Some(found) = self.find_again(&el, home.or(obs.target_hwnd)).await else {
                     return Err(WinUseError::StaleElement(why));
                 };
                 let (point, seen) = self
-                    .check_control(obs, &found, expected, label)
+                    .check_control(Some(obs), &found, expected, label)
                     .await
                     .map_err(|_| WinUseError::StaleElement(why))?;
                 aimed.moved = true;
@@ -316,7 +345,7 @@ impl ToolRegistry {
     /// Look at the places of a control until one shows the control itself.
     async fn check_control(
         &self,
-        obs: &ObservationResult,
+        obs: Option<&ObservationResult>,
         el: &ElementNode,
         expected: Option<isize>,
         label: &str,
@@ -361,18 +390,8 @@ impl ToolRegistry {
         if self.policy.is_sensitive_window(&window) {
             return None;
         }
-        let request = UiaCollectRequest {
-            hwnd: Some(hwnd),
-            popups: floating_popups(hwnd).iter().map(|(h, _)| *h).collect(),
-            capture_rect: window.rect,
-            max_elements: 2_000,
-            max_depth: self.cfg.capture.uia_max_depth,
-            timeout_ms: 1_000,
-        };
-        let found = tokio::task::spawn_blocking(move || collect_uia_elements(request))
-            .await
-            .ok()?;
-        self.only_match(el, found.elements)
+        let controls = self.controls_of(&window, None).await;
+        self.only_match(el, controls)
     }
 
     /// The one control among `candidates` that `el` can only be. Names are compared the way
@@ -412,7 +431,7 @@ impl ToolRegistry {
         let spot = Spot {
             window: None,
             hwnd: before.hwnd(),
-            ..*spot
+            ..spot.clone()
         };
         let now = self.aim(&spot, care, label, shown).await?;
         let window = |a: &Aimed| a.window.as_ref().map(|w| (w.hwnd, w.pid));
@@ -447,16 +466,20 @@ mod tests {
     fn a_target_is_read_from_the_arguments() {
         let args = json!({
             "target_window": "Notepad", "hwnd": 0, "x": 10, "y": 20.5,
-            "end_element_id": 7, "end_x": 1, "end_y": 2
+            "end_element_id": 7, "end_find": "Done", "end_x": 1, "end_y": 2
         });
-        let spot = Spot::of(&args);
+        let spot = Spot::of(&args).unwrap();
         assert_eq!(spot.at, At::Picture(10.0, 20.5));
         assert_eq!((spot.window, spot.hwnd), (Some("Notepad"), None));
-        // A number wins over a place, as it always did.
-        let end = Spot::named(&args, "end_element_id", "end_x", "end_y");
+        // A number wins over a name, and a name over a place.
+        let end = Spot::with_prefix(&args, "end_").unwrap();
         assert_eq!(end.at, At::Element(7));
-        assert_eq!(Spot::of(&json!({"x": 5})).at, At::Nothing);
-        assert_eq!(Spot::of(&json!({"x": "5", "y": 5})).at, At::Nothing);
+        let named = json!({"find": "Save", "x": 1, "y": 2});
+        assert!(matches!(Spot::of(&named).unwrap().at, At::Named(w) if w.text == "Save"));
+        for nothing in [json!({"x": 5}), json!({"x": "5", "y": 5}), json!({})] {
+            assert_eq!(Spot::of(&nothing).unwrap().at, At::Nothing);
+        }
+        assert!(Spot::of(&json!({"find": ""})).is_err());
     }
 
     #[test]

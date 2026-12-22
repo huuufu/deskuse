@@ -2148,7 +2148,7 @@ mod tests {
                 .unwrap();
         assert_eq!(shell_json["result"]["isError"], false);
 
-        // 3d. Full-tools mode exposes all 36 tools (deskuse + 35 fine-grained tools)
+        // 3d. Full-tools mode exposes all 37 tools (deskuse + 36 fine-grained tools)
         let mut full_cfg = cfg.clone();
         full_cfg.compact_tool_mode = false;
         let full_rt = RuntimeState::new(IsolationMode::Host);
@@ -2168,8 +2168,8 @@ mod tests {
             ShellManager::new(),
         );
         assert!(
-            full_tools.definitions().len() >= 36,
-            "full mode expected >= 36 tools, got {}",
+            full_tools.definitions().len() >= 37,
+            "full mode expected >= 37 tools, got {}",
             full_tools.definitions().len()
         );
 

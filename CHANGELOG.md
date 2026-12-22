@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `find` names a control by what it says: `click` with `find: "Save"`, `type`
+  with `find: "Your name"`, `drag` from `start_find` to `end_find`. No
+  screenshot is needed before, which saves the model a whole turn. `role`,
+  `near` ("Delete" near "Invoice 42") and `nth` tell twins apart, and
+  `AMBIGUOUS` lists them. A control that is scrolled out of sight is brought
+  into view first, and words that only the pixels show are read.
+- The action `find` lists what fits without touching anything. `scroll` with
+  `find` scrolls until it is in view.
 - Live overlay: while the AI works, DeskUse draws a pointer of its own that flies
   to where the AI acts, with a soft light around it and the words "Controlling
   the pointer". Clicks, drags, scrolling, typing and shortcuts each have their
@@ -91,6 +99,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   may be a password field.
 - Coordinates from a screenshot that was scaled down hit the middle of what the
   pixel stands for, no longer its corner.
+- Text that was read from pixels can be clicked in programs that draw everything
+  themselves. It was compared with the name of the window behind it and refused
+  with `STALE_ELEMENT`.
 - The emergency-stop hotkey could fail while an action was running. The keyboard
   hook answered every key press of the person by releasing the modifier keys, and
   so took Ctrl and Alt out of Ctrl+Alt+F12.

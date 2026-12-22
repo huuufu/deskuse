@@ -12,8 +12,9 @@ use winuse_browser::{
 use winuse_common::{
     clamp_drag_duration_ms, is_protected_control_window_title, AppConfig, ElementNode, EngineState,
     IsolationMode, LiveAction, ObservationResult, PointerButton, PolicyAction, PolicyDecision,
-    RiskLevel, RuntimeEvent, RuntimeState, UtcTimestamp, WinUseError, WinUseResult, WindowInfo,
-    DRAG_DURATION_MS_DEFAULT, DRAG_DURATION_MS_MAX, DRAG_DURATION_MS_MIN, SOM_OBSERVATION_TTL_SEC,
+    Rect, RiskLevel, RuntimeEvent, RuntimeState, UtcTimestamp, WinUseError, WinUseResult,
+    WindowInfo, DRAG_DURATION_MS_DEFAULT, DRAG_DURATION_MS_MAX, DRAG_DURATION_MS_MIN,
+    SOM_OBSERVATION_TTL_SEC,
 };
 use winuse_isolation::{
     ActionOutcome, ClickInput, DragInput, IsolationManager, KeysInput, ScrollInput, TypeInput,
@@ -34,16 +35,17 @@ use winuse_win32::{
     find_window_candidates_hiding_titles, find_window_candidates_in_list, floating_popups,
     get_foreground_window_info, get_root_owner_window_hwnd, get_root_window_hwnd, get_window_info,
     is_ai_host_browser_window, is_hwnd_owned_by_or_same, is_point_on_any_monitor, is_window_busy,
-    is_window_same_app_foreground, list_monitors, monitor_index_for_hwnd,
-    uia_element_at_point_checked, uia_focused_element_checked, virtual_screen_rect,
-    wait_until_settled, watch_from_now, window_from_point, ChordActivation, Patience, PointProbe,
-    ProbeError, Settled, UiaCollectRequest,
+    is_window_same_app_foreground, list_monitors, monitor_index_for_hwnd, read_place,
+    uia_element_at_point_checked, uia_focused_element_checked, uia_scroll_into_view,
+    virtual_screen_rect, wait_until_settled, watch_from_now, window_from_point, ChordActivation,
+    Patience, PointProbe, ProbeError, Settled, TextLine, UiaCollectRequest,
 };
 
 mod aim;
 mod batch;
 mod chrome_ext;
 mod desktop;
+mod find;
 mod live;
 mod schema;
 mod trace;
@@ -670,6 +672,7 @@ impl ToolRegistry {
             "desktop_launch_app" => self.launch_app(args).await,
             "desktop_clipboard" => self.clipboard(args).await,
             "desktop_wait" => self.wait(args).await,
+            "desktop_find" => self.find(args).await,
             "desktop_switch_mode" => {
                 let mode_str = args
                     .get("mode")
@@ -1570,6 +1573,7 @@ fn needs_gui_lock(mapped_tool: &str) -> bool {
             | "desktop_window_control"
             | "desktop_launch_app"
             | "desktop_clipboard"
+            | "desktop_find"
             // Not an input action itself, but it decides where the next ones go and which
             // window checks they get: it must never change under a GUI action that has
             // passed its checks and not acted yet (for example while it waits for approval).
@@ -1642,7 +1646,7 @@ fn is_readonly_tool_call(name: &str, _args: &Value) -> bool {
 
 /// Actions that change nothing: after a pause of the person they can simply be done again.
 fn only_looks(action: &str) -> bool {
-    matches!(action, "observe" | "list_windows")
+    matches!(action, "observe" | "list_windows" | "find")
 }
 
 fn ensure_enabled(flag: bool, group: &str) -> WinUseResult<()> {
@@ -1737,6 +1741,7 @@ fn map_unified_action_name(action: &str) -> &str {
         "launch_app" | "launch" | "open_app" | "desktop_launch_app" => "desktop_launch_app",
         "clipboard" | "desktop_clipboard" => "desktop_clipboard",
         "wait" | "sleep" | "desktop_wait" => "desktop_wait",
+        "find" | "desktop_find" => "desktop_find",
         "switch_mode" | "desktop_switch_mode" => "desktop_switch_mode",
         "request_human" | "desktop_request_human" => "desktop_request_human",
         "shell" | "run" | "cmd" | "powershell" | "shell_start" => "shell_start",
@@ -1898,6 +1903,7 @@ mod tests {
                     "(2) Every GUI action automatically returns a fresh composited screenshot",
                     "(3) Use action='batch' with steps:[...]",
                     "(4) observe captures the whole monitor selected by monitor_index",
+                    "(5) If you know what a control says, name it instead of observing first",
                 ] {
                     assert!(text.contains(rule), "missing: {rule}");
                 }
@@ -1949,7 +1955,7 @@ mod tests {
             compact_tool_mode: false,
             ..Default::default()
         });
-        assert_eq!(defs.len(), 36);
+        assert_eq!(defs.len(), 37);
         let banned = [
             "high-speed",
             "ripgrep-speed",
@@ -2112,7 +2118,7 @@ mod tests {
             compact_tool_mode: false,
             ..on.clone()
         });
-        assert_eq!(full.len(), 36 + chrome_ext::CHROME_ACTIONS.len());
+        assert_eq!(full.len(), 37 + chrome_ext::CHROME_ACTIONS.len());
         for d in full
             .iter()
             .filter(|d| d["name"].as_str().unwrap_or("").starts_with("chrome_"))
@@ -2155,7 +2161,7 @@ mod tests {
             compact_tool_mode: false,
             ..on.clone()
         });
-        assert_eq!(full.len(), 36 + chrome_ext::CHROME_ACTIONS.len() - 1);
+        assert_eq!(full.len(), 37 + chrome_ext::CHROME_ACTIONS.len() - 1);
 
         let mut no_files = on.clone();
         no_files.system_tools.chrome_allow_javascript = true;
@@ -3510,7 +3516,7 @@ mod tests {
                 Err(ProbeError::Failed("E_ACCESSDENIED".into())),
             ] {
                 let err = reg
-                    .validate_element_freshness(&obs, &cached, Some(protected), &probe)
+                    .validate_element_freshness(Some(&obs), &cached, Some(protected), &probe)
                     .unwrap_err();
                 assert_eq!(err.code(), "POLICY_DENIED", "{err}");
                 let msg = err.to_string();
@@ -3530,7 +3536,7 @@ mod tests {
         // quotes neither name.
         let err = reg
             .validate_element_freshness(
-                &obs,
+                Some(&obs),
                 &cached,
                 Some(&editor),
                 &Ok(Some(live("Delete everything", false))),
@@ -3540,7 +3546,7 @@ mod tests {
         assert!(!err.to_string().contains("Delete everything"), "{err}");
         assert!(reg
             .validate_element_freshness(
-                &obs,
+                Some(&obs),
                 &cached,
                 Some(&editor),
                 &Ok(Some(live("Search", false)))
@@ -3550,7 +3556,7 @@ mod tests {
         let mut old = obs.clone();
         old.timestamp = UtcTimestamp::now().plus_seconds(-(SOM_OBSERVATION_TTL_SEC + 30));
         let err = reg
-            .validate_element_freshness(&old, &cached, Some(&vault), &Ok(None))
+            .validate_element_freshness(Some(&old), &cached, Some(&vault), &Ok(None))
             .unwrap_err();
         assert_eq!(err.code(), "STALE_ELEMENT");
 
@@ -4222,7 +4228,7 @@ mod tests {
         };
         let timed_out = Err(ProbeError::TimedOut("no answer in 400ms".into()));
         let timeout_err = reg
-            .validate_element_freshness(&obs, &el, None, &timed_out)
+            .validate_element_freshness(Some(&obs), &el, None, &timed_out)
             .unwrap_err();
         assert_eq!(timeout_err.code(), "STALE_ELEMENT");
         assert!(timeout_err.to_string().contains("no answer in 400ms"));
@@ -4235,7 +4241,7 @@ mod tests {
         };
         for (el, reason) in [(&known, "E_FAIL"), (&el, "no live window")] {
             let err = reg
-                .validate_element_freshness(&obs, el, None, &failed)
+                .validate_element_freshness(Some(&obs), el, None, &failed)
                 .unwrap_err()
                 .to_string();
             assert!(err.contains(reason), "{err}");
@@ -4251,7 +4257,7 @@ mod tests {
             ..Default::default()
         };
         let occ_el_err = reg
-            .validate_element_freshness(&obs, &el, Some(&covering_win), &Ok(None))
+            .validate_element_freshness(Some(&obs), &el, Some(&covering_win), &Ok(None))
             .unwrap_err();
         assert_eq!(occ_el_err.code(), "STALE_ELEMENT");
 

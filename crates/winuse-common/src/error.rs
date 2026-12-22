@@ -29,8 +29,8 @@ pub enum WinUseError {
     #[error("APPROVAL_TIMEOUT: User approval timed out after {timeout_sec}s (fail-closed).")]
     ApprovalTimeout { timeout_sec: u64 },
 
-    #[error("ELEMENT_NOT_FOUND: SoM element_id={0} not found in latest observation.")]
-    ElementNotFound(u32),
+    #[error("ELEMENT_NOT_FOUND: {0}")]
+    ElementNotFound(String),
 
     #[error("STALE_ELEMENT: {0}")]
     StaleElement(String),
@@ -47,8 +47,9 @@ pub enum WinUseError {
     #[error("INPUT_BLOCKED: {0}")]
     InputBlocked(String),
 
+    /// More than one window or control fits.
     #[error("AMBIGUOUS: {0}")]
-    AmbiguousWindow(String),
+    Ambiguous(String),
 
     #[error("INVALID_PARAMS: {0}")]
     InvalidParams(String),
@@ -67,6 +68,13 @@ pub enum WinUseError {
 }
 
 impl WinUseError {
+    /// There is no control with this number.
+    pub fn no_element(id: u32) -> Self {
+        Self::ElementNotFound(format!(
+            "SoM element_id={id} not found in latest observation."
+        ))
+    }
+
     /// Machine-readable short error code for MCP tool responses.
     pub fn code(&self) -> &'static str {
         match self {
@@ -84,7 +92,7 @@ impl WinUseError {
             Self::WindowNotFound(_) => "WINDOW_NOT_FOUND",
             Self::FocusFailed(_) => "FOCUS_FAILED",
             Self::InputBlocked(_) => "INPUT_BLOCKED",
-            Self::AmbiguousWindow(_) => "AMBIGUOUS",
+            Self::Ambiguous(_) => "AMBIGUOUS",
             Self::InvalidParams(_) => "INVALID_PARAMS",
             Self::Timeout(_) => "TIMEOUT",
             Self::NotSupported(_) => "NOT_SUPPORTED",

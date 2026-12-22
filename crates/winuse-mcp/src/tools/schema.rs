@@ -30,6 +30,12 @@ pub(super) fn approval_mode_description(cfg: &AppConfig) -> &'static str {
     }
 }
 
+/// Kinds of control a call can ask for. More names are understood, these are enough.
+const ROLES: [&str; 11] = [
+    "button", "link", "field", "checkbox", "radio", "combobox", "tab", "menuitem", "item",
+    "slider", "text",
+];
+
 /// Several groups of properties as one.
 fn merged(groups: &[Value]) -> serde_json::Map<String, Value> {
     groups
@@ -59,6 +65,11 @@ fn window_args() -> Value {
 /// How a call says which control it means.
 fn target_args() -> Value {
     json!({
+        "find": { "type": "string", "description": "What the control says: its name, label or text. No observe needed first." },
+        "role": { "type": "string", "enum": ROLES, "description": "With find: only this kind of control." },
+        "near": { "type": "string", "description": "With find: text next to the wanted control, to tell twins apart." },
+        "nth": { "type": "integer", "minimum": 1, "description": "With find: which one of several, in the order AMBIGUOUS and find list them." },
+        "exact": { "type": "boolean", "default": false, "description": "With find: the whole name, not a part of it." },
         "element_id": { "type": "integer", "description": "Number of a control from observe." },
         "x": { "type": "number", "description": "In the pixels of the last picture." },
         "y": { "type": "number" },
@@ -87,10 +98,11 @@ fn hold_arg() -> Value {
 }
 
 pub(super) fn winuse_super_tool_def(cfg: &AppConfig) -> Value {
-    let mut groups = vec!["GUI Computer Use (observe/focus_window/click/move/type/hotkey/scroll/drag/window_control/launch_app/clipboard/wait/batch)"];
+    let mut groups = vec!["GUI Computer Use (observe/find/focus_window/click/move/type/hotkey/scroll/drag/window_control/launch_app/clipboard/wait/batch)"];
     let mut allowed_actions: Vec<&'static str> = vec![
         "observe",
         "list_windows",
+        "find",
         "focus_window",
         "click",
         "move",
@@ -172,7 +184,8 @@ Key rules for reliable GUI control: \
 (1) Pass target_window (e.g. 'LINE', 'WeChat', 'Chrome', 'Notepad') or exact hwnd on click/type/hotkey/scroll/drag/batch: that window is brought to the front and checked before anything is sent, so a browser prompt cannot take the input. \
 (2) Every GUI action automatically returns a fresh composited screenshot with an observation_id, taken when the screen has come to rest; do not observe or wait after it. 'screen' says whether anything changed and where, 'hit' what was hit. Numbers of the last observe stay valid; pass observation_id to use coordinates or element_id of an earlier picture. \
 (3) Use action='batch' with steps:[...] to execute multi-step sequences (focus -> hotkey -> type -> wait) in a single call and receive the updated screenshot at the end. Between steps the screen is waited for. \
-(4) observe captures the whole monitor selected by monitor_index; target_window only brings that window to the foreground first. To capture a single window, pass hwnd or pin it with window_control lock_target.",
+(4) observe captures the whole monitor selected by monitor_index; target_window only brings that window to the foreground first. To capture a single window, pass hwnd or pin it with window_control lock_target. \
+(5) If you know what a control says, name it instead of observing first: click with find='Save'. role, near ('Delete' near 'Invoice 42') and nth tell twins apart; AMBIGUOUS lists them. scroll with find scrolls until it is in view.",
         groups.join(" | "),
         approval_mode_description(cfg)
     );
@@ -185,6 +198,11 @@ Key rules for reliable GUI control: \
             "hwnd": { "type": "integer", "description": "Exact Win32 window handle (takes precedence over batch target_window)." },
             "observation_id": { "type": "string", "description": "Observation ID anchoring coordinates or element_id." },
             "element_id": { "type": "integer", "description": "SoM element ID from observe." },
+            "find": { "type": "string", "description": "What the control says." },
+            "role": { "type": "string", "enum": ROLES },
+            "near": { "type": "string" },
+            "nth": { "type": "integer", "minimum": 1 },
+            "exact": { "type": "boolean" },
             "on_fail": { "type": "string", "enum": ["stop", "continue"], "description": "What the batch does when this step fails; stop by default." },
             "x": { "type": "number", "description": "Screenshot X coordinate." },
             "y": { "type": "number", "description": "Screenshot Y coordinate." },
@@ -205,9 +223,11 @@ Key rules for reliable GUI control: \
             "start_x": { "type": "number" },
             "start_y": { "type": "number" },
             "start_element_id": { "type": "integer" },
+            "start_find": { "type": "string" },
             "end_x": { "type": "number" },
             "end_y": { "type": "number" },
             "end_element_id": { "type": "integer" },
+            "end_find": { "type": "string" },
             "via": { "type": "array", "items": { "type": "array", "items": { "type": "number" } } },
             "duration_ms": { "type": "integer", "minimum": DRAG_DURATION_MS_MIN, "maximum": DRAG_DURATION_MS_MAX },
             "width": { "type": "integer" },
@@ -261,9 +281,14 @@ Key rules for reliable GUI control: \
             "observation_id": { "type": "string", "description": "Optional observation_id from an earlier observe or post-action screenshot to anchor coordinates and element_id." },
             "steps": {
                 "type": "array",
-                "description": "For action='batch': ordered list of up to 50 sub-actions, e.g. [{\"action\":\"focus_window\",\"target_window\":\"WeChat\"},{\"action\":\"hotkey\",\"keys\":[\"ctrl\",\"f\"]},{\"action\":\"type\",\"text\":\"Alice\",\"press_enter\":true}].",
+                "description": "For action='batch': ordered list of up to 50 sub-actions, e.g. [{\"action\":\"focus_window\",\"target_window\":\"WeChat\"},{\"action\":\"hotkey\",\"keys\":[\"ctrl\",\"f\"]},{\"action\":\"type\",\"text\":\"Alice\"},{\"action\":\"click\",\"find\":\"Alice\",\"role\":\"item\"}].",
                 "items": step_item_schema
             },
+            "find": { "type": "string", "description": "What a control says (name, label or text), instead of element_id or x and y. Capitals, '...' and shortcuts do not matter. For click, move, type, scroll (until it is in view) and find." },
+            "role": { "type": "string", "enum": ROLES, "description": "With find: only this kind of control." },
+            "near": { "type": "string", "description": "With find: text next to the wanted control, e.g. find='Delete', near='Invoice 42'." },
+            "nth": { "type": "integer", "minimum": 1, "description": "With find: which one of several, in the order AMBIGUOUS and the find action list them." },
+            "exact": { "type": "boolean", "default": false, "description": "With find: the whole name, not a part of it." },
             "x": { "type": "number", "description": "Screenshot X coordinate (in returned image pixel space)." },
             "y": { "type": "number", "description": "Screenshot Y coordinate (in returned image pixel space)." },
             "element_id": { "type": "integer", "description": "Set-of-Mark element ID from observe." },
@@ -281,11 +306,13 @@ Key rules for reliable GUI control: \
             "amount": { "type": "integer", "minimum": 1, "maximum": 20, "default": 4 }
         }),
         json!({
-            "start_x": { "type": "number", "description": "For drag. Both ends can also be numbered controls: start_element_id, end_element_id." },
+            "start_x": { "type": "number", "description": "For drag. Both ends can also be named with start_find / end_find, or numbered with start_element_id / end_element_id." },
             "start_y": { "type": "number" },
+            "start_find": { "type": "string" },
             "start_element_id": { "type": "integer" },
             "end_x": { "type": "number" },
             "end_y": { "type": "number" },
+            "end_find": { "type": "string" },
             "end_element_id": { "type": "integer" },
             "via": { "type": "array", "items": { "type": "array", "items": { "type": "number" } }, "description": "For drag: points to pass on the way, [[x, y], ...]." },
             "duration_ms": { "type": "integer", "minimum": DRAG_DURATION_MS_MIN, "maximum": DRAG_DURATION_MS_MAX, "default": DRAG_DURATION_MS_DEFAULT, "description": "Drag duration in ms; values outside the range are clamped." },
@@ -419,18 +446,19 @@ pub(super) fn build_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
 
     let mut defs = vec![
         winuse_super_tool_def(cfg),
-        // 15 GUI Computer Use tools
+        // 16 GUI Computer Use tools
         tool_def("desktop_status", "Inspect DeskUse engine state, isolation backends, monitor topology, capture timings, and recent actions.", json!({"type":"object","properties":{"recent_limit":{"type":"integer","minimum":1,"maximum":STATUS_RECENT_ACTIONS_MAX,"default":STATUS_RECENT_ACTIONS_DEFAULT,"description":"How many of the most recent actions to return."}}}), true, false),
         tool_def("desktop_list_windows", "List visible top-level windows with hwnd, title, process name, bounding rect, and responsiveness.", json!({"type":"object","properties":{"filter":{"type":"string","description":"Optional case-insensitive substring: only windows whose title or process name contains it are listed."}}}), true, false),
         tool_def("desktop_observe", "Screen/window capture (including popup/dropdown overlays) + UIA controls + optional offline WinRT OCR + PII redaction + Set-of-Mark numbered screenshot. Captures the whole monitor selected by monitor_index unless hwnd is given or a window is pinned with lock_target; target_window only brings that window to the foreground before the capture.", json!({"type":"object","properties":{"hwnd":{"type":"integer","description":"Capture only this window."},"target_window":{"type":"string","description":"Window title or process name substring to bring to the foreground before capturing. The screenshot still covers the whole monitor (monitor_index), not just that window."},"monitor_index":{"type":"integer","default":0,"description":"Monitor to capture when no hwnd is given (see desktop_status for the monitor list)."},"include_som":{"type":"boolean","default":true},"include_ocr":{"type":"boolean","description":include_ocr_description(cfg)},"draw_grid":{"type":"boolean","default":false}},"additionalProperties":false}), true, false),
-        tool_def("desktop_click", "Click a SoM element_id or screenshot coordinates (x, y). Verifies target_window foreground focus and returns a fresh post-action screenshot by default.", takes(&[target_args(), window_args(), json!({
+        tool_def("desktop_find", "List the controls of a window that say something, the best fit first, without touching anything: type, name, value, place. Also finds text that is only in the pixels.", takes(&[target_args(), window_args()], &["find"]), true, false),
+        tool_def("desktop_click", "Click a control by what it says (find), by its SoM element_id, or at screenshot coordinates (x, y). Verifies target_window foreground focus and returns a fresh post-action screenshot by default.", takes(&[target_args(), window_args(), json!({
             "button": { "type": "string", "enum": ["left", "right", "middle"], "default": "left" },
             "clicks": { "type": "integer", "minimum": 1, "maximum": 3, "default": 1 },
             "hold_ms": hold_arg(),
             "prefer_cursorless": { "type": "boolean", "default": true }
         }), modifier_args(), answer_args()], &[]), false, false),
         tool_def("desktop_move", "Rest the mouse pointer on something without clicking, for menus and hints that open by themselves. Returns a fresh post-action screenshot by default.", takes(&[target_args(), window_args(), answer_args()], &[]), false, false),
-        tool_def("desktop_type", "Type Unicode text (CJK/English/Emoji) into an element_id, optional (x, y) point, or focused input. Verifies target_window focus and returns a fresh post-action screenshot by default.", takes(&[json!({
+        tool_def("desktop_type", "Type Unicode text (CJK/English/Emoji) into a field named with find, an element_id, an optional (x, y) point, or the focused input. Verifies target_window focus and returns a fresh post-action screenshot by default.", takes(&[json!({
             "text": { "type": "string" },
             "clear_first": { "type": "boolean", "default": false, "description": "Replace what is in the field. Otherwise the text is added at the end." },
             "press_enter": { "type": "boolean", "default": false },
@@ -441,17 +469,21 @@ pub(super) fn build_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
             "repeat": { "type": "integer", "minimum": 1, "maximum": REPEAT_MAX, "default": 1 },
             "hold_ms": hold_arg()
         }), window_args(), answer_args()], &["keys"]), false, false),
-        tool_def("desktop_scroll", "Scroll an element via UIA ScrollPattern or mouse wheel at (x, y). Returns a fresh post-action screenshot by default.", takes(&[json!({
+        tool_def("desktop_scroll", "Scroll an element via UIA ScrollPattern or mouse wheel at (x, y), or with find until something is in view. Returns a fresh post-action screenshot by default.", takes(&[json!({
             "direction": { "type": "string", "enum": ["up", "down", "left", "right"], "default": "down" },
             "amount": { "type": "integer", "minimum": 1, "maximum": 20, "default": 4 }
-        }), target_args(), window_args(), modifier_args(), answer_args()], &[]), false, false),
-        tool_def("desktop_drag", "Drag smoothly from one place to another: screenshot coordinates (start_x, start_y) and (end_x, end_y), or numbered controls. Yields on physical user input and returns a fresh post-action screenshot.", takes(&[json!({
+        }), target_args(), window_args(), modifier_args(), answer_args(), json!({
+            "find": { "type": "string", "description": "Scroll until this is in view, instead of by an amount." }
+        })], &[]), false, false),
+        tool_def("desktop_drag", "Drag smoothly from one place to another: screenshot coordinates (start_x, start_y) and (end_x, end_y), or controls named with start_find and end_find. Yields on physical user input and returns a fresh post-action screenshot.", takes(&[json!({
             "start_x": { "type": "number" },
             "start_y": { "type": "number" },
             "start_element_id": { "type": "integer" },
+            "start_find": { "type": "string" },
             "end_x": { "type": "number" },
             "end_y": { "type": "number" },
             "end_element_id": { "type": "integer" },
+            "end_find": { "type": "string" },
             "via": { "type": "array", "items": { "type": "array", "items": { "type": "number" } }, "description": "Points to pass on the way, [[x, y], ...]." },
             "observation_id": { "type": "string" },
             "button": { "type": "string", "enum": ["left", "right", "middle"], "default": "left" },

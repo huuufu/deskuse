@@ -12,9 +12,9 @@ use winuse_security::{redact_image_regions, PolicyEngine};
 
 use image::RgbImage;
 
-use crate::capture::{capture_screen_or_window, encode_image, shrink, RawCapture};
+use crate::capture::{capture_place, capture_screen_or_window, encode_image, shrink, RawCapture};
 use crate::dpi::{floating_popups, get_foreground_window_info, get_window_info, list_windows};
-use crate::ocr::{run_winrt_ocr_bgra, OcrOutcome};
+use crate::ocr::{read_text, run_winrt_ocr_bgra, OcrOutcome, TextLine};
 use crate::som::draw_som_overlay;
 use crate::uia::{
     start_collecting, uia_ask_password_fields, uia_last_password_field_answer, PasswordFieldAnswer,
@@ -347,6 +347,7 @@ pub fn observe_desktop(
         max_elements: cfg.som_max_elements,
         max_depth: cfg.uia_max_depth,
         timeout_ms: (cfg.uia_timeout_sec * 1000.0).round() as u64,
+        only: None,
     });
     let password_query = uia_ask_password_fields(root_hwnd, capture_rect);
     sensitive_readings.extend(sensitive_windows_now(policy));
@@ -516,6 +517,20 @@ pub fn observe_desktop(
             total_ms: round2(total_t0.elapsed().as_secs_f64() * 1000.0),
         },
     })
+}
+
+/// The text in a part of the screen, read from its pixels: for programs that UI Automation
+/// cannot see into. What an observation hides is left out.
+pub fn read_place(place: Rect, hwnd: isize, policy: &PolicyEngine) -> WinUseResult<Vec<TextLine>> {
+    let mut sensitive_readings = sensitive_windows_now(policy);
+    let raw = capture_place(place)?;
+    let password_query = uia_ask_password_fields(hwnd, place);
+    sensitive_readings.extend(sensitive_windows_now(policy));
+    let (_, mut hidden) = sensitive_windows_around_capture(&sensitive_readings, place);
+    let mut lines = read_text(&raw.bgra, raw.width, raw.height, raw.capture_rect, place);
+    hidden.extend(password_rects_for(hwnd, password_query));
+    lines.retain(|line| !hidden.iter().any(|h| h.intersects(&line.rect)));
+    Ok(lines)
 }
 
 /// Only the picture, for the answer to an action: the screen including popups and dropdowns,

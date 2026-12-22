@@ -1,0 +1,885 @@
+//! Finds a control by what it says, the way a person would: "the Save button", "Delete in
+//! the row of invoice 42".
+//!
+//! A call that names its target needs no picture first, which saves the model a whole turn.
+//! The names on the screen are not always what one would write, so they are compared without
+//! what only decorates them: capitals, an ellipsis at the end, the underlined letter of a
+//! menu, a shortcut behind it.
+
+use super::*;
+
+/// Longest text a call may look for.
+const WANTED_MAX_CHARS: usize = 200;
+/// Most controls that are listed when a name is not enough.
+const LISTED_MAX: usize = 20;
+/// Most controls of a window that are looked at.
+const LOOKED_AT_MAX: usize = 3_000;
+
+/// Controls that text is typed into.
+const FIELDS: [&str; 4] = ["Edit", "ComboBox", "Document", "Spinner"];
+
+/// What a call looks for.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Wanted {
+    pub text: String,
+    /// Types of control, empty for any.
+    role: Vec<&'static str>,
+    /// Only controls that say exactly this.
+    exact: bool,
+    /// Which one of several, from 1.
+    nth: Option<usize>,
+    /// The one that is closest to this text.
+    near: Option<String>,
+    /// Text is going to be typed: a field goes before the label next to it.
+    for_text: bool,
+}
+
+impl Wanted {
+    /// `find`, `role`, `exact`, `nth` and `near` of a call, with `prefix` before `find`.
+    /// `None` when it does not look for anything.
+    pub fn of(args: &Value, prefix: &str) -> WinUseResult<Option<Self>> {
+        let Some(text) = args.get(format!("{prefix}find")).filter(|v| !v.is_null()) else {
+            return Ok(None);
+        };
+        let text = |v: &Value, name: &str| -> WinUseResult<String> {
+            let text = v.as_str().unwrap_or("").trim();
+            if text.is_empty() || text.chars().count() > WANTED_MAX_CHARS {
+                return Err(WinUseError::InvalidParams(format!(
+                    "'{name}' needs a text of at most {WANTED_MAX_CHARS} characters"
+                )));
+            }
+            Ok(text.to_string())
+        }(text, "find")?;
+        let near = match args.get("near").filter(|v| !v.is_null()) {
+            Some(near) => match near.as_str().map(str::trim) {
+                Some(near) if !near.is_empty() => Some(truncate(near, WANTED_MAX_CHARS)),
+                _ => {
+                    return Err(WinUseError::InvalidParams(
+                        "'near' needs a text that is on the screen".into(),
+                    ))
+                }
+            },
+            None => None,
+        };
+        let role = match args.get("role").and_then(Value::as_str).map(str::trim) {
+            None | Some("") => Vec::new(),
+            Some(role) => kinds(role).ok_or_else(|| {
+                WinUseError::InvalidParams(format!(
+                    "unknown role '{}' (one of: button, link, field, checkbox, radio, combobox, tab, menuitem, item, slider, text)",
+                    truncate(role, 40)
+                ))
+            })?,
+        };
+        Ok(Some(Self {
+            text,
+            role,
+            near,
+            exact: args.get("exact").and_then(Value::as_bool).unwrap_or(false),
+            nth: args
+                .get("nth")
+                .and_then(Value::as_u64)
+                .filter(|&n| n > 0)
+                .map(|n| n as usize),
+            for_text: false,
+        }))
+    }
+
+    /// The same, for typing.
+    pub fn for_text(mut self) -> Self {
+        self.for_text = true;
+        self
+    }
+
+    /// For messages: `'Save' (Button)`.
+    pub fn describe(&self) -> String {
+        let mut out = format!("'{}'", self.text);
+        if !self.role.is_empty() {
+            out.push_str(&format!(" ({})", self.role.join("/")));
+        }
+        if let Some(near) = &self.near {
+            out.push_str(&format!(" near '{near}'"));
+        }
+        out
+    }
+
+    /// Whether text that was read from pixels can be meant: it has no type.
+    fn may_be_text(&self) -> bool {
+        self.role.is_empty() || self.role.contains(&"Text")
+    }
+
+    /// The controls that fit, the best first. `nth` counts in this list.
+    pub fn fits(&self, controls: &[ElementNode]) -> Fits {
+        let text = plain(&self.text);
+        let anchors: Option<Vec<Rect>> = self.near.as_deref().map(|near| {
+            let near = plain(near);
+            let said: Vec<(u8, Rect)> = controls
+                .iter()
+                .filter(|el| !el.is_password)
+                .filter_map(|el| Some((likeness(&near, false, el)?, el.rect)))
+                .collect();
+            let best = said.iter().map(|(how, _)| *how).min();
+            said.into_iter()
+                .filter(|(how, _)| Some(*how) == best)
+                .map(|(_, rect)| rect)
+                .collect()
+        });
+        let mut fits: Vec<(Rank, &ElementNode)> = controls
+            .iter()
+            .filter(|el| self.role.is_empty() || self.role.contains(&el.control_type.as_str()))
+            .filter(|el| !el.is_password)
+            .filter_map(|el| {
+                let far = match &anchors {
+                    None => 0,
+                    // Nothing says what it has to be near to: nothing fits.
+                    Some(anchors) => anchors.iter().map(|a| distance(*a, el.rect)).min()?,
+                };
+                let rank = Rank {
+                    no_field: self.for_text && !FIELDS.contains(&el.control_type.as_str()),
+                    likeness: likeness(&text, self.exact, el)?,
+                    // What can be used goes before a plain text next to it, what is enabled
+                    // before what is not.
+                    only_text: !el.is_interactive,
+                    disabled: !el.is_enabled,
+                    far,
+                };
+                Some((rank, el))
+            })
+            .collect();
+        fits.sort_by_key(|(rank, _)| *rank);
+        reading_order(&mut fits);
+        let fits = without_doubles(fits);
+        Fits {
+            equals: fits.iter().take_while(|(r, _)| *r == fits[0].0).count(),
+            all: fits.into_iter().map(|(_, el)| el.clone()).collect(),
+        }
+    }
+
+    /// The control that is meant, among those that fit.
+    pub fn choose(&self, fits: Fits) -> Found {
+        let n = match self.nth {
+            Some(nth) => nth - 1,
+            None if fits.equals > 1 => return Found::Several(fits.all),
+            None => 0,
+        };
+        match fits.all.get(n) {
+            Some(el) => Found::One(Box::new(el.clone())),
+            None if fits.all.is_empty() => Found::Nothing,
+            // There are not as many.
+            None => Found::Several(fits.all),
+        }
+    }
+}
+
+/// The controls that fit, the best first.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct Fits {
+    pub all: Vec<ElementNode>,
+    /// So many of them fit equally well as the first.
+    equals: usize,
+}
+
+impl Fits {
+    pub fn none(&self) -> bool {
+        self.all.is_empty()
+    }
+}
+
+/// How well a control fits; smaller is better.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Rank {
+    no_field: bool,
+    likeness: u8,
+    only_text: bool,
+    disabled: bool,
+    far: i64,
+}
+
+/// What was found for a name.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Found {
+    One(Box<ElementNode>),
+    /// More than one fits equally well. All that fit, the best first.
+    Several(Vec<ElementNode>),
+    Nothing,
+}
+
+/// The types an observation uses for what a call calls a role.
+fn kinds(role: &str) -> Option<Vec<&'static str>> {
+    let role = role.to_ascii_lowercase().replace([' ', '_', '-'], "");
+    Some(match role.as_str() {
+        "button" => vec!["Button", "SplitButton"],
+        "splitbutton" => vec!["SplitButton"],
+        "link" | "hyperlink" => vec!["Link"],
+        "field" | "edit" | "textbox" | "textfield" | "input" | "searchbox" => FIELDS.to_vec(),
+        "document" | "editor" => vec!["Document", "Edit"],
+        "menuitem" | "menu" => vec!["MenuItem"],
+        "tab" | "tabitem" => vec!["TabItem"],
+        "item" | "listitem" | "option" | "row" => vec!["ListItem", "DataItem", "TreeItem"],
+        "treeitem" => vec!["TreeItem"],
+        "dataitem" | "cell" => vec!["DataItem"],
+        // A switch is a button with two states in many programs.
+        "checkbox" | "switch" | "toggle" => vec!["CheckBox", "Button"],
+        "radio" | "radiobutton" => vec!["RadioButton"],
+        "combobox" | "dropdown" | "select" => vec!["ComboBox"],
+        "slider" => vec!["Slider"],
+        "spinner" => vec!["Spinner"],
+        "text" | "label" => vec!["Text", "OcrText"],
+        _ => return None,
+    })
+}
+
+/// A name without what only decorates it.
+fn plain(name: &str) -> String {
+    // A shortcut behind a menu entry is separated by a tab.
+    let name = name.split('\t').next().unwrap_or("");
+    let mut out = String::with_capacity(name.len());
+    let mut chars = name.chars().peekable();
+    while let Some(c) = chars.next() {
+        let c = match c {
+            // "&File" underlines a letter, "&&" is a real one.
+            '&' if chars.peek() == Some(&'&') => {
+                chars.next();
+                '&'
+            }
+            '&' if chars.peek().is_some_and(|n| n.is_alphanumeric()) => continue,
+            // Full-width letters and signs, as East Asian programs like to use them.
+            '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+            // Marks for the direction of the text, which nobody sees.
+            '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{FEFF}' => continue,
+            c => c,
+        };
+        if c.is_whitespace() {
+            if !out.is_empty() && !out.ends_with(' ') {
+                out.push(' ');
+            }
+        } else {
+            out.extend(c.to_lowercase());
+        }
+    }
+    let mut rest = out.trim();
+    loop {
+        let before = rest;
+        rest = rest
+            .trim_end_matches("...")
+            .trim_end_matches('\u{2026}')
+            .trim_end_matches(':')
+            .trim_end();
+        // "(S)" at the end is the letter to press with Alt.
+        if let [.., b'(', letter, b')'] = rest.as_bytes() {
+            if letter.is_ascii_alphanumeric() && rest.len() > 3 {
+                rest = rest[..rest.len() - 3].trim_end();
+            }
+        }
+        if rest == before {
+            return rest.to_string();
+        }
+    }
+}
+
+/// How much what a control says is like `wanted` (without decoration); smaller is better.
+fn likeness(wanted: &str, exact: bool, el: &ElementNode) -> Option<u8> {
+    let name = plain(&el.name);
+    if !name.is_empty() && name == wanted {
+        return Some(0);
+    }
+    if !el.automation_id.is_empty() && el.automation_id.to_lowercase() == wanted {
+        return Some(1);
+    }
+    if exact || wanted.is_empty() {
+        return None;
+    }
+    let mut best = None;
+    for (at, part) in name.match_indices(wanted) {
+        let before = name[..at].chars().next_back();
+        let after = name[at + part.len()..].chars().next();
+        let joins = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+        let how = match (at, joins(before) || joins(after)) {
+            (0, false) => 2,
+            (_, false) => 3,
+            (_, true) => 4,
+        };
+        best = Some(best.map_or(how, |b: u8| b.min(how)));
+    }
+    if best.is_some() {
+        return best;
+    }
+    let value = plain(el.value.as_deref().unwrap_or(""));
+    value.contains(wanted).then_some(5)
+}
+
+/// How far two controls are apart. The row counts more than the column: "Delete" in the row
+/// of an invoice is closer to it than "Delete" in the row below.
+fn distance(a: Rect, b: Rect) -> i64 {
+    let gap = |a0: i32, a1: i32, b0: i32, b1: i32| i64::from((b0 - a1).max(a0 - b1).max(0));
+    let (ay, by) = (a.center().1, b.center().1);
+    let in_row = (by >= a.top && by < a.bottom) || (ay >= b.top && ay < b.bottom);
+    let across = gap(a.left, a.right, b.left, b.right);
+    let down = gap(a.top, a.bottom, b.top, b.bottom);
+    if in_row {
+        across
+    } else {
+        across + 4 * down + 1_000
+    }
+}
+
+/// Put those with the same rank into the order in which a person reads: row by row, each from
+/// left to right.
+fn reading_order(fits: &mut [(Rank, &ElementNode)]) {
+    let mut from = 0;
+    while from < fits.len() {
+        let rank = fits[from].0;
+        let same = fits[from..].iter().take_while(|(r, _)| *r == rank).count();
+        let group = &mut fits[from..from + same];
+        group.sort_by_key(|(_, el)| (el.rect.top, el.rect.left));
+        let mut row = 0;
+        while row < group.len() {
+            let bottom = group[row].1.rect.bottom;
+            let mut end = row + 1;
+            while end < group.len() && group[end].1.rect.center().1 < bottom {
+                end += 1;
+            }
+            group[row..end].sort_by_key(|(_, el)| el.rect.left);
+            row = end;
+        }
+        from += same;
+    }
+}
+
+/// A list entry and the text inside of it are one thing for a person: keep the better one.
+fn without_doubles<'a>(fits: Vec<(Rank, &'a ElementNode)>) -> Vec<(Rank, &'a ElementNode)> {
+    let mut kept: Vec<(Rank, &'a ElementNode)> = Vec::new();
+    for (rank, el) in fits {
+        let (x, y) = el.rect.center();
+        let name = plain(&el.name);
+        let double = kept.iter().any(|(_, k)| {
+            let r = k.rect;
+            let inside = x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+            let other = plain(&k.name);
+            inside && (other == name || other.contains(&name) || name.contains(&other))
+        });
+        if !double {
+            kept.push((rank, el));
+        }
+    }
+    kept
+}
+
+/// The place of a window together with what floats above it.
+fn with_popups(window: &WindowInfo, popups: &[(isize, Rect)]) -> Rect {
+    let all = popups.iter().map(|(_, rect)| *rect);
+    all.fold(window.rect, |all, rect| all.union(rect))
+}
+
+impl ToolRegistry {
+    /// Look for a control in a window: among those with such a name, then among all of them
+    /// (names that are written in an unusual way, and what fields contain), and then in the
+    /// text that can be read from the pixels.
+    pub(super) async fn look_for(
+        &self,
+        window: &WindowInfo,
+        wanted: &Wanted,
+        read_pixels: bool,
+    ) -> WinUseResult<Fits> {
+        let _looking = phase("find");
+        if !self.is_host_desktop() {
+            let seen = self
+                .isolation
+                .active()
+                .observe(None, 0, true, None, false)
+                .await?;
+            return Ok(wanted.fits(&self.shown_names(seen.elements)));
+        }
+        // What is asked for by its neighbour needs all of them.
+        if wanted.near.is_none() {
+            let some = self.controls_of(window, Some(&wanted.text)).await;
+            let fits = wanted.fits(&self.shown_names(some));
+            if !fits.none() {
+                return Ok(fits);
+            }
+        }
+        let all = self.shown_names(self.controls_of(window, None).await);
+        let fits = wanted.fits(&all);
+        if !fits.none() || !read_pixels || !wanted.may_be_text() {
+            return Ok(fits);
+        }
+        let mut read = self.shown_names(self.text_in_pixels(window, wanted).await);
+        if wanted.near.is_some() {
+            read.extend(all);
+        }
+        Ok(wanted.fits(&read))
+    }
+
+    /// The controls of a window and of what floats above it. With `only`: those with this in
+    /// their name.
+    pub(super) async fn controls_of(
+        &self,
+        window: &WindowInfo,
+        only: Option<&str>,
+    ) -> Vec<ElementNode> {
+        let popups = floating_popups(window.hwnd);
+        let request = UiaCollectRequest {
+            hwnd: Some(window.hwnd),
+            popups: popups.iter().map(|(h, _)| *h).collect(),
+            capture_rect: with_popups(window, &popups),
+            max_elements: LOOKED_AT_MAX,
+            max_depth: self.cfg.capture.uia_max_depth,
+            timeout_ms: 1_500,
+            only: only.map(str::to_string),
+        };
+        tokio::task::spawn_blocking(move || collect_uia_elements(request))
+            .await
+            .map(|found| found.elements)
+            .unwrap_or_default()
+    }
+
+    /// The places in a window where `wanted` is written, read from the pixels.
+    async fn text_in_pixels(&self, window: &WindowInfo, wanted: &Wanted) -> Vec<ElementNode> {
+        let (text, near) = (wanted.text.clone(), wanted.near.clone());
+        let hwnd = window.hwnd;
+        let lines = self.read_window(window).await;
+        lines
+            .into_iter()
+            .filter_map(|line| {
+                // Whatever says more than the text is shown whole, so that "Save" and "Save
+                // as" can be told apart, but only its own words are hit.
+                let part = [Some(&text), near.as_ref()]
+                    .into_iter()
+                    .flatten()
+                    .find_map(|t| line.part(t))?;
+                Some(ElementNode {
+                    name: line.text,
+                    control_type: "OcrText".into(),
+                    rect: part.rect,
+                    is_enabled: true,
+                    source: "ocr".into(),
+                    hwnd,
+                    ..ElementNode::default()
+                })
+            })
+            .collect()
+    }
+
+    /// The text in the visible part of a window and what floats above it, from its pixels.
+    pub(super) async fn read_window(&self, window: &WindowInfo) -> Vec<TextLine> {
+        let place = with_popups(window, &floating_popups(window.hwnd));
+        let Some(place) = place.intersection(virtual_screen_rect()) else {
+            return Vec::new();
+        };
+        let (policy, hwnd) = (Arc::clone(&self.policy), window.hwnd);
+        tokio::task::spawn_blocking(move || read_place(place, hwnd, &policy))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default()
+    }
+
+    /// Controls with the names an observation would show, secrets removed: what is hidden
+    /// everywhere else cannot be guessed by looking for it.
+    fn shown_names(&self, controls: Vec<ElementNode>) -> Vec<ElementNode> {
+        let mut controls = controls;
+        for el in &mut controls {
+            el.name = self.policy.redact_text(&el.name);
+            el.value = el.value.as_deref().map(|v| self.policy.redact_text(v));
+        }
+        controls
+    }
+
+    /// The window in which a call looks for something: the one it asked for, or the one in
+    /// front. Never one the AI must not see.
+    pub(super) fn window_to_search(&self, asked: Option<&WindowInfo>) -> WinUseResult<WindowInfo> {
+        let window = match asked {
+            Some(window) => get_window_info(window.hwnd).unwrap_or_else(|| window.clone()),
+            None => get_foreground_window_info().ok_or_else(|| {
+                WinUseError::FocusFailed(
+                    "No window is in front; pass target_window or hwnd to say where to look."
+                        .into(),
+                )
+            })?,
+        };
+        if self.is_host_desktop() {
+            self.ensure_not_self_or_control_window(&window, "find")?;
+            if self.policy.is_sensitive_window(&window) {
+                return Err(WinUseError::PolicyDenied(format!(
+                    "Looking into the blocked/sensitive window '{}' ({}) is forbidden.",
+                    self.safe_window_title(&window),
+                    window.process_name
+                )));
+            }
+        }
+        Ok(window)
+    }
+
+    /// The one control a call names, to act on it. When it is scrolled out of sight, it is
+    /// brought into view.
+    pub(super) async fn find_one(
+        &self,
+        window: &WindowInfo,
+        wanted: &Wanted,
+    ) -> WinUseResult<ElementNode> {
+        let mut fits = self.look_for(window, wanted, true).await?;
+        if fits.none() && self.bring_into_view(window, wanted).await? {
+            fits = self.look_for(window, wanted, true).await?;
+        }
+        self.the_one(window, wanted, fits)
+    }
+
+    /// The control that is meant, or an error that says why there is not exactly one.
+    pub(super) fn the_one(
+        &self,
+        window: &WindowInfo,
+        wanted: &Wanted,
+        fits: Fits,
+    ) -> WinUseResult<ElementNode> {
+        match wanted.choose(fits) {
+            Found::One(el) => Ok(*el),
+            Found::Several(all) => Err(WinUseError::Ambiguous(format!(
+                "{} controls fit {} in window '{}'. Say which one: with 'nth', with 'near' (a text next to it), with 'role', or with more of its name. {}",
+                all.len(),
+                wanted.describe(),
+                self.safe_window_title(window),
+                self.listed(&all)
+            ))),
+            Found::Nothing => Err(WinUseError::ElementNotFound(format!(
+                "Nothing in window '{}' ({}) says {}. Call observe to see what is there.",
+                self.safe_window_title(window),
+                window.process_name,
+                wanted.describe()
+            ))),
+        }
+    }
+
+    /// Scroll a control into view that its program knows but does not show. False when there
+    /// is none.
+    pub(super) async fn bring_into_view(
+        &self,
+        window: &WindowInfo,
+        wanted: &Wanted,
+    ) -> WinUseResult<bool> {
+        if !self.is_host_desktop() || self.runtime.ensure_may_touch().is_err() {
+            return Ok(false);
+        }
+        self.runtime.ensure_can_act()?;
+        self.before_action().await;
+        let (hwnd, text, wanted) = (window.hwnd, wanted.text.clone(), wanted.clone());
+        let revealed = tokio::task::spawn_blocking(move || {
+            uia_scroll_into_view(hwnd, &text, move |hidden| {
+                let best = wanted.fits(hidden).all.into_iter().next()?;
+                hidden.iter().position(|el| *el == best)
+            })
+        })
+        .await
+        .map_err(|e| WinUseError::Internal(e.to_string()))?;
+        if !matches!(revealed, Ok(Some(_))) {
+            return Ok(false);
+        }
+        self.settle(Some(hwnd), Patience::AfterInput).await;
+        Ok(true)
+    }
+
+    /// Controls as a list for the model: `1. Button 'Delete' [10, 20, 90, 44]; ...`.
+    fn listed(&self, all: &[ElementNode]) -> String {
+        let mut out = String::new();
+        for (n, el) in all.iter().take(LISTED_MAX).enumerate() {
+            let at = self.in_picture(el.rect);
+            out.push_str(&format!(
+                "{}nth={}: {} '{}' at [{}, {}, {}, {}]",
+                if n > 0 { "; " } else { "" },
+                n + 1,
+                el.control_type,
+                truncate(&el.name, 80),
+                at[0],
+                at[1],
+                at[2],
+                at[3]
+            ));
+        }
+        if all.len() > LISTED_MAX {
+            out.push_str(&format!("; and {} more", all.len() - LISTED_MAX));
+        }
+        out
+    }
+
+    /// A place on the screen in the coordinates that `x` and `y` of a call have now: those of
+    /// the last picture, or of the screen when there was none.
+    fn in_picture(&self, r: Rect) -> [i32; 4] {
+        let picture = self.resolve_observation_for_coords(None).ok().flatten();
+        match picture {
+            Some(o) if o.capture_rect.intersects(&r) => {
+                let x = |v: i32| (f64::from(v - o.capture_rect.left) / o.scale_x).round() as i32;
+                let y = |v: i32| (f64::from(v - o.capture_rect.top) / o.scale_y).round() as i32;
+                [x(r.left), y(r.top), x(r.right), y(r.bottom)]
+            }
+            _ => [r.left, r.top, r.right, r.bottom],
+        }
+    }
+
+    /// The action `find`: what fits, without touching anything.
+    pub(super) async fn find(&self, args: &Value) -> WinUseResult<desktop::Done> {
+        let shown = Shown::start(&self.runtime, LiveAction::Look);
+        let wanted = Wanted::of(args, "")?.ok_or_else(|| {
+            WinUseError::InvalidParams("find needs 'find': what the control says".into())
+        })?;
+        let asked = self.window_of_call(args).await?;
+        let window = self.window_to_search(asked.as_ref())?;
+        let in_front = get_foreground_window_info().is_some_and(|w| w.hwnd == window.hwnd);
+        // The pixels of a window behind others are not its own.
+        let all = self.look_for(&window, &wanted, in_front).await?.all;
+        let elements: Vec<Value> = all
+            .iter()
+            .take(LISTED_MAX)
+            .enumerate()
+            .map(|(n, el)| {
+                let mut out = json!({
+                    "nth": n + 1,
+                    "type": el.control_type,
+                    "name": truncate(&el.name, 200),
+                    "bbox": self.in_picture(el.rect)
+                });
+                if let Some(value) = el.value.as_deref().filter(|v| !v.is_empty()) {
+                    out["value"] = json!(value);
+                }
+                if !el.is_enabled {
+                    out["enabled"] = json!(false);
+                }
+                out
+            })
+            .collect();
+        let mut payload = json!({
+            "found": all.len(),
+            "window": {
+                "hwnd": window.hwnd,
+                "title": self.safe_window_title(&window),
+                "process_name": window.process_name
+            },
+            "elements": elements
+        });
+        if all.is_empty() {
+            payload["note"] = json!("Nothing on the screen fits. It may be scrolled out of sight: scroll with the same 'find' brings it into view.");
+        }
+        let summary = format!("found {} for {}", all.len(), wanted.describe());
+        shown.done();
+        let text = serde_json::to_string(&payload).unwrap_or_default();
+        Ok((
+            vec![raw_text_content(wrap_untrusted_screen_text(&text))],
+            summary,
+            RiskLevel::L0ReadOnly,
+        ))
+    }
+
+    /// The window a call names, looked up without bringing it to the front.
+    pub(super) async fn window_of_call(&self, args: &Value) -> WinUseResult<Option<WindowInfo>> {
+        if let Some(query) = args.get("target_window").and_then(Value::as_str) {
+            if !query.trim().is_empty() {
+                return self.resolve_target_window_unique(query).await.map(Some);
+            }
+        }
+        match arg_hwnd(args).or_else(|| self.runtime.locked_hwnd()) {
+            Some(hwnd) if self.is_host_desktop() => get_window_info(hwnd)
+                .map(Some)
+                .ok_or(WinUseError::WindowNotFound(hwnd)),
+            _ => Ok(None),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn control(name: &str, kind: &str, x: i32) -> ElementNode {
+        placed(name, kind, Rect::new(x, 10, x + 60, 34))
+    }
+
+    fn placed(name: &str, kind: &str, rect: Rect) -> ElementNode {
+        ElementNode {
+            name: name.into(),
+            control_type: kind.into(),
+            is_interactive: kind != "Text",
+            is_enabled: true,
+            rect,
+            source: "uia".into(),
+            ..Default::default()
+        }
+    }
+
+    fn wanted(args: Value) -> Wanted {
+        Wanted::of(&args, "").unwrap().unwrap()
+    }
+
+    /// The left edges of what is chosen.
+    fn found(args: Value, controls: &[ElementNode]) -> Vec<i32> {
+        let wanted = wanted(args);
+        match wanted.choose(wanted.fits(controls)) {
+            Found::One(el) => vec![el.rect.left],
+            Found::Several(all) => all.iter().map(|el| el.rect.left).collect(),
+            Found::Nothing => Vec::new(),
+        }
+    }
+
+    const NOTHING: [i32; 0] = [];
+
+    #[test]
+    fn names_are_compared_without_their_decoration() {
+        for (shown, meant) in [
+            ("&File", "file"),
+            ("Save &As...", "save as"),
+            ("Save As\u{2026}\tCtrl+Shift+S", "save as"),
+            ("\u{4fdd}\u{5b58}(S)", "\u{4fdd}\u{5b58}"),
+            ("\u{6587}\u{4ef6}(&F)...", "\u{6587}\u{4ef6}"),
+            ("  Two \u{3000} words: ", "two words"),
+            ("R&&D", "r&d"),
+            ("Tom & Jerry", "tom & jerry"),
+            ("\u{ff2f}\u{ff2b}", "ok"),
+            ("(S)", "(s)"),
+            ("", ""),
+        ] {
+            assert_eq!(plain(shown), meant, "{shown}");
+        }
+    }
+
+    #[test]
+    fn the_best_fit_wins_and_equals_are_reported() {
+        let all = [
+            control("Save as\u{2026}", "MenuItem", 0),
+            control("Save", "Button", 100),
+            control("Autosave", "CheckBox", 200),
+            control("Do not save", "Button", 300),
+            control("Save", "Text", 400),
+        ];
+        // The exact name, and the button rather than the text beside it.
+        assert_eq!(found(json!({"find": "save"}), &all), [100]);
+        assert_eq!(found(json!({"find": "SAVE AS"}), &all), [0]);
+        // Whole words before parts of words.
+        assert_eq!(found(json!({"find": "not"}), &all), [300]);
+        assert_eq!(found(json!({"find": "auto"}), &all), [200]);
+        assert_eq!(found(json!({"find": "print"}), &all), NOTHING);
+        assert_eq!(found(json!({"find": "sav", "exact": true}), &all), NOTHING);
+        // `find` lists everything that fits in this order, and `nth` counts in it.
+        let order: Vec<i32> = wanted(json!({"find": "save"}))
+            .fits(&all)
+            .all
+            .iter()
+            .map(|el| el.rect.left)
+            .collect();
+        assert_eq!(order, [100, 400, 0, 300, 200]);
+        assert_eq!(found(json!({"find": "save", "nth": 3}), &all), [0]);
+    }
+
+    #[test]
+    fn several_are_counted_in_reading_order() {
+        // Two rows whose cells do not begin at exactly the same height.
+        let all = [
+            placed("Delete", "Button", Rect::new(300, 52, 360, 70)),
+            placed("Delete", "Button", Rect::new(20, 50, 80, 70)),
+            placed("Delete", "Button", Rect::new(10, 12, 70, 30)),
+            placed("Delete", "Button", Rect::new(200, 10, 260, 30)),
+        ];
+        assert_eq!(
+            found(json!({"find": "delete"}), &all),
+            [10, 200, 20, 300],
+            "row by row"
+        );
+        assert_eq!(found(json!({"find": "delete", "nth": 3}), &all), [20]);
+        // More than there are: they are listed instead of taking any.
+        assert_eq!(found(json!({"find": "delete", "nth": 9}), &all).len(), 4);
+    }
+
+    #[test]
+    fn a_neighbour_tells_twins_apart() {
+        let row = |n: i32, name: &str| {
+            let y = 100 + n * 24;
+            [
+                placed(name, "Text", Rect::new(10, y, 200, y + 20)),
+                placed("Delete", "Button", Rect::new(700 + n, y + 1, 760, y + 19)),
+            ]
+        };
+        let all = [
+            row(0, "Invoice 41"),
+            row(1, "Invoice 42"),
+            row(2, "Invoice 420"),
+        ]
+        .concat();
+        let near = |text: &str| found(json!({"find": "Delete", "near": text}), &all);
+        assert_eq!(near("invoice 42"), [701], "the exact name goes first");
+        assert_eq!(near("420"), [702]);
+        assert_eq!(near("invoice 43"), NOTHING);
+        // A label above a field is near it too.
+        let form = [
+            placed("Name", "Text", Rect::new(10, 10, 60, 26)),
+            placed("", "Edit", Rect::new(10, 30, 300, 54)),
+            placed("Edit", "Button", Rect::new(10, 60, 60, 80)),
+            placed("City", "Text", Rect::new(10, 90, 60, 106)),
+            placed("Edit", "Button", Rect::new(12, 110, 60, 130)),
+        ];
+        assert_eq!(found(json!({"find": "edit", "near": "city"}), &form), [12]);
+    }
+
+    #[test]
+    fn a_role_narrows_the_choice_and_a_disabled_twin_does_not_count() {
+        let mut gray = control("OK", "Button", 0);
+        gray.is_enabled = false;
+        let all = [
+            gray,
+            control("OK", "Button", 100),
+            control("OK", "Link", 200),
+        ];
+        assert_eq!(found(json!({"find": "ok"}), &all), [100, 200, 0]);
+        let button = json!({"find": "ok", "role": "button"});
+        assert_eq!(found(button, &all), [100]);
+        let field = json!({"find": "ok", "role": "text box"});
+        assert_eq!(found(field, &all), NOTHING);
+        let odd = Wanted::of(&json!({"find": "ok", "role": "gizmo"}), "");
+        assert!(odd
+            .unwrap_err()
+            .to_string()
+            .contains("unknown role 'gizmo'"));
+    }
+
+    #[test]
+    fn text_goes_into_the_field_and_not_into_its_label() {
+        let all = [
+            control("E-mail", "Text", 0),
+            control("E-mail address", "Edit", 100),
+            control("Send e-mail", "Button", 200),
+        ];
+        assert_eq!(found(json!({"find": "e-mail"}), &all), [0]);
+        let typing = wanted(json!({"find": "e-mail"})).for_text();
+        let first = |controls: &[ElementNode]| typing.fits(controls).all[0].rect.left;
+        assert_eq!(first(&all), 100);
+        // A program that does not say what its fields are is still typed into.
+        assert_eq!(first(&all[..1]), 0);
+    }
+
+    #[test]
+    fn a_control_and_the_text_inside_of_it_are_one_and_passwords_are_none() {
+        let entry = control("Documents", "ListItem", 0);
+        let inside = placed("Documents", "ListItem", Rect::new(20, 14, 50, 30));
+        assert_eq!(found(json!({"find": "documents"}), &[entry, inside]), [0]);
+        let mut secret = control("Password", "Edit", 0);
+        secret.is_password = true;
+        assert_eq!(found(json!({"find": "password"}), &[secret]), NOTHING);
+        // By its id, or by what is in it, when the name says something else.
+        let mut field = control("Search", "Edit", 5);
+        field.automation_id = "TxtQuery".into();
+        field.value = Some("invoice 2026".into());
+        assert_eq!(found(json!({"find": "txtquery"}), &[field.clone()]), [5]);
+        assert_eq!(found(json!({"find": "invoice"}), &[field]), [5]);
+    }
+
+    #[test]
+    fn the_arguments_are_checked() {
+        let of = |args: Value| Wanted::of(&args, "");
+        assert_eq!(of(json!({"x": 1})).unwrap(), None);
+        assert_eq!(of(json!({"find": null})).unwrap(), None);
+        assert!(of(json!({"find": "  "})).is_err());
+        assert!(of(json!({"find": 7})).is_err());
+        assert!(of(json!({"find": "x".repeat(201)})).is_err());
+        assert!(of(json!({"find": "x", "near": " "})).is_err());
+        let w = of(json!({"find": "Save", "role": "button", "nth": 0, "near": "Draft"}));
+        let w = w.unwrap().unwrap();
+        assert_eq!(w.nth, None);
+        assert_eq!(w.describe(), "'Save' (Button/SplitButton) near 'Draft'");
+        let end = Wanted::of(&json!({"end_find": "Done"}), "end_").unwrap();
+        assert_eq!(end.unwrap().text, "Done");
+    }
+}

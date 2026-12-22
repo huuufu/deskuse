@@ -125,7 +125,7 @@ impl McpDispatcher {
                             "name": SERVER_INFO_NAME,
                             "version": env!("CARGO_PKG_VERSION")
                         },
-                        "instructions": "Windows 11 computer use, terminal, filesystem, Office/PDF and browser MCP server. Call the unified 'deskuse' tool (e.g. action='observe', 'click', 'type', 'hotkey', 'batch', 'fs_*', 'doc_*', 'shell_*'). Always pass target_window (or hwnd) on GUI actions to prevent focus stealing, pass observation_id when referencing an older screenshot, prefer direct fs_*/doc_*/shell_* actions when faster than clicking, disambiguate candidates on AMBIGUOUS, and stop immediately if USER_CONTROL, EMERGENCY_STOPPED, POLICY_DENIED, or FOCUS_FAILED is returned."
+                        "instructions": "Windows 11 computer use, terminal, filesystem, Office/PDF and browser MCP server. Call the unified 'deskuse' tool (e.g. action='observe', 'click', 'type', 'hotkey', 'batch', 'fs_*', 'doc_*', 'shell_*'). Always pass target_window (or hwnd) on GUI actions to prevent focus stealing. Name what you know (click with find='Save') instead of observing first, put several steps into one batch, and use the screenshot that every action returns instead of observing again. Pass observation_id when referencing an older screenshot, prefer direct fs_*/doc_*/shell_* actions when faster than clicking, and disambiguate candidates on AMBIGUOUS. After CONTROL_RETURNED observe and go on; stop immediately if USER_CONTROL, EMERGENCY_STOPPED, POLICY_DENIED, or FOCUS_FAILED is returned."
                     }),
                 ))
             }

@@ -3255,6 +3255,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+ "windows",
  "winuse-browser",
  "winuse-common",
  "winuse-isolation",

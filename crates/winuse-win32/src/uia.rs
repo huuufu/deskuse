@@ -108,6 +108,10 @@ pub struct UiaCollectRequest {
     pub max_elements: usize,
     pub max_depth: u32,
     pub timeout_ms: u64,
+    /// Only controls whose name contains this, in capitals or not, or whose id it is. A
+    /// program that does not answer such a question in time gets the general one instead, so
+    /// the answer may contain others too.
+    pub only: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -204,7 +208,17 @@ enum UiaCommand {
         cancel: Arc<AtomicBool>,
         reply: mpsc::Sender<FocusProbe>,
     },
+    Reveal {
+        hwnd: isize,
+        text: String,
+        pick: Pick,
+        cancel: Arc<AtomicBool>,
+        reply: mpsc::Sender<Result<Option<ElementNode>, String>>,
+    },
 }
+
+/// Chooses one of several controls by its position in the list.
+type Pick = Box<dyn Fn(&[ElementNode]) -> Option<usize> + Send>;
 
 /// Dedicated persistent STA COM thread keeping a warm `IUIAutomation` instance alive (eliminates COM init overhead).
 struct PersistentUiaWorker {
@@ -416,6 +430,35 @@ pub fn uia_set_value(
             }
         }
     }
+}
+
+/// Longest wait for a control to be scrolled into view.
+const REVEAL_LIMIT: Duration = Duration::from_millis(1_500);
+
+/// Bring a control of window `hwnd` into view that is scrolled out of sight. `pick` chooses
+/// one of those whose name contains `text`. Returns the control as it was before, `None`
+/// when there is none or its program cannot scroll to it.
+pub fn uia_scroll_into_view(
+    hwnd: isize,
+    text: &str,
+    pick: impl Fn(&[ElementNode]) -> Option<usize> + Send + 'static,
+) -> Result<Option<ElementNode>, String> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (reply_tx, reply_rx) = mpsc::channel();
+    worker()
+        .tx
+        .send(UiaCommand::Reveal {
+            hwnd,
+            text: text.to_string(),
+            pick: Box::new(pick),
+            cancel: Arc::clone(&cancel),
+            reply: reply_tx,
+        })
+        .map_err(|_| "UIA worker channel closed".to_string())?;
+    reply_rx.recv_timeout(REVEAL_LIMIT).unwrap_or_else(|_| {
+        cancel.store(true, Ordering::Release);
+        Err("the program did not answer in time".to_string())
+    })
 }
 
 /// Attempt cursorless UIA ScrollPattern::Scroll on the target element.
@@ -732,6 +775,9 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                         // No UI Automation means no answer, not "nothing is focused".
                         let _ = reply.send(Err("IUIAutomation unavailable".to_string()));
                     }
+                    UiaCommand::Reveal { reply, .. } => {
+                        let _ = reply.send(Err("IUIAutomation unavailable".to_string()));
+                    }
                 }
                 continue;
             };
@@ -834,6 +880,23 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                     }
                     limit(PROBE_LIMIT);
                     let _ = reply.send(focused_element_impl(uia, questions.as_ref()));
+                }
+                UiaCommand::Reveal {
+                    hwnd,
+                    text,
+                    pick,
+                    cancel,
+                    reply,
+                } => {
+                    if cancel.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    let revealed = match questions.as_ref() {
+                        Some(questions) => collect::reveal(uia, questions, hwnd, &text, &pick)
+                            .map_err(|e| format!("UI Automation failed (0x{:08X})", e.code().0)),
+                        None => Err("IUIAutomation unavailable".to_string()),
+                    };
+                    let _ = reply.send(revealed);
                 }
             }
         }

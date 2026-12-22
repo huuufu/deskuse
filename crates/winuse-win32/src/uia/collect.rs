@@ -83,6 +83,8 @@ pub(super) struct Questions {
     pub details: IUIAutomationCacheRequest,
     /// On the screen, and either usable, a text, or a password field.
     wanted: IUIAutomationCondition,
+    /// The same outside of the visible part of a list or a page.
+    out_of_sight: IUIAutomationCondition,
 }
 
 impl Questions {
@@ -122,16 +124,41 @@ impl Questions {
         for (kind, _) in INTERACTIVE {
             kinds.push(Some(is(UIA_ControlTypePropertyId, VARIANT::from(kind.0))?));
         }
-        let wanted = uia.CreateAndConditionFromNativeArray(&[
-            Some(control_view),
-            Some(is(UIA_IsOffscreenPropertyId, VARIANT::from(false))?),
-            Some(uia.CreateOrConditionFromNativeArray(&kinds)?),
-        ])?;
+        let kinds = uia.CreateOrConditionFromNativeArray(&kinds)?;
+        let hidden_or_not = |hidden: bool| {
+            uia.CreateAndConditionFromNativeArray(&[
+                Some(control_view.clone()),
+                Some(is(UIA_IsOffscreenPropertyId, VARIANT::from(hidden))?),
+                Some(kinds.clone()),
+            ])
+        };
         Ok(Self {
             limits: uia.cast().ok(),
             details,
-            wanted,
+            wanted: hidden_or_not(false)?,
+            out_of_sight: hidden_or_not(true)?,
         })
+    }
+
+    /// `question`, only for controls whose name contains `text` or whose id is `text`. The
+    /// program sorts out the others itself, which takes about half the time.
+    unsafe fn only(
+        uia: &IUIAutomation,
+        question: &IUIAutomationCondition,
+        text: &str,
+    ) -> windows::core::Result<IUIAutomationCondition> {
+        let part = PropertyConditionFlags(
+            PropertyConditionFlags_IgnoreCase.0 | PropertyConditionFlags_MatchSubstring.0,
+        );
+        let text = VARIANT::from(text);
+        let name = uia.CreatePropertyConditionEx(UIA_NamePropertyId, &text, part)?;
+        let id = uia.CreatePropertyConditionEx(
+            UIA_AutomationIdPropertyId,
+            &text,
+            PropertyConditionFlags_IgnoreCase,
+        )?;
+        // First what rules out the most.
+        uia.CreateAndCondition(&uia.CreateOrCondition(&name, &id)?, question)
     }
 
     /// The next answers may take this long. A program that hangs would hold the thread for
@@ -216,7 +243,7 @@ pub(super) unsafe fn collect(
         };
         let answered = match questions {
             Some(questions) if hwnd != 0 && !is_slow(hwnd) => {
-                ask(questions, &root, hwnd, req, deadline, &mut found)
+                ask(uia, questions, &root, hwnd, req, deadline, &mut found)
             }
             _ => false,
         };
@@ -264,6 +291,7 @@ impl Found {
 
 /// Ask the big question. False when there was no answer; the walk has to do it then.
 unsafe fn ask(
+    uia: &IUIAutomation,
     questions: &Questions,
     root: &IUIAutomationElement,
     hwnd: isize,
@@ -271,13 +299,25 @@ unsafe fn ask(
     deadline: Instant,
     found: &mut Found,
 ) -> bool {
-    let first_time = is_new_browser_window(hwnd);
-    let mut again = first_time;
+    let question = match &req.only {
+        None => Ok(questions.wanted.clone()),
+        Some(text) => Questions::only(uia, &questions.wanted, text),
+    };
+    let Ok(question) = question else {
+        return false;
+    };
+    let mut again = is_new_browser_window(hwnd);
+    // One control with the right name is an answer.
+    let enough = if req.only.is_some() {
+        1
+    } else {
+        BROWSER_NOT_READY
+    };
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         questions.limit(left.min(BULK_LIMIT).max(Duration::from_millis(100)));
         let answer = root
-            .FindAllBuildCache(TreeScope_Subtree, &questions.wanted, &questions.details)
+            .FindAllBuildCache(TreeScope_Subtree, &question, &questions.details)
             .and_then(|all| all.Length().map(|n| (all, n)));
         let (all, count) = match answer {
             Ok(answer) => answer,
@@ -288,7 +328,7 @@ unsafe fn ask(
             }
         };
         let room = left > BROWSER_NEEDS * 3;
-        if again && room && (count as usize) < BROWSER_NOT_READY {
+        if again && room && (count as usize) < enough {
             again = false;
             std::thread::sleep(BROWSER_NEEDS);
             continue;
@@ -304,6 +344,56 @@ unsafe fn ask(
         }
         return true;
     }
+}
+
+/// Bring a control into view that is scrolled out of sight. `pick` chooses one of those whose
+/// name contains `text`. `Ok(None)` when there is none, or it cannot be brought into view.
+///
+/// # Safety
+/// On the thread that made `uia`.
+pub(super) unsafe fn reveal(
+    uia: &IUIAutomation,
+    questions: &Questions,
+    hwnd: isize,
+    text: &str,
+    pick: &dyn Fn(&[ElementNode]) -> Option<usize>,
+) -> windows::core::Result<Option<ElementNode>> {
+    questions.limit(BULK_LIMIT);
+    let root = uia.ElementFromHandle(HWND(hwnd as *mut std::ffi::c_void))?;
+    let question = Questions::only(uia, &questions.out_of_sight, text)?;
+    // This time the controls themselves are needed, not only what is known about them.
+    let details = questions.details.Clone()?;
+    details.SetAutomationElementMode(AutomationElementMode_Full)?;
+    let all = root.FindAllBuildCache(TreeScope_Subtree, &question, &details)?;
+    let mut controls = Vec::new();
+    let mut nodes = Vec::new();
+    for n in 0..all.Length()? {
+        let control = all.GetElement(n)?;
+        if let Some(node) = describe(&control, Some(hwnd)) {
+            controls.push(control);
+            nodes.push(node);
+        }
+    }
+    let Some(chosen) = pick(&nodes).filter(|&n| n < nodes.len()) else {
+        return Ok(None);
+    };
+    let walker = uia.ControlViewWalker()?;
+    let mut control = controls.swap_remove(chosen);
+    // A text inside of a list entry cannot be scrolled to, the entry can.
+    for _ in 0..4 {
+        let scrolled = control
+            .GetCurrentPattern(UIA_ScrollItemPatternId)
+            .and_then(|p| p.cast::<IUIAutomationScrollItemPattern>())
+            .and_then(|p| p.ScrollIntoView());
+        if scrolled.is_ok() {
+            return Ok(Some(nodes.swap_remove(chosen)));
+        }
+        match walker.GetParentElement(&control) {
+            Ok(parent) => control = parent,
+            Err(_) => break,
+        }
+    }
+    Ok(None)
 }
 
 /// A control as an answer describes it. Nothing is asked again. `None` when the answer lacks

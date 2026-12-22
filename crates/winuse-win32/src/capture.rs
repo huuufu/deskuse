@@ -286,6 +286,15 @@ fn capture_hwnd_print_window(
     capture_region(rect, t0)
 }
 
+/// The pixels of a place on the screen, without DeskUse's own overlay.
+#[cfg(windows)]
+pub fn capture_place(rect: Rect) -> WinUseResult<RawCapture> {
+    init_dpi_awareness();
+    let started = Instant::now();
+    let _aside = crate::overlay::step_aside();
+    capture_region(rect, started)
+}
+
 /// A captured picture made to fit: no edge longer than `max_edge` (0: as it is). Also returns
 /// how many captured pixels one pixel of the result stands for, across and down.
 pub fn shrink(bgra: &[u8], width: u32, height: u32, max_edge: u32) -> (RgbImage, f64, f64) {

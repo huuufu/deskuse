@@ -106,7 +106,7 @@ enum Commands {
         /// Start silently in the Windows system tray without opening any browser windows (used for Windows startup autostart)
         #[arg(long)]
         silent: bool,
-        /// List 36 MCP tools (the unified 'deskuse' tool plus 35 fine-grained tools) instead of only 'deskuse'
+        /// List 37 MCP tools (the unified 'deskuse' tool plus 36 fine-grained tools) instead of only 'deskuse'
         #[arg(long)]
         full_tools: bool,
         /// Turn on approval prompts for high-risk actions (off by default: they then run without asking)

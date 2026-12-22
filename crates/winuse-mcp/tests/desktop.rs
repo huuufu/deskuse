@@ -1,0 +1,482 @@
+//! The tools on the real desktop, against a window with ordinary controls. They are ignored
+//! by default:
+//!
+//! ```text
+//! cargo test -p winuse-mcp --test desktop -- --ignored --test-threads=1 --nocapture
+//! ```
+//!
+//! The tests whose name begins with `quietly` neither move the mouse nor bring a window to
+//! the front. Run the others on a desktop nobody is using.
+//!
+//! The window belongs to another process (this program, started once more), because DeskUse
+//! never touches its own windows.
+#![cfg(windows)]
+
+use std::io::{BufRead, BufReader};
+use std::process::{Child, Command, Stdio};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+use winuse_common::{AppConfig, ControlGuardConfig, IsolationMode, RuntimeState};
+use winuse_isolation::IsolationManager;
+use winuse_mcp::ToolRegistry;
+use winuse_security::{ApprovalBroker, PolicyEngine};
+use winuse_sys::ShellManager;
+use winuse_win32::{init_dpi_awareness, uia_scroll_into_view, DesktopGuardHandle};
+
+const FORM: &str = "DESKUSE_TEST_FORM";
+
+/// The window that the tests work with, in a process of its own.
+mod form {
+    use windows::core::{w, HSTRING};
+    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows::Win32::Graphics::Gdi::*;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+
+    pub const LEFT: i32 = 220;
+    pub const TOP: i32 = 160;
+    const START: usize = 110;
+    const RESULT: usize = 111;
+    const FILE_MENU_FIRST: usize = 200;
+    const DELAY: usize = 1;
+    /// Where the words are that no control knows about, inside of the window.
+    pub const PAINTED: RECT = RECT {
+        left: 20,
+        top: 400,
+        right: 420,
+        bottom: 440,
+    };
+
+    unsafe extern "system" fn procedure(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match msg {
+            WM_COMMAND => {
+                let (id, what) = (wparam.0 & 0xffff, (wparam.0 >> 16) as u32);
+                // A click on a button, or a choice in the menu.
+                if what == 0 {
+                    println!("command {id}");
+                }
+                if id == START && what == 0 {
+                    SetTimer(hwnd, DELAY, 700, None);
+                }
+                LRESULT(0)
+            }
+            WM_TIMER => {
+                let _ = KillTimer(hwnd, DELAY);
+                let result = GetDlgItem(hwnd, RESULT as i32).unwrap();
+                let _ = SetWindowTextW(result, w!("Finished at last"));
+                println!("finished");
+                LRESULT(0)
+            }
+            WM_LBUTTONDOWN => {
+                let (x, y) = (lparam.0 as i16, (lparam.0 >> 16) as i16);
+                println!("down {x} {y}");
+                LRESULT(0)
+            }
+            WM_PAINT => {
+                let mut paint = PAINTSTRUCT::default();
+                let dc = BeginPaint(hwnd, &mut paint);
+                let font = CreateFontW(26, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, w!("Segoe UI"));
+                let before = SelectObject(dc, font);
+                SetBkMode(dc, TRANSPARENT);
+                SetTextColor(dc, COLORREF(0));
+                let mut place = PAINTED;
+                let mut text: Vec<u16> = "Open the painted settings".encode_utf16().collect();
+                DrawTextW(dc, &mut text, &mut place, DT_LEFT | DT_SINGLELINE);
+                SelectObject(dc, before);
+                let _ = DeleteObject(font);
+                let _ = EndPaint(hwnd, &paint);
+                LRESULT(0)
+            }
+            WM_CLOSE | WM_DESTROY => {
+                PostQuitMessage(0);
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+
+    pub fn run() {
+        winuse_win32::init_dpi_awareness();
+        unsafe {
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(procedure),
+                lpszClassName: w!("DeskUseTestForm"),
+                hbrBackground: HBRUSH(GetStockObject(WHITE_BRUSH).0),
+                hCursor: LoadCursorW(None, IDC_ARROW).unwrap(),
+                ..Default::default()
+            };
+            RegisterClassW(&class);
+            let menu = CreateMenu().unwrap();
+            let file = CreatePopupMenu().unwrap();
+            for (n, entry) in ["&New", "&Open...\tCtrl+O", "Export as &PDF"]
+                .iter()
+                .enumerate()
+            {
+                let entry = HSTRING::from(*entry);
+                AppendMenuW(file, MF_STRING, FILE_MENU_FIRST + n, &entry).unwrap();
+            }
+            AppendMenuW(menu, MF_POPUP, file.0 as usize, w!("&File")).unwrap();
+            let window = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("DeskUseTestForm"),
+                w!("Test form for tools"),
+                WS_OVERLAPPEDWINDOW,
+                LEFT,
+                TOP,
+                660,
+                540,
+                None,
+                menu,
+                None,
+                None,
+            )
+            .unwrap();
+            let font = GetStockObject(DEFAULT_GUI_FONT);
+            let add = |class: &str, text: &str, style: u32, id: usize, at: [i32; 4]| {
+                let control = CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    &HSTRING::from(class),
+                    &HSTRING::from(text),
+                    WINDOW_STYLE(style) | WS_CHILD | WS_VISIBLE,
+                    at[0],
+                    at[1],
+                    at[2],
+                    at[3],
+                    window,
+                    HMENU(id as *mut _),
+                    None,
+                    None,
+                )
+                .unwrap();
+                SendMessageW(control, WM_SETFONT, WPARAM(font.0 as usize), LPARAM(1));
+                control
+            };
+            let tab = WS_TABSTOP.0;
+            let border = WS_BORDER.0;
+            add("STATIC", "Invoice 41", 0, 1, [20, 16, 120, 20]);
+            add("BUTTON", "Delete", tab, 101, [160, 12, 90, 26]);
+            add("STATIC", "Invoice 42", 0, 2, [20, 46, 120, 20]);
+            add("BUTTON", "Delete", tab, 102, [160, 42, 90, 26]);
+            add("STATIC", "Your name", 0, 3, [20, 80, 120, 20]);
+            let edge = tab | border | ES_AUTOHSCROLL as u32;
+            add("EDIT", "nobody", edge, 103, [160, 78, 200, 24]);
+            add("STATIC", "Password", 0, 4, [20, 112, 120, 20]);
+            let secret = edge | ES_PASSWORD as u32;
+            add("EDIT", "hunter2", secret, 104, [160, 110, 200, 24]);
+            add("BUTTON", "Save as...", tab, 105, [20, 150, 110, 28]);
+            add("BUTTON", "Save", tab, 106, [140, 150, 110, 28]);
+            let check = tab | BS_AUTOCHECKBOX as u32;
+            add("BUTTON", "Remember me", check, 107, [270, 150, 140, 28]);
+            add("BUTTON", "Start", tab, START, [20, 190, 110, 28]);
+            add("STATIC", "Nothing yet", 0, RESULT, [140, 196, 200, 20]);
+            let list = tab | border | WS_VSCROLL.0 | LBS_NOINTEGRALHEIGHT as u32;
+            let list = add("LISTBOX", "", list, 108, [20, 232, 300, 150]);
+            for n in 1..=100 {
+                let entry = HSTRING::from(format!("Entry {n}"));
+                SendMessageW(
+                    list,
+                    LB_ADDSTRING,
+                    WPARAM(0),
+                    LPARAM(entry.as_ptr() as isize),
+                );
+            }
+            // Behind everything else, and without taking the focus from anybody.
+            let quiet = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW;
+            SetWindowPos(window, HWND_BOTTOM, 0, 0, 0, 0, quiet).unwrap();
+            println!("ready {}", window.0 as isize);
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+}
+
+/// Not a test: the window, when this program is started once more for it.
+#[test]
+#[ignore = "the window the other tests work with"]
+fn the_form() {
+    if std::env::var_os(FORM).is_some() {
+        form::run();
+    }
+}
+
+struct Form {
+    process: Child,
+    hwnd: isize,
+    said: mpsc::Receiver<String>,
+}
+
+impl Form {
+    fn open() -> Self {
+        let mut process = Command::new(std::env::current_exe().unwrap())
+            .args(["the_form", "--exact", "--ignored", "--nocapture"])
+            .env(FORM, "1")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = BufReader::new(process.stdout.take().unwrap());
+        let (tell, said) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in out.lines().map_while(Result::ok) {
+                // The test runner has something to say too, on the same line.
+                let line = line.rsplit("... ").next().unwrap_or("").to_string();
+                let _ = tell.send(line);
+            }
+        });
+        let mut form = Self {
+            process,
+            hwnd: 0,
+            said,
+        };
+        form.hwnd = form.says("ready").parse().unwrap();
+        form
+    }
+
+    /// Wait until the window says `word`, and return what comes after it.
+    fn says(&self, word: &str) -> String {
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            let line = self
+                .said
+                .recv_timeout(left)
+                .unwrap_or_else(|_| panic!("the window did not say '{word}'"));
+            if let Some(rest) = line.strip_prefix(word) {
+                return rest.trim().to_string();
+            }
+        }
+    }
+
+    /// Forget what it has said so far.
+    fn hush(&self) {
+        while self.said.try_recv().is_ok() {}
+    }
+}
+
+impl Drop for Form {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+/// The tools of a server, for one test at a time.
+struct Tools {
+    registry: Arc<ToolRegistry>,
+    form: Form,
+    _turn: MutexGuard<'static, ()>,
+}
+
+fn tools(may_touch: bool) -> Tools {
+    static TURN: Mutex<()> = Mutex::new(());
+    static GUARDS: OnceLock<(Arc<RuntimeState>, DesktopGuardHandle)> = OnceLock::new();
+    let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    init_dpi_awareness();
+    let runtime = if may_touch {
+        let (runtime, _) = GUARDS.get_or_init(|| {
+            let runtime = RuntimeState::new(IsolationMode::Host);
+            let config = ControlGuardConfig {
+                enable_global_hotkey: false,
+                ..ControlGuardConfig::default()
+            };
+            let guards = DesktopGuardHandle::start(Arc::clone(&runtime), config);
+            (runtime, guards)
+        });
+        Arc::clone(runtime)
+    } else {
+        RuntimeState::new(IsolationMode::Host)
+    };
+    runtime.set_look_only(!may_touch);
+    let cfg = AppConfig::default();
+    let policy = Arc::new(PolicyEngine::from_default());
+    let isolation = IsolationManager::new(cfg.clone(), Arc::clone(&runtime), Arc::clone(&policy));
+    let registry = ToolRegistry::new(
+        cfg,
+        Arc::clone(&runtime),
+        policy,
+        ApprovalBroker::new(runtime),
+        isolation,
+        ShellManager::new(),
+    );
+    Tools {
+        registry,
+        form: Form::open(),
+        _turn: turn,
+    }
+}
+
+impl Tools {
+    /// Call the unified tool on the window; what it says, and how long it took.
+    async fn call(&self, mut args: Value) -> (Value, String, f64) {
+        let hwnd = args.as_object_mut().unwrap().entry("hwnd");
+        hwnd.or_insert(json!(self.form.hwnd));
+        let started = Instant::now();
+        let answer = self.registry.call("deskuse", args.clone()).await;
+        let took = started.elapsed().as_secs_f64() * 1_000.0;
+        let texts = answer["content"].as_array().unwrap();
+        let text = texts
+            .iter()
+            .filter_map(|c| c["text"].as_str())
+            .collect::<String>();
+        println!(
+            "{:>7.1} ms  {}{}",
+            took,
+            args["action"].as_str().unwrap(),
+            if answer["isError"] == true {
+                "  (error)"
+            } else {
+                ""
+            }
+        );
+        (answer, text, took)
+    }
+
+    /// The JSON in an answer that has to be a success.
+    async fn ok(&self, args: Value) -> Value {
+        let (answer, text, _) = self.call(args.clone()).await;
+        assert_eq!(answer["isError"], false, "{args}: {text}");
+        json_in(&text)
+    }
+
+    /// The text of an answer that has to be a failure.
+    async fn fails(&self, args: Value) -> String {
+        let (answer, text, _) = self.call(args.clone()).await;
+        assert_eq!(answer["isError"], true, "{args}: {text}");
+        text
+    }
+}
+
+/// The JSON between the marks that say whose words it is.
+fn json_in(text: &str) -> Value {
+    let from = text.find('{').unwrap();
+    let mut all = serde_json::Deserializer::from_str(&text[from..]).into_iter::<Value>();
+    all.next().unwrap().unwrap()
+}
+
+fn names(found: &Value) -> Vec<&str> {
+    let all = found["elements"].as_array().unwrap();
+    all.iter().map(|el| el["name"].as_str().unwrap()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "shows a window on the real desktop"]
+async fn quietly_controls_are_found_by_name_kind_and_neighbour() {
+    let tools = tools(false);
+    let find = |args: Value| {
+        let mut args = args;
+        args["action"] = json!("find");
+        tools.ok(args)
+    };
+    let twins = find(json!({"find": "delete"})).await;
+    assert_eq!(twins["found"], 2, "{twins}");
+    let near = find(json!({"find": "delete", "near": "invoice 42"})).await;
+    assert_eq!(near["elements"][0]["bbox"], twins["elements"][1]["bbox"]);
+    let save = find(json!({"find": "save"})).await;
+    assert_eq!(names(&save), ["Save", "Save as..."], "{save}");
+    let menu = find(json!({"find": "file", "role": "menuitem"})).await;
+    assert_eq!(names(&menu), ["File"], "{menu}");
+    // A label in front of a field is its name.
+    let field = find(json!({"find": "your name", "role": "field"})).await;
+    assert_eq!(field["elements"][0]["type"], "Edit", "{field}");
+    assert_eq!(field["elements"][0]["value"], "nobody");
+    let secret = find(json!({"find": "password", "role": "field"})).await;
+    assert_eq!(secret["found"], 0, "{secret}");
+    let nothing = find(json!({"find": "no such thing"})).await;
+    assert_eq!(nothing["found"], 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "shows a window on the real desktop"]
+async fn quietly_something_out_of_sight_is_scrolled_into_view() {
+    let tools = tools(false);
+    let find = json!({"action": "find", "find": "entry 90", "exact": true});
+    assert_eq!(tools.ok(find.clone()).await["found"], 0);
+    let hwnd = tools.form.hwnd;
+    let revealed = uia_scroll_into_view(hwnd, "Entry 90", |hidden| {
+        hidden.iter().position(|el| el.name == "Entry 90")
+    });
+    assert_eq!(revealed.unwrap().unwrap().name, "Entry 90");
+    assert_eq!(tools.ok(find).await["found"], 1);
+    let missing = uia_scroll_into_view(hwnd, "Entry 900", |_| Some(0));
+    assert_eq!(missing.unwrap(), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "uses the mouse and the keyboard of the real desktop"]
+async fn controls_are_used_by_name() {
+    let tools = tools(true);
+    let form = &tools.form;
+    let done = tools.ok(json!({"action": "click", "find": "save"})).await;
+    assert_eq!(done["hit"]["name"], "Save", "{done}");
+    assert_eq!(form.says("command"), "106");
+    let near = json!({"action": "click", "find": "delete", "near": "invoice 42"});
+    tools.ok(near).await;
+    assert_eq!(form.says("command"), "102");
+    let twins = tools
+        .fails(json!({"action": "click", "find": "delete"}))
+        .await;
+    assert!(
+        twins.contains("AMBIGUOUS") && twins.contains("nth=2"),
+        "{twins}"
+    );
+    tools
+        .ok(json!({"action": "click", "find": "delete", "nth": 1}))
+        .await;
+    assert_eq!(form.says("command"), "101");
+    let nothing = tools
+        .fails(json!({"action": "click", "find": "print"}))
+        .await;
+    assert!(nothing.contains("ELEMENT_NOT_FOUND"), "{nothing}");
+
+    // Text: added at the end, or in place of what is there.
+    let typed = |text: &str, clear: bool| json!({"action": "type", "find": "your name", "text": text, "clear_first": clear});
+    tools.ok(typed(" at all", false)).await;
+    let name = json!({"action": "find", "find": "your name", "role": "field"});
+    let value = tools.ok(name.clone()).await;
+    assert_eq!(value["elements"][0]["value"], "nobody at all", "{value}");
+    tools.ok(typed("Ada \u{5f20}\u{4e09}", true)).await;
+    let value = tools.ok(name).await;
+    assert_eq!(value["elements"][0]["value"], "Ada \u{5f20}\u{4e09}");
+    let secret = json!({"action": "type", "find": "password", "text": "x"});
+    let refused = tools.fails(secret).await;
+    assert!(!refused.contains("hunter2"), "{refused}");
+
+    // The entry is far down in the list; the menu is not open yet.
+    tools
+        .ok(json!({"action": "click", "find": "entry 77", "exact": true}))
+        .await;
+    let steps = json!({"action": "batch", "steps": [
+        {"action": "click", "find": "File", "role": "menuitem"},
+        {"action": "click", "find": "Export as PDF"}
+    ]});
+    form.hush();
+    tools.ok(steps).await;
+    assert_eq!(form.says("command"), "202");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "uses the mouse and the keyboard of the real desktop"]
+async fn words_that_only_the_pixels_show_are_hit() {
+    let tools = tools(true);
+    let form = &tools.form;
+    // Words that no control knows about are read from the pixels, and hit.
+    let done = tools
+        .ok(json!({"action": "click", "find": "painted settings"}))
+        .await;
+    let down = form.says("down");
+    let at: Vec<i32> = down.split(' ').map(|n| n.parse().unwrap()).collect();
+    let place = form::PAINTED;
+    assert!(
+        at[0] > place.left + 100 && at[0] < place.right,
+        "{down} {done}"
+    );
+    assert!(at[1] > place.top && at[1] < place.bottom, "{down}");
+}
