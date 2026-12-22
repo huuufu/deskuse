@@ -202,7 +202,7 @@ pub struct RuntimeState {
     draws_pointer: AtomicBool,
     draws_status: AtomicBool,
     active_control_sessions: AtomicU32,
-    /// Counts emergency stops and human takeovers; see `stop_generation`.
+    /// Counts what takes the desktop away from the AI; see `stop_generation`.
     stop_generation: AtomicU64,
     /// Set where the desktop guards are installed; see `guard_status`.
     guards_enabled: AtomicBool,
@@ -539,9 +539,13 @@ impl RuntimeState {
     }
 
     /// Let the AI look, but not change anything: input, window changes, programs, commands,
-    /// files and the browser are refused until this is turned off again.
+    /// files and the browser are refused until this is turned off again. What the person has
+    /// allowed before does not count any more, and what is in progress ends, as with a stop.
     pub fn set_look_only(&self, look_only: bool) {
         if self.look_only.swap(look_only, Ordering::AcqRel) != look_only {
+            if look_only {
+                self.stop_generation.fetch_add(1, Ordering::AcqRel);
+            }
             // Whoever shows the state shows this with it.
             let reason = self.yield_reason.read().clone();
             self.emit(RuntimeEvent::StateChanged {
@@ -620,10 +624,11 @@ impl RuntimeState {
         }
     }
 
-    /// A number that changes every time a person stops the AI: on each emergency stop and each
-    /// start of a human takeover, whoever triggered it (hotkey, tray, console, or the AI asking
-    /// for a human). Anything that was granted to the AI "for a while" records this number and
-    /// is void once it has changed; resuming does not bring such grants back.
+    /// A number that changes every time a person takes the desktop away from the AI: on each
+    /// emergency stop, on each start of a human takeover, whoever triggered it (hotkey, tray,
+    /// console, or the AI asking for a human), and when it may only look from then on. Anything
+    /// that was granted to the AI "for a while" records this number and is void once it has
+    /// changed; resuming does not bring such grants back.
     pub fn stop_generation(&self) -> u64 {
         self.stop_generation.load(Ordering::Acquire)
     }

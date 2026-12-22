@@ -135,9 +135,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   themselves.
 - `control_guard.look_only`: the AI may look, but not change anything. The mouse,
   the keyboard, windows, programs, the clipboard, commands, files and the browser
-  are refused with `LOOK_ONLY`; reading any of them still works. It can be
-  switched in the console and in the tray menu, and holds at once, for every
-  DeskUse on the desktop.
+  are refused with `LOOK_ONLY`; reading any of them still works. Commands that are
+  running end, and so do open questions. It can be switched in the console and in
+  the tray menu, and holds at once, for every DeskUse on the desktop.
 - `move` rests the pointer on something, for menus and hints that open by
   themselves. `click`, `scroll` and `drag` take `modifiers` (Ctrl, Shift, Alt,
   Win), `click` and `hotkey` take `hold_ms`, `hotkey` takes `repeat`, and `drag`

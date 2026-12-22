@@ -425,7 +425,7 @@
   "web.set.recordings_help": "录屏和屏幕共享里也会出现这些显示。AI 自己的截图里永远不会有。",
   "web.set.g_control": "接管",
   "web.set.look_only": "只看不动",
-  "web.set.look_only_help": "AI 可以看屏幕、读文件，也能给你指位置，但什么都不改：不点击、不按键、不运行命令、不写文件，也不操作浏览器。",
+  "web.set.look_only_help": "AI 可以看屏幕、读文件，也能给你指位置，但什么都不改：不点击、不按键、不运行命令、不写文件，也不操作浏览器。还在运行的命令会被结束。",
   "web.set.background": "能在后台做就在后台做",
   "web.set.background_help": "AI 直接操作你窗口后面的窗口，鼠标、键盘和焦点都归你。只有别无他法时，才会把窗口调到前面。",
   "web.set.yield": "我动鼠标或键盘时暂停",

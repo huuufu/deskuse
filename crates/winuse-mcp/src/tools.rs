@@ -224,9 +224,9 @@ impl ToolRegistry {
         })
     }
 
-    /// Both EmergencyStopped and HumanTakeover immediately terminate EVERY tracked Job Object
-    /// tree (`sh_*` shells + `app_*` scripts / non-whitelisted / risky-arg launches). Benign
-    /// whitelisted GUI apps are never bound into tracked Jobs so user apps stay untouched.
+    /// An emergency stop, a takeover and "look, but do not touch" end EVERY tracked Job Object
+    /// tree at once (`sh_*` shells + `app_*` scripts / non-whitelisted / risky-arg launches).
+    /// Benign whitelisted GUI apps are never bound into tracked Jobs so user apps stay untouched.
     fn spawn_stop_listener(
         runtime: &Arc<RuntimeState>,
         shell: &Arc<ShellManager>,
@@ -250,49 +250,25 @@ impl ToolRegistry {
                 }
             };
             handle.spawn(async move {
+                use tokio::sync::broadcast::error::RecvError;
                 loop {
-                    match rx.recv().await {
-                        Ok(RuntimeEvent::StateChanged {
-                            state: EngineState::EmergencyStopped,
-                            ..
-                        }) => {
-                            stop_chrome();
-                            let killed = shell_ref.kill_all_sessions().await;
-                            if killed > 0 {
-                                tracing::warn!(
-                                    "EmergencyStopped terminated {killed} active background shell/script session(s)."
-                                );
-                            }
-                        }
-                        Ok(RuntimeEvent::StateChanged {
-                            state: EngineState::HumanTakeover,
-                            ..
-                        }) => {
-                            stop_chrome();
-                            let killed = shell_ref.kill_all_sessions().await;
-                            if killed > 0 {
-                                tracing::warn!(
-                                    "HumanTakeover terminated {killed} active background shell/script session(s)."
-                                );
-                            }
-                        }
-                        Ok(_) => {}
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                            // Never drop a missed EmergencyStopped/HumanTakeover transition on lag.
-                            match rt_ref.state() {
-                                EngineState::EmergencyStopped | EngineState::HumanTakeover => {
-                                    stop_chrome();
-                                    let killed = shell_ref.kill_all_sessions().await;
-                                    if killed > 0 {
-                                        tracing::warn!(
-                                            "Recovered lagged stop/takeover state and terminated {killed} active background session(s)."
-                                        );
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    let state = match rx.recv().await {
+                        Ok(RuntimeEvent::StateChanged { state, .. }) => state,
+                        Ok(_) => continue,
+                        // Never drop a missed stop or takeover on lag.
+                        Err(RecvError::Lagged(_)) => rt_ref.state(),
+                        Err(RecvError::Closed) => break,
+                    };
+                    let why = match state {
+                        EngineState::EmergencyStopped => "The emergency stop",
+                        EngineState::HumanTakeover => "The takeover",
+                        _ if rt_ref.is_look_only() => "Look only",
+                        _ => continue,
+                    };
+                    stop_chrome();
+                    let killed = shell_ref.kill_all_sessions().await;
+                    if killed > 0 {
+                        tracing::warn!("{why} has ended {killed} command(s) that were running.");
                     }
                 }
             });
@@ -507,7 +483,8 @@ impl ToolRegistry {
                 // what it does must not stand in when the model said nothing.
                 let reason = if trace::has_reason() { reason } else { "" };
                 let _waiting = phase("approval");
-                self.approvals
+                let answer = self
+                    .approvals
                     .ask(Request {
                         tool_name: tool_name.into(),
                         summary: summary.into(),
@@ -520,7 +497,12 @@ impl ToolRegistry {
                         timeout_sec: self.policy.approval_timeout_sec(),
                         preview_image_b64: None,
                     })
-                    .await?;
+                    .await;
+                if self.runtime.is_look_only() {
+                    // Nothing that only reads is ever asked about.
+                    return Err(WinUseError::LookOnly);
+                }
+                answer?;
                 // Re-check emergency stop / human takeover after approval wait completes.
                 self.runtime.ensure_can_act()?;
                 Ok(RiskLevel::L3HighApproval)
@@ -4760,6 +4742,51 @@ mod tests {
         let (answer, ()) = tokio::join!(reg.call("deskuse", stopped), stop);
         let answer = result_json(&answer);
         assert_eq!(answer["ok"], false, "{answer}");
+    }
+
+    /// The question stayed open, and "Allow" ran the command although the AI could only look by
+    /// then. A command that was running went on as well.
+    #[tokio::test]
+    async fn look_only_ends_what_is_asked_and_what_is_running() {
+        let cfg = AppConfig {
+            autonomous_mode: false,
+            ..Default::default()
+        };
+        let (reg, rt) = make_registry_with(cfg);
+        let start = |command: &str| {
+            let command = json!({
+                "action": "shell_start", "shell": "cmd", "command": command,
+                "timeout_ms": 100, "reason": "test"
+            });
+            let reg = Arc::clone(&reg);
+            async move { reg.call("deskuse", command).await }
+        };
+        let running = start("ping -n 30 127.0.0.1").await;
+        assert_eq!(running["isError"], false, "{running}");
+        assert_eq!(reg.shell.list_sessions().len(), 1);
+        let file = std::env::temp_dir().join(format!("deskuse-look-{}", std::process::id()));
+        std::fs::write(&file, "still here").unwrap();
+        let asked = tokio::spawn(start(&format!("del \"{}\"", file.display())));
+        while reg.approvals.list_pending().is_empty() {
+            assert!(!asked.is_finished(), "nobody was asked");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        rt.set_look_only(true);
+        let answer = tokio::time::timeout(Duration::from_secs(5), asked);
+        let answer = answer.await.expect("at once").unwrap().to_string();
+        assert!(answer.contains("LOOK_ONLY"), "{answer}");
+        assert!(reg.approvals.list_pending().is_empty());
+        let ended = async {
+            let live = || reg.shell.list_sessions().iter().any(|s| s.running);
+            while live() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), ended)
+            .await
+            .expect("the command ends");
+        assert!(file.exists());
+        std::fs::remove_file(&file).unwrap();
     }
 
     /// The AI of one app has asked the person to sign in somewhere. Between two keys the AI of

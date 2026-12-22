@@ -425,7 +425,7 @@
   "web.set.recordings_help": "Screen recordings and screen sharing contain the overlay too. The AI's own pictures never do.",
   "web.set.g_control": "Taking over",
   "web.set.look_only": "Look, but do not touch",
-  "web.set.look_only_help": "The AI sees the screen, reads files and can point something out to you. It changes nothing: no clicks, no keys, no commands, no files, nothing in the browser.",
+  "web.set.look_only_help": "The AI sees the screen, reads files and can point something out to you. It changes nothing: no clicks, no keys, no commands, no files, nothing in the browser. Commands that are still running end.",
   "web.set.background": "Work in the background where it can",
   "web.set.background_help": "The AI uses a window where it is, behind yours, and you keep the mouse, the keyboard and the focus. A window comes to the front only when there is no other way.",
   "web.set.yield": "Pause when I use the mouse or keyboard",
