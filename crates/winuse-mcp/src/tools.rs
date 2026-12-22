@@ -37,10 +37,11 @@ use winuse_win32::{
     get_root_owner_window_hwnd, get_root_window_hwnd, get_window_info, is_ai_host_browser_window,
     is_hwnd_owned_by_or_same, is_point_on_any_monitor, is_window_busy,
     is_window_same_app_foreground, list_monitors, list_windows, monitor_index_for_hwnd,
-    observe_place, read_place, uia_element_at_point_checked, uia_focused_element_checked,
-    uia_read_text, uia_scroll_into_view, virtual_screen_rect, wait_for_change, wait_until_settled,
-    watch_from_now, window_from_point, ChordActivation, Clipboard, Patience, PointProbe,
-    ProbeError, Settled, TextLine, TextOf, UiaCollectRequest, WINDOW_PLACES,
+    observe_place, read_place, text_of_main_control, uia_element_at_point_checked,
+    uia_focused_element_checked, uia_read_text, uia_scroll_into_view, virtual_screen_rect,
+    wait_for_change, wait_until_settled, watch_from_now, window_from_point, ChordActivation,
+    Clipboard, Patience, PointProbe, ProbeError, Settled, TextLine, TextOf, UiaCollectRequest,
+    WINDOW_PLACES,
 };
 
 mod aim;

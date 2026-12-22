@@ -23,7 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   works for windows.
 - `read` returns the text of a window (a page, a document, the output of a
   terminal), of one control, or of what is selected, also what is scrolled out
-  of sight. Where a program does not tell its text, it is read from the pixels.
+  of sight. Programs that keep their text from UI Automation, many editors and
+  chats, are asked in other ways; at last it is read from the pixels.
 - `zoom` returns a small part of the screen enlarged, for what is too small to
   read in a screenshot. Coordinates in that picture can be used in the next
   call.

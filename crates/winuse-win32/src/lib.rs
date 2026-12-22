@@ -24,6 +24,8 @@ pub mod som;
 mod takeover;
 pub mod tray;
 pub mod uia;
+#[cfg(windows)]
+pub mod window_text;
 
 pub use autostart::*;
 pub use capture::*;
@@ -45,3 +47,5 @@ pub use single_instance::*;
 pub use som::*;
 pub use tray::*;
 pub use uia::*;
+#[cfg(windows)]
+pub use window_text::*;

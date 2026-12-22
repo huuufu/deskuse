@@ -322,27 +322,32 @@ fn distance(a: Rect, b: Rect) -> i64 {
     }
 }
 
-/// Put those with the same rank into the order in which a person reads: row by row, each from
-/// left to right.
-fn reading_order(fits: &mut [(Rank, &ElementNode)]) {
-    let mut from = 0;
-    while from < fits.len() {
-        let rank = fits[from].0;
-        let same = fits[from..].iter().take_while(|(r, _)| *r == rank).count();
-        let group = &mut fits[from..from + same];
-        group.sort_by_key(|(_, el)| (el.rect.top, el.rect.left));
-        let mut row = 0;
-        while row < group.len() {
-            let bottom = group[row].1.rect.bottom;
-            let mut end = row + 1;
-            while end < group.len() && group[end].1.rect.center().1 < bottom {
-                end += 1;
-            }
-            group[row..end].sort_by_key(|(_, el)| el.rect.left);
-            row = end;
-        }
-        from += same;
+/// Put those with the same rank into the order in which a person reads.
+fn reading_order(fits: &mut Vec<(Rank, &ElementNode)>) {
+    let mut ordered = Vec::with_capacity(fits.len());
+    while let Some((rank, _)) = fits.first().copied() {
+        let same = fits.iter().take_while(|(r, _)| *r == rank).count();
+        let group = fits.drain(..same).map(|(_, el)| el).collect();
+        ordered.extend(rows(group).into_iter().flatten().map(|el| (rank, el)));
     }
+    *fits = ordered;
+}
+
+/// Controls row by row, each row from left to right. What begins above the lower edge of the
+/// first one in a row, and has its middle there, stands in that row.
+pub(super) fn rows(mut controls: Vec<&ElementNode>) -> Vec<Vec<&ElementNode>> {
+    controls.sort_by_key(|el| (el.rect.top, el.rect.left));
+    let mut rows: Vec<Vec<&ElementNode>> = Vec::new();
+    for el in controls {
+        match rows.last_mut() {
+            Some(row) if el.rect.center().1 < row[0].rect.bottom => row.push(el),
+            _ => rows.push(vec![el]),
+        }
+    }
+    for row in &mut rows {
+        row.sort_by_key(|el| el.rect.left);
+    }
+    rows
 }
 
 /// A list entry and the text inside of it are one thing for a person: keep the better one.
@@ -475,7 +480,7 @@ impl ToolRegistry {
 
     /// Controls with the names an observation would show, secrets removed: what is hidden
     /// everywhere else cannot be guessed by looking for it.
-    fn shown_names(&self, controls: Vec<ElementNode>) -> Vec<ElementNode> {
+    pub(super) fn shown_names(&self, controls: Vec<ElementNode>) -> Vec<ElementNode> {
         let mut controls = controls;
         for el in &mut controls {
             el.name = self.policy.redact_text(&el.name);

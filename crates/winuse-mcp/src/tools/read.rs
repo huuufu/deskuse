@@ -66,6 +66,41 @@ fn surroundings(place: Rect, monitor: Rect) -> Option<Rect> {
     .intersection(monitor)
 }
 
+/// What the controls of a window say, in the order in which a person reads it: one line for
+/// every row. The text inside of a list entry says the same as the entry and is left out.
+fn what_controls_say(controls: &[ElementNode]) -> String {
+    let says = |el: &ElementNode| -> String {
+        let value = el.value.as_deref().unwrap_or("").trim();
+        match el.name.trim() {
+            "" => value.to_string(),
+            name if value.is_empty() || value == name => name.to_string(),
+            name => format!("{name}: {value}"),
+        }
+    };
+    let telling = controls.iter().filter(|el| !el.is_password).collect();
+    let mut lines = Vec::new();
+    let mut said: Vec<(Rect, String)> = Vec::new();
+    for row in find::rows(telling) {
+        let mut line: Vec<String> = Vec::new();
+        for el in row {
+            let text = says(el);
+            let (x, y) = el.rect.center();
+            let again = said.iter().rev().take(40).any(|(r, other)| {
+                let inside = x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+                inside && other.contains(&text)
+            });
+            if !text.is_empty() && !again {
+                said.push((el.rect, text.clone()));
+                line.push(text);
+            }
+        }
+        if !line.is_empty() {
+            lines.push(line.join("  "));
+        }
+    }
+    lines.join("\n")
+}
+
 impl ToolRegistry {
     /// These two look at the desktop of this PC with its own means.
     pub(super) fn only_on_this_desktop(&self, action: &str) -> WinUseResult<()> {
@@ -148,13 +183,18 @@ impl ToolRegistry {
                 )))
             }
             _ if selection => (String::new(), "ui_automation"),
-            _ if in_front => (self.pixels_as_text(&window, place).await, "ocr"),
-            _ => {
-                return Err(WinUseError::NotSupported(
-                    "This program does not tell its text, and it is behind other windows. Bring it to the front with focus_window, then read again."
-                        .into(),
-                ))
-            }
+            _ => self
+                .text_some_other_way(&window, place, in_front)
+                .await
+                .ok_or_else(|| {
+                    WinUseError::NotSupported(if in_front {
+                        "No text was found in this window, neither by asking the program nor in its pixels."
+                            .into()
+                    } else {
+                        "This program does not tell its text, and it is behind other windows. Bring it to the front with focus_window, then read again."
+                            .to_string()
+                    })
+                })?,
         };
         drop(reading);
 
@@ -195,6 +235,40 @@ impl ToolRegistry {
             format!("read {shown_chars} of {whole} characters"),
             RiskLevel::L0ReadOnly,
         ))
+    }
+
+    /// The text of a program that has no document for UI Automation: the text its main control
+    /// tells Windows, else what all its controls say, else what can be read from the pixels.
+    /// Returns also how it was found.
+    async fn text_some_other_way(
+        &self,
+        window: &WindowInfo,
+        place: Option<Rect>,
+        in_front: bool,
+    ) -> Option<(String, &'static str)> {
+        /// Fewer characters are a few buttons and no text.
+        const ENOUGH: usize = 40;
+        if place.is_none() {
+            let hwnd = window.hwnd;
+            let told = tokio::task::spawn_blocking(move || text_of_main_control(hwnd, CHARS_ASKED))
+                .await
+                .ok()
+                .flatten();
+            // Less is the caption of a frame, not a document.
+            if let Some(text) = told.filter(|text| text.chars().count() >= ENOUGH) {
+                return Some((text, "window_text"));
+            }
+            let controls = self.shown_names(self.controls_of(window, None).await);
+            let said = what_controls_say(&controls);
+            if said.chars().count() >= ENOUGH {
+                return Some((said, "controls"));
+            }
+        }
+        if !in_front {
+            return None;
+        }
+        let read = self.pixels_as_text(window, place).await;
+        (!read.trim().is_empty()).then_some((read, "ocr"))
     }
 
     /// The text in the pixels of a window, or of a part of it, line by line.
@@ -302,6 +376,29 @@ mod tests {
         assert_eq!(part(99, 2), (String::new(), 12));
         assert_eq!(part(i64::MIN, 2), ("01".into(), 0));
         assert_eq!(part_of("", -5, 5), (String::new(), 0));
+    }
+
+    #[test]
+    fn a_window_without_a_document_is_read_from_its_controls() {
+        let control = |name: &str, value: &str, kind: &str, at: [i32; 4]| ElementNode {
+            name: name.into(),
+            value: (!value.is_empty()).then(|| value.to_string()),
+            control_type: kind.into(),
+            rect: Rect::new(at[0], at[1], at[2], at[3]),
+            ..Default::default()
+        };
+        let mut secret = control("Password", "", "Edit", [0, 70, 200, 90]);
+        secret.is_password = true;
+        let chat = [
+            control("Ann  09:12", "", "ListItem", [0, 30, 300, 60]),
+            control("Send", "", "Button", [320, 100, 380, 120]),
+            control("Ann", "", "Text", [10, 34, 60, 50]),
+            control("Chats", "", "Text", [0, 0, 60, 20]),
+            control("Message", "On my way", "Edit", [0, 100, 300, 122]),
+            secret,
+        ];
+        let text = what_controls_say(&chat);
+        assert_eq!(text, "Chats\nAnn  09:12\nMessage: On my way  Send");
     }
 
     #[test]

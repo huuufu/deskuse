@@ -1614,7 +1614,7 @@ pub(crate) unsafe fn read_window_class(hwnd: HWND) -> String {
 }
 
 #[cfg(windows)]
-unsafe fn read_window_rect(hwnd: HWND) -> Rect {
+pub(crate) unsafe fn read_window_rect(hwnd: HWND) -> Rect {
     let mut rc = RECT::default();
     if DwmGetWindowAttribute(
         hwnd,

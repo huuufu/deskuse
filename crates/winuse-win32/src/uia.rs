@@ -93,7 +93,7 @@ use windows::Win32::UI::Accessibility::{
     CUIAutomation, CUIAutomation8, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
     IUIAutomationScrollPattern, IUIAutomationSelectionItemPattern, IUIAutomationTextPattern,
     IUIAutomationTogglePattern, IUIAutomationValuePattern, TreeScope_Descendants,
-    TreeScope_Subtree, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_InvokePatternId,
+    TreeScope_Subtree, UIA_BoundingRectanglePropertyId, UIA_InvokePatternId,
     UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_IsTextPatternAvailablePropertyId,
     UIA_ScrollPatternId, UIA_ScrollPatternNoScroll, UIA_SelectionItemPatternId, UIA_TextPatternId,
     UIA_TogglePatternId, UIA_ValuePatternId,
@@ -1229,24 +1229,31 @@ unsafe fn read_text_impl(uia: &IUIAutomation, source: TextOf, max_chars: usize) 
     if let Some(text) = text_of(&el, max_chars) {
         return Ok(Some(text));
     }
-    // The control is only a frame around the text: take the first document in it, else the
-    // first control that knows its text.
+    // The control is only a frame around the text. Many small things in it know their text
+    // too, a tab or a label; the one that takes the most room is the document.
     let has = |property, value: VARIANT| uia.CreatePropertyCondition(property, &value);
     let shown = has(UIA_IsOffscreenPropertyId, VARIANT::from(false)).map_err(failed)?;
     let texts = has(UIA_IsTextPatternAvailablePropertyId, VARIANT::from(true)).map_err(failed)?;
-    let texts = uia.CreateAndCondition(&shown, &texts).map_err(failed)?;
-    let documents = has(
-        UIA_ControlTypePropertyId,
-        VARIANT::from(UIA_DocumentControlTypeId.0),
-    )
-    .map_err(failed)?;
-    let documents = uia.CreateAndCondition(&documents, &texts).map_err(failed)?;
-    for wanted in [documents, texts] {
-        if let Ok(inner) = el.FindFirst(TreeScope_Descendants, &wanted) {
-            if !secret(&inner) {
-                if let Some(text) = text_of(&inner, max_chars) {
-                    return Ok(Some(text));
-                }
+    let question = uia.CreateAndCondition(&texts, &shown).map_err(failed)?;
+    let known = uia.CreateCacheRequest().map_err(failed)?;
+    known
+        .AddProperty(UIA_BoundingRectanglePropertyId)
+        .map_err(failed)?;
+    let all = el
+        .FindAllBuildCache(TreeScope_Descendants, &question, &known)
+        .map_err(failed)?;
+    let mut parts = Vec::new();
+    for n in 0..all.Length().map_err(failed)? {
+        let part = all.GetElement(n).map_err(failed)?;
+        let at = part.CachedBoundingRectangle().map_err(failed)?;
+        parts.push((Rect::new(at.left, at.top, at.right, at.bottom).area(), part));
+    }
+    parts.sort_by_key(|(area, _)| std::cmp::Reverse(*area));
+    // The largest one can be empty, a new page for example; then the next one counts.
+    for (_, part) in parts.iter().take(4) {
+        if !secret(part) {
+            if let Some(text) = text_of(part, max_chars) {
+                return Ok(Some(text));
             }
         }
     }
