@@ -25,8 +25,8 @@ use winuse_sys::{fs_search, ShellManager};
 use winuse_win32::{
     autostart_status, init_dpi_awareness, is_process_elevated, is_winrt_ocr_available,
     list_monitors, list_windows, native_dialog_answer, observe_desktop, set_autostart_enabled,
-    show_native_approval_dialog, try_acquire_single_instance, DesktopGuardHandle, ObserveParams,
-    ParentProcess, SystemTrayHandle, TrayCallbacks,
+    show_native_approval_dialog, try_acquire_single_instance, ApprovalQuestion, DesktopGuardHandle,
+    ObserveParams, ParentProcess, SystemTrayHandle, TrayCallbacks,
 };
 
 #[derive(Parser, Debug)]
@@ -398,20 +398,23 @@ async fn main() -> Result<()> {
                 let runtime_for_dialog = Arc::clone(&runtime);
                 let ttl = policy.session_grant_ttl_sec();
                 approvals.set_native_prompt_hook(move |ticket| {
-                    if let Some(answer) = show_native_approval_dialog(
+                    let question = ApprovalQuestion {
                         locale,
-                        &ticket.summary,
-                        &ticket.reason,
-                        &ticket.risk_rule,
-                    ) {
-                        // A Yes that may be this server's own key press or click is a No.
-                        let decision = native_dialog_answer(
-                            answer,
-                            runtime_for_dialog
-                                .own_input_just_sent(winuse_common::OWN_INPUT_GUARD_WINDOW),
-                        );
-                        broker_ref.resolve(&ticket.ticket_id, decision, None, ttl);
-                    }
+                        summary: &ticket.summary,
+                        reason: &ticket.reason,
+                        rule: &ticket.risk_rule,
+                        seconds: ticket.timeout_sec,
+                    };
+                    let id = &ticket.ticket_id;
+                    let answer =
+                        show_native_approval_dialog(&question, &|| broker_ref.is_pending(id));
+                    // A Yes that may be this server's own key press or click is a No.
+                    let decision = native_dialog_answer(
+                        answer,
+                        runtime_for_dialog
+                            .own_input_just_sent(winuse_common::OWN_INPUT_GUARD_WINDOW),
+                    );
+                    broker_ref.resolve(id, decision, None, ttl);
                 });
             }
 

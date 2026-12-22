@@ -146,6 +146,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The skill for Gemini (`deskuse build-skill`) teaches the new way of working: name a
   control instead of observing first, use the screenshot that every action
   returns, and wait for what is expected.
+- The Windows dialog that asks for an approval says in a few words what is going
+  to happen, counts down the time for the answer, and closes itself when the
+  question was answered in the console or nobody waits for it any more. Enter,
+  Esc and closing it still deny.
 - `control_guard.enable_amber_border` now switches the lit screen edges. The old
   border was on the main screen only, and so late that short actions ended before
   it appeared.

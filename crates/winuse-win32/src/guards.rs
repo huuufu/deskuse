@@ -14,7 +14,6 @@ use {
     std::cell::RefCell,
     std::sync::OnceLock,
     std::time::Instant,
-    windows::core::PCWSTR,
     windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
     windows::Win32::System::LibraryLoader::GetModuleHandleW,
     windows::Win32::System::SystemInformation::GetTickCount,
@@ -25,10 +24,9 @@ use {
     },
     windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, KillTimer,
-        MessageBoxW, PeekMessageW, PostThreadMessageW, SetTimer, SetWindowsHookExW,
-        TranslateMessage, UnhookWindowsHookEx, HHOOK, IDYES, KBDLLHOOKSTRUCT, MB_DEFBUTTON2,
-        MB_ICONWARNING, MB_SETFOREGROUND, MB_SYSTEMMODAL, MB_YESNO, MSG, MSLLHOOKSTRUCT,
-        PM_NOREMOVE, SM_REMOTESESSION, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_HOTKEY, WM_KEYDOWN,
+        PeekMessageW, PostThreadMessageW, SetTimer, SetWindowsHookExW, TranslateMessage,
+        UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE,
+        SM_REMOTESESSION, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_HOTKEY, WM_KEYDOWN,
         WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT,
         WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_TIMER, WM_XBUTTONDOWN,
     },
@@ -133,108 +131,6 @@ fn resume_after_idle(cfg: &ControlGuardConfig) -> Option<Duration> {
     let seconds = cfg.resume_after_idle_sec;
     (cfg.enable_human_yield && cfg.overlay.status && seconds > 0)
         .then(|| Duration::from_secs(u64::from(seconds)))
-}
-
-/// Optional native Win32 modal approval dialog (zero Qt/WebView dependency, works even headless).
-/// The window title is always the catalog's `title.approval_dialog` for `locale`, which the
-/// protected-control-window guard recognizes in every compiled locale.
-#[cfg(windows)]
-pub fn show_native_approval_dialog(
-    locale: winuse_common::Locale,
-    summary: &str,
-    reason: &str,
-    risk_rule: &str,
-) -> Option<winuse_common::ApprovalDecisionKind> {
-    let title = locale.t("title.approval_dialog");
-    // A message box grows with its text and cannot scroll: a long command would push the
-    // buttons off the screen. It gets the beginning and the end, and says where the whole
-    // text is.
-    let summary = dialog_text(summary, 900, 600, 250, |hidden| {
-        locale.tf("dialog.approval_cut", &[("count", &hidden)])
-    });
-    let reason = dialog_text(reason, 400, 300, 60, |hidden| {
-        locale.tf("dialog.approval_cut", &[("count", &hidden)])
-    });
-    let body = locale.tf(
-        "dialog.approval_body",
-        &[
-            ("summary", &summary),
-            ("reason", &reason),
-            ("risk_rule", &risk_rule),
-        ],
-    );
-    let title_w: Vec<u16> = format!("{title}\0").encode_utf16().collect();
-    let body_w: Vec<u16> = format!("{body}\0").encode_utf16().collect();
-
-    let res = unsafe {
-        MessageBoxW(
-            HWND::default(),
-            PCWSTR(body_w.as_ptr()),
-            PCWSTR(title_w.as_ptr()),
-            MB_YESNO | MB_ICONWARNING | MB_SYSTEMMODAL | MB_SETFOREGROUND | MB_DEFBUTTON2,
-        )
-    };
-    // Fail-closed: only an explicit Yes approves; No, Cancel, Esc, closing the dialog, or errors all deny.
-    if res == IDYES {
-        Some(winuse_common::ApprovalDecisionKind::ApproveOnce)
-    } else {
-        Some(winuse_common::ApprovalDecisionKind::Deny)
-    }
-}
-
-/// What the answer of the native approval dialog counts as. A Yes that arrives while a click
-/// or key press may be the server's own (`RuntimeState::own_input_just_sent`) is not taken
-/// as a person's approval: it counts as a denial, like every other doubtful answer. A No is
-/// always a No.
-pub fn native_dialog_answer(
-    answer: winuse_common::ApprovalDecisionKind,
-    own_input_just_sent: bool,
-) -> winuse_common::ApprovalDecisionKind {
-    use winuse_common::ApprovalDecisionKind as Kind;
-    match answer {
-        Kind::ApproveOnce | Kind::ApproveSession if own_input_just_sent => {
-            tracing::warn!(
-                "The approval dialog was answered with Yes while or right after this server sent mouse or keyboard input, with no physical input in between; the answer is treated as No."
-            );
-            Kind::Deny
-        }
-        other => other,
-    }
-}
-
-/// Text for one field of the native approval dialog: line breaks become a visible mark (the
-/// field is one paragraph), and a text of more than `max` characters keeps its first `head`
-/// and its last `tail` characters around the note that `cut_note` returns for the number of
-/// characters left out.
-#[cfg(any(windows, test))]
-fn dialog_text(
-    text: &str,
-    max: usize,
-    head: usize,
-    tail: usize,
-    cut_note: impl Fn(usize) -> String,
-) -> String {
-    let flat = text
-        .replace("\r\n", "\n")
-        .replace(['\n', '\r'], " \u{21b5} ")
-        .replace('\t', " ");
-    let total = flat.chars().count();
-    if total <= max {
-        return flat;
-    }
-    let first: String = flat.chars().take(head).collect();
-    let last: String = flat.chars().skip(total - tail).collect();
-    format!("{first} {} {last}", cut_note(total - head - tail))
-}
-
-#[cfg(not(windows))]
-pub fn show_native_approval_dialog(
-    _locale: winuse_common::Locale,
-    _summary: &str,
-    _reason: &str,
-    _risk_rule: &str,
-) -> Option<winuse_common::ApprovalDecisionKind> {
-    None
 }
 
 #[cfg(windows)]
@@ -573,60 +469,5 @@ mod tests {
         cfg.overlay.status = true;
         cfg.resume_after_idle_sec = 0;
         assert_eq!(resume_after_idle(&cfg), None);
-    }
-
-    /// Security review S-01: a Yes on the approval dialog that may be the server's own key
-    /// press or click is a denial; a No is never turned into anything else.
-    #[test]
-    fn a_yes_that_may_be_the_servers_own_input_is_a_denial() {
-        use winuse_common::ApprovalDecisionKind as Kind;
-        assert_eq!(
-            native_dialog_answer(Kind::ApproveOnce, false),
-            Kind::ApproveOnce
-        );
-        assert_eq!(native_dialog_answer(Kind::ApproveOnce, true), Kind::Deny);
-        assert_eq!(native_dialog_answer(Kind::ApproveSession, true), Kind::Deny);
-        assert_eq!(native_dialog_answer(Kind::Deny, false), Kind::Deny);
-        assert_eq!(native_dialog_answer(Kind::Deny, true), Kind::Deny);
-        assert_eq!(native_dialog_answer(Kind::Timeout, true), Kind::Timeout);
-    }
-
-    /// Security review S-04: the dialog (like the console) showed the first 90 characters of
-    /// a shell command. It now gets the whole text when that fits a message box, and the
-    /// beginning and the end otherwise.
-    #[test]
-    fn dialog_text_keeps_both_ends_of_a_long_command_and_flattens_line_breaks() {
-        let note = |hidden: usize| format!("[{hidden} not shown]");
-        assert_eq!(dialog_text("Get-Date", 900, 600, 250, note), "Get-Date");
-        assert_eq!(
-            dialog_text("a\r\nb\nc\rd\te", 900, 600, 250, note),
-            "a \u{21b5} b \u{21b5} c \u{21b5} d e"
-        );
-        let padding = "Write-Output 'nothing to see here'; ".repeat(40);
-        let command = format!("{padding}Remove-Item -Recurse -Force D:\\Backups");
-        let shown = dialog_text(&command, 900, 600, 250, note);
-        assert!(shown.starts_with("Write-Output 'nothing to see here';"));
-        assert!(
-            shown.ends_with("Remove-Item -Recurse -Force D:\\Backups"),
-            "{shown}"
-        );
-        let total = command.chars().count();
-        assert!(
-            shown.contains(&format!("[{} not shown]", total - 850)),
-            "{shown}"
-        );
-        assert!(shown.chars().count() < 900);
-        // Counted in characters, not bytes.
-        let wide = "\u{65e5}".repeat(1000);
-        let shown = dialog_text(&wide, 900, 600, 250, note);
-        assert!(shown.contains("[150 not shown]"));
-        // Every locale has the note, with its placeholder.
-        for loc in winuse_common::Locale::all() {
-            let text = loc.tf("dialog.approval_cut", &[("count", &123)]);
-            assert!(
-                text.contains("123") && !text.contains("{count}"),
-                "{loc}: {text}"
-            );
-        }
     }
 }

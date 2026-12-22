@@ -307,6 +307,14 @@
   "cli.mcp_url_ready": "[DeskUse] 公開 MCP アドレスが使えます:",
 
   "dialog.approval_body": "AI が高リスクのアクションを実行しようとしています。\n\nアクション：{summary}\nモデルが示した理由：{reason}\nルール：{risk_rule}\n\n[はい] = 今回だけ許可\n[いいえ]、Esc、ウィンドウを閉じる = 拒否\n\n時間内に回答しないと、このアクションは拒否されます。同種の操作をしばらく許可したい場合は、DeskUse のコンソールで回答してください。",
+  "dialog.approval_question": "このアクションを許可しますか？",
+  "dialog.approval_reason": "モデルが示した理由：{reason}",
+  "dialog.approval_rule": "ルール：{risk_rule}\n似たアクションをしばらく許可するには、DeskUse のコンソールで回答してください。",
+  "dialog.approval_more": "詳細",
+  "dialog.approval_less": "詳細を隠す",
+  "dialog.approval_allow": "今回だけ許可\nAI がすぐに実行します。",
+  "dialog.approval_deny": "拒否\n何も実行されず、拒否したことが AI に伝わります。",
+  "dialog.approval_time": "回答がない場合、あと {time} で拒否されます。",
   "dialog.approval_cut": "［… ここには {count} 文字が表示されていません。全文は DeskUse のコンソールで確認できます …］",
 
   "tray.state.ready": "待機中",

@@ -1,3 +1,4 @@
+pub mod approval_dialog;
 pub mod autostart;
 pub mod capture;
 #[cfg(windows)]
@@ -27,6 +28,7 @@ pub mod uia;
 #[cfg(windows)]
 pub mod window_text;
 
+pub use approval_dialog::*;
 pub use autostart::*;
 pub use capture::*;
 #[cfg(windows)]

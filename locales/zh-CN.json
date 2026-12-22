@@ -307,6 +307,14 @@
   "cli.mcp_url_ready": "[DeskUse] 公网 MCP 地址已可用:",
 
   "dialog.approval_body": "AI 想执行一项高风险操作。\n\n操作：{summary}\n模型给出的理由：{reason}\n规则：{risk_rule}\n\n[是] = 仅允许这一次\n[否]、Esc 或关闭窗口 = 拒绝\n\n如果没有及时回答，这项操作会被拒绝。如果想在一段时间内允许同类操作，请改在 DeskUse 控制台里回答。",
+  "dialog.approval_question": "允许这个操作吗？",
+  "dialog.approval_reason": "模型给出的理由：{reason}",
+  "dialog.approval_rule": "规则：{risk_rule}\n想在一段时间内允许同类操作，请在 DeskUse 控制台里回答。",
+  "dialog.approval_more": "详细信息",
+  "dialog.approval_less": "收起",
+  "dialog.approval_allow": "仅允许这一次\nAI 会立即执行。",
+  "dialog.approval_deny": "拒绝\n不会执行，AI 会得知你拒绝了。",
+  "dialog.approval_time": "不回答的话，{time} 后自动拒绝。",
   "dialog.approval_cut": "[… 这里有 {count} 个字符没有显示，完整内容请在 DeskUse 控制台查看 …]",
 
   "tray.state.ready": "就绪",

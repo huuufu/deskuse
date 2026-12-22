@@ -307,6 +307,14 @@
   "cli.mcp_url_ready": "[DeskUse] The public MCP address is ready:",
 
   "dialog.approval_body": "The AI wants to perform a high-risk action.\n\nAction: {summary}\nReason given by the model: {reason}\nRule: {risk_rule}\n\nYes = allow this once\nNo, Esc or closing this window = deny\n\nIf you do not answer in time, the action is denied. To allow similar actions for a while, answer in the DeskUse console instead.",
+  "dialog.approval_question": "Allow this action?",
+  "dialog.approval_reason": "Reason given by the model: {reason}",
+  "dialog.approval_rule": "Rule: {risk_rule}\nTo allow similar actions for a while, answer in the DeskUse console.",
+  "dialog.approval_more": "Details",
+  "dialog.approval_less": "Hide details",
+  "dialog.approval_allow": "Allow once\nThe AI carries this out now.",
+  "dialog.approval_deny": "Deny\nNothing happens, and the AI is told that you said no.",
+  "dialog.approval_time": "Without an answer it is denied in {time}.",
   "dialog.approval_cut": "[… {count} characters are not shown here; the DeskUse console shows the whole text …]",
 
   "tray.state.ready": "Ready",

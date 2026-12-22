@@ -80,6 +80,12 @@ impl ApprovalBroker {
         *self.native_prompt_hook.write() = Some(Arc::new(hook));
     }
 
+    /// Whether somebody still waits for the answer to this question.
+    pub fn is_pending(&self, ticket_id: &str) -> bool {
+        self.deny_tickets_opened_before_a_stop();
+        self.pending.contains_key(ticket_id)
+    }
+
     pub fn list_pending(&self) -> Vec<ApprovalTicket> {
         self.deny_tickets_opened_before_a_stop();
         self.pending
