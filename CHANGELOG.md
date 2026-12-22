@@ -31,7 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each client.
 - The console has a view for the recipes: what the AI has kept, step by step,
   with the file word by word. A person can fill in the values and run one
-  without an AI, and delete it (`/api/local/recipes`).
+  without an AI, and delete it (`/api/local/recipes`). Only the steps that the
+  page shows are run, or nothing.
 - "Work in the background where it can" in the settings of the console
   (`control_guard.prefer_background`, off by default): windows stay where they
   are whenever that works, without the AI having to ask for it. It holds at

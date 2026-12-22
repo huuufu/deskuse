@@ -271,7 +271,7 @@ The console page uses these routes. They are listed for completeness; they are n
 | `GET /api/local/grants` | | `{"grants": [{"id", "scope", "tool", "granted_at", "expires_at"}]}` |
 | `POST /api/local/grants/revoke` | `{"id": "…"}` or `{"all": true}` | `{"ok": true, "revoked": 1}`; `ok` is `false` when there is no such grant. Any other body: `400`. |
 | `GET /api/local/recipes` | | `{"recipes": […]}`, the newest first, at most 100. The fields are described below. |
-| `POST /api/local/recipes/run` | `{"name": "…", "values": {"<gap>": "<value>"}}` (`values` optional) | `{"ok": true}` as soon as the recipe has begun. What becomes of it, also a value that is missing or a name that does not exist, is in the action log and in the event stream. `{"ok": false, "refused": "<code>"}` when the AI may not act now, for example `LOOK_ONLY` or `EMERGENCY_STOPPED`. |
+| `POST /api/local/recipes/run` | `{"name": "…", "text": "…", "values": {"<gap>": "<value>"}}`: `text` is the file as `GET /api/local/recipes` gave it, and `values` is optional | `{"ok": true}` as soon as the recipe has begun. What becomes of it is in the action log and in the event stream. `{"ok": false, "refused": "<code>"}` when it did not begin: `RECIPE_CHANGED` (the file has other steps by now, or is gone; nothing else than what `text` says is ever run), `INVALID_PARAMS` (a value is missing, for example), or a code that says why the AI may not act now, for example `LOOK_ONLY` or `EMERGENCY_STOPPED`. |
 | `POST /api/local/recipes/delete` | `{"name": "…"}` | `{"ok": true}`, or `false` when there is no such recipe. |
 | `GET /api/local/clients` | | `command` and `args`: what an AI client is to start. `temporary`: whether this program runs from a temporary folder, so that it cannot be added. `clients`: those that were found on this PC, described below. |
 | `POST /api/local/clients/connect` | `{"id": "cursor"}`; to take DeskUse out, with `"remove": true` | The same as `GET /api/local/clients` after the change, with `ok: true`. When the change was not made, `problem` says what stood in the way, `detail` the reason in English: `by_hand` (the file has a form that DeskUse does not change), `temporary`, `client_refused` (Claude Code's own command did not do it), `busy` (another change is running) or `failed`. `404` for an `id` that DeskUse does not know. |
@@ -312,6 +312,7 @@ An entry of the action log (`runtime.recent_actions`, `GET /api/local/actions`, 
 | `status`, `summary`, `detail` | `ok` or `error`; one line about it; the error message, or `null`. For a `hotkey` or `chrome_key` that presses a character alone, without Ctrl, Alt or Win, the line says that a character was typed, but not which. |
 | `risk_level` | The policy level, for example `L1_LOW`, or `null` for an error. |
 | `batch` | The `id` of the batch it was a step of. Missing otherwise. |
+| `by_person` | `true` when the person has started it in the console, with **Run** on a recipe. Missing otherwise. |
 | `target` | What the call was about, as it named it: a path, command, address, control or window, at most 300 characters. For `launch_app` with its arguments. Typed and written text is never in it. Missing when the call named nothing. |
 | `in_window` | `true` when the call named nothing but the window in which it was done; `target` is that window then. Missing otherwise. |
 | `observation_id` | The screenshot the action returned. Missing when there was none. |
@@ -325,7 +326,7 @@ A request for approval, in `pending_approvals` and in the event `approval`, has 
 | `created_at`, `timeout_sec` | When it was asked (RFC 3339), and how long it waits for an answer. |
 | `tool_name`, `summary` | The tool, and the action in the words of the log. |
 | `said` | The action as a sentence for the person, in every compiled language: `{"en": "…", "ja": "…"}`. |
-| `quote` | The command, the script or the list of files, word by word. Missing when the action has none. |
+| `quote` | The command, the script, the list of files or the text that is written to a file, word by word. Missing when the action has none. |
 | `folder` | The folder in which a command runs. Missing otherwise. |
 | `reason` | Why the model wants it, in its own words. Empty when it gave no reason. |
 | `risk_rule`, `why` | The policy rule that asks, and its reason in every compiled language. `why` is missing for a rule without such a text. |
@@ -339,8 +340,9 @@ A recipe, in `GET /api/local/recipes`, has these fields:
 | Field | Meaning |
 | --- | --- |
 | `name`, `target_window` | Its name, and the window that its steps are about, or `null`. |
+| `background` | `true` when the steps run in a window behind that of the person. |
 | `values` | The names of its gaps. All of them need a value for a run. |
-| `steps` | For each step `action`, `target` (what it is about, as in the action log) and `says` (what is typed, pressed or written, at most 300 characters). |
+| `steps` | For each step `action`, `target` (what it is about, as in the action log) and `says` (what is typed, pressed or written, at most 300 characters). `into` is there for a step that replaces a text or drags something: the new text, or where it goes. `more` has every other argument that changes what the step does, by its name. |
 | `age_sec` | Seconds since the file was written. |
 | `text` | The file, word by word. |
 
@@ -363,7 +365,7 @@ The console pages (`/ui`, `/ui/auth`, the consent page and the error page) are r
 | Event | Data |
 | --- | --- |
 | `snapshot` | `status`: the same object as `GET /api/local/status`. |
-| `started` | An action begins: `id`, `batch`, `action`, `target`. |
+| `started` | An action begins: `id`, `batch`, `action`, `target`, and `by_person` when the person has started it in the console. |
 | `action` | An action has ended: its entry in the action log. |
 | `cue` | What is drawn on the desktop now: the aim (with `behind` when it is in the background, where nothing but the pill is drawn), a click, a drag, scrolling, a key chord, the number of typed characters, a line of `notify`, a place that `point` shows. Never the typed text; a character that is pressed alone, without Ctrl, Alt or Win, counts as typed. |
 | `frame` | A new screenshot: an object as in `frames`. |

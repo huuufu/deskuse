@@ -63,10 +63,10 @@ The `status` action lists the recipes with the number of their steps and the nam
 
 ## Read, run or delete one yourself
 
-Open the [console](./autostart-and-tray.md#the-local-console) and go to **Recipes**. It lists what the AI has kept, the newest first, each with the window it is for, the number of its steps and its age.
+Open the [console](./autostart-and-tray.md#the-local-console) and go to **Recipes**. It lists what the AI has kept, the newest first, each with the window it is for, the number of its steps, whether it runs in the background, and its age.
 
 - **Read it:** a click on the name shows the steps in words. **What the file says** has the file, word by word.
-- **Run it:** fill in the gaps, for example the month, and choose **Run**. No AI is needed. The console goes to **Live**, where you see what happens and can stop it. The steps are checked and rated as if the AI had sent them, and with `--strict-approvals` a high-risk step asks you. While the AI is stopped, paused or may only look, a recipe does not start.
+- **Run it:** fill in the gaps, for example the month, and choose **Run**. No AI is needed. The console goes to **Live**, where you see what happens and can stop it. The steps are checked and rated as if the AI had sent them, and with `--strict-approvals` a high-risk step asks you. While the AI is stopped, paused or may only look, a recipe does not start. Only the steps that the page shows are run: when an AI has changed or deleted the recipe in the meantime, nothing happens, and the page says so and shows the new ones.
 - **Delete it:** the button with the bin, after one more question. This cannot be undone.
 
 A DeskUse that an AI app has started has no console. Start one yourself, with `deskuse.exe serve --tunnel none --open-ui`: it shows the same recipes, if both use the same data folder.
