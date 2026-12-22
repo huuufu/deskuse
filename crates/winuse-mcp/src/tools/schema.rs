@@ -410,7 +410,7 @@ Key rules for reliable GUI control: \
             "prefer_cursorless": { "type": "boolean", "default": true },
             "modifiers": { "type": "array", "items": { "type": "string" }, "description": "Keys held during click, scroll and drag: ctrl, shift, alt, win." },
             "hold_ms": { "type": "integer", "minimum": 0, "maximum": HOLD_MS_MAX, "description": "For click and hotkey: hold the button or the keys this long." },
-            "text": { "type": "string", "description": "Unicode text to type, to write to the clipboard, or to show to the person (notify, point). Typed into a drop-down list it chooses the entry that says it." },
+            "text": { "type": "string", "description": "Unicode text to type, to write to the clipboard, or to show to the person (notify, point). Typed into a drop-down list it chooses the entry that says it. A date is written as 2026-12-24, a time as 18:05." },
             "clear_first": { "type": "boolean", "default": false, "description": "For type: replace what is in the field. Otherwise the text is added at the end." },
             "press_enter": { "type": "boolean", "default": false },
             "keys": { "type": "array", "items": { "type": "string" }, "description": "Shortcut keys, e.g. ['ctrl','f'] or ['enter']." },
@@ -589,7 +589,7 @@ pub(super) fn build_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
             "prefer_cursorless": { "type": "boolean", "default": true }
         }), modifier_args(), background_arg(), answer_args()], &[]), false, false),
         tool_def("desktop_move", "Rest the mouse pointer on something without clicking, for menus and hints that open by themselves. Returns a fresh post-action screenshot by default.", takes(&[target_args(), window_args(), answer_args()], &[]), false, false),
-        tool_def("desktop_type", "Type Unicode text (CJK/English/Emoji) into a field named with find, an element_id, an optional (x, y) point, or the focused input. In a drop-down list the entry that says the text is chosen. Verifies target_window focus and returns a fresh post-action screenshot by default.", takes(&[json!({
+        tool_def("desktop_type", "Type Unicode text (CJK/English/Emoji) into a field named with find, an element_id, an optional (x, y) point, or the focused input. In a drop-down list the entry that says the text is chosen. A date is written as 2026-12-24, a time as 18:05, both as 2026-12-24T18:05. Verifies target_window focus and returns a fresh post-action screenshot by default.", takes(&[json!({
             "text": { "type": "string" },
             "clear_first": { "type": "boolean", "default": false, "description": "Replace what is in the field. Otherwise the text is added at the end." },
             "press_enter": { "type": "boolean", "default": false },

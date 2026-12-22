@@ -35,6 +35,20 @@ pub fn system_ui_languages() -> Vec<String> {
     }
 }
 
+/// What the settings of the person call the two halves of the day, for example AM and PM.
+#[cfg(windows)]
+pub fn halves_of_the_day() -> [String; 2] {
+    use windows::core::PCWSTR;
+    use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_S1159, LOCALE_S2359};
+
+    [LOCALE_S1159, LOCALE_S2359].map(|which| {
+        let mut name = [0u16; 32];
+        // SAFETY: fills in the buffer, with a zero at the end that it counts.
+        let length = unsafe { GetLocaleInfoEx(PCWSTR::null(), which, Some(&mut name)) };
+        String::from_utf16_lossy(&name[..usize::try_from(length - 1).unwrap_or(0)])
+    })
+}
+
 /// Non-Windows hosts (development only): derive the language from the POSIX locale variables.
 #[cfg(not(windows))]
 pub fn system_ui_languages() -> Vec<String> {

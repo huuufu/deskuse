@@ -86,9 +86,22 @@ impl ToolRegistry {
             return None;
         }
         let control = ControlAt::behind(field);
+        let may_be_moment = Moment::parse(&input.text).is_some() || input.text.is_empty();
+        let field = field.clone();
+        let of_moment = move || {
+            let window = child_at(field.hwnd, field.rect.center());
+            MomentField::of(Some(&field), window, "")
+        };
+        let moment = match may_be_moment {
+            true => tokio::task::spawn_blocking(of_moment).await.ok()?,
+            false => None,
+        };
         let typed = Instant::now();
         loop {
-            let asked = tokio::task::spawn_blocking(move || uia_value_of(control));
+            let asked = tokio::task::spawn_blocking(move || match moment {
+                Some(field) => field.shown(),
+                None => uia_value_of(control),
+            });
             let now = asked.await.ok().flatten()?;
             if says(&now, &input.text, input.clear_first) {
                 return None;
@@ -202,7 +215,8 @@ fn is_a_colour(control: &ElementNode) -> bool {
 }
 
 /// Whether a field says what was typed: just that when it was cleared before, else among others.
-/// A number can be written in another way, and a mask puts in signs of its own: (555) 123-4567.
+/// A date can be written in another order, a number in another way, and a mask puts in signs of
+/// its own: (555) 123-4567.
 fn says(now: &str, typed: &str, cleared: bool) -> bool {
     let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let (now, typed) = (words(now), words(typed));
@@ -223,7 +237,9 @@ fn says(now: &str, typed: &str, cleared: bool) -> bool {
         true => begins(&now),
         false => now.char_indices().any(|(at, _)| begins(&now[at..])) || typed.is_empty(),
     };
-    is_said || number(&now).is_some_and(|now| Some(now) == number(&typed))
+    is_said
+        || number(&now).is_some_and(|now| Some(now) == number(&typed))
+        || Moment::parse(&typed).is_some_and(|moment| moment.is_said_by(&now))
 }
 
 /// The entry that is meant: the one that says just this, or the only one that contains it.
@@ -320,6 +336,7 @@ mod tests {
         assert!(says("New GmbH", "New GmbH", true));
         assert!(says("one\r\ntwo ", "one\ntwo", true));
         assert!(says("Dear Anna, thank you", " thank you", false));
+        assert!(says("24.12.2026", "2026-12-24", true));
         assert!(says("(555) 123-4567", "5551234567", true));
         assert!(says("(555) 123-4567", "5551234567", false));
         assert!(says("1,234.50", "1234.5", true));

@@ -8,12 +8,14 @@ use windows::core::VARIANT;
 use windows::Win32::UI::Accessibility::{
     ExpandCollapseState_Expanded, IUIAutomation, IUIAutomationElement,
     IUIAutomationExpandCollapsePattern, IUIAutomationLegacyIAccessiblePattern,
-    IUIAutomationValuePattern, TreeScope_Descendants, UIA_ComboBoxControlTypeId,
-    UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
-    UIA_ExpandCollapsePatternId, UIA_HeaderItemControlTypeId, UIA_IsTextPatternAvailablePropertyId,
-    UIA_LegacyIAccessiblePatternId, UIA_ValuePatternId, UIA_WindowControlTypeId,
+    IUIAutomationRangeValuePattern, IUIAutomationValuePattern, TreeScope_Children,
+    TreeScope_Descendants, UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId,
+    UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_ExpandCollapsePatternId,
+    UIA_HeaderItemControlTypeId, UIA_IsTextPatternAvailablePropertyId,
+    UIA_LegacyIAccessiblePatternId, UIA_RangeValuePatternId, UIA_SpinnerControlTypeId,
+    UIA_ValuePatternId, UIA_WindowControlTypeId,
 };
-use winuse_common::ElementNode;
+use winuse_common::{ElementNode, Rect};
 
 use super::collect::{describe, describe_live, is_interactive_control_type, Questions};
 use super::{find_control, is_secret, pattern, worker, ControlAt, UiaCommand, PROBE_LIMIT};
@@ -50,6 +52,59 @@ pub fn uia_value_of(control: ControlAt) -> Option<String> {
         }
         let value = pattern::<IUIAutomationValuePattern>(&field, UIA_ValuePatternId)?;
         Some(value.CurrentValue().ok()?.to_string())
+    });
+    answer.flatten()
+}
+
+/// A part of a field that takes a number of its own, for example the month of a date.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NumberPart {
+    pub rect: Rect,
+    /// What it is, and the most that it can be.
+    pub now: u32,
+    pub most: u32,
+    /// Nothing was entered.
+    pub is_empty: bool,
+    pub is_enabled: bool,
+}
+
+/// The parts that a field of a page consists of, as they are shown. Only those for dates and
+/// times have any.
+pub fn uia_parts_of(control: ControlAt) -> Vec<NumberPart> {
+    let answer = ask(move |uia, _| unsafe {
+        // SAFETY: as above.
+        let field = find_control(uia, control).ok()?;
+        let is_part = VARIANT::from(UIA_SpinnerControlTypeId.0);
+        let is_part = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &is_part);
+        let found = field.FindAll(TreeScope_Children, &is_part.ok()?).ok()?;
+        let parts = (0..found.Length().ok()?).map(|n| {
+            let part = found.GetElement(n).ok()?;
+            let limits = pattern::<IUIAutomationRangeValuePattern>(&part, UIA_RangeValuePatternId)?;
+            let place = part.CurrentBoundingRectangle().ok()?;
+            // A zero that was entered fills the part: 00.
+            let text = pattern::<IUIAutomationValuePattern>(&part, UIA_ValuePatternId)?;
+            let is_empty = text.CurrentValue().ok()? == *"0";
+            Some(NumberPart {
+                is_empty,
+                rect: Rect::new(place.left, place.top, place.right, place.bottom),
+                now: limits.CurrentValue().ok()? as u32,
+                most: limits.CurrentMaximum().ok()? as u32,
+                is_enabled: part.CurrentIsEnabled().ok()?.as_bool(),
+            })
+        });
+        parts.collect::<Option<Vec<_>>>()
+    });
+    answer.flatten().unwrap_or_default()
+}
+
+/// The field that a control is a part of.
+pub fn uia_field_around(part: ControlAt) -> Option<ControlAt> {
+    let answer = ask(move |uia, _| unsafe {
+        // SAFETY: as above.
+        let el = find_control(uia, part).ok()?;
+        let field = uia.ControlViewWalker().ok()?.GetParentElement(&el).ok()?;
+        let node = describe_live(&field, Some(part.hwnd))?;
+        Some(ControlAt::behind(&node))
     });
     answer.flatten()
 }

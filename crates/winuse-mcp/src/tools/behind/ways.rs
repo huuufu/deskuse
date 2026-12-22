@@ -288,11 +288,52 @@ pub(super) struct Typing {
     pub press_enter: bool,
 }
 
+/// The mouse and the keyboard as messages to a window.
+struct ByMessage<'a> {
+    runtime: &'a RuntimeState,
+    surface: isize,
+    /// The innermost one, which gets the keys.
+    window: isize,
+}
+
+impl ByMessage<'_> {
+    fn taken(is_taken: bool) -> WinUseResult<()> {
+        match is_taken {
+            true => Ok(()),
+            false => Err(needs_the_front("Typing there")),
+        }
+    }
+}
+
+impl Hands for ByMessage<'_> {
+    fn click(&self, at: (i32, i32)) -> WinUseResult<()> {
+        Self::taken(post_click(self.runtime, self.surface, at, 1)?)?;
+        wait_until_read(self.window);
+        Ok(())
+    }
+
+    fn write(&self, text: &str) -> WinUseResult<()> {
+        Self::taken(post_text(self.runtime, self.window, text)?)
+    }
+
+    fn press(&self, keys: &[&str]) -> WinUseResult<()> {
+        let keys: Vec<String> = keys.iter().map(|key| (*key).to_string()).collect();
+        Self::taken(post_keys(self.runtime, self.window, &keys, 1)?)
+    }
+}
+
 impl Typing {
     pub fn carry_out(&self, runtime: &RuntimeState) -> WinUseResult<ActionOutcome> {
         let surface = self.target.as_ref().map_or(self.hwnd, |it| it.surface);
         if is_held_by_a_dialog(surface) {
             return Err(held_by_a_dialog());
+        }
+        if let Some(target) = &self.target {
+            let window = child_at(surface, target.point);
+            let field = MomentField::of(target.control.as_ref(), window, &self.text);
+            if let Some(field) = field {
+                return self.for_moment(runtime, target, window, field);
+            }
         }
         let there = || {
             let there = child_at(surface, self.target.as_ref()?.point);
@@ -396,6 +437,33 @@ impl Typing {
         };
         type_into(runtime, field, at, &self.text, into, self.press_enter)?;
         self.done("bg_text")
+    }
+
+    /// A field for a date or a time.
+    fn for_moment(
+        &self,
+        runtime: &RuntimeState,
+        target: &Target,
+        window: isize,
+        field: MomentField,
+    ) -> WinUseResult<ActionOutcome> {
+        let control = target.control.as_ref();
+        if let (MomentField::Page(_), Some(el)) = (field, control) {
+            if find_in_page(window, el, places_on(el)) == InPage::SomethingElse {
+                return Err(covered_in_the_page());
+            }
+        }
+        let_it_take_keys(window);
+        let by_message = ByMessage {
+            runtime,
+            surface: target.surface,
+            window,
+        };
+        field.fill_in(&self.text, &by_message)?;
+        if self.press_enter {
+            by_message.press(&["enter"])?;
+        }
+        self.done("bg_wm_char")
     }
 
     /// The page tells where the field is, and whether it has the cursor then.

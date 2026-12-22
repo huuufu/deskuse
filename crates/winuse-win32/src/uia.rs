@@ -12,7 +12,8 @@ mod fields;
 pub use collect::{IS_CLOSED, IS_OPEN};
 #[cfg(windows)]
 pub use fields::{
-    uia_control_under, uia_for_text, uia_give_focus, uia_is_in_open_list, uia_value_of, ForText,
+    uia_control_under, uia_field_around, uia_for_text, uia_give_focus, uia_is_in_open_list,
+    uia_parts_of, uia_value_of, ForText, NumberPart,
 };
 
 const UIA_STATE_PENDING: u8 = 0;

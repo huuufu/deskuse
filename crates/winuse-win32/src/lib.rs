@@ -15,6 +15,8 @@ pub mod input;
 pub mod locale;
 pub mod menus;
 #[cfg(windows)]
+pub mod moment;
+#[cfg(windows)]
 pub mod neighbours;
 pub mod observe;
 pub mod ocr;
@@ -52,6 +54,8 @@ pub use guards::*;
 pub use input::*;
 pub use locale::*;
 pub use menus::*;
+#[cfg(windows)]
+pub use moment::*;
 #[cfg(windows)]
 pub use neighbours::*;
 pub use observe::*;

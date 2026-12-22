@@ -325,6 +325,7 @@ A control that the last picture does not show is listed without a place. In a ba
 
 - a required argument is missing (`missing 'text'`, `click requires 'find', 'element_id', 'menu' or both '(x, y)' coordinates`, `window_control requires 'window_action' …`);
 - `desktop_clipboard` called directly without a valid `action` (`missing 'action' for clipboard (expected "read" or "write")`, `unknown clipboard action '…' (expected "read" or "write")`);
+- `type` of something else than a date into a field for one (`This field takes a date, written like 2026-12-24. Nothing was typed.`; the same for a time and a month);
 - a `filter` on `list_windows` or `browser_list_tabs` that is not a string (`'filter' must be a string`) or longer than 256 characters (`'filter' is too long (at most 256 characters)`);
 - an unknown tool or action (`unknown tool or action '<name>'. The actions are: …`), or an unknown operation of `window_control` (`unknown window action '<name>' (one of: …)`);
 - `find` without a text or with more than 200 characters, an empty `near`, or an unknown `role`;
@@ -378,6 +379,7 @@ A control that the last picture does not show is listed without a place. In a ba
 | `This field is read-only, so nothing was typed.`, `This field is disabled, so nothing was typed.` | `type` into a field that nobody can change now. | Look for what makes it available, or use another field. |
 | `This is a box to tick, and it takes no text, …`, `This is a colour, and it takes no text, …` | `type` at a control that is used in another way. | Do what the message says. |
 | `This entry of the list is disabled, so nothing was chosen.` | `type` with the text of an entry of a drop-down list that cannot be chosen. | Choose another entry. |
+| `The order of the parts of this field is not known, …` | `type` of a date into a field that shows it in a way DeskUse cannot read, for example with two digits for the year. | Click a part of the field and use the arrow keys. |
 | `This menu opens only in the window in front, so nothing was done. …` | A click in the background on a menu that Windows draws. | Choose the entry with [`menu`](./tools.md#entries-of-menus), which works there. |
 | `A dialog of this window is open, and the window takes nothing until that is closed.` | A click, a text or a `menu` for a window that waits for the answer to one of its own dialogs. | Call `observe` and answer the dialog first. |
 | `… draws the entries of the menu '…' itself, so their names cannot be read. …` | `menu` in an older program whose menu entries have no names. | Open the menu with `find` and `role: "menuitem"`, with `background: false`, and click the entry in the picture. |

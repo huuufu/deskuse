@@ -9,9 +9,9 @@ use winuse_common::{ElementNode, Rect, RuntimeState, WinUseError, WinUseResult};
 use winuse_win32::{
     child_at, ensure_cursor_in_a_field, ensure_takes, field_kind, focus_window, has_lines, is_wpf,
     page_at, place_cursor, post_text, put_text_in, send_hotkey, send_key_up, send_mouse_click,
-    send_unicode_text, uia_focused_element_checked, uia_for_text, uia_set_value, wait_for_cursor,
-    window_from_point, ClickStyle, ControlAt, FieldKind, Fill, FocusProbe, ForText, Into,
-    UiaActionError,
+    send_unicode_text, uia_element_at_point_checked, uia_focused_element_checked, uia_for_text,
+    uia_set_value, wait_for_cursor, window_from_point, ClickStyle, ControlAt, FieldKind, Fill,
+    FocusProbe, ForText, Hands, Into, Moment, MomentField, UiaActionError,
 };
 
 use crate::{ActionOutcome, TypeInput};
@@ -39,6 +39,23 @@ pub(crate) fn type_text(
         return Ok(done("send_input_unicode"));
     };
     let field = Field::of(input, point);
+    // A place in a field for a date says as much as the field.
+    let there = match input.element.is_none() && Moment::parse(&input.text).is_some() {
+        true => uia_element_at_point_checked(point.0, point.1)
+            .ok()
+            .flatten(),
+        false => None,
+    };
+    let control = input.element.as_ref().or(there.as_ref());
+    if let Some(moment) = MomentField::of(control, field.window, &input.text) {
+        let by_hand = ByHand { rt, give_back };
+        by_hand.go_to(control);
+        moment.fill_in(&input.text, &by_hand)?;
+        if input.press_enter {
+            press(rt, &["enter"])?;
+        }
+        return Ok(done("send_input_unicode"));
+    }
     field.ensure_takes(&input.text)?;
     if field.takes_it_as_a_whole(rt, input)? {
         return Ok(done("uia_value"));
@@ -90,7 +107,9 @@ impl ByHand<'_> {
             let _ = focus_window(window);
         }
     }
+}
 
+impl Hands for ByHand<'_> {
     fn click(&self, (x, y): (i32, i32)) -> WinUseResult<()> {
         let style = ClickStyle {
             clicks: 1,
@@ -99,6 +118,14 @@ impl ByHand<'_> {
         };
         self.rt.ensure_may_go_on()?;
         send_mouse_click(self.rt, x, y, style)
+    }
+
+    fn write(&self, text: &str) -> WinUseResult<()> {
+        send_unicode_text(self.rt, text, false)
+    }
+
+    fn press(&self, keys: &[&str]) -> WinUseResult<()> {
+        press(self.rt, keys)
     }
 }
 
@@ -113,6 +140,8 @@ enum Cursor {
 struct Field<'a> {
     element: Option<&'a ElementNode>,
     point: (i32, i32),
+    /// The innermost window at this point.
+    window: isize,
     /// The page that it is in.
     page: Option<isize>,
     /// Its own window, when it is one of the fields of Windows.
@@ -131,6 +160,7 @@ impl<'a> Field<'a> {
         Self {
             element,
             point,
+            window: own,
             page: page_at(window, point),
             own: Some(own).filter(|&own| field_kind(own) != FieldKind::Other),
         }
@@ -383,6 +413,7 @@ mod tests {
         Field {
             element,
             point: element.map_or((5, 5), |el| el.rect.center()),
+            window: 0,
             page: None,
             own: None,
         }
