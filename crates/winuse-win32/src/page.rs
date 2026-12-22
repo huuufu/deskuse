@@ -10,7 +10,7 @@
 //! text it does tell of.
 
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::core::{Interface, VARIANT};
 use windows::Win32::Foundation::HWND;
@@ -19,10 +19,11 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Accessibility::{AccessibleObjectFromWindow, IAccessible};
 use windows::Win32::UI::WindowsAndMessaging::OBJID_CLIENT;
-use winuse_common::{ElementNode, Rect};
+use winuse_common::{ElementNode, Rect, WinUseError, WinUseResult};
 
 use crate::behind::child_at;
-use crate::dpi::read_window_class;
+use crate::dpi::{get_root_window_hwnd, read_window_class};
+use crate::hidden::has_stopped_drawing;
 
 /// How long a page needs to find out what is at a point.
 pub(crate) const LOOKS_FOR: Duration = Duration::from_millis(12);
@@ -76,6 +77,59 @@ fn keeps_its_text(control: &ElementNode) -> bool {
         // A switch, not a button.
         "Button" => offers("Toggle"),
         _ => false,
+    }
+}
+
+/// Where the text goes that is typed into a page now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cursor {
+    /// Into the control that was clicked.
+    InIt,
+    /// Into another field. A click can open one.
+    InAnother,
+    InPassword,
+    /// Into a field that nobody can change.
+    InReadOnly,
+    /// Into nothing. The page would take the letters for shortcuts.
+    Nowhere,
+}
+
+/// After a click into a page: refuse to type when the text would go anywhere but into a field.
+/// `meant` is the control that was clicked, with its name.
+pub fn ensure_cursor_in_a_field(page: isize, meant: Option<(&str, Rect)>) -> WinUseResult<()> {
+    /// So long what is told can be from before the click.
+    const FROM_BEFORE: Duration = Duration::from_millis(120);
+    const COMES_WITHIN: Duration = Duration::from_millis(400);
+    let meant = meant.map(|(name, rect)| (said(name), rect));
+    let clicked = Instant::now();
+    loop {
+        let meant = meant.clone();
+        let cursor = ask(page, move |page| {
+            let meant = meant.as_ref().map(|(name, rect)| (name.as_str(), *rect));
+            let told = page.focus(meant.map(|(_, rect)| rect))?;
+            Some(told.cursor(meant))
+        });
+        let waited = clicked.elapsed();
+        let why = match cursor {
+            None | Some(Cursor::InIt) => return Ok(()),
+            Some(Cursor::InAnother) if waited >= FROM_BEFORE => return Ok(()),
+            Some(Cursor::InPassword) if waited >= FROM_BEFORE => {
+                return Err(WinUseError::PolicyDenied(
+                    "The cursor is in a password field; nothing was typed. Let the person fill it in (request_human)."
+                        .into(),
+                ));
+            }
+            Some(Cursor::InReadOnly) => "This field is read-only, so nothing was typed.",
+            _ => "The click did not put the cursor into a field, so nothing was typed. The control may be disabled, or not take text.",
+        };
+        // A page that is not drawn does not tell what has changed.
+        if waited >= COMES_WITHIN {
+            return match has_stopped_drawing(get_root_window_hwnd(page)) {
+                true => Ok(()),
+                false => Err(WinUseError::NotSupported(why.into())),
+            };
+        }
+        std::thread::sleep(Duration::from_millis(15));
     }
 }
 
@@ -139,6 +193,7 @@ struct Told {
     name: String,
     kind: Kind,
     is_password: bool,
+    is_read_only: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,6 +223,23 @@ impl Told {
                     && field.height() <= 2 * control.height()
             });
         at || is_label || has_it
+    }
+
+    fn cursor(&self, meant: Option<(&str, Rect)>) -> Cursor {
+        let is_it = meant.is_some_and(|(name, rect)| self.is(name, rect));
+        let takes_text = match self.kind {
+            // Some editors are a page of their own.
+            Kind::Page => !self.is_read_only,
+            Kind::Group | Kind::Field => true,
+            Kind::Other => false,
+        };
+        match (takes_text, is_it) {
+            (false, _) => Cursor::Nowhere,
+            _ if self.is_password => Cursor::InPassword,
+            _ if self.is_read_only => Cursor::InReadOnly,
+            (true, true) => Cursor::InIt,
+            (true, false) => Cursor::InAnother,
+        }
     }
 
     fn there(&self, at: (i32, i32)) -> InPage {
@@ -224,6 +296,12 @@ impl Page {
         InPage::NotTold
     }
 
+    /// The control that has the cursor. `meant` is where it should be.
+    fn focus(&self, meant: Option<Rect>) -> Option<Told> {
+        // SAFETY: a call to a program that may be gone, which is an error.
+        tell(self.innermost(|it| unsafe { it.accFocus() })?, meant)
+    }
+
     /// It answers with what is in it, and that with what is in that.
     fn innermost(
         &self,
@@ -259,6 +337,7 @@ impl Page {
 fn tell(it: IAccessible, control: Option<Rect>) -> Option<Told> {
     /// More things around a control than its own parts and those that hold it.
     const AROUND: usize = 10;
+    const READ_ONLY: i32 = 0x40;
     const PROTECTED: i32 = 0x2000_0000;
     let state = state_of(&it);
     let mut told = Told {
@@ -266,6 +345,7 @@ fn tell(it: IAccessible, control: Option<Rect>) -> Option<Told> {
         name: name_of(&it),
         kind: kind_of(&it),
         is_password: state & PROTECTED != 0,
+        is_read_only: state & READ_ONLY != 0,
     };
     let mut next = Some(it);
     while let Some(it) = next.filter(|_| told.around.len() < AROUND) {
@@ -353,6 +433,7 @@ mod tests {
             name: name.into(),
             kind,
             is_password: false,
+            is_read_only: false,
         }
     }
 
@@ -386,6 +467,35 @@ mod tests {
         let page = Rect::new(0, 0, 800, 600);
         assert!(!is("phone book", Kind::Page, page, "phone"));
         assert!(!is("", Kind::Other, square, "phone"));
+    }
+
+    #[test]
+    fn letters_go_into_a_field_or_nowhere() {
+        let (field, page) = (Rect::new(10, 10, 110, 30), Rect::new(0, 0, 800, 600));
+        let meant = Some(("company", field));
+        let read_only = |told: Told| Told {
+            is_read_only: true,
+            ..told
+        };
+        let whole = || told("", Kind::Page, &[page]);
+        assert_eq!(read_only(whole()).cursor(meant), Cursor::Nowhere);
+        // An editor that is a page of its own.
+        assert_eq!(whole().cursor(meant), Cursor::InAnother);
+        let company = || told("company", Kind::Field, &[field, page]);
+        assert_eq!(company().cursor(meant), Cursor::InIt);
+        assert_eq!(read_only(company()).cursor(meant), Cursor::InReadOnly);
+        let secret = Told {
+            is_password: true,
+            ..company()
+        };
+        assert_eq!(secret.cursor(meant), Cursor::InPassword);
+        // A click on "Search" can open a field, or do something else.
+        let other = Rect::new(300, 10, 400, 30);
+        let opened = told("", Kind::Field, &[other, page]);
+        assert_eq!(opened.cursor(meant), Cursor::InAnother);
+        let button = told("search", Kind::Other, &[other, page]);
+        assert_eq!(button.cursor(meant), Cursor::Nowhere);
+        assert_eq!(button.cursor(None), Cursor::Nowhere);
     }
 
     #[test]

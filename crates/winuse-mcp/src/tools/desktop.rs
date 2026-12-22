@@ -1445,12 +1445,16 @@ impl ToolRegistry {
             payload["hit"] = target;
         }
         let is_gray = payload["hit"]["enabled"] == json!(false);
-        if is_gray {
-            payload["note"] = json!("This control is disabled, so it takes no input.");
-        } else if aimed.moved {
-            payload["note"] = json!(
-                "The control had moved since the observation; it was found at its new place."
-            );
+        let note = match out.note {
+            Some(note) => Some(note),
+            None if is_gray => Some("This control is disabled, so it takes no input."),
+            None if aimed.moved => {
+                Some("The control had moved since the observation; it was found at its new place.")
+            }
+            None => None,
+        };
+        if let Some(note) = note {
+            payload["note"] = json!(note);
         }
         payload
     }
@@ -1922,11 +1926,8 @@ impl ToolRegistry {
             }
         };
         shown.aim(Some(el.rect.center()), Some(&el));
-        let out = ActionOutcome {
-            method: "scroll_to".into(),
-            detail: format!("{} is in view: {how}", wanted.describe()),
-            spawned_pid: None,
-        };
+        let detail = format!("{} is in view: {how}", wanted.describe());
+        let out = ActionOutcome::new("scroll_to", detail);
         let seen = Aimed {
             known: Some(el),
             ..Aimed::default()

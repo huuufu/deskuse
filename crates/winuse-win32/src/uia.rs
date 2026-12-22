@@ -7,7 +7,11 @@ use winuse_common::{spawn_vital, ElementNode, Rect};
 
 #[cfg(windows)]
 mod collect;
+#[cfg(windows)]
+mod fields;
 pub use collect::{IS_CLOSED, IS_OPEN};
+#[cfg(windows)]
+pub use fields::{uia_control_under, uia_for_text, uia_give_focus, uia_is_in_open_list, ForText};
 
 const UIA_STATE_PENDING: u8 = 0;
 const UIA_STATE_STARTED: u8 = 1;
@@ -45,6 +49,11 @@ fn is_pre_commit_uia_hresult(code: i32) -> bool {
             | 0x8004_0204 // UIA_E_NOTSUPPORTED
             | 0x8004_0200 // UIA_E_ELEMENTNOTENABLED
             | 0x8002_0003 // DISP_E_MEMBERNOTFOUND
+            // What .NET says when it refuses something before it is done.
+            | 0x8007_0057 // ArgumentException
+            | 0x8013_1502 // ArgumentOutOfRangeException
+            | 0x8013_1509 // InvalidOperationException, for example for a read-only value
+            | 0x8013_1537 // FormatException
     )
 }
 
@@ -183,6 +192,8 @@ impl std::fmt::Display for ProbeError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ControlAt {
     pub hwnd: isize,
+    /// The window it belongs to, when `hwnd` is only what floats above that: an open list.
+    home: isize,
     pub rect: Rect,
     /// A point on it that nothing covers. That is not always its middle. `None` when others may
     /// lie over its window: it is looked up inside of that then.
@@ -203,6 +214,7 @@ impl ControlAt {
     pub fn whole(hwnd: isize, (x, y): (i32, i32)) -> Self {
         Self {
             hwnd,
+            home: hwnd,
             rect: Rect::new(x, y, x + 1, y + 1),
             at: None,
             kind: 0,
@@ -218,6 +230,7 @@ impl ControlAt {
         };
         Self {
             hwnd: window,
+            home: control.hwnd,
             rect: control.rect,
             at: None,
             #[cfg(windows)]
@@ -231,7 +244,13 @@ impl ControlAt {
 /// The control at a point of the screen; `Ok(None)` when UI Automation says there is none.
 pub type PointProbe = Result<Option<ElementNode>, ProbeError>;
 
+/// A question for the thread of UI Automation, which sends its answer itself.
+#[cfg(windows)]
+type Question = Box<dyn FnOnce(&IUIAutomation, &collect::Questions) + Send>;
+
 enum UiaCommand {
+    #[cfg(windows)]
+    Ask(Question),
     Collect {
         req: UiaCollectRequest,
         cancel: Arc<AtomicBool>,
@@ -963,6 +982,8 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
         for cmd in rx {
             let Some(ref uia) = automation else {
                 match cmd {
+                    // Nobody answers, which the one who asks can see.
+                    UiaCommand::Ask(_) => {}
                     UiaCommand::Collect { reply, .. } => {
                         let _ = reply.send(UiaCollectResponse::nothing(0.0));
                     }
@@ -1005,6 +1026,13 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
             };
 
             match cmd {
+                UiaCommand::Ask(question) => {
+                    limit(PROBE_LIMIT);
+                    if let Some(questions) = &questions {
+                        questions.focus_first(false);
+                        question(uia, questions);
+                    }
+                }
                 UiaCommand::Collect { req, cancel, reply } => {
                     if cancel.load(Ordering::Acquire) {
                         continue;
@@ -1377,17 +1405,24 @@ unsafe fn invoke_impl(
         // To be asked to do what it is for means for a file in a list: to open. A click chooses
         // it, and what else it does only the program knows, so in front it gets the mouse.
         if control.at.is_none() {
-            if let Some(entry) =
-                pattern::<IUIAutomationSelectionItemPattern>(&el, UIA_SelectionItemPatternId)
-            {
-                begin("select")?;
-                went("Select", entry.Select())?;
-                return Ok("uia_select");
+            if let Some((el, entry)) = entry_to_choose(uia, control, &el) {
+                // One that is chosen already does not hear that it is chosen again.
+                if framework != "Chrome" || !entry.CurrentIsSelected().is_ok_and(|is| is.as_bool())
+                {
+                    begin("select")?;
+                    went("Select", entry.Select())?;
+                    if framework == "WPF" {
+                        close_list_of(uia, &el);
+                    }
+                    return Ok("uia_select");
+                }
             }
         }
-        return Err(UiaActionError::FallbackAllowed(
-            "an entry of a list is clicked with the mouse".into(),
-        ));
+        if control.at.is_some() || framework != "Chrome" {
+            return Err(UiaActionError::FallbackAllowed(
+                "an entry of a list is clicked with the mouse".into(),
+            ));
+        }
     }
     // Qt gives a group with a box in its title the kind of a box. The mouse would have to find it.
     let is_group = framework == "Qt" && kind == UIA_CheckBoxControlTypeId && {
@@ -1472,6 +1507,21 @@ unsafe fn invoke_impl(
             return Ok("uia_select");
         }
     }
+    if control.at.is_none() && framework == "Chrome" {
+        // A page has no more to offer for what opens and closes something. The older way below
+        // answers that all is well, and does nothing.
+        let opens = pattern::<IUIAutomationExpandCollapsePattern>(&el, UIA_ExpandCollapsePatternId);
+        if let Some(opens) = opens {
+            if opens.CurrentExpandCollapseState() == Ok(ExpandCollapseState_Expanded) {
+                begin("collapse")?;
+                went("Collapse", opens.Collapse())?;
+                return Ok("uia_collapse");
+            }
+            begin("expand")?;
+            went("Expand", opens.Expand())?;
+            return Ok("uia_expand");
+        }
+    }
     if control.at.is_none() {
         // No mouse comes after this, so the older way to ask a control is tried, too.
         let older =
@@ -1532,6 +1582,45 @@ unsafe fn tick_in_cell(
     }
 }
 
+/// An entry with the way to choose it. The open list of WPF is a window that offers none, and the
+/// main window tells of the same entry once more, with it.
+#[cfg(windows)]
+unsafe fn entry_to_choose(
+    uia: &IUIAutomation,
+    control: ControlAt,
+    el: &IUIAutomationElement,
+) -> Option<(IUIAutomationElement, IUIAutomationSelectionItemPattern)> {
+    let with_way = |el: IUIAutomationElement| {
+        let way = pattern(&el, UIA_SelectionItemPatternId)?;
+        Some((el, way))
+    };
+    with_way(el.clone()).or_else(|| {
+        let at_home = ControlAt {
+            hwnd: control.home,
+            ..control
+        };
+        let elsewhere = control.home != control.hwnd;
+        let same = elsewhere.then(|| find_in_window(uia, at_home).ok().flatten())??;
+        with_way(same)
+    })
+}
+
+/// Close the drop-down list that an entry was chosen in, as a click on the entry does.
+#[cfg(windows)]
+unsafe fn close_list_of(uia: &IUIAutomation, entry: &IUIAutomationElement) {
+    let field = uia
+        .ControlViewWalker()
+        .and_then(|w| w.GetParentElement(entry));
+    let list = field.ok().and_then(|field| {
+        pattern::<IUIAutomationExpandCollapsePattern>(&field, UIA_ExpandCollapsePatternId)
+    });
+    if let Some(list) = list {
+        if list.CurrentExpandCollapseState() == Ok(ExpandCollapseState_Expanded) {
+            let _ = list.Collapse();
+        }
+    }
+}
+
 /// Whether an entry of a menu is in the bar of its window, and not in an open menu.
 #[cfg(windows)]
 unsafe fn is_in_menu_bar(uia: &IUIAutomation, el: &IUIAutomationElement) -> bool {
@@ -1570,7 +1659,8 @@ unsafe fn set_value_impl(
     let vp = unk
         .cast::<IUIAutomationValuePattern>()
         .map_err(|e| UiaActionError::FallbackAllowed(format!("cast ValuePattern failed: {e}")))?;
-    let text = match (into, vp.CurrentValue()) {
+    let before = vp.CurrentValue().map(|there| there.to_string());
+    let text = match (into, &before) {
         (Fill::Replace, _) => text.to_string(),
         (_, Ok(there)) if there.is_empty() => text.to_string(),
         (Fill::Append, Ok(there)) => format!("{there}{text}"),
@@ -1584,7 +1674,34 @@ unsafe fn set_value_impl(
     }
     vp.SetValue(&BSTR::from(text.as_str()))
         .map_err(|e| classify_uia_com_error("ValuePattern::SetValue", e.code().0, e))?;
+    let same = |a: &str, b: &str| a.replace("\r\n", "\n") == b.replace("\r\n", "\n");
+    let ignored = before.is_ok_and(|before| !same(&before, &text) && stays_at(&vp, &before));
+    if ignored {
+        return Err(UiaActionError::FallbackAllowed(
+            "the control did not take the text".into(),
+        ));
+    }
     Ok("uia_value")
+}
+
+/// Whether a value is still what it was. Many controls answer that all is well when they are
+/// given one, and ignore it.
+#[cfg(windows)]
+unsafe fn stays_at(value: &IUIAutomationValuePattern, before: &str) -> bool {
+    /// Some take it a moment later.
+    const TAKES_IT_WITHIN: Duration = Duration::from_millis(150);
+    let since = Instant::now();
+    loop {
+        match value.CurrentValue() {
+            Ok(now) if now == *before => {}
+            // Also one that says nothing now.
+            _ => return false,
+        }
+        if since.elapsed() >= TAKES_IT_WITHIN {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
 }
 
 /// Where a view stands after turning the wheel by `notches`, in percent of the way it can go.

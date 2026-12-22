@@ -233,7 +233,7 @@ The action `find` does not end with this code. It answers with `"found": 0`, and
 - the observation that `element_id` comes from is more than 60 seconds old;
 - it was taken in another isolation mode;
 - another window covers the target point (`is occluded by window …`), or all places where the control could be hit;
-- something else in the same page lies over the control: a banner, a dialog or an open list (`Something else in the page lies over this control, …`);
+- something else in the same window lies over the control: a banner, a dialog or an open list in a page (`Something else in the page lies over this control, …`), or another control of the program;
 - the control has moved, and looking for it in its window did not lead to exactly one control of the same kind, name and automation ID;
 - no window is at the target point;
 - the element's name changed (`SoM element #<n> no longer matches the control at its position; call observe again.`; the message quotes neither name), or it became a password field (`SoM element #<n> is now a password input; refusing stale action.`);
@@ -374,6 +374,8 @@ A control that the last picture does not show is listed without a place. In a ba
 | `The drawn pointer is turned off on this PC, so nothing can be pointed out.` | `point` while `control_guard.overlay.pointer` is off, or with `--no-guards`. | Describe the place in words. |
 | `The text cannot be read: …` | `read` of a password field, or of a program that does not answer. | Do not try another way for a password field. |
 | `… cannot be done in the background, so nothing was done. Call it again with background=false to bring the window to the front.` | Only real input does it: a drag, a right click, `type` without a field where the program does not tell where its cursor is, and [more](./tools.md#working-in-the-background). | Call it again with `background: false`. The window comes to the front then. For `type`, naming the field is enough in most cases. |
+| `The click did not put the cursor into …, so nothing was typed. …` | `type` at a control that takes no text, for example a label that belongs to no field. | Name the field, for example by its number in `observe`. |
+| `This field is read-only, so nothing was typed.`, `This field is disabled, so nothing was typed.` | `type` into a field that nobody can change now. | Look for what makes it available, or use another field. |
 | `This menu opens only in the window in front, so nothing was done. …` | A click in the background on a menu that Windows draws. | Choose the entry with [`menu`](./tools.md#entries-of-menus), which works there. |
 | `A dialog of this window is open, and the window takes nothing until that is closed.` | A click, a text or a `menu` for a window that waits for the answer to one of its own dialogs. | Call `observe` and answer the dialog first. |
 | `… draws the entries of the menu '…' itself, so their names cannot be read. …` | `menu` in an older program whose menu entries have no names. | Open the menu with `find` and `role: "menuitem"`, with `background: false`, and click the entry in the picture. |

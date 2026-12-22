@@ -863,6 +863,8 @@ impl ToolRegistry {
             payload["note"] = json!(
                 "Not on the screen, but in a menu of the window: click with 'menu' and this way chooses it, without opening the menu."
             );
+        } else if all.is_empty() && behind && self.is_drawn_no_more(Some(&window)).await {
+            payload["note"] = json!(behind::OLD_PICTURE);
         } else if all.is_empty() {
             payload["note"] = json!("Nothing on the screen fits. It may be scrolled out of sight: scroll with the same 'find' brings it into view.");
         } else if elsewhere {

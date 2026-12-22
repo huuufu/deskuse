@@ -93,7 +93,7 @@ Shell、文件、文档和浏览器操作会跳过窗口检查。它们要通过
 
 结果中会注明所用的方法（例如 `send_input` 或 UI Automation 的某个控件模式）。真实输入运行期间，你的鼠标和键盘是与 AI 共用的。点击、滚动或输入之后，指针会回到你原来放置的位置（策略中的 `restore_cursor_after_fallback`）。
 
-**在后台。** 使用 `background: true` 时，窗口留在你的窗口后面，在原处接受操作。目标在这个窗口内部查找，而不是按屏幕上的某个点查找。UI Automation 请控件自己执行操作，不会让它获得焦点。传统控件和浏览器页面收到的是窗口消息，也就是 Windows 把点击、按键或滚轮转换成的那种消息。如果程序在此期间自己跳到最前面，会被放回后面，除非你自己切换到了别的窗口。图片取自窗口本身。只有真实输入才能完成的事，会以 `NOT_SUPPORTED` 被拒绝，不会执行任何操作，也不会回退到鼠标，除非你在设置中选择了优先在后台工作，而调用没有写明 `background`。策略和审批所用的代码与操作最前面的窗口时相同。相关代码在 `crates/winuse-mcp/src/tools/behind.rs` 和 `crates/winuse-win32/src/behind.rs`；它能做什么、不能做什么，见[操作指南](../guides/work-in-background.md)。
+**在后台。** 使用 `background: true` 时，窗口留在你的窗口后面，在原处接受操作。目标在这个窗口内部查找，而不是按屏幕上的某个点查找。只要程序接受窗口消息（也就是 Windows 把点击、按键或滚轮转换成的那种消息），就向它发送窗口消息：传统控件、浏览器页面、Qt 和大部分 Windows Forms 都是这样。对于页面，会先询问页面中是否有别的内容盖住了这个控件。WPF 和 Microsoft Store 的应用不接受这种消息，所以由 UI Automation 请控件自己执行操作。如果程序在此期间自己跳到最前面，会被放回后面，除非你自己切换到了别的窗口。图片取自窗口本身。只有真实输入才能完成的事，会以 `NOT_SUPPORTED` 被拒绝，不会执行任何操作，也不会回退到鼠标，除非你在设置中选择了优先在后台工作，而调用没有写明 `background`。策略和审批所用的代码与操作最前面的窗口时相同。相关代码在 `crates/winuse-mcp/src/tools/behind` 和 `crates/winuse-win32/src/behind.rs`；它能做什么、不能做什么，见[操作指南](../guides/work-in-background.md)。
 
 Shell 会话（PowerShell、`pwsh` 或 `cmd`）、文件工具以及文档读写器位于 `crates/winuse-sys`。Chrome DevTools 客户端和网页抓取器位于 `crates/winuse-browser`。它们始终在宿主机上运行，任何隔离模式下都是如此（[隔离模式](./isolation-modes.md)）。Shell 会话和被跟踪的启动进程会放进 Windows 作业对象（Job Object），以便紧急停止、接管或服务器关闭时能结束它们；这只是为了结束进程，不是沙箱。
 

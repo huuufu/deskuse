@@ -396,13 +396,16 @@ With `background: true` an action uses a window where it is, behind the one the 
 - a click with another button, and with it the context menus of a right click; a triple click, `hold_ms` and `modifiers`;
 - shortcuts with the Windows key;
 - opening a menu that Windows draws with a click; its entries can be chosen with [`menu`](#entries-of-menus), as the message says;
+- a double click in a WPF program, and every click in one made with Tk;
 - `press_enter` and shortcuts where the program takes no messages, and controls that take neither UI Automation nor messages.
 
 A window that waits for the answer to one of its own dialogs takes nothing until the dialog is closed; the message says so. A window of a program with administrator rights fails with [`INPUT_BLOCKED`](./error-codes.md#input_blocked), unless DeskUse has them too.
 
-**`type` without a target** works only where a classic text field has the cursor of that window. Otherwise the call fails with `NOT_SUPPORTED`; name the field. In a classic password field it fails with `POLICY_DENIED`.
+**`type` without a target** works only where a classic text field, or a field of a page, has the cursor of that window. Otherwise the call fails with `NOT_SUPPORTED`; name the field. In a password field it fails with `POLICY_DENIED`.
 
 **A browser that is covered completely**, or an app built on one, stops drawing. It still carries out clicks and text, but the picture and the texts can be old, and the wheel does nothing. A strip of the window that stays visible is enough. For Chrome, the `chrome_*` actions work without that limit.
+
+**A Windows Forms program that is covered** loses some clicks: those on labels and pictures, and double clicks on the rows of a table. It asks Windows what lies at that place. The answer has a `note` when that can have happened.
 
 **What is different for the person:** their mouse and keyboard do not pause the AI, and calls do not wait for them. With strict approvals, a `hotkey` with Enter or Space is always asked about (rule `activation_key_unverified`). The emergency stop, a takeover, look only, the policy and the log are the same as in front. Under look only, the actions that only read still work, unless the window is minimized.
 

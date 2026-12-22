@@ -78,6 +78,7 @@ Some things only real input does. They are refused with `NOT_SUPPORTED` before a
 - moving the pointer, and dragging;
 - a click with the right or the middle button, and with it the context menus that a right click opens;
 - a triple click, a long click, and clicks or the wheel with keys held;
+- a double click in programs made with WPF, and every click in programs made with Tk;
 - holding keys, and shortcuts with the Windows key;
 - opening a menu that Windows itself draws for a classic program. It need not be open: the model chooses the entry with `menu`, and the message says so;
 - shortcuts and Enter in programs that take no messages, for example many apps from the Store;
@@ -88,12 +89,12 @@ A window that waits for the answer to one of its own dialogs takes nothing until
 ## Limits
 
 - **A browser that is covered completely stops drawing.** The same goes for apps that are built on one. It still carries out clicks and text, but its picture and its texts can be old, and the wheel does nothing. The answer has a `note` that says so. Leave a strip of the window visible, and it draws as usual.
-- **Some programs ignore what they are sent.** If the window looks the same as before, the answer says so in a `note`, and the model can try again in front.
+- **Some programs ignore what they are sent.** If the window looks the same as before, the answer says so in a `note`, and the model can try again in front. Programs made with Windows Forms lose clicks on labels and pictures, and double clicks in tables, while another window covers that place.
 - **A program can push itself to the front**, most often when it starts. DeskUse gives the front back to your window within moments, also while you are typing. Until then, what you type can end up in the other window. The program stays in front if you went to another window yourself in that moment: with a click on it or on the taskbar, <kbd>Alt</kbd>+<kbd>Tab</kbd>, <kbd>Alt</kbd>+<kbd>Esc</kbd> or the Windows key. A click in your own window does not count. So a window that you open with <kbd>Enter</kbd> or a single click just then can go behind yours if it belongs to the program that the AI uses.
 - **Another program can come to the front.** When the AI clicks "Open in Excel" or a link, the window that opens belongs to another program, and DeskUse cannot tell it from one that you have opened. It stays in front.
 - **There is one clipboard.** What the AI copies or cuts in the background replaces what you have copied.
 - **Use another window than the AI.** Two hands in the same window get in each other's way.
-- **Text needs a field.** The model has to name the field it types into. Without one, text goes only to a classic text field that has the cursor of that window.
+- **Text needs a field.** The model has to name the field it types into. Without one, text goes only to a classic text field, or to a field of a page, that has the cursor of that window.
 - **Only on the desktop of this PC.** In the [guest modes](../concepts/isolation-modes.md), `background` has no effect.
 
 ## Related pages

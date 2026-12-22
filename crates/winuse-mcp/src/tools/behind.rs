@@ -9,13 +9,16 @@
 use super::aim::{Aimed, At, Care, Spot};
 use super::*;
 
+mod ways;
+use ways::{Target, Typing};
+
 /// How long a window takes to draw itself after it was minimized.
 const DRAWS_ITSELF: Duration = Duration::from_millis(300);
 /// A control that has moved by no more than this is where it was.
 const SAME_PLACE: i32 = 4;
 
 /// Said about the picture of a browser window of which nothing can be seen.
-const OLD_PICTURE: &str = "This window is covered completely. A browser, or a program built on one, does not draw then: it has carried out what it got, but this picture and the texts can be old. In Chrome use the chrome_* actions; elsewhere ask the person to leave a strip of the window visible, or call again with background=false.";
+pub(super) const OLD_PICTURE: &str = "This window is covered completely. A browser, or a program built on one, does not draw then: its picture and its texts can be old, and what was done does not show in them. In Chrome use the chrome_* actions; elsewhere ask the person to leave a strip of the window visible, or call again with background=false.";
 
 /// For what only the real mouse and keyboard can do.
 pub(super) fn needs_the_front(what: &str) -> WinUseError {
@@ -189,8 +192,8 @@ impl ToolRegistry {
             ..Aimed::default()
         };
         match (observed, &spot.at) {
-            (Some(el), at) => {
-                let only = matches!(at, At::Known(_)).then_some(Only::Entries);
+            (Some(el), _) => {
+                let only = (el.control_type == "MenuItem").then_some(Only::Entries);
                 let all = self.controls_of(&window, only).await.all;
                 let now = self.now_in(&el, all).ok_or_else(|| {
                     let what = match el.element_id {
@@ -272,6 +275,8 @@ impl ToolRegistry {
                 "The cursor is in a password field; nothing was typed. Let the person fill it in (request_human)."
                     .into(),
             )),
+            // A page is asked right before.
+            _ if is_page(window.hwnd) => Ok(()),
             _ => Err(needs_the_front(
                 "Typing without saying where, with 'find' or 'element_id',",
             )),
@@ -360,60 +365,23 @@ impl ToolRegistry {
             ));
         }
         let (hwnd, point) = aimed.window_and_point()?;
-        let double = input.clicks == 2;
+        let clicks = input.clicks.max(1);
         let control = aimed.control_behind();
-        let surface = surface_of(hwnd, control.as_ref(), point);
-        self.ensure_may_reach(hwnd, surface)?;
+        let target = Target {
+            hwnd,
+            surface: surface_of(hwnd, control.as_ref(), point),
+            point,
+            control,
+            by_place: aimed.known.is_none(),
+        };
+        self.ensure_may_reach(hwnd, target.surface)?;
         self.runtime.cue(LiveCue::Press {
             point,
             button: input.button,
             clicks: input.clicks,
         });
-        self.act_behind(hwnd, move |runtime| {
-            let go_on = || runtime.ensure_may_go_on().is_ok();
-            if is_held_by_a_dialog(surface) {
-                return Err(held_by_a_dialog());
-            }
-            let menu = control
-                .as_ref()
-                .is_some_and(|el| el.control_type == "MenuItem");
-            if menu && has_classic_menu(surface) {
-                return Err(WinUseError::NotSupported(
-                    "This menu opens only in the window in front, so nothing was done. Name the entry with 'menu', for example menu='File > Save as': for that it need not be open. Or call it again with background=false to bring the window to the front."
-                        .into(),
-                ));
-            }
-            let entry = control.as_ref().is_some_and(is_entry);
-            let ask_it = control.filter(|_| !is_classic_control(child_at(surface, point)));
-            if let Some(el) = ask_it.filter(|_| !double || entry) {
-                let at = ControlAt::behind(&el);
-                let asked = match double {
-                    true => uia_open_element(at, &el.name, &go_on),
-                    false => uia_invoke_element(at, &el.name, &go_on),
-                };
-                match asked {
-                    Ok(method) => {
-                        let what = format!("Asked '{}' to act ({method})", el.name);
-                        return Ok(ActionOutcome::new(method, what));
-                    }
-                    Err(UiaActionError::InFlightOrCommitted(why)) => {
-                        return Err(WinUseError::Timeout(why));
-                    }
-                    Err(UiaActionError::Stale(why)) => {
-                        return Err(WinUseError::StaleElement(why));
-                    }
-                    Err(UiaActionError::FallbackAllowed(_) | UiaActionError::HasText) => {}
-                }
-            }
-            if post_click(runtime, surface, point, if double { 2 } else { 1 })? {
-                return Ok(ActionOutcome::new(
-                    "bg_postmessage",
-                    format!("Clicked in the background at ({}, {})", point.0, point.1),
-                ));
-            }
-            Err(needs_the_front("A click there"))
-        })
-        .await
+        self.act_behind(hwnd, move |runtime| ways::click(runtime, &target, clicks))
+            .await
     }
 
     /// Text for a window that stays behind.
@@ -423,98 +391,41 @@ impl ToolRegistry {
         aimed: &Aimed,
     ) -> WinUseResult<ActionOutcome> {
         let hwnd = aimed.hwnd().unwrap_or(0);
-        let point = aimed.point;
-        let control = aimed.control_behind();
-        let (text, clear, enter) = (input.text.clone(), input.clear_first, input.press_enter);
-        let chars = text.chars().count();
-        // A field of Windows itself takes text as from the keyboard.
-        let own = match &control {
-            Some(el) => Some(el.native_hwnd).filter(|&h| h != 0),
+        let target = aimed.point.map(|point| {
+            let control = aimed.control_behind();
+            Target {
+                hwnd,
+                surface: surface_of(hwnd, control.as_ref(), point),
+                point,
+                control,
+                by_place: aimed.known.is_none(),
+            }
+        });
+        // A field of Windows itself is a window of its own.
+        let own = match &target {
+            Some(target) => {
+                let control = target.control.as_ref().map(|el| el.native_hwnd);
+                control.filter(|&h| h != 0 && h != target.surface)
+            }
             None => keyboard_focus_in(hwnd),
         };
-        let surface = point.map_or(hwnd, |point| surface_of(hwnd, control.as_ref(), point));
-        for gets_it in own.into_iter().chain([surface]) {
+        let surface = target.as_ref().map(|target| target.surface);
+        for gets_it in own.into_iter().chain(surface) {
             self.ensure_may_reach(hwnd, gets_it)?;
         }
-        self.runtime.cue(LiveCue::Typing { chars });
-        self.act_behind(hwnd, move |runtime| {
-            let press = |keys: &[&str], there: isize| {
-                let keys: Vec<String> = keys.iter().map(|k| (*k).to_string()).collect();
-                post_keys(runtime, there, &keys, 1)
-            };
-            let done = |method: &str| {
-                let what = format!("Typed {chars} chars in the background (enter={enter})");
-                Ok(ActionOutcome::new(method, what))
-            };
-            let into = if clear {
-                Into::Everything
-            } else {
-                Into::TheEnd
-            };
-            if let Some(field) = own.filter(|&field| field_kind(field) == FieldKind::Text) {
-                if put_text(runtime, field, &text, into)? {
-                    if enter {
-                        press(&["enter"], field)?;
-                    }
-                    return done("bg_text");
-                }
-            }
-            if is_held_by_a_dialog(surface) {
-                return Err(held_by_a_dialog());
-            }
-            // So does the page of a browser once the field was clicked.
-            if let Some(point) = point {
-                let page = child_at(surface, point);
-                if is_page(page) && post_click(runtime, surface, point, 1)? {
-                    wait_a_moment();
-                    let to_the_end = if clear {
-                        ["ctrl", "a"]
-                    } else {
-                        ["ctrl", "end"]
-                    };
-                    press(&to_the_end, page)?;
-                    if clear && text.is_empty() {
-                        press(&["delete"], page)?;
-                    }
-                    if post_text(runtime, page, &text)? {
-                        if enter {
-                            press(&["enter"], page)?;
-                        }
-                        return done("bg_wm_char");
-                    }
-                }
-            }
-            // All others get the new text as a whole.
-            let Some(el) = control else {
-                return Err(needs_the_front("Typing there"));
-            };
-            if enter {
-                return Err(needs_the_front("Pressing Enter in this field"));
-            }
-            let how = if clear { Fill::Replace } else { Fill::Append };
-            let go_on = || runtime.ensure_may_go_on().is_ok();
-            match uia_set_value(ControlAt::behind(&el), &text, how, &go_on) {
-                Ok(method) => return done(method),
-                Err(UiaActionError::InFlightOrCommitted(why)) => {
-                    return Err(WinUseError::Timeout(why));
-                }
-                Err(UiaActionError::Stale(why)) => return Err(WinUseError::StaleElement(why)),
-                Err(UiaActionError::FallbackAllowed(_) | UiaActionError::HasText) => {}
-            }
-            // An editor with a window of its own, for example in an office program. What it had
-            // selected when it was clicked last is no longer selected then.
-            if let Some(point) = point.filter(|_| !clear) {
-                let editor = child_at(surface, point);
-                if editor != surface && post_click(runtime, surface, point, 1)? {
-                    wait_a_moment();
-                    if post_text(runtime, editor, &text)? {
-                        return done("bg_wm_char");
-                    }
-                }
-            }
-            Err(needs_the_front("Typing in this field"))
-        })
-        .await
+        let typing = Typing {
+            target,
+            hwnd,
+            own,
+            text: input.text.clone(),
+            clear_first: input.clear_first,
+            press_enter: input.press_enter,
+        };
+        self.runtime.cue(LiveCue::Typing {
+            chars: input.text.chars().count(),
+        });
+        self.act_behind(hwnd, move |runtime| typing.carry_out(runtime))
+            .await
     }
 
     /// Keys for a window that stays behind.
@@ -544,6 +455,7 @@ impl ToolRegistry {
             if there == hwnd && is_held_by_a_dialog(hwnd) {
                 return Err(held_by_a_dialog());
             }
+            let_it_take_keys(there);
             match post_keys(runtime, there, &keys, repeat)? {
                 true => Ok(ActionOutcome::new("bg_keys", what)),
                 false => Err(needs_the_front("Pressing these keys")),
@@ -579,7 +491,7 @@ impl ToolRegistry {
             if is_held_by_a_dialog(surface) {
                 return Err(held_by_a_dialog());
             }
-            if post_wheel(runtime, surface, point, &direction, amount)? {
+            if !is_wpf(surface) && post_wheel(runtime, surface, point, &direction, amount)? {
                 return Ok(ActionOutcome::new("bg_wheel", what));
             }
             let go_on = || runtime.ensure_may_go_on().is_ok();
@@ -695,14 +607,11 @@ impl ToolRegistry {
             None if hwnd.is_some() => payload["window"] = json!("closed"),
             None => {}
         }
-        let only_sent = payload["method"]
-            .as_str()
-            .is_some_and(|m| m.starts_with("bg_"));
         if self.is_drawn_no_more(window.as_ref()).await {
             payload["note"] = json!(OLD_PICTURE);
-        } else if only_sent && settled.is_some_and(|s| s.changed.is_none()) {
+        } else if settled.is_some_and(|s| s.changed.is_none()) && payload["note"].is_null() {
             payload["note"] = json!(
-                "The window looks the same as before. Some programs take only real input: if this should have changed something, call it again with background=false."
+                "The window looks the same as before. If this should have changed something, look at it once more, or call it again with background=false: some programs take only real input."
             );
         }
         let mut content = Vec::new();
@@ -741,7 +650,7 @@ impl ToolRegistry {
     }
 
     /// Whether a window belongs to a browser that has stopped to draw it.
-    async fn is_drawn_no_more(&self, window: Option<&WindowInfo>) -> bool {
+    pub(super) async fn is_drawn_no_more(&self, window: Option<&WindowInfo>) -> bool {
         let Some(hwnd) = window.map(|w| w.hwnd) else {
             return false;
         };
@@ -770,11 +679,7 @@ impl ToolRegistry {
     }
 }
 
-/// For a program that reacts to a message by moving its own focus.
-fn wait_a_moment() {
-    std::thread::sleep(Duration::from_millis(40));
-}
-
+/// Said when a click would go to something else.
 pub(super) fn covered_in_the_page() -> WinUseError {
     WinUseError::StaleElement(
         "Something else in the page lies over this control, for example a dialog, a banner or an open list, so nothing was done. Close that first, or scroll. observe shows it."

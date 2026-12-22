@@ -29,6 +29,8 @@ pub use input::*;
 pub struct ActionOutcome {
     pub method: String,
     pub detail: String,
+    /// What the caller has to know about the effect.
+    pub note: Option<&'static str>,
     pub spawned_pid: Option<u32>,
 }
 
@@ -37,7 +39,15 @@ impl ActionOutcome {
         Self {
             method: method.into(),
             detail: detail.into(),
+            note: None,
             spawned_pid: None,
+        }
+    }
+
+    pub fn with_note(self, note: &'static str) -> Self {
+        Self {
+            note: Some(note),
+            ..self
         }
     }
 }
@@ -544,6 +554,7 @@ impl IsolationDriver for HostDriver {
                 "smart_launch".into()
             },
             detail: res.detail,
+            note: None,
             spawned_pid: res.pid,
         })
     }

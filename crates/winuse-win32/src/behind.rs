@@ -19,36 +19,43 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyboardState, IsWindowEnabled, MapVirtualKeyW, SetKeyboardState, MAPVK_VK_TO_VSC,
     VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_INSERT, VK_LCONTROL, VK_LEFT,
-    VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RCONTROL, VK_RIGHT, VK_RMENU,
-    VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_UP,
+    VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PACKET, VK_PRIOR, VK_RCONTROL, VK_RETURN,
+    VK_RIGHT, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    ChildWindowFromPointEx, GetAncestor, GetClientRect, GetGUIThreadInfo, GetMenu, GetWindowLongW,
-    GetWindowThreadProcessId, IsIconic, IsWindow, PostMessageW, SendMessageTimeoutW, SetWindowPos,
-    ShowWindow, WindowFromPoint, BM_CLICK, CWP_SKIPDISABLED, CWP_SKIPINVISIBLE,
-    CWP_SKIPTRANSPARENT, ES_PASSWORD, GA_ROOT, GUITHREADINFO, GWL_EXSTYLE, GWL_STYLE, HWND_TOP,
-    SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WM_CHAR,
-    WM_GETTEXTLENGTH, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_SYSKEYDOWN, WM_SYSKEYUP, WS_EX_TOPMOST,
+    GetAncestor, GetClientRect, GetGUIThreadInfo, GetMenu, GetWindow, GetWindowLongW,
+    GetWindowRect, GetWindowThreadProcessId, IsChild, IsIconic, IsWindow, IsWindowVisible,
+    PostMessageW, SendMessageTimeoutW, SendNotifyMessageW, SetWindowPos, ShowWindow,
+    WindowFromPoint, BM_CLICK, ES_MULTILINE, ES_NUMBER, ES_PASSWORD, ES_READONLY, GA_PARENT,
+    GA_ROOT, GET_WINDOW_CMD, GUITHREADINFO, GWL_EXSTYLE, GWL_STYLE, GW_CHILD, GW_HWNDNEXT,
+    HTTRANSPARENT, HWND_TOP, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SW_SHOWNOACTIVATE, WA_ACTIVE, WM_ACTIVATE, WM_CHAR, WM_GETTEXTLENGTH, WM_KEYDOWN, WM_KEYUP,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCHITTEST, WM_NULL, WM_SETFOCUS, WM_SYSKEYDOWN, WM_SYSKEYUP, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT,
 };
-use winuse_common::{Rect, RuntimeState, WinUseError, WinUseResult};
+use winuse_common::{ElementNode, Rect, RuntimeState, WinUseError, WinUseResult};
 
 use crate::capture::{capture_behind, RawCapture};
 use crate::dpi::{
-    floating_popups, foreground_window, is_hwnd_owned_by_hwnd, is_window_answering,
-    read_window_class,
+    floating_popups, foreground_window, get_root_window_hwnd, is_hwnd_owned_by_hwnd,
+    is_window_answering, read_window_class, read_window_rect,
 };
 pub use crate::hidden::has_stopped_drawing;
 use crate::input::parse_virtual_key;
+use crate::page::is_page;
 use crate::settle::{Judge, Patience, Settled, Verdict};
 
+mod fields;
 mod front;
 
+pub use fields::{ensure_takes, field_in, field_kind, type_into, FieldKind, Into};
 pub use front::{KeepsFront, WorksBehind};
 
 /// How long a program may take to answer one message.
-const ANSWER_LIMIT_MS: u32 = 500;
+const ANSWER_LIMIT: Duration = Duration::from_millis(500);
+/// The time between the two clicks of a double click.
+const BETWEEN_CLICKS: Duration = Duration::from_millis(60);
 /// How often a window is looked at until it has come to rest.
 const LOOK_EVERY: Duration = Duration::from_millis(30);
 
@@ -56,9 +63,19 @@ fn window(hwnd: isize) -> HWND {
     HWND(hwnd as *mut std::ffi::c_void)
 }
 
-fn class_of(hwnd: isize) -> String {
+pub(crate) fn class_of(hwnd: isize) -> String {
     // SAFETY: a window that is gone has no class.
     unsafe { read_window_class(window(hwnd)) }
+}
+
+pub(crate) fn place_of(hwnd: isize) -> Rect {
+    // SAFETY: a window that is gone has an empty place.
+    unsafe { read_window_rect(window(hwnd)) }
+}
+
+pub(crate) fn style_of(hwnd: isize) -> u32 {
+    // SAFETY: a plain call; a window that is gone has no style.
+    unsafe { GetWindowLongW(window(hwnd), GWL_STYLE) as u32 }
 }
 
 /// Show a minimized window again, under the one in front and without the focus. True when it
@@ -148,23 +165,116 @@ pub fn has_classic_menu(hwnd: isize) -> bool {
 }
 
 /// The window that would get a click at `point` if nothing lay over `hwnd`: the innermost one.
+/// It is looked for as Windows does it for the mouse. A frame around other controls can lie over
+/// them, and says that it is not meant.
 pub fn child_at(hwnd: isize, point: (i32, i32)) -> isize {
     /// More windows inside of each other than any program has.
     const DEEPEST: usize = 64;
-    let mut at = window(hwnd);
-    let skip = CWP_SKIPINVISIBLE | CWP_SKIPDISABLED | CWP_SKIPTRANSPARENT;
+    let mut at = hwnd;
     for _ in 0..DEEPEST {
-        let Some((x, y)) = inside_of(at, point) else {
-            break;
-        };
-        // SAFETY: plain call; no window is an answer as well.
-        let next = unsafe { ChildWindowFromPointEx(at, POINT { x, y }, skip) };
-        if next.0.is_null() || next == at {
+        // What reaches out of a window is cut off at its edge.
+        if !is_in_client_area(at, point) {
             break;
         }
-        at = next;
+        match children_of(at).find(|&child| takes_mouse_at(child, point)) {
+            Some(child) => at = child,
+            None => break,
+        }
     }
-    at.0 as isize
+    at
+}
+
+/// The windows directly inside of a window, from the top to the bottom.
+fn children_of(hwnd: isize) -> impl Iterator<Item = isize> {
+    /// They can change their order meanwhile, and one could come again and again.
+    const MOST: usize = 4_096;
+    let next = |hwnd: isize, which: GET_WINDOW_CMD| {
+        // SAFETY: a plain call; a window that is gone has no neighbours.
+        let found = unsafe { GetWindow(window(hwnd), which) };
+        found.ok().map(|found| found.0 as isize)
+    };
+    std::iter::successors(next(hwnd, GW_CHILD), move |&child| next(child, GW_HWNDNEXT)).take(MOST)
+}
+
+fn is_in_client_area(hwnd: isize, point: (i32, i32)) -> bool {
+    let mut area = RECT::default();
+    // SAFETY: fills in the rectangle.
+    let known = unsafe { GetClientRect(window(hwnd), &mut area) }.is_ok();
+    let inside = inside_of(window(hwnd), point);
+    inside.is_some_and(|(x, y)| {
+        known && (0..area.right).contains(&x) && (0..area.bottom).contains(&y)
+    })
+}
+
+fn takes_mouse_at(hwnd: isize, (x, y): (i32, i32)) -> bool {
+    let target = window(hwnd);
+    let mut place = RECT::default();
+    // SAFETY: plain calls; a window that is gone cannot be seen.
+    let lies_there = unsafe {
+        IsWindowVisible(target).as_bool()
+            && IsWindowEnabled(target).as_bool()
+            && GetWindowLongW(target, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0 == 0
+            && GetWindowRect(target, &mut place).is_ok()
+    };
+    lies_there
+        && Rect::new(place.left, place.top, place.right, place.bottom).contains(x, y)
+        && !lets_mouse_through(hwnd, (x, y))
+}
+
+/// Whether a window says that the mouse means what lies under it.
+fn lets_mouse_through(hwnd: isize, (x, y): (i32, i32)) -> bool {
+    let mut place = POINT { x, y };
+    // SAFETY: a plain call.
+    let _ = unsafe { PhysicalToLogicalPointForPerMonitorDPI(window(hwnd), &mut place) };
+    let part = ask(hwnd, WM_NCHITTEST, 0, both(place.x, place.y).0);
+    part.is_some_and(|part| part as i32 == HTTRANSPARENT)
+}
+
+/// Whether a click at `point` of window `surface` reaches a control: nothing else in its own
+/// program lies there, and it is not scrolled out of sight.
+pub fn can_be_hit(surface: isize, control: &ElementNode, point: (i32, i32)) -> bool {
+    let (own, there) = (control.native_hwnd, child_at(surface, point));
+    if own == 0 || own == surface {
+        // A tab or an entry of a list has no window of its own, but it is in one.
+        let holder = holder_of(surface, control);
+        return holder.is_none_or(|holder| there == holder);
+    }
+    // SAFETY: plain calls; a window that is gone is inside of none.
+    let is_inside = |inner, outer| unsafe { IsChild(window(outer), window(inner)) }.as_bool();
+    there == own
+        || is_inside(there, own)
+        // A text lets the click through to what it stands on.
+        || (is_inside(own, there) && lets_mouse_through(own, point))
+}
+
+/// The control of Windows that a tab, an entry or the head of a column is in. `None` for one
+/// that the program draws in another way.
+fn holder_of(surface: isize, control: &ElementNode) -> Option<isize> {
+    let classes: &[&str] = match control.control_type.as_str() {
+        "TabItem" => &["systabcontrol32"],
+        "ListItem" | "DataItem" => &["listbox", "syslistview32", "combolbox"],
+        "TreeItem" => &["systreeview32"],
+        "HeaderItem" => &["sysheader32"],
+        _ => return None,
+    };
+    let holds = |hwnd: isize| {
+        let class = class_of(hwnd).to_ascii_lowercase();
+        if !classes.iter().any(|holder| class.contains(holder)) {
+            return None;
+        }
+        // SAFETY: a window that is gone has no place.
+        let place = unsafe { read_window_rect(window(hwnd)) };
+        Some((place.intersection(control.rect)?.area(), hwnd))
+    };
+    let mut inside = vec![surface];
+    let mut best = None;
+    while let Some(hwnd) = inside.pop() {
+        best = best.max(holds(hwnd));
+        // SAFETY: a plain call.
+        let is_seen = |child: &isize| unsafe { IsWindowVisible(window(*child)) }.as_bool();
+        inside.extend(children_of(hwnd).filter(is_seen));
+    }
+    best.map(|(_, hwnd)| hwnd)
 }
 
 /// Whether the program of a window draws its controls itself and takes their input from
@@ -178,6 +288,12 @@ pub fn ignores_messages(hwnd: isize) -> bool {
         || class.starts_with("Windows.UI.Composition.")
 }
 
+/// Whether the controls in a window hear no click that is only sent. Tk asks Windows whether the
+/// button of the mouse is down, also for those of its controls that Windows draws.
+fn hears_no_click(hwnd: isize) -> bool {
+    class_of(get_root_window_hwnd(hwnd)) == "TkTopLevel"
+}
+
 /// Whether a button does nothing with the messages of a click and has to be told to press
 /// itself. One of Windows Forms asks Windows what lies at that place when the mouse button goes
 /// up, and another one loses the first click while a second window of its program is active.
@@ -187,16 +303,10 @@ fn has_to_be_told(button: isize, point: (i32, i32)) -> bool {
         return false;
     }
     let target = window(button);
-    // SAFETY: plain calls; a window that is gone has no thread.
-    let (on_top, main) = unsafe {
-        let place = POINT {
-            x: point.0,
-            y: point.1,
-        };
-        (WindowFromPoint(place), GetAncestor(target, GA_ROOT))
-    };
+    // SAFETY: a plain call; a window that is gone is in none.
+    let main = unsafe { GetAncestor(target, GA_ROOT) };
     let active = about_the_thread_of(button).map_or(HWND::default(), |about| about.hwndActive);
-    on_top != target || !(active.0.is_null() || active == main)
+    window_at(point) != button || !(active.0.is_null() || active == main)
 }
 
 /// Send a window what a left click at `point` would have become. False when it takes nothing.
@@ -208,7 +318,7 @@ pub fn post_click(
 ) -> WinUseResult<bool> {
     runtime.ensure_may_go_on()?;
     let there = child_at(hwnd, point);
-    if ignores_messages(there) || is_held_by_a_dialog(hwnd) {
+    if ignores_messages(there) || hears_no_click(there) || is_held_by_a_dialog(hwnd) {
         return Ok(false);
     }
     let Some((x, y)) = inside_of(window(there), point) else {
@@ -228,12 +338,25 @@ pub fn post_click(
         // rights is an error.
         unsafe { PostMessageW(window(there), message, WPARAM(keys), both(x, y)) }.is_ok()
     };
-    if clicks == 1 && has_to_be_told(there, point) {
-        return Ok(post(BM_CLICK, 0));
+    if has_to_be_told(there, point) {
+        // It gets the focus as from the mouse, so that the program hears that the last field was
+        // left. The button of the mouse goes up beside it, which makes no click of it.
+        let beside = |message: u32| {
+            // SAFETY: as above.
+            unsafe { PostMessageW(window(there), message, WPARAM(0), both(-9, -9)) }.is_ok()
+        };
+        let mut taken = post(WM_LBUTTONDOWN, DOWN) && beside(WM_LBUTTONUP);
+        for _ in 0..clicks.max(1) {
+            taken = taken && post(BM_CLICK, 0);
+        }
+        return Ok(taken);
     }
     // Many controls look where the pointer went before they look at the button.
     let mut taken = post(WM_MOUSEMOVE, 0) && post(WM_LBUTTONDOWN, DOWN) && post(WM_LBUTTONUP, 0);
     if clicks > 1 {
+        // Nobody clicks twice in the same moment, and some programs do not take that for a
+        // double click.
+        std::thread::sleep(BETWEEN_CLICKS);
         taken = taken && post(WM_LBUTTONDBLCLK, DOWN) && post(WM_LBUTTONUP, 0);
     }
     Ok(taken)
@@ -309,32 +432,18 @@ fn about_the_thread_of(hwnd: isize) -> Option<GUITHREADINFO> {
     }
 }
 
-/// What kind of field a window of its own is, for typing into it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FieldKind {
-    /// It takes text and can be told where the cursor goes.
-    Text,
-    Password,
-    /// Anything else. It may take text or not.
-    Other,
-}
-
-pub fn field_kind(hwnd: isize) -> FieldKind {
-    let class = class_of(hwnd).to_ascii_lowercase();
-    let is_edit = class == "edit" || class.contains(".edit.") || class.starts_with("tedit");
-    // SAFETY: plain call.
-    let style = unsafe { GetWindowLongW(window(hwnd), GWL_STYLE) };
-    if is_edit && style & ES_PASSWORD != 0 {
-        return FieldKind::Password;
-    }
-    if is_edit || class.contains("richedit") || class == "scintilla" {
-        FieldKind::Text
-    } else {
-        FieldKind::Other
-    }
-}
-
+/// Send a window a message and wait for the answer. `None` when there is none in time.
 fn ask(hwnd: isize, message: u32, wparam: usize, lparam: isize) -> Option<usize> {
+    ask_within(ANSWER_LIMIT, hwnd, message, wparam, lparam)
+}
+
+fn ask_within(
+    limit: Duration,
+    hwnd: isize,
+    message: u32,
+    wparam: usize,
+    lparam: isize,
+) -> Option<usize> {
     let mut answer = 0;
     // SAFETY: waits at most this long for the program of a window that may be gone.
     let sent = unsafe {
@@ -344,42 +453,11 @@ fn ask(hwnd: isize, message: u32, wparam: usize, lparam: isize) -> Option<usize>
             WPARAM(wparam),
             LPARAM(lparam),
             SMTO_ABORTIFHUNG,
-            ANSWER_LIMIT_MS,
+            limit.as_millis() as u32,
             Some(&mut answer),
         )
     };
     (sent.0 != 0).then_some(answer)
-}
-
-/// Which part of the text in a field is replaced by what is typed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Into {
-    /// Nothing: the text goes behind what is there.
-    TheEnd,
-    /// All of it.
-    Everything,
-}
-
-/// Put the cursor of a field where the text is to go. Only for [`FieldKind::Text`].
-pub fn place_cursor(hwnd: isize, into: Into) -> bool {
-    const EM_SETSEL: u32 = 0x00B1;
-    /// The same for the editor in Notepad++ and many others.
-    const SCI_SETSEL: u32 = 2160;
-    const SCI_GETLENGTH: u32 = 2006;
-    let scintilla = class_of(hwnd).eq_ignore_ascii_case("scintilla");
-    let (select, length) = if scintilla {
-        (SCI_SETSEL, SCI_GETLENGTH)
-    } else {
-        (EM_SETSEL, WM_GETTEXTLENGTH)
-    };
-    let Some(end) = ask(hwnd, length, 0, 0) else {
-        return false;
-    };
-    let from = match into {
-        Into::TheEnd => end,
-        Into::Everything => 0,
-    };
-    ask(hwnd, select, from, end as isize).is_some()
 }
 
 /// The first and the last word of a message about a key: how often, where on the keyboard, and
@@ -488,13 +566,15 @@ pub fn post_keys(
     if pressed.is_empty() || ignores_messages(there) {
         return Ok(false);
     }
-    // To share its state with a thread that hangs would make this one hang, too.
-    if !is_window_answering(there, Duration::from_millis(u64::from(ANSWER_LIMIT_MS))) {
+    // To share its state with a thread that hangs would make this one hang, too. A key alone can
+    // wait there until the program is done with something else.
+    let is_free = is_window_answering(there, ANSWER_LIMIT);
+    if !is_free && !held.is_empty() {
         return Err(WinUseError::Timeout("the program does not answer".into()));
     }
     // SAFETY: plain call.
     let thread = unsafe { GetWindowThreadProcessId(window(there), None) };
-    let shared = SharedKeys::with(thread, &held);
+    let shared = is_free.then(|| SharedKeys::with(thread, &held)).flatten();
     if shared.is_none() && !held.is_empty() {
         return Ok(false);
     }
@@ -526,82 +606,214 @@ pub fn post_keys(
     Ok(taken)
 }
 
-/// Wait until a program has gone through the messages it has: it answers one that goes before
-/// them, and then another one a moment later.
-fn wait_until_read(hwnd: isize) {
-    for _ in 0..2 {
-        is_window_answering(hwnd, Duration::from_millis(u64::from(ANSWER_LIMIT_MS)));
-        std::thread::sleep(Duration::from_millis(15));
+/// Wait until a program has gone through the messages it has. A question that is sent goes before
+/// them, and is answered whenever the program gets the next one. So between two answers it has
+/// got at least one, however busy it is.
+pub fn wait_until_read(hwnd: isize) {
+    for _ in 0..4 {
+        is_window_answering(hwnd, ANSWER_LIMIT);
+        std::thread::sleep(Duration::from_millis(8));
     }
 }
 
 /// Send text to a window, character by character, to where its cursor is. False when it takes
 /// nothing.
 pub fn post_text(runtime: &RuntimeState, hwnd: isize, text: &str) -> WinUseResult<bool> {
+    if is_page(hwnd) {
+        type_in_page(runtime, hwnd, text)?;
+        return Ok(true);
+    }
+    if !is_wpf(hwnd) {
+        return post_characters(runtime, hwnd, text);
+    }
+    // WPF takes a line break only as the key, too.
+    for (n, line) in text.replace("\r\n", "\n").split('\n').enumerate() {
+        if n > 0 {
+            post_keys(runtime, hwnd, &["enter".to_string()], 1)?;
+        }
+        if !post_characters(runtime, hwnd, line)? {
+            return Ok(false);
+        }
+    }
+    // It asks which buttons can be used only when a key has come up. This one does nothing else.
+    let word = WPARAM(usize::from(VK_SHIFT.0));
+    for (message, goes_up) in [(WM_KEYDOWN, false), (WM_KEYUP, true)] {
+        let about = about_key(VK_SHIFT, goes_up, false);
+        // SAFETY: as for a click.
+        let _ = unsafe { PostMessageW(window(hwnd), message, word, about) };
+    }
+    Ok(true)
+}
+
+/// Text for a page. It takes a line break only as the key, and with a key a browser fetches the
+/// characters that wait for it, which would overtake the line break. So they are sent and not
+/// posted: they are taken in this order, and a key is over before the next line comes.
+fn type_in_page(runtime: &RuntimeState, page: isize, text: &str) -> WinUseResult<()> {
+    /// Characters between two looks at whether it may go on.
+    const AT_ONCE: usize = 64;
+    let write = |unit: &u16| {
+        let (unit, once) = (WPARAM(usize::from(*unit)), LPARAM(1));
+        // SAFETY: does not wait; a window that is gone or belongs to a program with more rights
+        // is an error.
+        unsafe { SendNotifyMessageW(window(page), WM_CHAR, unit, once) }.is_ok()
+    };
+    let press = |key: VIRTUAL_KEY, character: Option<u8>| {
+        let (word, down) = (usize::from(key.0), about_key(key, false, false).0);
+        ask(page, WM_KEYDOWN, word, down)?;
+        if let Some(character) = character {
+            ask(page, WM_CHAR, usize::from(character), down)?;
+        }
+        ask(page, WM_KEYUP, word, about_key(key, true, false).0)
+    };
+    let text = text.replace("\r\n", "\n");
+    let mut typed = 0;
+    for (n, line) in text.split('\n').enumerate() {
+        if n > 0 && press(VK_RETURN, Some(b'\r')).is_none() {
+            return Err(stopped_taking_text(typed));
+        }
+        let units: Vec<u16> = line.encode_utf16().collect();
+        for some in units.chunks(AT_ONCE) {
+            runtime.ensure_may_go_on()?;
+            // It answers after all of them.
+            if !some.iter().all(write) || ask(page, WM_NULL, 0, 0).is_none() {
+                return Err(stopped_taking_text(typed));
+            }
+            typed += some.len();
+        }
+    }
+    // Some fields look at their text only when a key comes up. This one does nothing else.
+    press(VK_SHIFT, None);
+    Ok(())
+}
+
+fn stopped_taking_text(after: usize) -> WinUseError {
+    WinUseError::Internal(format!(
+        "the program stopped taking text after {after} characters; look at the field before you go on"
+    ))
+}
+
+fn post_characters(runtime: &RuntimeState, hwnd: isize, text: &str) -> WinUseResult<bool> {
     /// Characters between two looks at whether it may go on. A window has room for some
     /// thousand messages, so it is also waited for then.
     const AT_ONCE: usize = 256;
     if ignores_messages(hwnd) {
         return Ok(false);
     }
+    // A table of Windows Forms drops a space that no key has brought, so each character comes with
+    // its key there, as from a keyboard. They are sent and not posted: the program would make a
+    // character of its own from a key that it fetches.
+    let comes_with_a_key = is_windows_forms(hwnd);
+    let write = |unit: u16| {
+        let (target, unit, once) = (window(hwnd), WPARAM(usize::from(unit)), LPARAM(1));
+        // SAFETY: as for a click.
+        unsafe {
+            if !comes_with_a_key {
+                return PostMessageW(target, WM_CHAR, unit, once);
+            }
+            let key = |message, goes_up| {
+                let about = about_key(VK_PACKET, goes_up, false);
+                SendNotifyMessageW(target, message, WPARAM(usize::from(VK_PACKET.0)), about)
+            };
+            key(WM_KEYDOWN, false)?;
+            SendNotifyMessageW(target, WM_CHAR, unit, once)?;
+            key(WM_KEYUP, true)
+        }
+    };
     let text = text.replace("\r\n", "\n").replace('\n', "\r");
     for (n, unit) in text.encode_utf16().enumerate() {
         if n % AT_ONCE == 0 {
             if n > 0 {
-                is_window_answering(hwnd, Duration::from_millis(u64::from(ANSWER_LIMIT_MS)));
+                is_window_answering(hwnd, ANSWER_LIMIT);
             }
             runtime.ensure_may_go_on()?;
         }
-        // SAFETY: as for a click.
-        if unsafe { PostMessageW(window(hwnd), WM_CHAR, WPARAM(usize::from(unit)), LPARAM(1)) }
-            .is_err()
-        {
+        if write(unit).is_err() {
             if n == 0 {
                 return Ok(false);
             }
-            return Err(WinUseError::Internal(format!(
-                "the program stopped taking text after {n} characters; look at the field before you go on"
-            )));
+            return Err(stopped_taking_text(n));
         }
     }
     Ok(true)
 }
 
-/// Put text into a field that is a window of its own ([`FieldKind::Text`]), as if it was typed.
-/// False when it does not take it.
-pub fn put_text(
-    runtime: &RuntimeState,
-    field: isize,
-    text: &str,
-    into: Into,
-) -> WinUseResult<bool> {
-    const EM_REPLACESEL: u32 = 0x00C2;
-    runtime.ensure_may_go_on()?;
-    if !place_cursor(field, into) {
-        return Ok(false);
-    }
-    if class_of(field).eq_ignore_ascii_case("scintilla") {
-        return post_text(runtime, field, text);
-    }
-    // In one piece, and the program can undo it.
-    const CAN_BE_UNDONE: usize = 1;
-    let text = text.replace("\r\n", "\n").replace('\n', "\r\n");
-    let text: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
-    let text = text.as_ptr() as isize;
-    Ok(ask(field, EM_REPLACESEL, CAN_BE_UNDONE, text).is_some())
-}
-
-/// Whether Qt draws the controls in a window.
+/// Whether Qt draws the controls in a window. It takes messages about the mouse and the keyboard
+/// like input, also when the window is covered.
 pub fn is_qt(hwnd: isize) -> bool {
     let class = class_of(hwnd);
     class.starts_with("Qt") && class.contains("QWindow")
+}
+
+/// Whether WPF draws the controls in a window. It takes no message about the mouse while the
+/// real pointer is somewhere else, and none about the keyboard before it has had the focus.
+pub fn is_wpf(hwnd: isize) -> bool {
+    class_of(hwnd).starts_with("HwndWrapper[")
+}
+
+/// Let a window know that it has the keyboard, so that it takes the keys that are sent. WPF and
+/// browsers do not listen before that, and a browser stops when the person goes to another
+/// window. What is in front stays there.
+pub fn let_it_take_keys(hwnd: isize) {
+    if keyboard_focus_in(hwnd).is_some() {
+        return;
+    }
+    if is_wpf(hwnd) {
+        ask(hwnd, WM_SETFOCUS, 0, 0);
+    } else if is_page(hwnd) && get_root_window_hwnd(hwnd) == hwnd {
+        ask(hwnd, WM_ACTIVATE, WA_ACTIVE as usize, 0);
+    }
+}
+
+pub fn is_windows_forms(hwnd: isize) -> bool {
+    class_of(hwnd).starts_with("WindowsForms10.")
+}
+
+/// Whether a window is the pair of arrows beside a number of Windows Forms. They do nothing when
+/// UI Automation presses them while the window is covered, but take a click.
+pub fn is_pair_of_arrows(hwnd: isize) -> bool {
+    const WIDEST: i32 = 32;
+    // SAFETY: a plain call; a window that is gone has no parent.
+    let number = unsafe { GetAncestor(window(hwnd), GA_PARENT) }.0 as isize;
+    is_windows_forms(hwnd) && place_of(hwnd).width() <= WIDEST && field_in(number).is_some()
+}
+
+/// Whether the control at a point may not hear clicks because something covers that place.
+/// Windows Forms asks Windows what lies there when the button of the mouse goes up. What reacts
+/// when it goes down hears it all the same: a field gets the cursor, an entry is chosen.
+pub fn is_deaf_when_covered(surface: isize, point: (i32, i32), clicks: u32) -> bool {
+    let there = child_at(surface, point);
+    let class = class_of(there).to_ascii_lowercase();
+    let hears_it = class.contains("syslistview32")
+        || class.contains(".button.")
+        || (clicks < 2 && is_classic_class(&class));
+    is_windows_forms(there) && !hears_it && window_at(point) != there
+}
+
+fn window_at((x, y): (i32, i32)) -> isize {
+    // SAFETY: a plain call.
+    unsafe { WindowFromPoint(POINT { x, y }) }.0 as isize
+}
+
+/// A point where a click reaches window `inner` of `surface`.
+pub fn place_on_window(surface: isize, inner: isize) -> Option<(i32, i32)> {
+    // SAFETY: a window that is gone has no place.
+    let place = unsafe { read_window_rect(window(inner)) };
+    let (x, y) = place.center();
+    let aside = place.width() / 4;
+    [(x, y), (x - aside, y), (x + aside, y)]
+        .into_iter()
+        .find(|&at| child_at(surface, at) == inner)
 }
 
 /// Whether a window is one of the controls that Windows brings along, or was made from one.
 /// They live on messages: a list tells its program what was chosen only when a message about
 /// the mouse chose it, and to press a button UI Automation brings its window to the front.
 pub fn is_classic_control(hwnd: isize) -> bool {
-    const CLASSES: [&str; 13] = [
+    is_classic_class(&class_of(hwnd).to_ascii_lowercase())
+}
+
+fn is_classic_class(class: &str) -> bool {
+    const CLASSES: [&str; 15] = [
         "button",
         "combobox",
         "combolbox",
@@ -609,15 +821,16 @@ pub fn is_classic_control(hwnd: isize) -> bool {
         "listbox",
         "msctls_trackbar32",
         "msctls_updown32",
+        "sysheader32",
         "syslink",
         "syslistview32",
+        "sysmonthcal32",
         "systabcontrol32",
         "systreeview32",
         "toolbarwindow32",
         "tcheckbox",
     ];
     // Windows Forms: "WindowsForms10.BUTTON.app.0.141b42a_r6_ad1".
-    let class = class_of(hwnd).to_ascii_lowercase();
     class
         .split('.')
         .any(|part| CLASSES.contains(&part) || part.contains("richedit"))

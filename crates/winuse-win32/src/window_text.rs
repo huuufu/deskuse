@@ -42,25 +42,35 @@ pub fn text_of_main_control(hwnd: isize, max_chars: usize) -> Option<String> {
         if secret || class.starts_with("Chrome_") {
             return None;
         }
-        let ask = |msg: u32, wparam: usize, lparam: isize| {
-            let mut answer = 0usize;
-            let sent = SendMessageTimeoutW(
-                control,
-                msg,
-                WPARAM(wparam),
-                LPARAM(lparam),
-                SMTO_ABORTIFHUNG,
-                LIMIT_MS,
-                Some(&mut answer),
-            );
-            (sent.0 != 0).then_some(answer)
-        };
-        let length = ask(WM_GETTEXTLENGTH, 0, 0)?.min(max_chars);
-        let mut text = vec![0u16; length + 1];
-        let copied = ask(WM_GETTEXT, text.len(), text.as_mut_ptr() as isize)?.min(length);
-        let text = String::from_utf16_lossy(&text[..copied]);
-        (!text.trim().is_empty()).then_some(text)
+        text_of(control, max_chars).filter(|text| !text.trim().is_empty())
     }
+}
+
+/// What a control that is a window of its own shows, up to `max_chars`. `None` when its program
+/// does not answer.
+pub fn text_of_control(hwnd: isize, max_chars: usize) -> Option<String> {
+    // SAFETY: asks with a limit; a window that is gone does not answer.
+    unsafe { text_of(HWND(hwnd as *mut std::ffi::c_void), max_chars) }
+}
+
+unsafe fn text_of(control: HWND, max_chars: usize) -> Option<String> {
+    let ask = |msg: u32, wparam: usize, lparam: isize| {
+        let mut answer = 0usize;
+        let sent = SendMessageTimeoutW(
+            control,
+            msg,
+            WPARAM(wparam),
+            LPARAM(lparam),
+            SMTO_ABORTIFHUNG,
+            LIMIT_MS,
+            Some(&mut answer),
+        );
+        (sent.0 != 0).then_some(answer)
+    };
+    let length = ask(WM_GETTEXTLENGTH, 0, 0)?.min(max_chars);
+    let mut text = vec![0u16; length + 1];
+    let copied = ask(WM_GETTEXT, text.len(), text.as_mut_ptr() as isize)?.min(length);
+    Some(String::from_utf16_lossy(&text[..copied]))
 }
 
 unsafe extern "system" fn note_control(control: HWND, list: LPARAM) -> BOOL {

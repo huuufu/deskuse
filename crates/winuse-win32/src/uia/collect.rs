@@ -693,7 +693,10 @@ unsafe fn walk(
 
 /// A control, asked about property by property. `None` when it does not say where it is or
 /// whether it is a password field.
-unsafe fn describe_live(el: &IUIAutomationElement, window: Option<isize>) -> Option<ElementNode> {
+pub(super) unsafe fn describe_live(
+    el: &IUIAutomationElement,
+    window: Option<isize>,
+) -> Option<ElementNode> {
     let at = el.CurrentBoundingRectangle().ok()?;
     let rect = Rect::new(at.left, at.top, at.right, at.bottom);
     let kind = el.CurrentControlType().map(|c| c.0).unwrap_or(0);
