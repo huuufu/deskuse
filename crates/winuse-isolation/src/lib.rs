@@ -19,7 +19,7 @@ use winuse_win32::{
     send_hotkey, send_mouse_click, send_mouse_drag, send_mouse_move, send_mouse_scroll,
     send_unicode_text, uia_focused_element_checked, uia_invoke_element, uia_scroll_element,
     uia_set_value, virtual_screen_rect, wait_until_settled, watch_from_now, ClickStyle, ControlAt,
-    ObserveParams, Patience, UiaActionError,
+    Fill, ObserveParams, Patience, UiaActionError,
 };
 
 mod input;
@@ -180,6 +180,7 @@ impl IsolationDriver for HostDriver {
         let capture_cfg = self.cfg.capture.clone();
         let policy = Arc::clone(&self.policy);
         let params = ObserveParams {
+            behind: false,
             hwnd,
             monitor_index,
             include_som,
@@ -323,7 +324,11 @@ impl IsolationDriver for HostDriver {
             if input.prefer_cursorless && !input.press_enter {
                 if let Some(ref el) = input.element {
                     let control = ControlAt::new(el, input.screen_xy);
-                    match uia_set_value(control, text, !input.clear_first, &may_go_on) {
+                    let into = match input.clear_first {
+                        true => Fill::Replace,
+                        false => Fill::OnlyIfEmpty,
+                    };
+                    match uia_set_value(control, text, into, &may_go_on) {
                         Ok(method) => {
                             return Ok(ActionOutcome::new(
                                 method.to_string(),
@@ -908,12 +913,7 @@ impl IsolationDriver for OwnInputMarking {
     async fn scroll(&self, input: &ScrollInput) -> WinUseResult<ActionOutcome> {
         self.runtime.ensure_may_touch()?;
         let _own_input = self.runtime.enter_own_input();
-        let (dx, dy) = match input.direction.as_str() {
-            "up" => (0, -input.amount),
-            "left" => (-input.amount, 0),
-            "right" => (input.amount, 0),
-            _ => (0, input.amount),
-        };
+        let (dx, dy) = input.way();
         self.runtime.cue(LiveCue::Scroll {
             point: input.point(),
             dx,

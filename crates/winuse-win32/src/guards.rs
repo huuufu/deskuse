@@ -298,7 +298,7 @@ impl Hooks {
 
 /// Tick count of the last input of this desktop, whoever it is from.
 #[cfg(windows)]
-fn last_input() -> Option<u32> {
+pub(crate) fn last_input() -> Option<u32> {
     let mut last = LASTINPUTINFO {
         cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
         dwTime: 0,

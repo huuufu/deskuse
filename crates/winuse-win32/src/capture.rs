@@ -161,6 +161,79 @@ pub(crate) fn copy_with_gdi(rect: Rect) -> Option<Vec<u8>> {
     }
 }
 
+/// What a window and `popups` (what floats above it, topmost first) look like, taken from the
+/// windows themselves and not from the screen: nothing that lies over them is in the picture,
+/// and nothing around them either.
+#[cfg(windows)]
+pub fn capture_behind(hwnd: isize, popups: &[(isize, Rect)]) -> WinUseResult<RawCapture> {
+    init_dpi_awareness();
+    let started = Instant::now();
+    let window = get_window_info(hwnd).ok_or(WinUseError::WindowNotFound(hwnd))?;
+    // Windows asks the program to draw. One that hangs would keep this thread for ever.
+    if !crate::dpi::is_window_answering(hwnd, std::time::Duration::from_millis(400)) {
+        return Err(WinUseError::Timeout(
+            "the program does not answer, so there is no picture of its window".into(),
+        ));
+    }
+    let main = capture_hwnd_print_window(hwnd, window.rect, started)?;
+    if popups.is_empty() {
+        return Ok(main);
+    }
+    let place = popups.iter().fold(window.rect, |all, (_, r)| all.union(*r));
+    let (width, height) = (place.width() as usize, place.height() as usize);
+    let mut whole = RawCapture {
+        bgra: vec![0; width * height * 4],
+        width: width as u32,
+        height: height as u32,
+        capture_rect: place,
+        elapsed_ms: 0.0,
+    };
+    lay_over(&mut whole, &main);
+    for (popup, rect) in popups.iter().rev() {
+        // A menu can be gone again by now.
+        if let Ok(picture) = capture_hwnd_print_window(*popup, *rect, started) {
+            lay_over(&mut whole, &picture);
+        }
+    }
+    whole.elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    Ok(whole)
+}
+
+#[cfg(not(windows))]
+pub fn capture_behind(hwnd: isize, _popups: &[(isize, Rect)]) -> WinUseResult<RawCapture> {
+    Err(WinUseError::WindowNotFound(hwnd))
+}
+
+/// Put a picture of a window into a larger one, at its place. The shadow around a menu is
+/// transparent where the program says so; most programs say nothing, then every pixel counts.
+fn lay_over(whole: &mut RawCapture, part: &RawCapture) {
+    let says = part.bgra.as_chunks::<4>().0.iter().any(|p| p[3] != 0);
+    let (dx, dy) = (
+        part.capture_rect.left - whole.capture_rect.left,
+        part.capture_rect.top - whole.capture_rect.top,
+    );
+    let (wide, high) = (whole.width as i32, whole.height as i32);
+    for (y, line) in part.bgra.chunks_exact(part.width as usize * 4).enumerate() {
+        let y = y as i32 + dy;
+        if y < 0 || y >= high {
+            continue;
+        }
+        for (x, from) in line.as_chunks::<4>().0.iter().enumerate() {
+            let x = x as i32 + dx;
+            if x < 0 || x >= wide {
+                continue;
+            }
+            let at = (y as usize * wide as usize + x as usize) * 4;
+            let to = &mut whole.bgra[at..at + 4];
+            let rest = if says { 255 - u16::from(from[3]) } else { 0 };
+            for (to, &from) in to.iter_mut().zip(&from[..3]) {
+                // The colour is multiplied with its strength already.
+                *to = (u16::from(from) + u16::from(*to) * rest / 255).min(255) as u8;
+            }
+        }
+    }
+}
+
 #[cfg(windows)]
 fn capture_hwnd_print_window(
     hwnd_val: isize,

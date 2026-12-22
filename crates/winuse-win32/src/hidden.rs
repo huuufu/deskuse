@@ -13,7 +13,7 @@ use parking_lot::Mutex;
 use winuse_common::{Rect, WindowInfo};
 use winuse_security::PolicyEngine;
 
-use crate::dpi::{foreground_window, hides_what_is_behind, list_shown_windows};
+use crate::dpi::{foreground_window, get_window_info, hides_what_is_behind, list_shown_windows};
 use crate::settle::came_to_rest_within;
 
 /// A window that opens slides or fades in for less than this, although its rectangle says that
@@ -52,6 +52,19 @@ impl<'a> Hidden<'a> {
             hidden.look();
         }
         hidden
+    }
+
+    /// For a picture of a window itself instead of the screen: of all that must not be seen,
+    /// only what floats above that window could be in it.
+    pub fn above(policy: &'a PolicyEngine, popups: &[(isize, Rect)]) -> Self {
+        let sensitive = |hwnd: &isize| {
+            get_window_info(*hwnd).is_none_or(|window| policy.is_sensitive_window(&window))
+        };
+        Self {
+            policy,
+            windows: popups.iter().map(|(h, _)| *h).filter(sensitive).collect(),
+            places: Vec::new(),
+        }
     }
 
     /// Read the list again: after the pixels were taken, and after anything that takes time.
@@ -176,6 +189,25 @@ fn uncovered(rect: Rect, covers: &[Rect]) -> Vec<Rect> {
             .collect();
     }
     left
+}
+
+/// Whether nobody can see anything of a window, and its program knows: browsers, and programs
+/// that are built on them, stop to draw then. They still carry out what they get, but their
+/// picture is an old one until a part of the window can be seen.
+pub fn has_stopped_drawing(hwnd: isize) -> bool {
+    let shown = list_shown_windows();
+    let Some(at) = shown.iter().position(|w| w.info.hwnd == hwnd) else {
+        return false;
+    };
+    let window = &shown[at].info;
+    let is_browser = window.class_name.starts_with("Chrome_WidgetWin")
+        || window.class_name == "MozillaWindowClass";
+    let covers: Vec<Rect> = shown[..at]
+        .iter()
+        .filter(|w| w.listed && hides_what_is_behind(&w.info))
+        .map(|w| w.info.rect)
+        .collect();
+    is_browser && uncovered(window.rect, &covers).is_empty()
 }
 
 /// Since when the windows that hide something have been where they are.

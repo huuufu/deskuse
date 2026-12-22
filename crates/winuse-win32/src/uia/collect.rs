@@ -67,6 +67,17 @@ pub(super) fn control_type_name(id: i32) -> &'static str {
         .map_or("Control", |(_, name)| name)
 }
 
+/// The opposite of [`control_type_name`]; 0 for a name that several types share.
+pub(super) fn control_type_id(name: &str) -> i32 {
+    if name == "Text" {
+        return UIA_TextControlTypeId.0;
+    }
+    INTERACTIVE
+        .iter()
+        .find(|(_, known)| *known == name)
+        .map_or(0, |(id, _)| id.0)
+}
+
 const PATTERNS: [(UIA_PROPERTY_ID, &str); 5] = [
     (UIA_IsInvokePatternAvailablePropertyId, "Invoke"),
     (UIA_IsTogglePatternAvailablePropertyId, "Toggle"),
@@ -159,6 +170,15 @@ impl Questions {
         )?;
         // First what rules out the most.
         uia.CreateAndCondition(&uia.CreateOrCondition(&name, &id)?, question)
+    }
+
+    /// Whether a control gets the keyboard focus before it is asked to do something. That is how
+    /// Windows does it unless it is told otherwise, and it brings the window to the front.
+    pub fn focus_first(&self, yes: bool) {
+        if let Some(limits) = &self.limits {
+            // SAFETY: sets a switch of an object of this thread.
+            let _ = unsafe { limits.SetAutoSetFocus(yes) };
+        }
     }
 
     /// The next answers may take this long. A program that hangs would hold the thread for

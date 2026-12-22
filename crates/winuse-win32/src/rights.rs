@@ -6,7 +6,7 @@
 
 use std::sync::OnceLock;
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE, POINT};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, POINT};
 use windows::Win32::Security::{
     GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenIntegrityLevel,
     TokenUIAccess, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
@@ -26,28 +26,38 @@ use crate::dpi::get_window_info;
 
 /// The window in front, when it belongs to a program with more rights than this one.
 pub fn window_out_of_reach() -> Option<WindowInfo> {
-    let (own, exempt) = own_rights()?;
+    // SAFETY: a plain call.
+    let front = unsafe { GetForegroundWindow() };
+    has_more_rights(front.0 as isize)
+        .then(|| get_window_info(front.0 as isize))
+        .flatten()
+}
+
+/// Whether the program of a window has more rights than this one. Windows drops its input then,
+/// and the messages that are sent to it.
+pub fn has_more_rights(hwnd: isize) -> bool {
+    let Some((own, exempt)) = own_rights() else {
+        return false;
+    };
     if exempt {
-        return None;
+        return false;
     }
     // SAFETY: plain calls; the process handle is closed again.
-    let (hwnd, theirs) = unsafe {
-        let hwnd = GetForegroundWindow();
+    let theirs = unsafe {
         let mut pid = 0;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        GetWindowThreadProcessId(HWND(hwnd as *mut std::ffi::c_void), Some(&mut pid));
         if pid == 0 {
-            return None;
+            return false;
         }
-        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
         let level = integrity_level(process);
         let _ = CloseHandle(process);
-        (hwnd, level)
+        level
     };
     // A program that does not even let its level be read is a protected one.
-    if theirs.is_some_and(|level| level <= own) {
-        return None;
-    }
-    get_window_info(hwnd.0 as isize)
+    theirs.is_none_or(|level| level > own)
 }
 
 /// Why this desktop cannot be used now, in words for the model; `None` when it can. Looking

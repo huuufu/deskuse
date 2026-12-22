@@ -140,6 +140,16 @@ impl Default for ScrollInput {
 }
 
 impl ScrollInput {
+    /// Which way the view moves and how far, across and down.
+    pub fn way(&self) -> (i32, i32) {
+        match self.direction.as_str() {
+            "up" => (0, -self.amount),
+            "left" => (-self.amount, 0),
+            "right" => (self.amount, 0),
+            _ => (0, self.amount),
+        }
+    }
+
     pub fn point(&self) -> Option<(i32, i32)> {
         self.screen_xy
             .or_else(|| self.element.as_ref().map(|e| e.rect.center()))

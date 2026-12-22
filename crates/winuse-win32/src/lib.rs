@@ -1,5 +1,7 @@
 pub mod approval_dialog;
 pub mod autostart;
+#[cfg(windows)]
+pub mod behind;
 pub mod capture;
 #[cfg(windows)]
 pub mod clipboard;
@@ -35,6 +37,8 @@ pub mod window_text;
 
 pub use approval_dialog::*;
 pub use autostart::*;
+#[cfg(windows)]
+pub use behind::*;
 pub use capture::*;
 #[cfg(windows)]
 pub use clipboard::*;

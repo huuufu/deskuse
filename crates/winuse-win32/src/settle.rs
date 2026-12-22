@@ -80,7 +80,7 @@ impl Patience {
 
 /// Watches the changes and decides. Times are milliseconds since the action.
 #[derive(Debug)]
-struct Judge {
+pub(crate) struct Judge {
     patience: Patience,
     /// Changes with less area than this are "little".
     little: i64,
@@ -93,7 +93,7 @@ struct Judge {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Verdict {
+pub(crate) enum Verdict {
     /// Look again, at the latest after this many milliseconds.
     Wait(f64),
     AtRest,
@@ -101,7 +101,7 @@ enum Verdict {
 }
 
 impl Judge {
-    fn new(region: Rect, patience: Patience, animated: Option<Rect>) -> Self {
+    pub fn new(region: Rect, patience: Patience, animated: Option<Rect>) -> Self {
         Self {
             patience,
             little: region.area() / LITTLE,
@@ -112,7 +112,12 @@ impl Judge {
         }
     }
 
-    fn change(&mut self, now: f64, place: Rect) {
+    /// What looks different so far.
+    pub fn changed(&self) -> Option<Rect> {
+        self.changed
+    }
+
+    pub fn change(&mut self, now: f64, place: Rect) {
         let known = self.animated.is_some_and(|a| contains(a, place));
         if is_caret(place) || known {
             return;
@@ -129,7 +134,7 @@ impl Judge {
         self.last = Some(now);
     }
 
-    fn verdict(&self, now: f64, busy: impl FnOnce() -> bool) -> Verdict {
+    pub fn verdict(&self, now: f64, busy: impl FnOnce() -> bool) -> Verdict {
         let little = self.changed.is_some_and(|c| c.area() < self.little)
             && self.patience != Patience::AfterInput;
         let factor = self.patience.factor();

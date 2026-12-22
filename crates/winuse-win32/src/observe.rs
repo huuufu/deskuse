@@ -5,14 +5,15 @@ use parking_lot::Mutex;
 use uuid::Uuid;
 use winuse_common::{
     CaptureConfig, CaptureTimingMs, ElementNode, IsolationMode, ObservationResult, Rect,
-    UtcTimestamp, WinUseResult,
+    UtcTimestamp, WinUseError, WinUseResult, WindowInfo,
 };
 use winuse_security::{redact_image_regions, PolicyEngine};
 
 use image::RgbImage;
 
 use crate::capture::{
-    capture_place, capture_screen_or_window, encode_image, enlarge, shrink, RawCapture,
+    capture_behind, capture_place, capture_screen_or_window, encode_image, enlarge, shrink,
+    RawCapture,
 };
 use crate::dpi::{floating_popups, get_foreground_window_info, get_window_info, window_from_point};
 use crate::hidden::Hidden;
@@ -154,6 +155,8 @@ fn relative_to_capture(rects: &[Rect], capture_rect: Rect) -> Vec<Rect> {
 #[derive(Debug, Clone)]
 pub struct ObserveParams {
     pub hwnd: Option<isize>,
+    /// Look at this window itself and not at the screen: others may lie over it.
+    pub behind: bool,
     pub monitor_index: i32,
     pub include_som: bool,
     pub include_ocr: Option<bool>,
@@ -165,6 +168,7 @@ impl Default for ObserveParams {
     fn default() -> Self {
         Self {
             hwnd: None,
+            behind: false,
             monitor_index: 0,
             include_som: true,
             include_ocr: None,
@@ -288,6 +292,32 @@ fn password_rects_for(hwnd: isize, query: PasswordQuery) -> Vec<Rect> {
     )
 }
 
+/// What was looked at.
+struct Seen<'a> {
+    raw: RawCapture,
+    /// What floats above the window.
+    popups: Vec<(isize, Rect)>,
+    hidden: Hidden<'a>,
+}
+
+/// The pixels of a window that others may lie over, with what floats above it. What must not be
+/// seen is not in the picture in the first place.
+fn look_behind<'a>(window: &WindowInfo, policy: &'a PolicyEngine) -> WinUseResult<Seen<'a>> {
+    if policy.is_sensitive_window(window) {
+        return Err(WinUseError::PolicyDenied(
+            "This window is blocked or sensitive; it cannot be looked at.".into(),
+        ));
+    }
+    let mut popups = floating_popups(window.hwnd);
+    let hidden = Hidden::above(policy, &popups);
+    popups.retain(|(hwnd, _)| !hidden.windows().contains(hwnd));
+    Ok(Seen {
+        raw: capture_behind(window.hwnd, &popups)?,
+        popups,
+        hidden,
+    })
+}
+
 /// A full observation: the picture, the controls in it (numbered), and the text that UI
 /// Automation does not know when it knows too little.
 ///
@@ -309,20 +339,35 @@ pub fn observe_desktop(
     // consent, approval dialogs) are read before the pixels are taken and again after, and
     // both readings are hidden (see `Hidden`), so BOTH OCR pixel input and UIA element output
     // are scrubbed before anything is returned to the AI.
-    let mut hidden = Hidden::before(policy);
-    if let Some(aw) = &active_window {
-        hidden.check(aw);
-    }
-
-    let mut raw = capture_screen_or_window(params.hwnd, params.monitor_index)?;
-    let capture_rect = raw.capture_rect;
     let root_hwnd = params
         .hwnd
         .filter(|&h| h != 0)
         .or_else(|| active_window.as_ref().map(|w| w.hwnd))
         .unwrap_or(0);
+    let seen = if params.behind {
+        let window = active_window.as_ref();
+        look_behind(
+            window.ok_or(WinUseError::WindowNotFound(root_hwnd))?,
+            policy,
+        )?
+    } else {
+        let mut hidden = Hidden::before(policy);
+        if let Some(aw) = &active_window {
+            hidden.check(aw);
+        }
+        Seen {
+            raw: capture_screen_or_window(params.hwnd, params.monitor_index)?,
+            popups: floating_popups(root_hwnd),
+            hidden,
+        }
+    };
+    let Seen {
+        mut raw,
+        popups,
+        mut hidden,
+    } = seen;
+    let capture_rect = raw.capture_rect;
     let pid = active_window.as_ref().map_or(0, |w| w.pid);
-    let popups = floating_popups(root_hwnd);
 
     // On threads of their own from here: the search for controls and, because that search
     // can be cut short, a separate question about password fields.
@@ -336,7 +381,9 @@ pub fn observe_desktop(
         only: None,
     });
     let password_query = uia_ask_password_fields(root_hwnd, capture_rect);
-    hidden.look_again();
+    if !params.behind {
+        hidden.look_again();
+    }
 
     // Mask sensitive window pixels in raw BGRA BEFORE running offline WinRT OCR so pairing codes
     // or credentials visible inside control console / OAuth / password-manager windows can NEVER
@@ -387,7 +434,9 @@ pub fn observe_desktop(
     // The search takes time: a sensitive window that opened or moved while it ran (an
     // approval dialog, for example) is in this reading, so its controls are dropped from the
     // element list like those of the windows seen earlier.
-    hidden.look_again();
+    if !params.behind {
+        hidden.look_again();
+    }
     let sensitive_places = hidden.places(capture_rect);
 
     // Password fields: what the search has seen, and what the separate question found. An
@@ -546,6 +595,96 @@ pub fn observe_place(
             ..CaptureTimingMs::default()
         },
     })
+}
+
+/// The same for a part of a window that others may lie over, `place` in the pixels of the
+/// screen; the whole window without it.
+pub fn observe_place_behind(
+    window: &WindowInfo,
+    place: Option<Rect>,
+    cfg: &CaptureConfig,
+    policy: &PolicyEngine,
+    mode: IsolationMode,
+) -> WinUseResult<ObservationResult> {
+    let total_t0 = Instant::now();
+    let raw = look_behind(window, policy)?.raw;
+    let mut picture = match place {
+        Some(place) => {
+            let part = part_of(&raw, place).ok_or_else(|| {
+                WinUseError::InvalidParams("this place is not in the window".into())
+            })?;
+            Picture::large(&part, cfg.max_image_edge)
+        }
+        None => Picture::of(&raw, cfg.max_image_edge),
+    };
+    let capture_rect = picture.capture_rect;
+    let query = uia_ask_password_fields(window.hwnd, capture_rect);
+    let redacted_regions = picture.black_out(&password_rects_for(window.hwnd, query));
+    let t_enc = Instant::now();
+    let (image_bytes, mime_type) = encode_image(&picture.image, cfg)?;
+    Ok(ObservationResult {
+        observation_id: Uuid::new_v4().to_string(),
+        timestamp: UtcTimestamp::now(),
+        mode,
+        target_hwnd: Some(window.hwnd),
+        active_window: Some(window.clone()),
+        capture_rect,
+        image_width: picture.image.width(),
+        image_height: picture.image.height(),
+        scale_x: picture.scale_x,
+        scale_y: picture.scale_y,
+        mime_type,
+        image_bytes,
+        elements: Vec::new(),
+        redacted_regions,
+        ocr_used: false,
+        timing_ms: CaptureTimingMs {
+            screenshot_ms: round2(raw.elapsed_ms),
+            encode_ms: round2(t_enc.elapsed().as_secs_f64() * 1000.0),
+            total_ms: round2(total_t0.elapsed().as_secs_f64() * 1000.0),
+            ..CaptureTimingMs::default()
+        },
+    })
+}
+
+/// The part of a picture that shows `place` (screen coordinates).
+fn part_of(raw: &RawCapture, place: Rect) -> Option<RawCapture> {
+    let place = place.intersection(raw.capture_rect)?;
+    let (left, top) = (
+        (place.left - raw.capture_rect.left) as usize,
+        (place.top - raw.capture_rect.top) as usize,
+    );
+    let (width, height) = (place.width() as usize, place.height() as usize);
+    let line = raw.width as usize * 4;
+    let lines = raw.bgra.chunks_exact(line).skip(top).take(height);
+    let bgra = lines
+        .flat_map(|line| &line[left * 4..(left + width) * 4])
+        .copied()
+        .collect();
+    Some(RawCapture {
+        bgra,
+        width: width as u32,
+        height: height as u32,
+        capture_rect: place,
+        elapsed_ms: raw.elapsed_ms,
+    })
+}
+
+/// The text in a window that others may lie over, read from its pixels.
+pub fn read_behind(window: &WindowInfo, policy: &PolicyEngine) -> WinUseResult<Vec<TextLine>> {
+    let mut raw = look_behind(window, policy)?.raw;
+    let place = raw.capture_rect;
+    let query = uia_ask_password_fields(window.hwnd, place);
+    let black = password_rects_for(window.hwnd, query);
+    mask_bgra_regions(
+        &mut raw.bgra,
+        raw.width,
+        raw.height,
+        &relative_to_capture(&black, place),
+    );
+    let mut lines = read_text(&raw.bgra, raw.width, raw.height, place, place);
+    lines.retain(|line| !black.iter().any(|h| h.intersects(&line.rect)));
+    Ok(lines)
 }
 
 /// The text in a part of the screen, read from its pixels: for programs that UI Automation

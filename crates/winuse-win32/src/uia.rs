@@ -92,13 +92,17 @@ use windows::Win32::System::Com::{
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, CUIAutomation8, ExpandCollapseState_Collapsed, ExpandCollapseState_Expanded,
     ExpandCollapseState_PartiallyExpanded, IUIAutomation, IUIAutomationElement,
-    IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern, IUIAutomationScrollPattern,
+    IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
+    IUIAutomationLegacyIAccessiblePattern, IUIAutomationScrollPattern,
     IUIAutomationSelectionItemPattern, IUIAutomationTextPattern, IUIAutomationTogglePattern,
     IUIAutomationValuePattern, TreeScope_Descendants, TreeScope_Subtree,
-    UIA_BoundingRectanglePropertyId, UIA_ExpandCollapsePatternId, UIA_InvokePatternId,
-    UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_IsTextPatternAvailablePropertyId,
-    UIA_MenuItemControlTypeId, UIA_ScrollPatternId, UIA_ScrollPatternNoScroll,
-    UIA_SelectionItemPatternId, UIA_TextPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
+    UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_DataItemControlTypeId,
+    UIA_ExpandCollapsePatternId, UIA_InvokePatternId, UIA_IsOffscreenPropertyId,
+    UIA_IsPasswordPropertyId, UIA_IsTextPatternAvailablePropertyId, UIA_LegacyIAccessiblePatternId,
+    UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
+    UIA_ScrollHorizontallyScrollablePropertyId, UIA_ScrollPatternId, UIA_ScrollPatternNoScroll,
+    UIA_ScrollVerticallyScrollablePropertyId, UIA_SelectionItemPatternId, UIA_TextPatternId,
+    UIA_TogglePatternId, UIA_TreeItemControlTypeId, UIA_ValuePatternId, UIA_PATTERN_ID,
 };
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
@@ -162,16 +166,41 @@ impl std::fmt::Display for ProbeError {
 pub struct ControlAt {
     pub hwnd: isize,
     pub rect: Rect,
-    /// A point on it that nothing covers. That is not always its middle.
-    pub at: (i32, i32),
+    /// A point on it that nothing covers. That is not always its middle. `None` when others may
+    /// lie over its window: it is looked up inside of that then.
+    pub at: Option<(i32, i32)>,
+    /// Its control type, 0 when that is not known.
+    kind: i32,
 }
 
 impl ControlAt {
     pub fn new(control: &ElementNode, at: Option<(i32, i32)>) -> Self {
         Self {
+            at: at.or_else(|| Some(control.rect.center())),
+            ..Self::behind(control)
+        }
+    }
+
+    /// Whatever is at a point of a window that stays behind others.
+    pub fn whole(hwnd: isize, (x, y): (i32, i32)) -> Self {
+        Self {
+            hwnd,
+            rect: Rect::new(x, y, x + 1, y + 1),
+            at: None,
+            kind: 0,
+        }
+    }
+
+    /// The same in a window that stays behind others.
+    pub fn behind(control: &ElementNode) -> Self {
+        Self {
             hwnd: control.hwnd,
             rect: control.rect,
-            at: at.unwrap_or_else(|| control.rect.center()),
+            at: None,
+            #[cfg(windows)]
+            kind: collect::control_type_id(&control.control_type),
+            #[cfg(not(windows))]
+            kind: 0,
         }
     }
 }
@@ -188,13 +217,15 @@ enum UiaCommand {
     Invoke {
         control: ControlAt,
         name: String,
+        /// Open it, as a double click would, instead of choosing it.
+        open: bool,
         exec_state: Arc<AtomicU8>,
         reply: mpsc::Sender<Result<&'static str, UiaActionError>>,
     },
     SetValue {
         control: ControlAt,
         text: String,
-        only_if_empty: bool,
+        into: Fill,
         exec_state: Arc<AtomicU8>,
         reply: mpsc::Sender<Result<&'static str, UiaActionError>>,
     },
@@ -397,6 +428,17 @@ fn answer_within<T>(
     }
 }
 
+/// What a new value of a field does to the text that is there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fill {
+    /// It takes its place.
+    Replace,
+    /// It goes behind it. The program sees one new text, not somebody typing.
+    Append,
+    /// Nothing is done when there is any (`HasText`).
+    OnlyIfEmpty,
+}
+
 /// Attempt cursorless UIA Invoke / Toggle / SelectionItem on the target element.
 /// Uses an atomic Pending/Started/Cancelled state machine so:
 /// - If timeout occurs BEFORE COM `Invoke()` starts, execution is cancelled atomically and
@@ -409,6 +451,24 @@ pub fn uia_invoke_element(
     name: &str,
     carry_on: &dyn Fn() -> bool,
 ) -> Result<&'static str, UiaActionError> {
+    ask_to_act(control, name, false, carry_on)
+}
+
+/// The same for what a double click does: open an entry of a list.
+pub fn uia_open_element(
+    control: ControlAt,
+    name: &str,
+    carry_on: &dyn Fn() -> bool,
+) -> Result<&'static str, UiaActionError> {
+    ask_to_act(control, name, true, carry_on)
+}
+
+fn ask_to_act(
+    control: ControlAt,
+    name: &str,
+    open: bool,
+    carry_on: &dyn Fn() -> bool,
+) -> Result<&'static str, UiaActionError> {
     let exec_state = Arc::new(AtomicU8::new(UIA_STATE_PENDING));
     let (reply_tx, reply_rx) = mpsc::channel();
     worker()
@@ -416,6 +476,7 @@ pub fn uia_invoke_element(
         .send(UiaCommand::Invoke {
             control,
             name: name.to_string(),
+            open,
             exec_state: Arc::clone(&exec_state),
             reply: reply_tx,
         })
@@ -436,14 +497,13 @@ pub fn uia_invoke_element(
     }
 }
 
-/// Attempt cursorless UIA ValuePattern::SetValue on the target element. With `only_if_empty` it
-/// does nothing when there is text in the field already (`HasText`).
+/// Attempt cursorless UIA ValuePattern::SetValue on the target element.
 /// Uses the same atomic Pending/Started/Cancelled state machine to prevent double typing when
 /// `SetValue()` already started before timeout.
 pub fn uia_set_value(
     control: ControlAt,
     text: &str,
-    only_if_empty: bool,
+    into: Fill,
     carry_on: &dyn Fn() -> bool,
 ) -> Result<&'static str, UiaActionError> {
     let exec_state = Arc::new(AtomicU8::new(UIA_STATE_PENDING));
@@ -453,7 +513,7 @@ pub fn uia_set_value(
         .send(UiaCommand::SetValue {
             control,
             text: text.to_string(),
-            only_if_empty,
+            into,
             exec_state: Arc::clone(&exec_state),
             reply: reply_tx,
         })
@@ -513,6 +573,8 @@ pub enum TextOf {
     Window(isize),
     /// The control at a point of the screen.
     Point(i32, i32),
+    /// A control of a window that others may lie over.
+    Control(ControlAt),
     /// What is selected in the control with the keyboard focus, which has to be in this window.
     Selection(isize),
 }
@@ -824,6 +886,13 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                 questions.limit(time);
             }
         };
+        // How long a control may take, and whether its window may come to the front for it.
+        let use_control = |control: &ControlAt| {
+            limit(ACTION_LIMIT);
+            if let Some(questions) = &questions {
+                questions.focus_first(control.at.is_some());
+            }
+        };
 
         for cmd in rx {
             let Some(ref uia) = automation else {
@@ -880,33 +949,28 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                 UiaCommand::Invoke {
                     control,
                     name,
+                    open,
                     exec_state,
                     reply,
                 } => {
                     if exec_state.load(Ordering::Acquire) == UIA_STATE_CANCELLED {
                         continue;
                     }
-                    limit(ACTION_LIMIT);
-                    let _ = reply.send(invoke_impl(uia, control, &name, &exec_state));
+                    use_control(&control);
+                    let _ = reply.send(invoke_impl(uia, control, &name, open, &exec_state));
                 }
                 UiaCommand::SetValue {
                     control,
                     text,
-                    only_if_empty,
+                    into,
                     exec_state,
                     reply,
                 } => {
                     if exec_state.load(Ordering::Acquire) == UIA_STATE_CANCELLED {
                         continue;
                     }
-                    limit(ACTION_LIMIT);
-                    let _ = reply.send(set_value_impl(
-                        uia,
-                        control,
-                        &text,
-                        only_if_empty,
-                        &exec_state,
-                    ));
+                    use_control(&control);
+                    let _ = reply.send(set_value_impl(uia, control, &text, into, &exec_state));
                 }
                 UiaCommand::Scroll {
                     control,
@@ -918,7 +982,7 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                     if cancel.load(Ordering::Acquire) {
                         continue;
                     }
-                    limit(ACTION_LIMIT);
+                    use_control(&control);
                     let _ = reply.send(scroll_impl(uia, control, &direction, amount, &cancel));
                 }
                 UiaCommand::ElementAtPoint {
@@ -999,36 +1063,61 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
 }
 
 #[cfg(windows)]
-unsafe fn find_element_at_rect(
+unsafe fn find_control(
     uia: &IUIAutomation,
-    ControlAt { hwnd, rect, at }: ControlAt,
+    control: ControlAt,
 ) -> Result<IUIAutomationElement, String> {
-    if let Ok(el) = uia.ElementFromPoint(POINT { x: at.0, y: at.1 }) {
-        return Ok(el);
-    }
-    if hwnd != 0 {
-        if let Ok(root) = uia.ElementFromHandle(HWND(hwnd as *mut std::ffi::c_void)) {
-            if let Ok(cond) = uia.CreateTrueCondition() {
-                if let Ok(arr) = root.FindAll(TreeScope_Subtree, &cond) {
-                    if let Ok(len) = arr.Length() {
-                        for i in 0..len.min(200) {
-                            if let Ok(el) = arr.GetElement(i) {
-                                if let Ok(br) = el.CurrentBoundingRectangle() {
-                                    let r = Rect::new(br.left, br.top, br.right, br.bottom);
-                                    if (r.left - rect.left).abs() <= 4
-                                        && (r.top - rect.top).abs() <= 4
-                                    {
-                                        return Ok(el);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    if let Some((x, y)) = control.at {
+        if let Ok(el) = uia.ElementFromPoint(POINT { x, y }) {
+            return Ok(el);
         }
     }
-    Err("UIA element could not be re-located".into())
+    find_in_window(uia, control)
+        .map_err(|e| format!("UI Automation failed (0x{:08X})", e.code().0))?
+        .ok_or_else(|| "UIA element could not be re-located".into())
+}
+
+/// A control by its place in its own window, whatever lies over that. Of several that fill the
+/// same place it is the innermost.
+#[cfg(windows)]
+unsafe fn find_in_window(
+    uia: &IUIAutomation,
+    ControlAt {
+        hwnd, rect, kind, ..
+    }: ControlAt,
+) -> windows::core::Result<Option<IUIAutomationElement>> {
+    /// Its window may have been moved by a pixel or two, and programs round differently.
+    const NEAR: i32 = 4;
+    if hwnd == 0 {
+        return Ok(None);
+    }
+    let root = uia.ElementFromHandle(HWND(hwnd as *mut std::ffi::c_void))?;
+    let question = match kind {
+        0 => uia.CreateTrueCondition()?,
+        kind => uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(kind))?,
+    };
+    let places = uia.CreateCacheRequest()?;
+    places.AddProperty(UIA_BoundingRectanglePropertyId)?;
+    let all = root.FindAllBuildCache(TreeScope_Subtree, &question, &places)?;
+    let mut best = None;
+    for n in 0..all.Length()? {
+        let el = all.GetElement(n)?;
+        let at = el.CachedBoundingRectangle()?;
+        let off = [
+            at.left - rect.left,
+            at.top - rect.top,
+            at.right - rect.right,
+            at.bottom - rect.bottom,
+        ]
+        .map(i32::abs)
+        .into_iter()
+        .max()
+        .unwrap_or(0);
+        if off <= NEAR && best.as_ref().is_none_or(|(so_far, _)| off <= *so_far) {
+            best = Some((off, el));
+        }
+    }
+    Ok(best.map(|(_, el)| el))
 }
 
 #[cfg(windows)]
@@ -1036,6 +1125,7 @@ unsafe fn invoke_impl(
     uia: &IUIAutomation,
     control: ControlAt,
     expected_name: &str,
+    open: bool,
     exec_state: &AtomicU8,
 ) -> Result<&'static str, UiaActionError> {
     if exec_state.load(Ordering::Acquire) == UIA_STATE_CANCELLED {
@@ -1043,7 +1133,7 @@ unsafe fn invoke_impl(
             "UIA invoke cancelled before lookup".into(),
         ));
     }
-    let el = find_element_at_rect(uia, control).map_err(UiaActionError::FallbackAllowed)?;
+    let el = find_control(uia, control).map_err(UiaActionError::FallbackAllowed)?;
     if exec_state.load(Ordering::Acquire) == UIA_STATE_CANCELLED {
         return Err(UiaActionError::FallbackAllowed(
             "UIA invoke cancelled after lookup".into(),
@@ -1073,12 +1163,33 @@ unsafe fn invoke_impl(
     let went = |what: &'static str, how: windows::core::Result<()>| {
         how.map_err(|e| classify_uia_com_error(what, e.code().0, e))
     };
-    if el.CurrentControlType() == Ok(UIA_MenuItemControlTypeId) {
+    let kind = el.CurrentControlType().unwrap_or_default();
+    let is_entry = [
+        UIA_ListItemControlTypeId,
+        UIA_DataItemControlTypeId,
+        UIA_TreeItemControlTypeId,
+    ]
+    .contains(&kind);
+    if is_entry && !open {
+        // To be asked to do what it is for means for a file in a list: to open. A click chooses
+        // it, and what else it does only the program knows, so in front it gets the mouse.
+        if control.at.is_none() {
+            if let Some(entry) =
+                pattern::<IUIAutomationSelectionItemPattern>(&el, UIA_SelectionItemPatternId)
+            {
+                begin("select")?;
+                went("Select", entry.Select())?;
+                return Ok("uia_select");
+            }
+        }
+        return Err(UiaActionError::FallbackAllowed(
+            "an entry of a list is clicked with the mouse".into(),
+        ));
+    }
+    if kind == UIA_MenuItemControlTypeId {
         // Invoke opens a menu, closes it and mostly opens it again. Sometimes it stays closed.
-        let menu = el
-            .GetCurrentPattern(UIA_ExpandCollapsePatternId)
-            .and_then(|p| p.cast::<IUIAutomationExpandCollapsePattern>());
-        if let Ok(menu) = menu {
+        let menu = pattern::<IUIAutomationExpandCollapsePattern>(&el, UIA_ExpandCollapsePatternId);
+        if let Some(menu) = menu {
             let state = menu.CurrentExpandCollapseState();
             if state == Ok(ExpandCollapseState_Expanded) {
                 begin("collapse")?;
@@ -1095,25 +1206,34 @@ unsafe fn invoke_impl(
             }
         }
     }
-    if let Ok(unk) = el.GetCurrentPattern(UIA_InvokePatternId) {
-        if let Ok(p) = unk.cast::<IUIAutomationInvokePattern>() {
-            begin("invoke")?;
-            went("Invoke", p.Invoke())?;
-            return Ok("uia_invoke");
-        }
+    if let Some(p) = pattern::<IUIAutomationInvokePattern>(&el, UIA_InvokePatternId) {
+        begin("invoke")?;
+        went("Invoke", p.Invoke())?;
+        return Ok("uia_invoke");
     }
-    if let Ok(unk) = el.GetCurrentPattern(UIA_TogglePatternId) {
-        if let Ok(p) = unk.cast::<IUIAutomationTogglePattern>() {
+    if !open {
+        if let Some(p) = pattern::<IUIAutomationTogglePattern>(&el, UIA_TogglePatternId) {
             begin("toggle")?;
             went("Toggle", p.Toggle())?;
             return Ok("uia_toggle");
         }
-    }
-    if let Ok(unk) = el.GetCurrentPattern(UIA_SelectionItemPatternId) {
-        if let Ok(p) = unk.cast::<IUIAutomationSelectionItemPattern>() {
+        let entry = pattern::<IUIAutomationSelectionItemPattern>(&el, UIA_SelectionItemPatternId);
+        if let Some(p) = entry {
             begin("select")?;
             went("Select", p.Select())?;
             return Ok("uia_select");
+        }
+    }
+    if control.at.is_none() {
+        // No mouse comes after this, so the older way to ask a control is tried, too.
+        let older =
+            pattern::<IUIAutomationLegacyIAccessiblePattern>(&el, UIA_LegacyIAccessiblePatternId);
+        if let Some(p) = older {
+            if p.CurrentDefaultAction().is_ok_and(|does| !does.is_empty()) {
+                begin("default action")?;
+                went("DoDefaultAction", p.DoDefaultAction())?;
+                return Ok("uia_default_action");
+            }
         }
     }
     Err(UiaActionError::FallbackAllowed(
@@ -1121,12 +1241,18 @@ unsafe fn invoke_impl(
     ))
 }
 
+/// A control pattern, when the control has it.
+#[cfg(windows)]
+unsafe fn pattern<P: Interface>(el: &IUIAutomationElement, id: UIA_PATTERN_ID) -> Option<P> {
+    el.GetCurrentPattern(id).ok()?.cast().ok()
+}
+
 #[cfg(windows)]
 unsafe fn set_value_impl(
     uia: &IUIAutomation,
     control: ControlAt,
     text: &str,
-    only_if_empty: bool,
+    into: Fill,
     exec_state: &AtomicU8,
 ) -> Result<&'static str, UiaActionError> {
     if exec_state.load(Ordering::Acquire) == UIA_STATE_CANCELLED {
@@ -1134,7 +1260,7 @@ unsafe fn set_value_impl(
             "UIA set_value cancelled before lookup".into(),
         ));
     }
-    let el = find_element_at_rect(uia, control).map_err(UiaActionError::FallbackAllowed)?;
+    let el = find_control(uia, control).map_err(UiaActionError::FallbackAllowed)?;
     if exec_state.load(Ordering::Acquire) == UIA_STATE_CANCELLED {
         return Err(UiaActionError::FallbackAllowed(
             "UIA set_value cancelled after lookup".into(),
@@ -1146,15 +1272,19 @@ unsafe fn set_value_impl(
     let vp = unk
         .cast::<IUIAutomationValuePattern>()
         .map_err(|e| UiaActionError::FallbackAllowed(format!("cast ValuePattern failed: {e}")))?;
-    if only_if_empty && vp.CurrentValue().map_or(true, |v| !v.is_empty()) {
-        return Err(UiaActionError::HasText);
-    }
+    let text = match (into, vp.CurrentValue()) {
+        (Fill::Replace, _) => text.to_string(),
+        (_, Ok(there)) if there.is_empty() => text.to_string(),
+        (Fill::Append, Ok(there)) => format!("{there}{text}"),
+        // Also when nobody can tell what is there.
+        _ => return Err(UiaActionError::HasText),
+    };
     if !try_claim_uia_start(exec_state) {
         return Err(UiaActionError::FallbackAllowed(
             "UIA set_value cancelled before COM SetValue()".into(),
         ));
     }
-    vp.SetValue(&BSTR::from(text))
+    vp.SetValue(&BSTR::from(text.as_str()))
         .map_err(|e| classify_uia_com_error("ValuePattern::SetValue", e.code().0, e))?;
     Ok("uia_value")
 }
@@ -1173,6 +1303,39 @@ fn scroll_position(at: f64, view: f64, length: i32, notches: i32, back: bool) ->
     to.clamp(0.0, 100.0)
 }
 
+/// The smallest view of a window that has the middle of a control in it and can scroll in this
+/// direction; the largest one of the window when none has.
+#[cfg(windows)]
+unsafe fn view_around(
+    uia: &IUIAutomation,
+    control: ControlAt,
+    across: bool,
+) -> windows::core::Result<Option<(IUIAutomationElement, Rect)>> {
+    let property = match across {
+        true => UIA_ScrollHorizontallyScrollablePropertyId,
+        false => UIA_ScrollVerticallyScrollablePropertyId,
+    };
+    let root = uia.ElementFromHandle(HWND(control.hwnd as *mut std::ffi::c_void))?;
+    let scrolls = uia.CreatePropertyCondition(property, &VARIANT::from(true))?;
+    let places = uia.CreateCacheRequest()?;
+    places.AddProperty(UIA_BoundingRectanglePropertyId)?;
+    let all = root.FindAllBuildCache(TreeScope_Subtree, &scrolls, &places)?;
+    let (x, y) = control.rect.center();
+    let mut views = Vec::new();
+    for n in 0..all.Length()? {
+        let el = all.GetElement(n)?;
+        let at = el.CachedBoundingRectangle()?;
+        let at = Rect::new(at.left, at.top, at.right, at.bottom);
+        if at.is_valid() {
+            views.push((el, at));
+        }
+    }
+    views.sort_by_key(|(_, at)| at.area());
+    let around = views.iter().position(|(_, at)| at.contains(x, y));
+    let last = views.len().checked_sub(1);
+    Ok(around.or(last).map(|n| views.swap_remove(n)))
+}
+
 #[cfg(windows)]
 unsafe fn scroll_impl(
     uia: &IUIAutomation,
@@ -1184,32 +1347,35 @@ unsafe fn scroll_impl(
     if cancel.load(Ordering::Acquire) {
         return Err("UIA scroll cancelled after timeout".into());
     }
-    let el = find_element_at_rect(uia, control)?;
+    let failed = |e: windows::core::Error| format!("Scroll failed: {e}");
+    let across = matches!(direction, "left" | "right");
+    // In front the mouse wheel finds the view around a control by itself. Behind other windows
+    // it has to be looked for.
+    let (el, rect) = match control.at {
+        Some(_) => (find_control(uia, control)?, control.rect),
+        None => view_around(uia, control, across)
+            .map_err(failed)?
+            .ok_or("nothing there scrolls in this direction")?,
+    };
     if cancel.load(Ordering::Acquire) {
         return Err("UIA scroll cancelled after timeout".into());
     }
-    let unk = el
-        .GetCurrentPattern(UIA_ScrollPatternId)
-        .map_err(|_| "element does not expose ScrollPattern".to_string())?;
-    let sp = unk
-        .cast::<IUIAutomationScrollPattern>()
-        .map_err(|e| format!("cast ScrollPattern failed: {e}"))?;
-    let failed = |e: windows::core::Error| format!("Scroll failed: {e}");
-    let across = matches!(direction, "left" | "right");
+    let sp = pattern::<IUIAutomationScrollPattern>(&el, UIA_ScrollPatternId)
+        .ok_or("element does not expose ScrollPattern")?;
     let back = matches!(direction, "up" | "left");
     let (can, view, at, length) = if across {
         (
             sp.CurrentHorizontallyScrollable(),
             sp.CurrentHorizontalViewSize(),
             sp.CurrentHorizontalScrollPercent(),
-            control.rect.width(),
+            rect.width(),
         )
     } else {
         (
             sp.CurrentVerticallyScrollable(),
             sp.CurrentVerticalViewSize(),
             sp.CurrentVerticalScrollPercent(),
-            control.rect.height(),
+            rect.height(),
         )
     };
     if !can.map_err(failed)?.as_bool() {
@@ -1260,6 +1426,12 @@ unsafe fn element_at_point_impl(
     }
 }
 
+/// Whether a control takes a password, or does not say that it does not.
+#[cfg(windows)]
+unsafe fn is_secret(el: &IUIAutomationElement) -> bool {
+    el.CurrentIsPassword().map_or(true, |b| b.as_bool())
+}
+
 #[cfg(windows)]
 unsafe fn read_text_impl(uia: &IUIAutomation, source: TextOf, max_chars: usize) -> TextAnswer {
     let failed = |e: windows::core::Error| format!("UI Automation failed (0x{:08X})", e.code().0);
@@ -1267,10 +1439,10 @@ unsafe fn read_text_impl(uia: &IUIAutomation, source: TextOf, max_chars: usize) 
         TextOf::Window(hwnd) => uia.ElementFromHandle(HWND(hwnd as *mut std::ffi::c_void)),
         TextOf::Point(x, y) => uia.ElementFromPoint(POINT { x, y }),
         TextOf::Selection(_) => uia.GetFocusedElement(),
+        TextOf::Control(control) => return text_in(uia, &find_control(uia, control)?, max_chars),
     }
     .map_err(failed)?;
-    let secret = |el: &IUIAutomationElement| el.CurrentIsPassword().map_or(true, |b| b.as_bool());
-    if secret(&el) {
+    if is_secret(&el) {
         return Err("this is a password field, or it cannot be told whether it is one".into());
     }
     if let TextOf::Selection(window) = source {
@@ -1281,7 +1453,17 @@ unsafe fn read_text_impl(uia: &IUIAutomation, source: TextOf, max_chars: usize) 
         }
         return Ok(selected);
     }
-    if let Some(text) = text_of(&el, max_chars) {
+    text_in(uia, &el, max_chars)
+}
+
+/// What a control contains, or the largest document inside of it.
+#[cfg(windows)]
+unsafe fn text_in(uia: &IUIAutomation, el: &IUIAutomationElement, max_chars: usize) -> TextAnswer {
+    let failed = |e: windows::core::Error| format!("UI Automation failed (0x{:08X})", e.code().0);
+    if is_secret(el) {
+        return Err("this is a password field, or it cannot be told whether it is one".into());
+    }
+    if let Some(text) = text_of(el, max_chars) {
         return Ok(Some(text));
     }
     // The control is only a frame around the text. Many small things in it know their text
@@ -1306,7 +1488,7 @@ unsafe fn read_text_impl(uia: &IUIAutomation, source: TextOf, max_chars: usize) 
     parts.sort_by_key(|(area, _)| std::cmp::Reverse(*area));
     // The largest one can be empty, a new page for example; then the next one counts.
     for (_, part) in parts.iter().take(4) {
-        if !secret(part) {
+        if !is_secret(part) {
             if let Some(text) = text_of(part, max_chars) {
                 return Ok(Some(text));
             }
