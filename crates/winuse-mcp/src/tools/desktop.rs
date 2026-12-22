@@ -21,14 +21,14 @@ fn is_part_of(hwnd: isize, window: isize) -> bool {
 pub(super) type Done = (Vec<Value>, String, RiskLevel);
 
 /// An action that may go ahead.
-struct Permit {
-    risk: RiskLevel,
+pub(super) struct Permit {
+    pub risk: RiskLevel,
     /// The person was asked, so time has passed since the target was looked at.
-    asked: bool,
+    pub asked: bool,
 }
 
 /// A text argument that is not empty.
-fn arg_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+pub(super) fn arg_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key)
         .and_then(Value::as_str)
         .map(str::trim)
@@ -46,7 +46,7 @@ fn arg_u64(args: &Value, key: &str) -> Option<u64> {
     args.get(key).and_then(Value::as_u64)
 }
 
-fn arg_bool(args: &Value, key: &str) -> Option<bool> {
+pub(super) fn arg_bool(args: &Value, key: &str) -> Option<bool> {
     args.get(key).and_then(Value::as_bool)
 }
 
@@ -229,7 +229,7 @@ impl ToolRegistry {
 
     /// Every action begins with this: it shows what comes, after the person has taken their
     /// hands off. They can go on when it happens in the background.
-    async fn begin(&self, args: &Value, action: LiveAction) -> WinUseResult<Shown<'_>> {
+    pub(super) async fn begin(&self, args: &Value, action: LiveAction) -> WinUseResult<Shown<'_>> {
         let behind = self.stays_behind(args);
         *self.before.lock() = None;
         match behind {
@@ -1231,7 +1231,7 @@ impl ToolRegistry {
     }
 
     /// Rate an action, and ask the person when the policy says so.
-    async fn permit(
+    pub(super) async fn permit(
         &self,
         decision: PolicyDecision,
         label: &str,
@@ -1250,7 +1250,7 @@ impl ToolRegistry {
 
     /// What an action did, in the words of the answer: how it was done, what was hit, and
     /// which window. The names of controls are text from the screen.
-    fn outcome(&self, out: &ActionOutcome, aimed: &Aimed) -> Value {
+    pub(super) fn outcome(&self, out: &ActionOutcome, aimed: &Aimed) -> Value {
         let mut payload = json!({ "ok": true, "method": out.method, "detail": out.detail });
         if let Some(hit) = aimed.live.as_ref().or(aimed.known.as_ref()) {
             let mut target = json!({ "type": hit.control_type });
@@ -1273,11 +1273,14 @@ impl ToolRegistry {
     /// Click a control or a point.
     pub(super) async fn click(&self, args: &Value) -> WinUseResult<Done> {
         const LABEL: &str = "desktop_click";
+        if let Some(way) = menus::way_of(args)? {
+            return self.click_menu(args, &way).await;
+        }
         let shown = self.begin(args, LiveAction::Click).await?;
         let spot = Spot::of(args)?;
         if spot.at == At::Nothing {
             return Err(WinUseError::InvalidParams(
-                "click requires 'find', 'element_id' or both '(x, y)' coordinates".into(),
+                "click requires 'find', 'element_id', 'menu' or both '(x, y)' coordinates".into(),
             ));
         }
         let mut input = ClickInput {

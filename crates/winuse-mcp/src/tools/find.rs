@@ -110,6 +110,11 @@ impl Wanted {
         out
     }
 
+    /// Whether an entry of a menu can be meant.
+    pub fn may_be_in_a_menu(&self) -> bool {
+        self.near.is_none() && (self.role.is_empty() || self.role.contains(&"MenuItem"))
+    }
+
     /// Whether text that was read from pixels can be meant: it has no type.
     fn may_be_text(&self) -> bool {
         self.role.is_empty() || self.role.contains(&"Text")
@@ -239,7 +244,7 @@ fn kinds(role: &str) -> Option<Vec<&'static str>> {
 }
 
 /// A name without what only decorates it.
-fn plain(name: &str) -> String {
+pub(super) fn plain(name: &str) -> String {
     // A shortcut behind a menu entry is separated by a tab.
     let name = name.split('\t').next().unwrap_or("");
     let mut out = String::with_capacity(name.len());
@@ -286,16 +291,13 @@ fn plain(name: &str) -> String {
     }
 }
 
-/// How much what a control says is like `wanted` (without decoration); smaller is better.
-fn likeness(wanted: &str, exact: bool, el: &ElementNode) -> Option<u8> {
-    let name = plain(&el.name);
+/// How much a name is like `wanted` (without decoration); smaller is better.
+pub(super) fn likeness_of_text(wanted: &str, name: &str) -> Option<u8> {
+    let name = plain(name);
     if !name.is_empty() && name == wanted {
         return Some(0);
     }
-    if !el.automation_id.is_empty() && el.automation_id.to_lowercase() == wanted {
-        return Some(1);
-    }
-    if exact || wanted.is_empty() {
+    if wanted.is_empty() {
         return None;
     }
     let mut best = None;
@@ -310,8 +312,23 @@ fn likeness(wanted: &str, exact: bool, el: &ElementNode) -> Option<u8> {
         };
         best = Some(best.map_or(how, |b: u8| b.min(how)));
     }
-    if best.is_some() {
-        return best;
+    best
+}
+
+/// How much what a control says is like `wanted` (without decoration); smaller is better.
+fn likeness(wanted: &str, exact: bool, el: &ElementNode) -> Option<u8> {
+    let name = likeness_of_text(wanted, &el.name);
+    if name == Some(0) {
+        return name;
+    }
+    if !el.automation_id.is_empty() && el.automation_id.to_lowercase() == wanted {
+        return Some(1);
+    }
+    if exact || wanted.is_empty() {
+        return None;
+    }
+    if name.is_some() {
+        return name;
     }
     let value = plain(el.value.as_deref().unwrap_or(""));
     value.contains(wanted).then_some(5)
@@ -667,7 +684,10 @@ impl ToolRegistry {
                 Err(_) => false,
             };
             if !not_yet || !self.is_host_desktop() || Instant::now() >= until {
-                return found.map(|el| (window.unwrap_or_default(), el));
+                return match found {
+                    Ok(el) => Ok((window.unwrap_or_default(), el)),
+                    Err(why) => Err(self.or_in_a_menu(why, window.as_ref(), wanted)),
+                };
             }
             if !std::mem::replace(&mut watching, true) {
                 self.before_action().await;
@@ -830,7 +850,16 @@ impl ToolRegistry {
                 "process_name": window.process_name
             });
         }
-        if all.is_empty() {
+        let in_menus = match all.is_empty() {
+            true => self.ways_in_menus(&window, &wanted),
+            false => Vec::new(),
+        };
+        if !in_menus.is_empty() {
+            payload["in_menus"] = json!(in_menus);
+            payload["note"] = json!(
+                "Not on the screen, but in a menu of the window: click with 'menu' and this way chooses it, without opening the menu."
+            );
+        } else if all.is_empty() {
             payload["note"] = json!("Nothing on the screen fits. It may be scrolled out of sight: scroll with the same 'find' brings it into view.");
         } else if elsewhere {
             payload["note"] = json!(

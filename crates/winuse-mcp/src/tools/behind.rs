@@ -45,8 +45,19 @@ fn needs_the_front(what: &str) -> WinUseError {
     ))
 }
 
+/// Refuses a window that nothing can be sent to.
+pub(super) fn ensure_no_more_rights(window: &WindowInfo) -> WinUseResult<()> {
+    if !has_more_rights(window.hwnd) {
+        return Ok(());
+    }
+    Err(WinUseError::InputBlocked(format!(
+        "'{}' runs with administrator rights, and Windows lets no program without them use its windows. Nothing was done. The person can do this step, or start DeskUse as administrator.",
+        window.process_name
+    )))
+}
+
 /// For a window that waits for the answer to one of its own dialogs.
-fn held_by_a_dialog() -> WinUseError {
+pub(super) fn held_by_a_dialog() -> WinUseError {
     WinUseError::NotSupported(
         "A dialog of this window is open, and the window takes nothing until that is closed. Nothing was done. Call observe to see the dialog."
             .into(),
@@ -94,7 +105,7 @@ impl ToolRegistry {
 
     /// The window a call wants to work with where it is. `home` is the one that its observation
     /// was made of.
-    async fn window_behind(
+    pub(super) async fn window_behind(
         &self,
         spot: &Spot<'_>,
         home: Option<isize>,
@@ -115,12 +126,7 @@ impl ToolRegistry {
         };
         // Neither one of DeskUse's own nor one that must not be seen, and always the whole one.
         let mut window = self.window_to_search(Some(&asked))?;
-        if has_more_rights(window.hwnd) {
-            return Err(WinUseError::InputBlocked(format!(
-                "'{}' runs with administrator rights, and Windows lets no program without them use its windows. Nothing was done. The person can do this step, or start DeskUse as administrator.",
-                window.process_name
-            )));
-        }
+        ensure_no_more_rights(&window)?;
         if window.is_minimized {
             self.runtime.ensure_may_touch()?;
             let hwnd = window.hwnd;
@@ -262,7 +268,7 @@ impl ToolRegistry {
 
     /// Carry out something in window `hwnd` without input. What the window looks like before is
     /// kept, to find out afterwards whether it had an effect.
-    async fn act_behind<T: Send + 'static>(
+    pub(super) async fn act_behind<T: Send + 'static>(
         &self,
         hwnd: isize,
         act: impl FnOnce(&RuntimeState) -> WinUseResult<T> + Send + 'static,
@@ -353,7 +359,10 @@ impl ToolRegistry {
                 .as_ref()
                 .is_some_and(|el| el.control_type == "MenuItem");
             if menu && has_classic_menu(surface) {
-                return Err(needs_the_front("Using this kind of menu"));
+                return Err(WinUseError::NotSupported(
+                    "This menu opens only in the window in front, so nothing was done. Name the entry with 'menu', for example menu='File > Save as': for that it need not be open. Or call it again with background=false to bring the window to the front."
+                        .into(),
+                ));
             }
             let entry = control.as_ref().is_some_and(is_entry);
             let ask_it = control.filter(|_| !is_classic_control(child_at(surface, point)));

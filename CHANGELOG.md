@@ -39,6 +39,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `near` ("Delete" near "Invoice 42") and `nth` tell twins apart, and
   `AMBIGUOUS` lists them. A control that is scrolled out of sight is brought
   into view first, and words that only the pixels show are read.
+- `click` takes the way to an entry of a menu: `menu: "File > Export as PDF"`. A
+  menu that Windows draws need not be opened for that, so it takes one call and
+  works in the background as well. Where a program draws its menus itself, they
+  are opened and clicked one after the other. `menu: "File"` tells what is in
+  the menu, with the shortcuts and what is gray, and `find` says so when what it
+  looks for is in a menu.
 - What a call names is waited for when the action before it may only be about to
   bring it: a menu, a dialog, the next page, a button that is still grey. The
   steps of a batch need no `wait` in between. When nothing was done in the last

@@ -271,7 +271,7 @@ Key rules for reliable GUI control: \
 (2) Every GUI action automatically returns a fresh composited screenshot with an observation_id, taken when the screen has come to rest; do not observe or wait after it. 'screen' says whether anything changed and where, 'hit' what was hit. Numbers of the last observe stay valid; pass observation_id to use coordinates or element_id of an earlier picture. \
 (3) Use action='batch' with steps:[...] to execute multi-step sequences (focus -> hotkey -> type -> wait) in a single call and receive the updated screenshot at the end. Between steps the screen is waited for. Steps that will be needed again: save_as keeps them once all have worked, recipe runs them later ('status' lists the recipes). \
 (4) observe captures the whole monitor selected by monitor_index; target_window only brings that window to the foreground first. To capture a single window, pass hwnd or pin it with window_control lock_target. \
-(5) If you know what a control says, name it instead of observing first: click with find='Save'. role, near ('Delete' near 'Invoice 42') and nth tell twins apart; AMBIGUOUS lists them. scroll with find scrolls until it is in view. \
+(5) If you know what a control says, name it instead of observing first: click with find='Save'. role, near ('Delete' near 'Invoice 42') and nth tell twins apart; AMBIGUOUS lists them. An entry of a menu takes one call: click with menu='File > Save as'. scroll with find scrolls until it is in view. \
 (6) Wait for what you expect, not for a time: wait with find, with wait_for_window_title, or until='rest' (gone=true: until it is gone). read returns the text of a window or control, also what is scrolled out of sight; zoom enlarges a small part of the screen. \
 (7) background=true does it in target_window where that is, behind the person's own window: use it when they go on working at this PC. The picture then shows only that window.",
         groups.join(" | "),
@@ -291,6 +291,7 @@ Key rules for reliable GUI control: \
             "near": { "type": "string" },
             "nth": { "type": "integer", "minimum": 1 },
             "exact": { "type": "boolean" },
+            "menu": { "type": "string", "description": "For click: 'File > Save as'." },
             "background": { "type": "boolean", "description": "Like background of the batch, for this step only." },
             "on_fail": { "type": "string", "enum": ["stop", "continue"], "description": "What the batch does when this step fails; stop by default." },
             "x": { "type": "number", "description": "Screenshot X coordinate." },
@@ -400,6 +401,7 @@ Key rules for reliable GUI control: \
             "near": { "type": "string", "description": "With find: text next to the wanted control, e.g. find='Delete', near='Invoice 42'." },
             "nth": { "type": "integer", "minimum": 1, "description": "With find: which one of several, in the order AMBIGUOUS and the find action list them." },
             "exact": { "type": "boolean", "default": false, "description": "With find: the whole name, not a part of it." },
+            "menu": { "type": "string", "description": "For click, instead of find: the way to an entry in the menus of the window, e.g. 'File > Export as PDF'. Most menus need not be open for that, and it works with background. A way that ends at a menu tells what is in it." },
             "x": { "type": "number", "description": "Screenshot X coordinate (in returned image pixel space)." },
             "y": { "type": "number", "description": "Screenshot Y coordinate (in returned image pixel space)." },
             "element_id": { "type": "integer", "description": "Set-of-Mark element ID from observe." },
@@ -579,7 +581,8 @@ pub(super) fn build_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
         tool_def("desktop_zoom", "A small part of the screen, enlarged, for what is too small to read in a screenshot. x and y of the next call can be given in the pixels of this picture.", takes(&[json!({
             "region": { "type": "array", "items": { "type": "number" }, "description": "[left, top, right, bottom] in the pixels of the last picture." }
         }), target_args(), window_args(), background_arg()], &[]), true, false),
-        tool_def("desktop_click", "Click a control by what it says (find), by its SoM element_id, or at screenshot coordinates (x, y). Verifies target_window foreground focus and returns a fresh post-action screenshot by default.", takes(&[target_args(), window_args(), json!({
+        tool_def("desktop_click", "Click a control by what it says (find), an entry of a menu by the way to it (menu), a control by its SoM element_id, or a point at screenshot coordinates (x, y). Verifies target_window foreground focus and returns a fresh post-action screenshot by default.", takes(&[target_args(), window_args(), json!({
+            "menu": { "type": "string", "description": "Instead of find: the way to an entry in the menus of the window, e.g. 'File > Export as PDF'. Most menus need not be open for that, and it works with background. A way that ends at a menu tells what is in it." },
             "button": { "type": "string", "enum": ["left", "right", "middle"], "default": "left" },
             "clicks": { "type": "integer", "minimum": 1, "maximum": 3, "default": 1 },
             "hold_ms": hold_arg(),

@@ -42,6 +42,8 @@ mod form {
     const CONTINUE: usize = 112;
     const LIST: usize = 108;
     const FILE_MENU_FIRST: usize = 200;
+    /// In a menu that is empty until the program is told that it is going to be shown.
+    pub const RECENT: usize = 210;
     const DELAY: usize = 1;
     /// Open a dialog with a secret in it.
     pub const OPEN_DIALOG: u32 = WM_APP + 1;
@@ -76,6 +78,19 @@ mod form {
                 if id == START && what == 0 {
                     SetTimer(hwnd, DELAY, 700, None);
                 }
+                LRESULT(0)
+            }
+            WM_INITMENUPOPUP => {
+                let menu = HMENU(wparam.0 as *mut _);
+                if GetMenuItemID(menu, 0) == RECENT as u32 {
+                    let name = w!("Ledger && plans.xlsx");
+                    let _ = ModifyMenuW(menu, RECENT as u32, MF_STRING, RECENT, name);
+                }
+                println!("menu opens");
+                LRESULT(0)
+            }
+            WM_UNINITMENUPOPUP => {
+                println!("menu closes");
                 LRESULT(0)
             }
             WM_TIMER => {
@@ -179,6 +194,13 @@ mod form {
                 let entry = HSTRING::from(*entry);
                 AppendMenuW(file, MF_STRING, FILE_MENU_FIRST + n, &entry).unwrap();
             }
+            AppendMenuW(file, MF_SEPARATOR, 0, None).unwrap();
+            let last = FILE_MENU_FIRST + 3;
+            AppendMenuW(file, MF_STRING | MF_GRAYED, last, w!("&Undo\tCtrl+Z")).unwrap();
+            AppendMenuW(file, MF_STRING | MF_CHECKED, last + 1, w!("&Word wrap")).unwrap();
+            let recent = CreatePopupMenu().unwrap();
+            AppendMenuW(recent, MF_STRING, RECENT, w!("...")).unwrap();
+            AppendMenuW(file, MF_POPUP, recent.0 as usize, w!("&Recent")).unwrap();
             AppendMenuW(menu, MF_POPUP, file.0 as usize, w!("&File")).unwrap();
             let window = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
@@ -329,6 +351,11 @@ impl Form {
             )
             .unwrap();
         }
+    }
+
+    /// Whether it has said `word` since it was last listened to.
+    fn has_said(&self, word: &str) -> bool {
+        self.said.try_iter().any(|line| line.starts_with(word))
     }
 
     /// Forget what it has said so far.
@@ -609,6 +636,51 @@ fn theirs() -> (isize, (i32, i32)) {
         let _ = GetCursorPos(&mut at);
         (GetForegroundWindow().0 as isize, (at.x, at.y))
     }
+}
+
+/// The program hears the same as from a menu that a person opens, but nothing of it is seen,
+/// and the window stays where it is.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "shows a window on the real desktop"]
+async fn quietly_an_entry_of_a_menu_is_chosen_by_its_way() {
+    let tools = tools(true);
+    let before = theirs();
+    let menu = |way: &str| json!({"action": "click", "menu": way, "background": true});
+    let done = tools.ok(menu("File > Export as PDF")).await;
+    assert_eq!(done["hit"]["name"], "File > Export as PDF", "{done}");
+    // In this order: Windows does it in the same one.
+    let heard: Vec<String> = (0..3).map(|_| tools.form.says("")).collect();
+    assert_eq!(heard, ["menu opens", "menu closes", "command 202"]);
+
+    // Several menus deep, with a name the program writes only when it is asked, and without
+    // what only decorates it.
+    tools.ok(menu("file > recent > ledger & plans")).await;
+    assert_eq!(tools.form.says("command"), form::RECENT.to_string());
+
+    let inside = tools.ok(menu("File")).await;
+    let entries = json!([
+        "New",
+        "Open... (Ctrl+O)",
+        "Export as PDF",
+        "Undo (Ctrl+Z) [gray]",
+        "Word wrap [on]",
+        "Recent >"
+    ]);
+    assert_eq!(inside["entries"], entries, "{inside}");
+    tools.form.hush();
+    let gray = tools.fails(menu("File > Undo")).await;
+    assert!(gray.contains("gray"), "{gray}");
+    let missing = tools.fails(menu("File > Print")).await;
+    assert!(missing.contains("Export as PDF; Undo"), "{missing}");
+    assert!(!tools.form.has_said("command"));
+
+    // Who looks for it on the screen is told where it is.
+    let found = tools.ok(json!({"action": "find", "find": "export as pdf"}));
+    assert_eq!(found.await["in_menus"], json!(["File > Export as PDF"]));
+    let click = json!({"action": "click", "find": "export", "background": true});
+    let why = tools.fails(click).await;
+    assert!(why.contains("File > Export as PDF"), "{why}");
+    assert_eq!(theirs(), before);
 }
 
 /// The window lies under all others. Everything in it is used, and nothing of the person's
