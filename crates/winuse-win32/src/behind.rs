@@ -25,11 +25,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     ChildWindowFromPointEx, GetAncestor, GetClientRect, GetGUIThreadInfo, GetMenu, GetWindowLongW,
     GetWindowThreadProcessId, IsIconic, IsWindow, PostMessageW, SendMessageTimeoutW, SetWindowPos,
-    ShowWindow, CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, ES_PASSWORD, GA_ROOT,
-    GUITHREADINFO, GWL_EXSTYLE, GWL_STYLE, HWND_TOP, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SW_SHOWNOACTIVATE, WM_CHAR, WM_GETTEXTLENGTH, WM_KEYDOWN, WM_KEYUP,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_SYSKEYDOWN, WM_SYSKEYUP, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    ShowWindow, WindowFromPoint, BM_CLICK, CWP_SKIPDISABLED, CWP_SKIPINVISIBLE,
+    CWP_SKIPTRANSPARENT, ES_PASSWORD, GA_ROOT, GUITHREADINFO, GWL_EXSTYLE, GWL_STYLE, HWND_TOP,
+    SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WM_CHAR,
+    WM_GETTEXTLENGTH, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_SYSKEYDOWN, WM_SYSKEYUP, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT,
 };
 use winuse_common::{Rect, RuntimeState, WinUseError, WinUseResult};
 
@@ -177,6 +178,27 @@ pub fn ignores_messages(hwnd: isize) -> bool {
         || class.starts_with("Windows.UI.Composition.")
 }
 
+/// Whether a button does nothing with the messages of a click and has to be told to press
+/// itself. One of Windows Forms asks Windows what lies at that place when the mouse button goes
+/// up, and another one loses the first click while a second window of its program is active.
+fn has_to_be_told(button: isize, point: (i32, i32)) -> bool {
+    let class = class_of(button).to_ascii_lowercase();
+    if !class.starts_with("windowsforms10.button.") {
+        return false;
+    }
+    let target = window(button);
+    // SAFETY: plain calls; a window that is gone has no thread.
+    let (on_top, main) = unsafe {
+        let place = POINT {
+            x: point.0,
+            y: point.1,
+        };
+        (WindowFromPoint(place), GetAncestor(target, GA_ROOT))
+    };
+    let active = about_the_thread_of(button).map_or(HWND::default(), |about| about.hwndActive);
+    on_top != target || !(active.0.is_null() || active == main)
+}
+
 /// Send a window what a left click at `point` would have become. False when it takes nothing.
 pub fn post_click(
     runtime: &RuntimeState,
@@ -206,6 +228,9 @@ pub fn post_click(
         // rights is an error.
         unsafe { PostMessageW(window(there), message, WPARAM(keys), both(x, y)) }.is_ok()
     };
+    if clicks == 1 && has_to_be_told(there, point) {
+        return Ok(post(BM_CLICK, 0));
+    }
     // Many controls look where the pointer went before they look at the button.
     let mut taken = post(WM_MOUSEMOVE, 0) && post(WM_LBUTTONDOWN, DOWN) && post(WM_LBUTTONUP, 0);
     if clicks > 1 {
