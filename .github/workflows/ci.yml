@@ -148,6 +148,9 @@ jobs:
           node-version: 24
       - name: Check the syntax
         run: for f in browser-extension/*.js; do node --check "$f"; done
+      - name: Check the package for the Chrome Web Store
+        shell: pwsh
+        run: ./scripts/build-extension-package.ps1 -Check
       - name: Test
         run: |
           DESKUSE_TEST_CHROMIUM="$(command -v chromium || command -v chromium-browser)"

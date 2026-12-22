@@ -52,7 +52,7 @@ are a good place to start.
 | `sidecars/tsfunnel` | Go sidecar `deskuse-tsfunnel.exe` (embedded Tailscale `tsnet` Funnel) |
 | `locales/` | UI message catalogs (`en.json`, `ja.json`, `zh-CN.json`); see [`locales/README.md`](locales/README.md) |
 | `config/` | `default_policy.yaml`, the one default policy embedded into every build |
-| `scripts/` | Release packaging script, the launchers and readme files shipped in the zip, and the tests of the Chrome extension (`extension-tests/`) |
+| `scripts/` | Release packaging script, the store package of the Chrome extension, the launchers and readme files shipped in the zip, and the tests of the Chrome extension (`extension-tests/`) |
 | `browser-extension/` | The Chrome extension behind the `chrome_*` tools; `deskuse chrome-install` writes these files |
 | `packaging/` | Templates and scripts for the MCP Bundle, MCP Registry, winget and Scoop files of a release; see [`packaging/README.md`](packaging/README.md) |
 | `skill_template/` | Source of the `deskuse-computer-use.zip` skill bundle |
@@ -216,6 +216,19 @@ repository into a second browser yourself: its fixed ID lets it start the
 installed host, and DeskUse would then talk to that browser instead of your own
 Chrome. The tests load a copy without that ID.
 
+A page that is open keeps the scripts it was given, so raise `VERSION` in
+`dom.js` or `live.js`, and the number for it in `background.js`, whenever you
+change one of the two. A new file goes into `EXTENSION_FILES` in
+`crates/winuse-cli/src/chrome_setup.rs`, and a new text into every
+`_locales/*/messages.json`; tests compare both.
+
+`scripts\build-extension-package.ps1` writes the package for the Chrome Web
+Store to `release-artifacts\`: the files as they are, without the `key` that
+fixes the ID of the copy `chrome-install` unpacks. With `-Check` it writes
+nothing and only looks for what the store or Chrome would refuse: missing or
+leftover files, languages with other texts than the English one, a name or a
+description that is too long, code from outside of the package.
+
 ## Formatting and lints
 
 A pull request must pass these checks, which CI runs on every push:
@@ -234,7 +247,8 @@ variants listed under [Test](#test).
 The CI jobs are `rustfmt`, `clippy` (universal and en-only), `test` (the four
 variants), `Go sidecar`, `release script self-test`
 (`scripts\build-release.ps1 -SelfTest` under PowerShell 7 and Windows
-PowerShell 5.1), `Chrome extension`, `cargo-deny` (advisories; bans, licenses
+PowerShell 5.1), `Chrome extension` (syntax, the store package and the tests in
+a Chromium), `cargo-deny` (advisories; bans, licenses
 and sources) and `third-party notices`, which checks that the license notices
 can be generated.
 `deny.toml` has no ignored advisory; keep it that way. If you add a
