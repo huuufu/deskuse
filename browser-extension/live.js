@@ -23,7 +23,7 @@
 (() => {
   'use strict';
   // Raise this, and LIVE_VERSION in background.js with it, when this file changes.
-  const VERSION = 1;
+  const VERSION = 2;
   const before = globalThis.__deskuseLive;
   if (before && before.version === VERSION) return;
   if (before) before.remove();
@@ -371,6 +371,14 @@
     stop.append(words.btnStop);
 
     el = { layer, edges, target, rings, pointer, trail, wheel, chevrons, lean, press, label, pill, sign, text, stop };
+    listen();
+  }
+
+  // The events this goes by. document.open() takes every listener off the page, off the window and
+  // off all that is in the page, this layer included; a page that writes itself anew would so have a
+  // Stop button that does nothing. That is why this runs again whenever the layer has to be put back.
+  // (A listener that is still there is not added a second time.)
+  function listen() {
     listenForStop();
     window.addEventListener('scroll', onScroll, { capture: true, passive: true });
   }
@@ -379,7 +387,10 @@
   // the element away or shown something above it since.
   function attach() {
     if (!host) build();
-    if (!host.isConnected) document.documentElement.append(host);
+    if (!host.isConnected) {
+      document.documentElement.append(host);
+      listen();
+    }
     if (!host.matches(':popover-open')) {
       host.popover = 'manual';
       host.showPopover();
@@ -399,6 +410,7 @@
     for (const name of [...timers.keys()]) cancel(name);
     window.removeEventListener('scroll', onScroll, { capture: true });
     window.removeEventListener('pointerdown', onPressAnywhere, { capture: true });
+    for (const type of REST_OF_PRESS) window.removeEventListener(type, onRestOfPress, { capture: true });
     if (el) {
       // An animation that a script has started goes on when its element is gone, and the page would
       // draw frame after frame for it.
@@ -435,11 +447,13 @@
       remove();
       return;
     }
+    later('tick', TICK_MS, tick);
+    // The page is just being written anew.
+    if (!document.documentElement) return;
     attach();
     // A dialog or an element in full screen that the page has shown since lies above the layer.
     const { left, top, width, height } = el.stop.getBoundingClientRect();
     if (width && root.elementFromPoint(left + width / 2, top + height / 2) !== el.stop && !now.stopped && !isShielded()) raise();
-    later('tick', TICK_MS, tick);
   }
 
   // ---- Movement ------------------------------------------------------------------------------
@@ -593,21 +607,23 @@
   }
 
   // The line in the pill. Its width only grows, so the Stop button does not move back and forth
-  // under the person's mouse.
+  // under the person's mouse. Where the page has less room than that, the line gives way and not the
+  // button.
   function status(line, { quiet = false } = {}) {
     const { text } = el;
     if (text.textContent === line) return;
+    // How wide the line is when nothing limits it, with the part of a pixel that Chrome leaves out.
+    const wide = () => text.scrollWidth + 1;
+    text.style.width = '';
     if (!now.textWidth) {
       text.textContent = words.liveWaiting;
-      now.textWidth = text.offsetWidth + 1;
+      now.textWidth = wide();
     }
     const first = !text.textContent || text.textContent === words.liveWaiting;
-    text.style.minWidth = '';
     text.textContent = line;
     text.classList.toggle('quiet', quiet);
-    if (!el.stop.matches(':hover')) now.textWidth = Math.max(now.textWidth, text.offsetWidth);
-    text.style.minWidth = `${now.textWidth}px`;
-    text.style.maxWidth = el.stop.matches(':hover') ? `${now.textWidth}px` : '';
+    if (!el.stop.matches(':hover')) now.textWidth = Math.max(now.textWidth, wide());
+    text.style.width = `${now.textWidth}px`;
     if (!calm() && !(first && quiet)) text.animate([{ opacity: 0.05 }, { opacity: 1 }], { duration: 170, easing: 'ease-out' });
     keepClear();
   }
@@ -633,9 +649,10 @@
     cancel('label');
     // Below and to the right of the pointer; on the other side near the edge of the page.
     const { x, y } = flight ? flight.to : { x: 0, y: 0 };
+    // In a page that has room for neither it covers the pointer rather than being cut off.
     const width = label.offsetWidth;
-    const left = x + 20 + width + 8 > innerWidth ? -(width + 12) : 20;
-    const top = y + 25 + 38 > innerHeight ? -(30 + 12) : 25;
+    const left = Math.max(8 - x, x + 20 + width + 8 > innerWidth ? -(width + 12) : 20);
+    const top = Math.max(8 - y, y + 25 + 38 > innerHeight ? -(30 + 12) : 25);
     label.style.transform = `translate(${left}px, ${top}px)`;
   }
 
@@ -702,27 +719,48 @@
   //   that dialog. A press at the place of the button is then taken as one on it.
   // The clicks of DeskUse itself never get here: see keepClear.
   function listenForStop() {
-    root.addEventListener('animationstart', (event) => {
-      if (event.isTrusted && event.animationName === 'pressed') stop();
-    });
-    el.stop.addEventListener('pointerdown', (event) => {
-      if (event.isTrusted && event.button === 0) stop();
-    });
+    root.addEventListener('animationstart', onPressedStyle);
+    el.stop.addEventListener('pointerdown', onPressOnStop);
     for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'contextmenu']) {
-      el.stop.addEventListener(type, (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-      });
+      el.stop.addEventListener(type, keepFromPage);
     }
     window.addEventListener('pointerdown', onPressAnywhere, { capture: true });
+    for (const type of REST_OF_PRESS) window.addEventListener(type, onRestOfPress, { capture: true });
+  }
+
+  function onPressedStyle(event) {
+    if (event.isTrusted && event.animationName === 'pressed') stop();
+  }
+
+  function onPressOnStop(event) {
+    if (event.isTrusted && event.button === 0) stop();
+  }
+
+  function keepFromPage(event) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  // While a screenshot is taken, the button is not there for the browser: the rest of a press on its
+  // place, the click above all, is the page's. The person has pressed Stop and not what lies below.
+  const REST_OF_PRESS = ['mousedown', 'pointerup', 'mouseup', 'click'];
+  let taken = false; // the press under way was one on Stop
+
+  function onRestOfPress(event) {
+    if (!taken || !event.isTrusted) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.type === 'click') taken = false;
   }
 
   function onPressAnywhere(event) {
+    if (event.isTrusted) taken = false;
     if (!el || !event.isTrusted || event.button !== 0 || now.stopped || isShielded()) return;
     const [x, y] = [event.clientX, event.clientY];
     if (!within(el.stop.getBoundingClientRect(), x, y, 0)) return;
     // Something that only lies above the button leaves it in this list; a dialog takes it out.
     if (root.elementsFromPoint(x, y).includes(el.stop)) return;
+    taken = true;
     event.preventDefault();
     event.stopImmediatePropagation();
     stop();
@@ -890,9 +928,9 @@
       });
     },
 
-    // The request that acted has been answered.
+    // The request that acted has been answered. If DeskUse has let go of the tab since, it stays so.
     done({ attached }) {
-      if (!el || now.stopped) return;
+      if (!el || now.stopped || el.layer.classList.contains('leaving')) return;
       touch({ attached });
       rest(TARGET_REST_MS);
     },

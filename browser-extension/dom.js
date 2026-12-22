@@ -670,15 +670,15 @@
 
   // Where this frame has last seen the mouse, and when (Date.now). In a frame of another site it
   // tells whether Chrome sends the mouse there yet: see aimMouse in background.js.
-  let mouse = null;
+  let mouse = { x: NaN, y: NaN, at: 0 };
+
+  function onMouse(e) {
+    if (e.isTrusted) mouse = { x: e.clientX, y: e.clientY, at: Date.now() };
+  }
 
   function mouseSeenAt(x, y) {
-    if (!mouse) {
-      mouse = { x: NaN, y: NaN, at: 0 };
-      window.addEventListener('mousemove', (e) => {
-        if (e.isTrusted) mouse = { x: e.clientX, y: e.clientY, at: Date.now() };
-      }, { capture: true, passive: true });
-    }
+    // Every time, because document.open() takes it off. It is never there twice.
+    window.addEventListener('mousemove', onMouse, { capture: true, passive: true });
     return Math.abs(mouse.x - x) <= 1 && Math.abs(mouse.y - y) <= 1 ? mouse.at : 0;
   }
 

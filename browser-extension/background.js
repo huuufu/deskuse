@@ -1104,7 +1104,7 @@ async function inPage(tabId, op, args = {}, until = Infinity) {
 // ---------------------------------------------------------------------------------------
 
 // VERSION of the live.js that belongs to this file.
-const LIVE_VERSION = 1;
+const LIVE_VERSION = 2;
 // The cues that end it: DeskUse lets go of the tab, or the person has stopped it.
 const BYE = new Set(['end', 'stopped']);
 // How long a page that DeskUse only reads counts as one it works in.

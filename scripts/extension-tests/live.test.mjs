@@ -27,6 +27,7 @@ const pages = {
     addEventListener(type, (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, true);</script>`),
   '/dialog': plain('<dialog id="d" style="top:300px">Sure?</dialog><script>d.showModal()</script>'),
   '/low': plain(),
+  '/link': plain('<a id="under" href="#followed" style="position:fixed;left:0;top:0;width:100%;height:90px"></a>'),
 };
 
 describe('the layer in the page', needsBrowser, () => {
@@ -76,6 +77,7 @@ describe('the layer in the page', needsBrowser, () => {
         const parts = {
           text: () => layer.querySelector('.text').textContent,
           label: () => layer.querySelector('.label').textContent,
+          labelBox: () => box(layer.querySelector('.label')),
           stop: () => box(layer.querySelector('.stop')),
           pill: () => box(layer.querySelector('.pill')),
           pointer: () => box(layer.querySelector('.pointer')),
@@ -132,6 +134,34 @@ describe('the layer in the page', needsBrowser, () => {
     assert.equal(text, 'Typing in \u201cMessage\u201d');
     assert.deepEqual(properties, ['opacity', 'transform']);
     assert.equal(await browser.inPage(tab, () => document.getElementById('i').value), 'Hello');
+  });
+
+  test('everything has its place in a narrow page, also one that has become narrow', async () => {
+    const { tab, me } = await opened('/');
+    const narrow = (width) => me.command('Emulation.setDeviceMetricsOverride', { width, height: 600, deviceScaleFactor: 1, mobile: false });
+    await browser.inPage(tab, () => document.getElementById('b').setAttribute('aria-label', 'Continue to the payment page now'));
+    await click(tab);
+    await until(async () => (await inLayer(tab, ['text']))?.text.includes('payment'), 'a long line');
+    const check = async (width) => {
+      const { stop, pill, labelBox } = await inLayer(tab, ['stop', 'pill', 'labelBox']);
+      const seen = JSON.stringify({ width, stop, pill, labelBox });
+      assert.ok(stop.width > 40 && stop.left > pill.left && stop.right < pill.right, `Stop is in the pill: ${seen}`);
+      assert.ok(pill.left >= 0 && pill.right <= width, `the pill is in the page: ${seen}`);
+      return labelBox;
+    };
+    for (const width of [500, 400, 360, 320]) {
+      await narrow(width);
+      await check(width);
+      for (const x of [10, 175, width - 5]) {
+        await click(tab, x, 318);
+        const label = await until(async () => {
+          const { left, right } = await check(width);
+          return left >= 0 && right <= width && { left, right };
+        }, `the label in the page: ${x} of ${width}`, 1000);
+        assert.ok(label.right - label.left > 60);
+      }
+    }
+    await me.command('Emulation.clearDeviceMetricsOverride');
   });
 
   test('a page cannot style it away', async () => {
@@ -288,6 +318,21 @@ describe('the layer in the page', needsBrowser, () => {
     await until(async () => !(await gone(tab)), 'the layer');
     await browser.call('stop_all');
     await until(() => gone(tab), 'the layer to leave');
+    // In the middle of a click: what the click still has to say does not bring it back.
+    const { x, y } = { x: 640, y: 330 };
+    const clicked = browser.call('click', pin(tab, { x, y, click_count: 3, expect_frames: {} })).catch(() => {});
+    await until(async () => !(await gone(tab)), 'the layer');
+    await browser.call('stop_all');
+    await clicked;
+    await until(() => gone(tab), 'the layer to leave', 1500);
+    await click(tab);
+    await until(async () => !(await gone(tab)), 'the layer');
+    await browser.inWorker(async (id) => {
+      const cue = (what) => playCues(id, [{ do: what, sent: Date.now(), attached: true }], false);
+      await cue('end');
+      await cue('done');
+    }, tab);
+    await until(() => gone(tab), 'the layer to leave', 1500);
   });
 
   test('it is not part of the page: not in what DeskUse reads, not in its looks, not on paper', async () => {
@@ -355,6 +400,35 @@ describe('the layer in the page', needsBrowser, () => {
         await assert.rejects(click(tab), { code: 'PAUSED' });
       });
     }
+
+    // document.open() takes the listeners off everything that is in the page.
+    for (const more of ['', '<dialog id="d" style="top:300px">Sure?</dialog><script>d.showModal()</script>']) {
+      test(`the person can press it in a page that has written itself anew${more && ', behind a dialog'}`, async () => {
+        const { tab, me } = await opened('/');
+        await click(tab, 200, 700);
+        await until(() => seen(me), 'the light');
+        await browser.inPage(tab, (html) => { document.open(); document.write(html); document.close(); }, `<title>New</title><body style="background:rgb(0,0,200)">${more}`);
+        assert.equal(await browser.inPage(tab, () => document.title), 'New');
+        await until(() => seen(me), 'the light to come back');
+        await me.click(...(await stopButton(tab)));
+        await until(paused, 'the stop');
+      });
+    }
+
+    test('a press on it during a screenshot is not one on what lies below', async () => {
+      const { tab, me } = await opened('/link');
+      await click(tab, 200, 700);
+      await until(() => seen(me), 'the light');
+      const at = await stopButton(tab);
+      const followed = () => browser.inPage(tab, () => location.hash);
+      await browser.inWorker((id) => inPage(id, 'screenInfo', { hold: 'a' }).then(() => {}), tab);
+      await me.click(...at);
+      await until(paused, 'the stop');
+      assert.equal(await followed(), '');
+      // The next press is the page's again.
+      await me.click(300, 45);
+      await until(async () => (await followed()) === '#followed', 'the link');
+    });
 
     test('DeskUse never presses it: the page gets the click', async () => {
       const { tab } = await opened('/');
