@@ -31,8 +31,8 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/demo.webp" width="830" alt="Animación. Un puntero con una luz ámbar vuela a un campo de búsqueda y escribe, exporta las dos facturas encontradas, suelta el control cuando la persona mueve el ratón, sigue después de Resume y señala una de las facturas.">
-  <br><sub><b>Lo que ves mientras la IA trabaja.</b> Encuentra el campo, escribe, exporta el resultado, suelta el control en cuanto tocas el ratón y sigue cuando pulsas <b>Resume</b>. Dibujado con el código de la superposición de DeskUse; la aplicación es de muestra.</sub>
+  <img src="assets/readme/demo.webp" width="830" alt="Animación. Un puntero con una luz ámbar vuela a un campo de búsqueda y escribe, exporta las dos facturas encontradas, suelta el control cuando la persona mueve el mouse, sigue después de Resume y señala una de las facturas.">
+  <br><sub><b>Lo que ves mientras la IA trabaja.</b> Encuentra el campo, escribe, exporta el resultado, suelta el control en cuanto tocas el mouse y sigue cuando pulsas <b>Resume</b>. Dibujado con el código de la superposición de DeskUse; la aplicación es de muestra.</sub>
 </p>
 
 <p align="center">
@@ -88,7 +88,7 @@ claude mcp add --transport stdio ^
 
 **5. Empieza con una tarea segura.** `List my open windows and describe the screen. Do not click anything.` Después, algo pequeño: `Open Notepad and type "Hello from my AI client".`
 
-**Ctrl+Alt+F12** lo detiene todo; «Resume» en el indicador de estado deja que la IA continúe. Iniciado así (stdio), el servidor no abre ningún puerto de red y no tiene Consola, icono en la bandeja ni avisos de aprobación. [Limitaciones del modo stdio][docs-stdio-limits] · [guía completa][docs-quickstart]
+**Ctrl+Alt+F12** lo detiene todo; «Resume» en el indicador de estado deja que la IA continúe. Iniciado así (stdio), el servidor no abre ningún puerto de red y no tiene Consola ni icono en la bandeja. [Limitaciones del modo stdio][docs-stdio-limits] · [guía completa][docs-quickstart]
 
 **O bien desde una app alojada** (la app de Gemini, claude.ai, ChatGPT para escritorio): el servidor se ejecuta de forma independiente, el programa auxiliar incluido da a tu PC una dirección pública `*.ts.net` (requiere una cuenta de Tailscale) y un código de emparejamiento de 6 dígitos, que solo aparece en tu PC, aprueba cada cliente nuevo. Lee antes [acceso remoto][docs-remote] y, para la app de Gemini, [quién puede usarlo hoy][docs-gemini-who].
 
@@ -168,7 +168,7 @@ Estos son los valores predeterminados ([tabla completa][docs-defaults]).
 
 **Conoce estos límites antes de instalarlo**
 
-- **Los avisos de aprobación están desactivados de forma predeterminada.** Para activarlos hace falta `--strict-approvals` y que el servidor se ejecute de forma independiente: por stdio no hay nada que pueda mostrar la pregunta, así que las acciones de alto riesgo se rechazan al cabo de 60 segundos.
+- **Los avisos de aprobación están desactivados de forma predeterminada.** Con `--strict-approvals`, un cuadro de diálogo de Windows pregunta antes de las acciones de alto riesgo, y también lo hace la Consola cuando el servidor se ejecuta de forma independiente.
 - **Las aprobaciones estrictas nunca cubren las escrituras de archivos ni los comandos de shell normales.** Escribir un script y luego ejecutarlo nunca pide confirmación sobre su contenido.
 - **«Denegado» es un filtro de patrones, no un sandbox.** Las rutas se leen tal como están escritas: `Remove-Item C:\projects\build -Recurse -Force` se deniega, y el mismo comando con `.\build`, no. La regla de las carpetas del sistema solo cubre las herramientas de archivos, y algunas reglas no miran dentro de `cmd /c …` ni de `powershell -Command …`.
 - **Campos de contraseña:** los atajos de teclado y el pegado en un campo de contraseña con el foco no se comprueban.
@@ -183,9 +183,9 @@ Estos son los valores predeterminados ([tabla completa][docs-defaults]).
 
 **Tomar el control:** usa el mouse o el teclado mientras la IA hace clic, escribe, se desplaza o arrastra, y se pausará. Tras diez segundos sin entrada tuya, que el indicador cuenta hacia atrás, el control vuelve a ella (`control_guard.resume_after_idle_sec` en `config.json`; 0 lo desactiva). Si la interrumpes otra vez en los 30 segundos siguientes, espera hasta que pulses «Resume».
 
-**Detenerlo:** pulsa **Ctrl+Alt+F12** o usa «Emergency stop» (parada de emergencia) en la Consola o en la bandeja. Todo se detiene hasta que pulses «Resume» en la Consola, en la bandeja o en el indicador de estado, que vuelve a aparecer cuando la IA intenta continuar. Si otro programa ocupa el atajo de teclado, solo funcionan los botones; por stdio, ese botón es «Stop» en el indicador, después de que tu entrada haya pausado a la IA.
+**Detenerlo:** pulsa **Ctrl+Alt+F12**, o usa «Stop» en la Consola o «Emergency stop» (parada de emergencia) en la bandeja. La IA se detiene en todas las aplicaciones que usan DeskUse en este escritorio, hasta que pulses «Resume» en la Consola, en la bandeja o en el indicador de estado, que vuelve a aparecer cuando la IA intenta continuar. Si otro programa ocupa el atajo de teclado, este solo funciona mientras la IA está trabajando.
 
-**Solo mirar:** con `control_guard.look_only: true`, la IA ve el escritorio, pero se rechazan la entrada, los cambios de ventanas, la apertura de aplicaciones y las escrituras en el portapapeles. Las herramientas de shell, archivos, documentos y navegador siguen funcionando.
+**Solo mirar:** activa «Look, but do not touch» en el menú de la bandeja o en la Consola (`control_guard.look_only` en `config.json`), y la IA ve la pantalla y lee archivos, documentos y páginas web, pero no cambia nada: no usa el mouse ni el teclado, no modifica ventanas ni archivos, no abre programas, no ejecuta comandos y no actúa en el navegador.
 
 Lee esto antes de confiar en él: [modelo de seguridad][docs-security] · [limitaciones conocidas][docs-limits] · [SECURITY.md](SECURITY.md) · [modelo de amenazas][docs-threat] · [mantener el control][docs-control] · [qué sale de tu PC][docs-privacy] · [aprobaciones estrictas][docs-strict]
 
@@ -222,7 +222,7 @@ En el PC en el que se midió, una observación tarda de 35 a 45 ms (de 115 a 135
 |---|---|---|
 | Runtime que hay que instalar | Ninguno: un `.exe` nativo; el túnel integrado usa un segundo `.exe` incluido | Python 3.14+ y `uv` |
 | Dirección HTTPS pública integrada | Sí, mediante un sidecar de Tailscale Funnel incluido; requiere una cuenta de Tailscale | No encontrado |
-| Preguntar antes de acciones arriesgadas | **Desactivado de forma predeterminada**; `--strict-approvals` activa avisos para una lista de acciones de alto riesgo (solo en modo HTTP) | Un aviso de consentimiento con temporizador antes de cada periodo de control de la IA; si se agota sin respuesta, empieza el control |
+| Preguntar antes de acciones arriesgadas | **Desactivado de forma predeterminada**; `--strict-approvals` activa avisos para una lista de acciones de alto riesgo | Un aviso de consentimiento con temporizador antes de cada periodo de control de la IA; si se agota sin respuesta, empieza el control |
 | Telemetría | No se encontró ninguna propia en el código fuente (2026-12-03); el programa auxiliar de Tailscale incluido sube los registros del cliente de Tailscale | Datos de uso anónimos, activados de forma predeterminada, desactivables |
 | Trayectoria | Proyecto nuevo, primera versión el 2026-12-07 | 21 versiones desde 2025-06; presente en el directorio de conectores de Claude |
 

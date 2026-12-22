@@ -88,7 +88,7 @@ claude mcp add --transport stdio ^
 
 **5. 先試一個安全的任務**。`List my open windows and describe the screen. Do not click anything.` 然後試個小任務：`Open Notepad and type "Hello from my AI client".`
 
-**Ctrl+Alt+F12** 可停止一切；按狀態條上的 Resume 讓 AI 繼續。以這種方式（stdio）啟動時，伺服器不會開放網路連接埠，也沒有主控台、系統匣圖示和核准提示。[stdio 模式的限制][docs-stdio-limits] · [完整步驟][docs-quickstart]
+**Ctrl+Alt+F12** 可停止一切；按狀態條上的 Resume 讓 AI 繼續。以這種方式（stdio）啟動時，伺服器不會開放網路連接埠，也沒有主控台和系統匣圖示。[stdio 模式的限制][docs-stdio-limits] · [完整步驟][docs-quickstart]
 
 **改從雲端應用程式連線**（Gemini 應用程式、claude.ai、ChatGPT 桌面版）：伺服器單獨執行，隨附的輔助程式會讓你的電腦取得公開的 `*.ts.net` 位址（需要 Tailscale 帳戶），而每個新的用戶端，都要用只顯示在你電腦上的 6 位數配對碼來核准。請先閱讀[遠端存取][docs-remote]；若使用 Gemini 應用程式，也請參閱[目前誰能使用][docs-gemini-who]。
 
@@ -168,7 +168,7 @@ claude mcp add --transport stdio ^
 
 **安裝前請先了解這些限制**
 
-- **核准提示預設為關閉**。要開啟它，需要 `--strict-approvals`，而且伺服器必須單獨執行：透過 stdio 時沒有任何地方能顯示提問，所以高風險操作會在 60 秒後被拒絕。
+- **核准提示預設為關閉**。加上 `--strict-approvals` 後，執行高風險操作之前會出現一個 Windows 對話方塊詢問你；伺服器單獨執行時，主控台也會詢問。
 - **嚴格核准模式從不涵蓋檔案寫入或一般的 shell 指令**。先寫一個指令碼再執行它時，永遠不會針對指令碼的內容詢問。
 - **「拒絕」是模式比對過濾器，不是沙箱**。路徑是照字面判讀：`Remove-Item C:\projects\build -Recurse -Force` 會被拒絕，同一個指令改用 `.\build` 則不會。系統資料夾規則只適用於檔案工具，而且有些規則不會檢查 `cmd /c …` 或 `powershell -Command …` 的內部。
 - **密碼欄位**：對擁有焦點的密碼欄位使用快速鍵或貼上，不會被檢查。
@@ -183,9 +183,9 @@ claude mcp add --transport stdio ^
 
 **接手操作**：AI 點選、輸入、捲動或拖曳時，你使用滑鼠或鍵盤，它就會暫停。你連續十秒沒有任何輸入（狀態條會倒數），控制權就交還給它（`config.json` 中的 `control_guard.resume_after_idle_sec`；設為 0 可關閉此功能）。如果在接下來的 30 秒內再次打斷它，它會一直等到你按下 Resume。
 
-**停止它**：按 **Ctrl+Alt+F12**，或使用主控台或系統匣中的 Emergency stop（緊急停止）。所有動作都會停止，直到你在主控台、系統匣或狀態條按下 Resume；AI 嘗試繼續時，狀態條會重新出現。如果快速鍵已被其他程式占用，只有按鈕有效；透過 stdio 時，可用的是狀態條上的 Stop，它要在你的輸入讓 AI 暫停之後才會出現。
+**停止它**：按 **Ctrl+Alt+F12**，或使用主控台中的 Stop（停止），或系統匣中的 Emergency stop（緊急停止）。在這個桌面上使用 DeskUse 的所有應用程式中，AI 都會停止，直到你在主控台、系統匣或狀態條按下 Resume；AI 嘗試繼續時，狀態條會重新出現。如果快速鍵已被其他程式占用，它只在 AI 工作時有效。
 
-**只看不動**：設定 `control_guard.look_only: true` 後，AI 能看到桌面，但輸入、視窗變更、啟動應用程式和寫入剪貼簿都會被拒絕。Shell、檔案、文件和瀏覽器工具仍可使用。
+**只看不動**：在系統匣選單或主控台中開啟「Look, but do not touch」（即 `config.json` 中的 `control_guard.look_only`）後，AI 能看到螢幕，也能讀取檔案、文件和網頁，但不會變更任何東西：不輸入、不變更視窗、不啟動程式、不執行指令、不寫入檔案，也不操作瀏覽器。
 
 在依賴它之前，請先閱讀：[安全模型][docs-security] · [已知限制][docs-limits] · [SECURITY.md](SECURITY.md) · [威脅模型][docs-threat] · [保持掌控][docs-control] · [哪些資料會離開你的電腦][docs-privacy] · [嚴格核准模式][docs-strict]
 
@@ -209,7 +209,7 @@ claude mcp add --transport stdio ^
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-dark.webp">
-    <img src="assets/readme/console-light.webp" width="830" alt="AI 工作時主控台的螢幕截圖。桌面畫面上可以看到 AI 的指標、琥珀色光暈，以及它正在點按的選單項目外的方框。旁邊是最近操作的時間軸和每一步的耗時。頂端的狀態列說明現在正在做什麼，並有 Pause 和 Stop 按鈕。">
+    <img src="assets/readme/console-light.webp" width="830" alt="AI 工作時主控台的螢幕截圖。桌面畫面上可以看到 AI 的指標、琥珀色光暈，以及它正在點按的選單項目外的方框。旁邊是最近操作的時間軸和每一步的耗時。頂端的狀態條說明現在正在做什麼，並有 Pause 和 Stop 按鈕。">
   </picture>
   <br><sub>位於 <code>http://127.0.0.1:18765/ui</code> 的主控台，在伺服器單獨執行（而非透過 stdio）時才會顯示。真實頁面，示範資料：應用程式、紀錄項目和耗時都是預留位置，不是實測值。</sub>
 </p>
@@ -222,7 +222,7 @@ claude mcp add --transport stdio ^
 |---|---|---|
 | 需要安裝的執行環境 | 無：一個原生 `.exe`；內建通道使用另一個隨附的 `.exe` | Python 3.14+ 和 `uv` |
 | 內建公開 HTTPS 位址 | 是，透過隨附的 Tailscale Funnel 附屬程式（sidecar）；需要 Tailscale 帳戶 | 未發現 |
-| 有風險的操作前先詢問 | **預設關閉**；`--strict-approvals` 會針對一份高風險操作清單開啟提示（僅限 HTTP 模式） | 每段 AI 控制期間開始前有同意倒數；倒數無人回應時就會開始控制 |
+| 有風險的操作前先詢問 | **預設關閉**；`--strict-approvals` 會針對一份高風險操作清單開啟提示 | 每段 AI 控制期間開始前有同意倒數；倒數無人回應時就會開始控制 |
 | 遙測 | 原始碼中未發現它自己的遙測（2026-12-03）；隨附的 Tailscale 輔助程式會上傳 Tailscale 的用戶端記錄檔 | 匿名使用資料，預設開啟，可選擇停用 |
 | 過往紀錄 | 新專案，首次發行於 2026-12-07 | 自 2025-06 起發行 21 個版本；列於 Claude 的連接器目錄 |
 

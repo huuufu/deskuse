@@ -32,7 +32,7 @@
 
 <p align="center">
   <img src="assets/readme/demo.webp" width="830" alt="Animation. Ein Zeiger mit bernsteinfarbenem Licht fliegt zu einem Suchfeld und tippt, exportiert die zwei gefundenen Rechnungen, lässt los, als die Person die Maus bewegt, macht nach Resume weiter und zeigt auf eine der Rechnungen.">
-  <br><sub><b>Was Sie sehen, während die KI arbeitet.</b> Sie findet das Feld, tippt, exportiert das Ergebnis, lässt los, sobald Sie die Maus berühren, und macht weiter, wenn Sie auf <b>Resume</b> klicken. Gezeichnet vom Overlay-Code von DeskUse; die Anwendung ist ein Beispiel.</sub>
+  <br><sub><b>Was du siehst, während die KI arbeitet.</b> Sie findet das Feld, tippt, exportiert das Ergebnis, lässt los, sobald du die Maus berührst, und macht weiter, wenn du auf <b>Resume</b> klickst. Gezeichnet vom Overlay-Code von DeskUse; die Anwendung ist ein Beispiel.</sub>
 </p>
 
 <p align="center">
@@ -88,7 +88,7 @@ claude mcp add --transport stdio ^
 
 **5. Eine harmlose erste Aufgabe ausprobieren.** `List my open windows and describe the screen. Do not click anything.` Danach etwas Kleines: `Open Notepad and type "Hello from my AI client".`
 
-**Strg+Alt+F12** stoppt alles; „Resume“ in der Statusanzeige lässt die KI weitermachen. So gestartet (stdio) öffnet der Server keinen Netzwerkport und hat keine Konsole, kein Tray-Symbol und keine Freigabeabfragen. [Grenzen des stdio-Modus][docs-stdio-limits] · [ausführliche Anleitung][docs-quickstart]
+**Strg+Alt+F12** stoppt alles; „Resume“ in der Statusanzeige lässt die KI weitermachen. So gestartet (stdio) öffnet der Server keinen Netzwerkport und hat keine Konsole und kein Tray-Symbol. [Grenzen des stdio-Modus][docs-stdio-limits] · [ausführliche Anleitung][docs-quickstart]
 
 **Stattdessen aus einer gehosteten App** (die Gemini-App, claude.ai, ChatGPT Desktop): Der Server läuft eigenständig, der mitgelieferte Helfer gibt deinem PC eine öffentliche `*.ts.net`-Adresse (Tailscale-Konto nötig), und ein 6-stelliger Kopplungscode, der nur auf deinem PC angezeigt wird, bestätigt jeden neuen Client. Lies vorher [Fernzugriff][docs-remote] und, für die Gemini-App, [wer das derzeit nutzen kann][docs-gemini-who].
 
@@ -168,7 +168,7 @@ Das sind die Standardeinstellungen ([vollständige Tabelle][docs-defaults]).
 
 **Diese Grenzen solltest du vor der Installation kennen**
 
-- **Freigabeabfragen sind standardmäßig aus.** Zum Einschalten braucht es `--strict-approvals` und einen eigenständig laufenden Server: Über stdio kann nichts die Frage anzeigen, daher werden Hochrisikoaktionen nach 60 Sekunden abgelehnt.
+- **Freigabeabfragen sind standardmäßig aus.** Mit `--strict-approvals` fragt vor Hochrisikoaktionen ein Windows-Dialog nach und, wenn der Server eigenständig läuft, auch die Konsole.
 - **Strikte Freigaben decken Dateischreibvorgänge und gewöhnliche Shell-Befehle nie ab.** Ein Skript zu schreiben und dann auszuführen, löst nie eine Abfrage zu seinem Inhalt aus.
 - **„Abgelehnt“ ist ein Musterfilter, keine Sandbox.** Pfade werden so gelesen, wie sie geschrieben sind: `Remove-Item C:\projects\build -Recurse -Force` wird abgelehnt, derselbe Befehl mit `.\build` nicht. Die Systemordner-Regel gilt nur für die Datei-Tools, und manche Regeln schauen nicht in `cmd /c …` oder `powershell -Command …` hinein.
 - **Passwortfelder:** Tastenkombinationen und Einfügen in ein fokussiertes Passwortfeld werden nicht geprüft.
@@ -183,9 +183,9 @@ Das sind die Standardeinstellungen ([vollständige Tabelle][docs-defaults]).
 
 **Übernehmen:** Benutzt du Maus oder Tastatur, während die KI klickt, tippt, scrollt oder zieht, pausiert sie. Nach zehn Sekunden ohne deine Eingabe, die die Statusanzeige herunterzählt, geht die Kontrolle an sie zurück (`control_guard.resume_after_idle_sec` in `config.json`; 0 schaltet das ab). Unterbrichst du sie innerhalb der nächsten 30 Sekunden erneut, wartet sie, bis du „Resume“ drückst.
 
-**Stoppen:** Drücke **Strg+Alt+F12** oder nutze „Emergency stop“ (Not-Stopp) in der Konsole oder im Tray-Menü. Alles hält an, bis du in der Konsole, im Tray-Menü oder in der Statusanzeige „Resume“ drückst; die Statusanzeige erscheint wieder, wenn die KI weitermachen will. Belegt ein anderes Programm die Tastenkombination, funktionieren nur die Schaltflächen; über stdio ist das „Stop“ in der Statusanzeige, nachdem deine Eingabe die KI pausiert hat.
+**Stoppen:** Drücke **Strg+Alt+F12** oder nutze „Stop“ in der Konsole oder „Emergency stop“ (Not-Stopp) im Tray-Menü. Die KI hält in jeder App an, die DeskUse auf diesem Desktop nutzt, bis du in der Konsole, im Tray-Menü oder in der Statusanzeige „Resume“ drückst; die Statusanzeige erscheint wieder, wenn die KI weitermachen will. Belegt ein anderes Programm die Tastenkombination, funktioniert sie nur, während die KI arbeitet.
 
-**Nur ansehen:** Mit `control_guard.look_only: true` sieht die KI den Desktop, aber Eingaben, Fensteränderungen, App-Starts und Schreibzugriffe auf die Zwischenablage werden abgelehnt. Die Shell-, Datei-, Dokument- und Browser-Tools funktionieren weiterhin.
+**Nur ansehen:** Schalte „Look, but do not touch“ im Tray-Menü oder in der Konsole ein (`control_guard.look_only` in `config.json`): Die KI sieht dann den Bildschirm und liest Dateien, Dokumente und Webseiten, ändert aber nichts. Eingaben, Fensteränderungen, Programmstarts, Befehle, Schreibzugriffe auf Dateien und Aktionen im Browser werden abgelehnt.
 
 Lies das, bevor du dich darauf verlässt: [Sicherheitsmodell][docs-security] · [bekannte Einschränkungen][docs-limits] · [SECURITY.md](SECURITY.md) · [Bedrohungsmodell][docs-threat] · [die Kontrolle behalten][docs-control] · [was deinen PC verlässt][docs-privacy] · [strikte Freigaben][docs-strict]
 
@@ -222,7 +222,7 @@ Zuletzt geprüft am 2026-12-03: unsere Spalte aus dem Quellcode, die andere aus 
 |---|---|---|
 | Zu installierende Laufzeitumgebung | Keine: eine native `.exe`; der integrierte Tunnel nutzt eine zweite mitgelieferte `.exe` | Python 3.14+ und `uv` |
 | Öffentliche HTTPS-Adresse integriert | Ja, über einen mitgelieferten Tailscale-Funnel-Sidecar; ein Tailscale-Konto ist nötig | Nicht gefunden |
-| Rückfrage vor riskanten Aktionen | **Standardmäßig aus**; `--strict-approvals` schaltet Abfragen für eine Liste von Hochrisikoaktionen ein (nur im HTTP-Modus) | Ein Zustimmungs-Countdown vor jeder Phase mit KI-Steuerung; ein unbeantworteter Countdown startet die Steuerung |
+| Rückfrage vor riskanten Aktionen | **Standardmäßig aus**; `--strict-approvals` schaltet Abfragen für eine Liste von Hochrisikoaktionen ein | Ein Zustimmungs-Countdown vor jeder Phase mit KI-Steuerung; ein unbeantworteter Countdown startet die Steuerung |
 | Telemetrie | Im Quellcode keine eigene gefunden (2026-12-03); der mitgelieferte Tailscale-Helfer lädt die Client-Logs von Tailscale hoch | Anonyme Nutzungsdaten, standardmäßig an, Opt-out |
 | Historie | Neues Projekt, erstes Release am 2026-12-07 | 21 Releases seit 2025-06; im Connector-Verzeichnis von Claude gelistet |
 

@@ -88,7 +88,7 @@ claude mcp add --transport stdio ^
 
 **5. Comece com uma tarefa segura.** `List my open windows and describe the screen. Do not click anything.` Depois, algo pequeno: `Open Notepad and type "Hello from my AI client".`
 
-**Ctrl+Alt+F12** interrompe tudo; Resume no indicador de status deixa a IA continuar. Iniciado desta forma (stdio), o servidor não abre nenhuma porta de rede e não tem Console, ícone na bandeja nem solicitações de aprovação. [Limites do modo stdio][docs-stdio-limits] · [passo a passo completo][docs-quickstart]
+**Ctrl+Alt+F12** interrompe tudo; Resume no indicador de status deixa a IA continuar. Iniciado desta forma (stdio), o servidor não abre nenhuma porta de rede e não tem Console nem ícone na bandeja. [Limites do modo stdio][docs-stdio-limits] · [passo a passo completo][docs-quickstart]
 
 **Se preferir usar um app hospedado** (o app Gemini, o claude.ai, o ChatGPT para desktop): o servidor é iniciado de forma independente, o programa auxiliar incluído no pacote dá ao seu PC um endereço público `*.ts.net` (requer conta do Tailscale), e um código de pareamento de 6 dígitos, exibido apenas no seu PC, aprova cada novo cliente. Leia antes [acesso remoto][docs-remote] e, no caso do app Gemini, [quem pode usar isso hoje][docs-gemini-who].
 
@@ -168,7 +168,7 @@ Este é o comportamento padrão ([tabela completa][docs-defaults]).
 
 **Conheça estes limites antes de instalar**
 
-- **As solicitações de aprovação vêm desativadas por padrão.** Para ativá-las, é preciso usar `--strict-approvals` e iniciar o servidor de forma independente: via stdio, nada consegue exibir a pergunta, então as ações de alto risco são recusadas após 60 segundos.
+- **As solicitações de aprovação vêm desativadas por padrão.** Com `--strict-approvals`, uma caixa de diálogo do Windows pergunta antes de ações de alto risco, e o Console também pergunta quando o servidor é iniciado de forma independente.
 - **As aprovações estritas nunca cobrem gravações de arquivos nem comandos de shell comuns.** Escrever um script e depois executá-lo nunca gera uma pergunta sobre o conteúdo dele.
 - **"Bloqueado" é um filtro de padrões, não uma sandbox.** Os caminhos são lidos exatamente como foram escritos: `Remove-Item C:\projects\build -Recurse -Force` é bloqueado, mas o mesmo comando com `.\build` não é. A regra das pastas do sistema vale apenas para as ferramentas de arquivo, e algumas regras não olham dentro de `cmd /c …` ou `powershell -Command …`.
 - **Campos de senha:** atalhos de teclado e colar em um campo de senha com foco não são verificados.
@@ -183,9 +183,9 @@ Este é o comportamento padrão ([tabela completa][docs-defaults]).
 
 **Para assumir o controle:** use o mouse ou o teclado enquanto a IA clica, digita, rola ou arrasta, e ela pausa. Depois de dez segundos sem entrada sua, contados regressivamente no indicador, o controle volta para ela (`control_guard.resume_after_idle_sec` no `config.json`; 0 desativa). Se você a interromper de novo nos 30 segundos seguintes, ela espera até você pressionar Resume.
 
-**Para parar:** pressione **Ctrl+Alt+F12** ou use Emergency stop (parada de emergência) no Console ou na bandeja. Tudo fica parado até você pressionar Resume no Console, na bandeja ou no indicador de status, que reaparece quando a IA tenta continuar. Se outro programa já estiver usando o atalho, só os botões funcionam; via stdio, o botão é o Stop do indicador, depois que a sua entrada tiver pausado a IA.
+**Para parar:** pressione **Ctrl+Alt+F12** ou use Stop no Console ou Emergency stop (parada de emergência) na bandeja. A IA para em todos os apps que usam o DeskUse nesta área de trabalho, até você pressionar Resume no Console, na bandeja ou no indicador de status, que reaparece quando a IA tenta continuar. Se outro programa já estiver usando o atalho, ele só funciona enquanto a IA está trabalhando.
 
-**Só olhar:** com `control_guard.look_only: true`, a IA vê a área de trabalho, mas entradas, mudanças em janelas, abertura de apps e gravações na área de transferência são recusadas. As ferramentas de shell, arquivos, documentos e navegador continuam funcionando.
+**Só olhar:** ative "Look, but do not touch" no menu da bandeja ou no Console (`control_guard.look_only` no `config.json`), e a IA vê a tela e lê arquivos, documentos e páginas web, mas não altera nada: não usa o mouse nem o teclado, não mexe em janelas nem em arquivos, não abre programas, não executa comandos e não age no navegador.
 
 Leia antes de confiar nele: [modelo de segurança][docs-security] · [limitações conhecidas][docs-limits] · [SECURITY.md](SECURITY.md) · [modelo de ameaças][docs-threat] · [como manter o controle][docs-control] · [o que sai do seu PC][docs-privacy] · [aprovações estritas][docs-strict]
 
@@ -222,7 +222,7 @@ No PC em que foi medido, uma observação leva de 35 a 45 ms (de 115 a 135 na 2.
 |---|---|---|
 | Runtime a instalar | Nenhum: um `.exe` nativo; o túnel embutido usa um segundo `.exe` incluído no pacote | Python 3.14+ e `uv` |
 | Endereço HTTPS público embutido | Sim, por meio de um sidecar do Tailscale Funnel incluído no pacote; requer conta do Tailscale | Não encontrado |
-| Pergunta antes de ações arriscadas | **Desativado por padrão**; `--strict-approvals` ativa solicitações para uma lista de ações de alto risco (só no modo HTTP) | Uma contagem regressiva de consentimento antes de cada período de controle pela IA; se ninguém responder, o controle começa |
+| Pergunta antes de ações arriscadas | **Desativado por padrão**; `--strict-approvals` ativa solicitações para uma lista de ações de alto risco | Uma contagem regressiva de consentimento antes de cada período de controle pela IA; se ninguém responder, o controle começa |
 | Telemetria | Nenhuma própria encontrada no código-fonte (2026-12-03); o programa auxiliar do Tailscale incluído no pacote envia os logs do cliente Tailscale | Dados de uso anônimos, ativados por padrão, com opção de desativar |
 | Histórico | Projeto novo, primeira release em 2026-12-07 | 21 releases desde 2025-06; listado no diretório de conectores do Claude |
 

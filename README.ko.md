@@ -89,7 +89,7 @@ claude mcp add --transport stdio ^
 
 **5. 안전한 첫 작업을 맡겨 봅니다.** `List my open windows and describe the screen. Do not click anything.` 그다음 간단한 작업을 시켜 봅니다: `Open Notepad and type "Hello from my AI client".`
 
-**Ctrl+Alt+F12**를 누르면 모든 동작이 멈추고, 상태 표시의 Resume을 누르면 AI가 계속합니다. 이렇게(stdio로) 시작하면 서버는 네트워크 포트를 열지 않으며, 콘솔, 트레이 아이콘, 승인 프롬프트가 없습니다. [stdio 모드의 제한][docs-stdio-limits] · [전체 과정][docs-quickstart]
+**Ctrl+Alt+F12**를 누르면 모든 동작이 멈추고, 상태 표시의 Resume을 누르면 AI가 계속합니다. 이렇게(stdio로) 시작하면 서버는 네트워크 포트를 열지 않으며, 콘솔과 트레이 아이콘이 없습니다. [stdio 모드의 제한][docs-stdio-limits] · [전체 과정][docs-quickstart]
 
 **호스팅형 앱에서 연결하려면**(Gemini 앱, claude.ai, ChatGPT 데스크톱 앱) 서버를 단독으로 실행합니다. 함께 들어 있는 헬퍼가 PC에 공개 `*.ts.net` 주소를 부여하고(Tailscale 계정 필요), 새 클라이언트는 PC에만 표시되는 6자리 페어링 코드로 하나씩 승인합니다. 먼저 [원격 접속][docs-remote] 문서를 읽고, Gemini 앱이라면 [현재 사용할 수 있는 사용자][docs-gemini-who]도 확인하세요.
 
@@ -103,7 +103,7 @@ claude mcp add --transport stdio ^
 
 ## AI 클라이언트 연결
 
-서버 자체(stdio, OAuth와 페어링을 사용하는 HTTP, `observe`, `type`, `click`, `--strict-approvals`, 비상 정지)는 **2026-12-07 Windows 11 Build 26200에서 처음부터 끝까지 실기 검증**되었습니다. 클라이언트별 설정 예시는 **벤더 문서를 근거로 한 것**(2026-12-07 확인)이며, 실행 결과 보고를 기다리고 있습니다. [결과를 알려 주세요][docs-report].
+서버 자체(stdio, OAuth와 페어링을 사용하는 HTTP, `observe`, `type`, `click`, `--strict-approvals`, 긴급 정지)는 **2026-12-07 Windows 11 Build 26200에서 처음부터 끝까지 실기 검증**되었습니다. 클라이언트별 설정 예시는 **벤더 문서를 근거로 한 것**(2026-12-07 확인)이며, 실행 결과 보고를 기다리고 있습니다. [결과를 알려 주세요][docs-report].
 
 | 클라이언트와 안내 | 로컬 (stdio) | 원격 (HTTPS + OAuth) |
 |---|---|---|
@@ -169,7 +169,7 @@ claude mcp add --transport stdio ^
 
 **설치하기 전에 알아 둘 한계**
 
-- **승인 프롬프트는 기본적으로 꺼져 있습니다.** 켜려면 `--strict-approvals`를 지정하고 서버를 단독으로 실행해야 합니다. stdio에서는 질문을 표시할 곳이 없으므로 고위험 작업은 60초 뒤 거부됩니다.
+- **승인 프롬프트는 기본적으로 꺼져 있습니다.** `--strict-approvals`를 지정하면 고위험 작업 전에 Windows 대화 상자로 묻고, 서버를 단독으로 실행할 때는 콘솔에서도 묻습니다.
 - **엄격 승인 모드는 파일 쓰기와 일반 셸 명령에는 적용되지 않습니다.** 스크립트를 작성한 뒤 실행해도 그 내용에 대해서는 묻지 않습니다.
 - **"거부"는 패턴 필터이지 샌드박스가 아닙니다.** 경로는 적힌 그대로 읽습니다. `Remove-Item C:\projects\build -Recurse -Force`는 거부되지만, 같은 명령을 `.\build`로 쓰면 거부되지 않습니다. 시스템 폴더 규칙은 파일 도구에만 적용되며, 일부 규칙은 `cmd /c …`나 `powershell -Command …`의 안쪽을 보지 않습니다.
 - **비밀번호 입력란:** 포커스가 있는 입력란으로 보내는 단축키와 붙여 넣기는 검사하지 않습니다.
@@ -184,9 +184,9 @@ claude mcp add --transport stdio ^
 
 **직접 제어:** AI가 클릭, 입력, 스크롤, 드래그하는 동안 마우스나 키보드를 사용하면 AI가 일시 중지됩니다. 사용자의 입력이 10초 동안 없으면(상태 표시에서 카운트다운) 제어권이 AI에게 돌아갑니다(`config.json`의 `control_guard.resume_after_idle_sec`, 0이면 꺼짐). 그 뒤 30초 안에 다시 끼어들면, AI는 사용자가 Resume을 누를 때까지 기다립니다.
 
-**정지:** **Ctrl+Alt+F12**를 누르거나 콘솔 또는 트레이에서 Emergency stop을 사용하세요. 콘솔, 트레이 또는 상태 표시에서 Resume을 누를 때까지 모든 동작이 멈추며, AI가 계속하려 하면 상태 표시가 다시 나타납니다. 다른 프로그램이 이 단축키를 차지하고 있으면 버튼만 동작합니다. stdio에서는 사용자의 입력으로 AI가 일시 중지된 뒤 상태 표시에 나오는 Stop이 그 버튼입니다.
+**정지:** **Ctrl+Alt+F12**를 누르거나, 콘솔의 Stop 또는 트레이의 Emergency stop을 사용하세요. 이 데스크톱에서 DeskUse를 사용하는 모든 앱의 AI가 멈추며, 콘솔, 트레이 또는 상태 표시에서 Resume을 누를 때까지 멈춰 있습니다. AI가 계속하려 하면 상태 표시가 다시 나타납니다. 다른 프로그램이 이 단축키를 차지하고 있으면 AI가 작업하는 동안에만 단축키가 동작합니다.
 
-**보기 전용:** `control_guard.look_only: true`로 설정하면 AI는 데스크톱을 볼 수 있지만 입력, 창 변경, 앱 실행, 클립보드 쓰기는 거부됩니다. 셸, 파일, 문서, 브라우저 도구는 계속 동작합니다.
+**보기 전용:** 트레이 메뉴나 콘솔에서 "Look, but do not touch"를 켜면(`config.json`의 `control_guard.look_only`) AI는 화면을 보고 파일, 문서, 웹 페이지를 읽을 수 있지만 아무것도 바꾸지 않습니다. 입력, 창 변경, 프로그램 실행, 명령 실행, 파일 쓰기, 브라우저 조작은 모두 거부됩니다.
 
 이 도구에 의존하기 전에 읽어 보세요: [보안 모델][docs-security] · [알려진 제한 사항][docs-limits] · [SECURITY.md](SECURITY.md) · [위협 모델][docs-threat] · [제어권 유지][docs-control] · [PC 밖으로 나가는 데이터][docs-privacy] · [엄격 승인 모드][docs-strict]
 
@@ -223,7 +223,7 @@ claude mcp add --transport stdio ^
 |---|---|---|
 | 설치할 런타임 | 없음: 네이티브 `.exe`. 내장 터널은 함께 들어 있는 두 번째 `.exe` 사용 | Python 3.14+, `uv` |
 | 내장 공개 HTTPS 주소 | 예, 함께 들어 있는 Tailscale Funnel 사이드카를 통해 제공. Tailscale 계정 필요 | 찾지 못함 |
-| 위험한 작업 전 확인 | **기본값은 꺼짐**. `--strict-approvals`로 고위험 작업 목록에 대한 프롬프트를 켬(HTTP 모드 전용) | AI가 제어하는 구간마다 시작 전 동의 카운트다운. 응답하지 않으면 제어 시작 |
+| 위험한 작업 전 확인 | **기본값은 꺼짐**. `--strict-approvals`로 고위험 작업 목록에 대한 프롬프트를 켬 | AI가 제어하는 구간마다 시작 전 동의 카운트다운. 응답하지 않으면 제어 시작 |
 | 텔레메트리 | 소스에서 자체 텔레메트리를 찾지 못함(2026-12-03). 함께 들어 있는 Tailscale 헬퍼는 Tailscale 클라이언트 로그를 업로드 | 익명 사용 데이터, 기본 켜짐, 옵트아웃 |
 | 이력 | 신규 프로젝트, 첫 릴리스는 2026-12-07 | 2025-06 이후 릴리스 21회. Claude의 커넥터 디렉터리에 등록됨 |
 

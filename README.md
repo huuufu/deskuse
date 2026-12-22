@@ -84,7 +84,7 @@ claude mcp add --transport stdio ^
 
 **5. Try a safe first task.** `List my open windows and describe the screen. Do not click anything.` Then something small: `Open Notepad and type "Hello from my AI client".`
 
-**Ctrl+Alt+F12** stops everything; Resume in the status pill lets the AI go on. Started this way (stdio), the server opens no network port and has no Console, no tray icon and no approval prompts. [Limits of stdio mode][docs-stdio-limits] · [full walk-through][docs-quickstart]
+**Ctrl+Alt+F12** stops everything; Resume in the status pill lets the AI go on. Started this way (stdio), the server opens no network port and has no Console and no tray icon. [Limits of stdio mode][docs-stdio-limits] · [full walk-through][docs-quickstart]
 
 **From a hosted app instead** (the Gemini app, claude.ai, ChatGPT desktop): the server runs on its own, the bundled helper gives your PC a public `*.ts.net` address (Tailscale account needed), and a 6-digit pairing code, shown only on your PC, approves each new client. Read [remote access][docs-remote] first and, for the Gemini app, [who can use this today][docs-gemini-who].
 
@@ -164,7 +164,7 @@ These are the defaults ([full table][docs-defaults]).
 
 **Know these limits before you install**
 
-- **Approval prompts are off by default.** Turning them on needs `--strict-approvals` and the server running on its own: over stdio nothing can show the question, so high-risk actions are refused after 60 seconds.
+- **Approval prompts are off by default.** With `--strict-approvals` a Windows dialog asks before high-risk actions, and so does the Console when the server runs on its own.
 - **Strict approvals never cover file writes or ordinary shell commands.** Writing a script and then running it never asks about its contents.
 - **"Denied" is a pattern filter, not a sandbox.** Paths are read as written: `Remove-Item C:\projects\build -Recurse -Force` is denied, the same command with `.\build` is not. The system-folder rule covers the file tools only, and some rules do not look inside `cmd /c …` or `powershell -Command …`.
 - **Password fields:** hotkeys and pasting into a focused one are not checked.
@@ -179,9 +179,9 @@ These are the defaults ([full table][docs-defaults]).
 
 **Take over:** use your mouse or keyboard while the AI is clicking, typing, scrolling or dragging, and it pauses. After ten seconds without your input, counted down in the pill, control returns to it (`control_guard.resume_after_idle_sec` in `config.json`; 0 turns this off). If you interrupt it again within the next 30 seconds, it waits until you press Resume.
 
-**Stop it:** press **Ctrl+Alt+F12**, or use Emergency stop in the Console or the tray. Everything halts until you press Resume in the Console, the tray or the pill, which comes back when the AI tries to go on. If another program owns the hotkey, only the buttons work; over stdio that is Stop in the pill, once your input has paused the AI.
+**Stop it:** press **Ctrl+Alt+F12**, or use Stop in the Console or Emergency stop in the tray. The AI halts in every app that uses DeskUse on this desktop, until you press Resume in the Console, the tray or the pill, which comes back when the AI tries to go on. While another program owns the hotkey, it works only while the AI is at work.
 
-**Look only:** with `control_guard.look_only: true` the AI sees the desktop, but input, window changes, app launches and clipboard writes are refused. The shell, file, document and browser tools still work.
+**Look only:** turn on "Look, but do not touch" in the tray menu or the Console (`control_guard.look_only` in `config.json`), and the AI sees the screen and reads files, documents and web pages, but changes nothing: no input, windows, programs, commands or files, and nothing in the browser.
 
 Read before you rely on it: [security model][docs-security] · [known limitations][docs-limits] · [SECURITY.md](SECURITY.md) · [threat model][docs-threat] · [staying in control][docs-control] · [what leaves your PC][docs-privacy] · [strict approvals][docs-strict]
 
@@ -218,7 +218,7 @@ Last checked 2026-12-03: our column from the source code, the other from the pro
 |---|---|---|
 | Runtime to install | None: a native `.exe`; the built-in tunnel uses a second bundled `.exe` | Python 3.14+ and `uv` |
 | Public HTTPS address built in | Yes, through a bundled Tailscale Funnel sidecar; a Tailscale account is needed | Not found |
-| Asking before risky actions | **Off by default**; `--strict-approvals` turns on prompts for a list of high-risk actions (HTTP mode only) | A consent countdown before each period of AI control; an unanswered countdown starts control |
+| Asking before risky actions | **Off by default**; `--strict-approvals` turns on prompts for a list of high-risk actions | A consent countdown before each period of AI control; an unanswered countdown starts control |
 | Telemetry | None of its own found in the source (2026-12-03); the bundled Tailscale helper uploads Tailscale's client logs | Anonymous usage data, on by default, opt-out |
 | Track record | New project, first release on 2026-12-07 | 21 releases since 2025-06; listed in Claude's connector directory |
 

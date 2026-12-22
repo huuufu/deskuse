@@ -84,7 +84,7 @@ claude mcp add --transport stdio ^
 
 **5. 先试一个安全的任务。** `List my open windows and describe the screen. Do not click anything.` 然后试一个小操作：`Open Notepad and type "Hello from my AI client".`
 
-按 **Ctrl+Alt+F12** 让一切停下；按状态条里的“恢复”让 AI 继续。以这种方式（stdio）启动时，服务器不开放网络端口，也没有控制台、托盘图标和审批提示。[stdio 模式的限制][docs-stdio-limits] · [完整教程][docs-quickstart]
+按 **Ctrl+Alt+F12** 让一切停下；按状态条里的“恢复”让 AI 继续。以这种方式（stdio）启动时，服务器不开放网络端口，也没有控制台和托盘图标。[stdio 模式的限制][docs-stdio-limits] · [完整教程][docs-quickstart]
 
 **如果要从云端应用连接**（Gemini 应用、claude.ai、ChatGPT 桌面应用）：服务器单独运行，随包附带的边车程序为你的电脑提供一个公网 `*.ts.net` 地址（需要 Tailscale 账号），每个新客户端都要凭只显示在你电脑上的 6 位配对码获准接入。请先阅读[远程访问][docs-remote]；如果用 Gemini 应用，还要看[目前谁能用][docs-gemini-who]。
 
@@ -164,7 +164,7 @@ claude mcp add --transport stdio ^
 
 **安装之前请了解这些限制**
 
-- **审批提示默认关闭。** 要开启它，需要加上 `--strict-approvals`，并让服务器单独运行：通过 stdio 连接时，没有任何界面能显示询问，所以高风险操作会在 60 秒后被拒绝。
+- **审批提示默认关闭。** 加上 `--strict-approvals` 后，执行高风险操作之前会弹出一个 Windows 对话框来询问你；服务器单独运行时，控制台里也会询问。
 - **严格审批模式从不覆盖写文件和普通的 Shell 命令。** 先写一个脚本再运行它，永远不会就脚本内容询问你。
 - **“拒绝”是按模式过滤，不是沙箱。** 路径按写出来的样子读取：`Remove-Item C:\projects\build -Recurse -Force` 会被拒绝，同一条命令写成 `.\build` 则不会。系统文件夹规则只适用于文件工具，而且有些规则不会检查 `cmd /c …` 或 `powershell -Command …` 里面的内容。
 - **密码框**：向拥有焦点的密码框按快捷键或粘贴，不会被检查。
@@ -179,9 +179,9 @@ claude mcp add --transport stdio ^
 
 **接管**：AI 点击、输入、滚动或拖拽时，你动一下鼠标或键盘，它就暂停。你连续十秒没有任何输入（状态条会倒计时），控制权交还给它（`config.json` 中的 `control_guard.resume_after_idle_sec`；设为 0 关闭此功能）。如果在接下来的 30 秒内再次打断它，它会一直等到你按“恢复”。
 
-**叫停**：按 **Ctrl+Alt+F12**，或者使用控制台或托盘里的“紧急停止”。一切都会停下，直到你在控制台、托盘或状态条里按“恢复”；AI 试图继续时，状态条会重新出现。如果快捷键被其他程序占用，只有按钮可用；通过 stdio 时，可用的是状态条上的“停止”，它要在你的输入让 AI 暂停之后才出现。
+**叫停**：按 **Ctrl+Alt+F12**，或者使用控制台里的“停止”，或托盘里的“紧急停止”。在这个桌面上使用 DeskUse 的所有应用里，AI 都会停下，直到你在控制台、托盘或状态条里按“恢复”；AI 试图继续时，状态条会重新出现。如果快捷键被其他程序占用，它只在 AI 工作时有效。
 
-**只看不动**：设置 `control_guard.look_only: true` 后，AI 能看到桌面，但输入、窗口改动、启动应用和写入剪贴板都会被拒绝。Shell、文件、文档和浏览器工具照常可用。
+**只看不动**：在托盘菜单或控制台里开启“只看不动”（即 `config.json` 中的 `control_guard.look_only`）后，AI 能看屏幕，也能读取文件、文档和网页，但什么都不改：不输入、不改动窗口、不启动程序、不运行命令、不写文件，也不操作浏览器。
 
 在依赖它之前，请先阅读：[安全模型][docs-security] · [已知限制][docs-limits] · [SECURITY.md](SECURITY.md) · [威胁模型][docs-threat] · [保持掌控][docs-control] · [哪些数据会离开你的电脑][docs-privacy] · [严格审批模式][docs-strict]
 
@@ -218,7 +218,7 @@ claude mcp add --transport stdio ^
 |---|---|---|
 | 需要安装的运行时 | 无：原生 `.exe`；内置隧道使用随包附带的第二个 `.exe` | Python 3.14+ 和 `uv` |
 | 内置公网 HTTPS 地址 | 有，通过随包附带的 Tailscale Funnel 边车程序；需要 Tailscale 账号 | 未找到 |
-| 高风险操作前先询问 | **默认关闭**；`--strict-approvals` 为高风险清单上的操作开启提示（仅限 HTTP 模式） | 每次 AI 开始控制前有同意倒计时；倒计时无人应答则开始控制 |
+| 高风险操作前先询问 | **默认关闭**；`--strict-approvals` 为高风险清单上的操作开启提示 | 每次 AI 开始控制前有同意倒计时；倒计时无人应答则开始控制 |
 | 遥测 | 源代码中未发现它自己的遥测（2026-12-03）；随包附带的 Tailscale 边车程序会上传 Tailscale 的客户端日志 | 匿名使用数据，默认开启，可选择关闭 |
 | 过往记录 | 新项目，2026-12-07 首次发布 | 自 2025-06 起发布 21 个版本；已列入 Claude 的连接器目录 |
 
