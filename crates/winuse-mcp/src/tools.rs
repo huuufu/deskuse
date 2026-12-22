@@ -2261,7 +2261,7 @@ mod tests {
         make_registry_with(AppConfig::default())
     }
 
-    fn make_registry_with(cfg: AppConfig) -> (Arc<ToolRegistry>, Arc<RuntimeState>) {
+    pub(super) fn make_registry_with(cfg: AppConfig) -> (Arc<ToolRegistry>, Arc<RuntimeState>) {
         let runtime = RuntimeState::new(IsolationMode::Host);
         runtime.set_hands_off(true);
         let policy = Arc::new(PolicyEngine::from_default());

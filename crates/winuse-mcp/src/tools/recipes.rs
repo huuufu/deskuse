@@ -25,6 +25,9 @@ pub(crate) struct Recipe {
     /// The window all steps are about, unless a step says otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_window: Option<String>,
+    /// Whether they were carried out in the background, when the batch said so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<bool>,
     pub steps: Vec<Value>,
 }
 
@@ -362,10 +365,12 @@ impl ToolRegistry {
             return Ok((args, None));
         }
         let mut window = text("target_window");
+        let mut background = args.get("background").and_then(Value::as_bool);
         let steps = match &from {
             Some(name) => {
                 let recipe = self.recipes().load(name)?;
                 window = window.or(recipe.target_window);
+                background = background.or(recipe.background);
                 recipe.steps
             }
             None => args
@@ -400,6 +405,7 @@ impl ToolRegistry {
                 Some(Recipe {
                     name,
                     target_window: window.clone(),
+                    background,
                     steps: steps.clone(),
                 })
             }
@@ -410,6 +416,9 @@ impl ToolRegistry {
             map.insert("steps".into(), json!(run));
             if let Some(window) = window {
                 map.insert("target_window".into(), json!(window));
+            }
+            if let Some(background) = background {
+                map.insert("background".into(), json!(background));
             }
         }
         Ok((args, keep))
@@ -429,6 +438,7 @@ mod tests {
         Recipe {
             name: "Export report".into(),
             target_window: Some("Ledger".into()),
+            background: None,
             steps: vec![
                 json!({"action": "click", "find": "Export"}),
                 json!({"action": "type", "find": "Month", "text": "{{month}} {{ year }}", "clear_first": true}),
@@ -496,6 +506,40 @@ mod tests {
             assert!(recipes.file(bad).is_err(), "{bad}");
         }
         std::fs::remove_dir_all(recipes.dir.parent().unwrap()).unwrap();
+    }
+
+    /// Steps that had worked behind the person's window took their mouse and keyboard the next
+    /// time.
+    #[test]
+    fn steps_run_where_they_ran_when_they_were_kept() {
+        let dir = std::env::temp_dir().join(format!("deskuse-behind-{}", uuid::Uuid::new_v4()));
+        let (reg, _rt) = super::super::tests::make_registry_with(AppConfig {
+            data_dir: dir.display().to_string(),
+            ..Default::default()
+        });
+        let runs = |args: Value| {
+            let (run, keep) = reg.batch_to_run(&args).unwrap();
+            if let Some(recipe) = keep {
+                reg.recipes().save(&recipe).unwrap();
+            }
+            run.get("background").cloned()
+        };
+        let steps = json!([{"action": "click", "find": "Export"}]);
+        let kept = |name: &str| json!({"save_as": name, "steps": steps});
+        let mut quiet = kept("behind");
+        quiet["background"] = json!(true);
+        assert_eq!(runs(quiet), Some(json!(true)));
+        assert_eq!(runs(json!({"recipe": "behind"})), Some(json!(true)));
+        // Unless the call wants it otherwise this time.
+        let here = json!({"recipe": "behind", "background": false});
+        assert_eq!(runs(here), Some(json!(false)));
+        // What the batch had left open stays open, also in a recipe from an older version.
+        assert_eq!(runs(kept("open")), None);
+        assert_eq!(runs(json!({"recipe": "open"})), None);
+        assert!(!json!(reg.recipes().load("open").unwrap())
+            .to_string()
+            .contains("background"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
