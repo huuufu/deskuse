@@ -405,7 +405,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the control seemed to be another one. With strict approvals, a click at a point
   there is rated by the name of the entry or the button now.
 - `INPUT_BLOCKED` while a program that runs as administrator is in front: Windows
-  drops all input then, and every action reported success.
+  drops all input then, and every action reported success. When nobody has used
+  the PC for ten seconds, an action with `target_window` takes the front for it,
+  so that a forgotten window, or a hidden one, does not stop the work.
 - Password fields that a search for controls had not reached stayed visible in
   the picture of `observe`, and their content could be read by the text
   recognition.

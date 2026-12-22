@@ -6,6 +6,8 @@ use winuse_common::{MonitorInfo, Rect, WindowInfo};
 #[cfg(windows)]
 use crate::input::vk_input;
 #[cfg(windows)]
+use crate::rights::{may_take_the_front_from, rights_of, with_the_front, Rights};
+#[cfg(windows)]
 use windows::core::PWSTR;
 #[cfg(windows)]
 use windows::Win32::Foundation::{
@@ -552,7 +554,7 @@ pub fn monitor_of_window(hwnd_val: isize) -> Option<i32> {
 }
 
 #[cfg(windows)]
-unsafe fn is_hwnd_owned_by_hwnd(candidate: HWND, ancestor: HWND) -> bool {
+pub(crate) unsafe fn is_hwnd_owned_by_hwnd(candidate: HWND, ancestor: HWND) -> bool {
     if candidate.0.is_null() || ancestor.0.is_null() {
         return false;
     }
@@ -1375,20 +1377,33 @@ pub fn focus_window(hwnd_val: isize) -> bool {
             return true;
         }
 
+        let bring = || {
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_TOP,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+            );
+            SetForegroundWindow(hwnd).as_bool()
+                || is_window_same_app_foreground(hwnd.0 as isize, target_pid)
+        };
+        let rights = rights_of(foreground_window());
+        // The key below counts as input, too.
+        let may_take = may_take_the_front_from(rights);
+        let take = || may_take && with_the_front(bring).unwrap_or(false);
+        // Input does not reach a program with more rights.
+        if rights == Rights::More {
+            return take();
+        }
+
         // 2. Fallback: light Alt key tap releases Windows foreground lock safely.
         let inputs = [vk_input(VK_MENU, false), vk_input(VK_MENU, true)];
         SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-        let _ = SetWindowPos(
-            hwnd,
-            HWND_TOP,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
-        );
-        SetForegroundWindow(hwnd).as_bool()
-            || is_window_same_app_foreground(hwnd.0 as isize, target_pid)
+        // 3. A setting of the session can hold the lock for ever.
+        bring() || take()
     }
 }
 

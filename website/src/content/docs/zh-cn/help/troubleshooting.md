@@ -99,7 +99,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 **解决**：把另一个窗口切到最前面，解锁桌面，或者答复 UAC 提示，然后让 AI 重试。**原因**：Windows 没有让鼠标或键盘输入通过。有三种情况：
 
-- `The window in front belongs to '…', which runs with administrator rights, …`：这样的窗口在最前面时，无论输入指向哪里，Windows 都会丢弃没有管理员权限的程序发出的输入。查看仍然可用，[在后台](../guides/work-in-background.md)操作其他窗口也可以。以管理员身份启动 DeskUse 可以解除这个限制，但那样 AI 启动的一切也都会以管理员身份运行。
+- `The window in front belongs to '…', which runs with administrator rights, …`：这样的窗口在最前面时，无论输入指向哪里，Windows 都会丢弃没有管理员权限的程序发出的输入。查看仍然可用，[在后台](../guides/work-in-background.md)操作其他窗口也可以。如果 10 秒内没有人使用电脑，指定了其他窗口的操作会自动把那个窗口带到最前面。这个窗口也可能是你看不见的：有些程序会留一个隐藏的窗口在最前面，这时点击任意其他窗口即可。以管理员身份启动 DeskUse 可以解除这个限制，但那样 AI 启动的一切也都会以管理员身份运行。
 - `Windows did not take the mouse or keyboard input. …`：桌面已锁定或已断开、正在显示 UAC 提示，或者另一个程序阻止了输入。
 - `'…' runs with administrator rights, and Windows lets no program without them use its windows. …`：AI 想在后台操作这类程序的窗口。这一步请你自己来做。
 

@@ -35,7 +35,7 @@ use crate::dpi::{foreground_window, is_window_answering, main_window_of, pid_of}
 use crate::guards::{is_since, last_input, left_since, sent_unseen};
 use crate::input::INPUT_TAG;
 use crate::neighbours::{has_the_turn, take_turn};
-use crate::rights::has_more_rights;
+use crate::rights::{rights_of, Rights};
 
 /// So long after an action its program may still come forward because of it.
 const AFTER_AN_ACTION: Duration = Duration::from_millis(1_500);
@@ -497,7 +497,7 @@ impl Desk for Screen {
     fn was_left(&self, window: Window, tick: u32, may_open: bool) -> bool {
         // Windows shows the guard nothing of what a person does in a window with more rights.
         // Then, and where there is no guard, any input may have taken them somewhere else.
-        let is_seen = !has_more_rights(window.hwnd);
+        let is_seen = rights_of(window.hwnd) == Rights::NoMore;
         let watched = is_seen.then(|| left_since(window.main, tick, may_open));
         watched
             .flatten()

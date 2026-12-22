@@ -5,8 +5,10 @@
 //! aimed. `SendInput` reports success all the same, so this has to be looked up.
 
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, POINT};
+use windows::core::w;
+use windows::Win32::Foundation::{CloseHandle, COLORREF, HANDLE, HWND, POINT};
 use windows::Win32::Security::{
     GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenIntegrityLevel,
     TokenUIAccess, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
@@ -14,15 +16,23 @@ use windows::Win32::Security::{
 use windows::Win32::System::StationsAndDesktops::{
     CloseDesktop, OpenInputDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS,
 };
+use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId,
+    CreateWindowExW, DestroyWindow, GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId,
+    SetLayeredWindowAttributes, ShowWindow, LWA_ALPHA, SW_RESTORE, SW_SHOWMINNOACTIVE,
+    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use winuse_common::{WinUseError, WinUseResult, WindowInfo};
 
 use crate::dpi::get_window_info;
+use crate::guards::last_input;
+
+/// So long nobody has used the PC before the front is taken from a program with more rights. The
+/// input hooks see nothing of what a person does there.
+const LEFT_ALONE_AFTER: Duration = Duration::from_secs(10);
 
 /// The window in front, when it belongs to a program with more rights than this one.
 pub fn window_out_of_reach() -> Option<WindowInfo> {
@@ -33,31 +43,48 @@ pub fn window_out_of_reach() -> Option<WindowInfo> {
         .flatten()
 }
 
+/// What the program of a window may do, compared with this one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Rights {
+    More,
+    /// Windows does not tell. It is a program of another account, one that was started with the
+    /// password of an administrator for example.
+    Unknown,
+    NoMore,
+}
+
 /// Whether the program of a window has more rights than this one. Windows drops its input then,
 /// and the messages that are sent to it.
 pub fn has_more_rights(hwnd: isize) -> bool {
+    rights_of(hwnd) == Rights::More
+}
+
+pub(crate) fn rights_of(hwnd: isize) -> Rights {
     let Some((own, exempt)) = own_rights() else {
-        return false;
+        return Rights::Unknown;
     };
     if exempt {
-        return false;
+        return Rights::NoMore;
     }
     // SAFETY: plain calls; the process handle is closed again.
     let theirs = unsafe {
         let mut pid = 0;
         GetWindowThreadProcessId(HWND(hwnd as *mut std::ffi::c_void), Some(&mut pid));
         if pid == 0 {
-            return false;
+            return Rights::NoMore;
         }
         let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return false;
+            return Rights::Unknown;
         };
         let level = integrity_level(process);
         let _ = CloseHandle(process);
         level
     };
     // A program that does not even let its level be read is a protected one.
-    theirs.is_none_or(|level| level > own)
+    match theirs.is_none_or(|level| level > own) {
+        true => Rights::More,
+        false => Rights::NoMore,
+    }
 }
 
 /// Why this desktop cannot be used now, in words for the model; `None` when it can. Looking
@@ -89,6 +116,42 @@ pub fn desktop_out_of_use() -> Option<String> {
     })
 }
 
+/// Whether the front may be taken from the window that has it, whatever Windows says. What a
+/// person does in a program with more rights is seen by nobody here, so it keeps the front until
+/// the PC was left alone for a while.
+pub(crate) fn may_take_the_front_from(rights: Rights) -> bool {
+    // SAFETY: a plain call.
+    let now = unsafe { GetTickCount() };
+    let idle = last_input().map(|last| now.wrapping_sub(last));
+    rights == Rights::NoMore
+        || idle.is_some_and(|ms| u128::from(ms) >= LEFT_ALONE_AFTER.as_millis())
+}
+
+/// Do something while this process has the front. Windows gives it to nobody who asks while a
+/// program with more rights has it, or for as long as a setting of the session says. But a window
+/// that is restored gets it: a small one of our own, which nobody can see.
+pub fn with_the_front<T>(act: impl FnOnce() -> T) -> Option<T> {
+    // SAFETY: the window belongs to this thread and is gone at the end.
+    unsafe {
+        let style = WS_EX_TOOLWINDOW | WS_EX_LAYERED;
+        let (class, name) = (w!("Static"), w!("DeskUse"));
+        let own = CreateWindowExW(
+            style, class, name, WS_POPUP, 0, 0, 1, 1, None, None, None, None,
+        );
+        let own = own.ok()?;
+        let _ = SetLayeredWindowAttributes(own, COLORREF(0), 0, LWA_ALPHA);
+        let _ = ShowWindow(own, SW_SHOWMINNOACTIVE);
+        let _ = ShowWindow(own, SW_RESTORE);
+        let until = Instant::now() + Duration::from_millis(50);
+        while GetForegroundWindow() != own && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let done = (GetForegroundWindow() == own).then(act);
+        let _ = DestroyWindow(own);
+        done
+    }
+}
+
 /// Fails when input could not arrive anywhere, and says what can be done about it.
 pub fn ensure_input_arrives() -> WinUseResult<()> {
     match window_out_of_reach() {
@@ -97,8 +160,10 @@ pub fn ensure_input_arrives() -> WinUseResult<()> {
             "The window in front belongs to '{}', which runs with administrator rights, and \
              Windows drops all mouse and keyboard input from programs without them. Nothing was \
              sent. The person can bring another window to the front, or start DeskUse as \
-             administrator.",
-            front.process_name
+             administrator. When nobody has used the PC for {} seconds, a call with \
+             'target_window' takes the front by itself.",
+            front.process_name,
+            LEFT_ALONE_AFTER.as_secs()
         ))),
     }
 }

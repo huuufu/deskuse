@@ -99,7 +99,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 **対処法：** 別のウィンドウを前面に出すか、デスクトップのロックを解除するか、UAC の確認に応答してから、AI にもう一度試させます。**原因：** Windows がマウスやキーボードの入力を通しませんでした。次の 3 つの場合があります。
 
-- `The window in front belongs to '…', which runs with administrator rights, …`：そのようなウィンドウが前面にある間、Windows は、入力の宛先がどこであっても、管理者権限のないプログラムからの入力を捨てます。画面を見ることと、別のウィンドウを[バックグラウンド](../guides/work-in-background.md)で操作することはできます。DeskUse を管理者として起動すればこの制限はなくなりますが、AI が起動するものもすべて管理者として実行されるようになります。
+- `The window in front belongs to '…', which runs with administrator rights, …`：そのようなウィンドウが前面にある間、Windows は、入力の宛先がどこであっても、管理者権限のないプログラムからの入力を捨てます。画面を見ることと、別のウィンドウを[バックグラウンド](../guides/work-in-background.md)で操作することはできます。10 秒間だれもパソコンに触れていなければ、別のウィンドウを指定した操作は、そのウィンドウを自動的に前面に出します。目に見えないウィンドウを前面に残すプログラムもあります。その場合は、ほかのウィンドウをクリックしてください。DeskUse を管理者として起動すればこの制限はなくなりますが、AI が起動するものもすべて管理者として実行されるようになります。
 - `Windows did not take the mouse or keyboard input. …`：デスクトップがロックまたは切断されている、UAC の確認が表示されている、またはほかのプログラムが入力をブロックしています。
 - `'…' runs with administrator rights, and Windows lets no program without them use its windows. …`：AI が、そのようなプログラムのウィンドウをバックグラウンドで使おうとしました。この手順は自分で行ってください。
 

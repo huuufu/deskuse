@@ -35,10 +35,10 @@ use winuse_common::{
 };
 use winuse_win32::overlay::{covered_rects, start_live_overlay, step_aside};
 use winuse_win32::{
-    capture_screen_or_window, focus_window, init_dpi_awareness, send_hotkey, send_mouse_click,
-    send_mouse_drag, send_mouse_move, send_mouse_scroll, send_unicode_text, wait_for_change,
-    wait_until_settled, watch_from_now, window_from_point, ClickStyle, DesktopGuardHandle,
-    Patience, Settled,
+    capture_screen_or_window, focus_window, get_foreground_window_info, get_window_info,
+    init_dpi_awareness, send_hotkey, send_mouse_click, send_mouse_drag, send_mouse_move,
+    send_mouse_scroll, send_unicode_text, wait_for_change, wait_until_settled, watch_from_now,
+    window_from_point, with_the_front, ClickStyle, DesktopGuardHandle, Patience, Settled,
 };
 
 /// The desktop, for one test at a time, with the guards of a running server.
@@ -460,6 +460,26 @@ fn everything_comes_to_its_place_while_something_pulls_at_the_pointer() {
     let mut wheel = got.clone();
     wheel.retain(|g| matches!(g, Got::Wheel(..)));
     assert_eq!(wheel, vec![Got::Wheel(120, 600, 400); 9]);
+}
+
+/// Windows refuses the front to everybody who asks for it while a program with more rights has
+/// it, and in some sessions always. A window that is restored gets it all the same.
+#[test]
+#[ignore = "takes the front of the real desktop"]
+fn the_front_can_be_had_without_asking_for_it() {
+    let (_turn, _) = desktop();
+    let front = || get_foreground_window_info().map(|w| (w.hwnd, w.pid));
+    let before = front();
+    let started = Instant::now();
+    let ours = with_the_front(front).expect("the front");
+    println!("the front: {:.1} ms", ms(started));
+    assert_eq!(ours.map(|(_, pid)| pid), Some(std::process::id()));
+    assert_ne!(ours, before);
+    // The window that it took is gone, and the front is handed on.
+    assert!(ours.and_then(|(hwnd, _)| get_window_info(hwnd)).is_none());
+    let window = Window::open();
+    assert!(with_the_front(|| focus_window(window.hwnd)) == Some(true));
+    assert_eq!(front().map(|(hwnd, _)| hwnd), Some(window.hwnd));
 }
 
 #[test]

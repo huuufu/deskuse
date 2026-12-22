@@ -99,7 +99,7 @@ If the command starts, it prints log lines and waits; end it with <kbd>Ctrl</kbd
 
 **Fix:** bring another window to the front, unlock the desktop, or answer the UAC prompt; then let the AI try again. **Why:** Windows did not let the mouse or keyboard input through. There are three cases:
 
-- `The window in front belongs to '…', which runs with administrator rights, …`: Windows drops the input of programs without administrator rights while such a window is in front, wherever it is aimed. Looking still works, and so does working [in the background](../guides/work-in-background.md) in another window. Starting DeskUse as administrator would lift this, but then everything the AI starts runs as administrator too.
+- `The window in front belongs to '…', which runs with administrator rights, …`: Windows drops the input of programs without administrator rights while such a window is in front, wherever it is aimed. Looking still works, and so does working [in the background](../guides/work-in-background.md) in another window. When nobody has used the PC for ten seconds, an action that names another window brings that one to the front by itself. The window can also be one that you do not see: some programs keep a hidden one. Click on any other window then. Starting DeskUse as administrator would lift this, but then everything the AI starts runs as administrator too.
 - `Windows did not take the mouse or keyboard input. …`: the desktop is locked or disconnected, shows a UAC prompt, or another program blocks input.
 - `'…' runs with administrator rights, and Windows lets no program without them use its windows. …`: the AI wanted to use the window of such a program in the background. Do this step yourself.
 

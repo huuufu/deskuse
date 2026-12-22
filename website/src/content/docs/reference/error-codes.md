@@ -285,7 +285,7 @@ The action `find` does not end with this code. It answers with `"found": 0`, and
 
 | Message begins | Cause | What you can do |
 | --- | --- | --- |
-| `The window in front belongs to '<program>', which runs with administrator rights` | Windows drops all input from programs with fewer rights while such a window is in front, wherever the input is aimed. Nothing was sent. | Bring another window to the front, or start DeskUse as administrator. A window behind it can be used [in the background](./tools.md#working-in-the-background). |
+| `The window in front belongs to '<program>', which runs with administrator rights` | Windows drops all input from programs with fewer rights while such a window is in front, wherever the input is aimed. Nothing was sent. | Bring another window to the front, or start DeskUse as administrator. When nobody has used the PC for ten seconds, a call with `target_window` takes the front by itself. A window behind it can be used [in the background](./tools.md#working-in-the-background). |
 | `'<program>' runs with administrator rights, and Windows lets no program without them use its windows.` | The call wanted to use the window of such a program in the background. Nothing was done. | Do this step yourself, or start DeskUse as administrator. |
 | `Windows did not take the mouse or keyboard input.` | The desktop is locked or disconnected, shows a UAC prompt, or another program blocks input. | Unlock the PC, open the Remote Desktop window again, or answer the prompt. |
 
