@@ -146,6 +146,29 @@ impl Canvas {
         }
     }
 
+    /// Take away what is painted in `area`: `part` says how much of it at each pixel.
+    pub fn erase(&mut self, area: Area, part: impl Fn(f32, f32) -> f32) {
+        let (x0, y0) = (area.left.max(0.0) as usize, area.top.max(0.0) as usize);
+        let x1 = (area.right.ceil().max(0.0) as usize).min(self.width);
+        let y1 = (area.bottom.ceil().max(0.0) as usize).min(self.height);
+        for y in y0..y1 {
+            let row = &mut self.px[y * self.width..(y + 1) * self.width];
+            for (x, dst) in row.iter_mut().enumerate().take(x1).skip(x0) {
+                let keep = 1.0 - part(x as f32 + 0.5, y as f32 + 0.5).clamp(0.0, 1.0);
+                *dst = dst.map(|v| v * keep);
+            }
+        }
+    }
+
+    /// The pixels as 8-bit BGRA with straight alpha, as icons have them.
+    pub fn straight_bgra(&self) -> Vec<u8> {
+        let straight = |[b, g, r, a]: &[f32; 4]| {
+            let un = if *a > 0.0 { 1.0 / a } else { 0.0 };
+            [b * un, g * un, r * un, *a].map(|v| quantize(v, 0.0))
+        };
+        self.px.iter().flat_map(straight).collect()
+    }
+
     /// Paint a coverage mask (text) in one colour with its top left corner at `x`, `y`. Whole
     /// pixels only: a mask is already anti-aliased, and moving it by a fraction blurs it.
     pub fn mask(&mut self, x: i32, y: i32, width: usize, coverage: &[u8], color: Rgba) {

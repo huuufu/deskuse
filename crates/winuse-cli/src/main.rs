@@ -671,11 +671,17 @@ async fn main() -> Result<()> {
             let shutdown_notify = Arc::new(tokio::sync::Notify::new());
             let _tray = if !no_tray {
                 let notify_exit = Arc::clone(&shutdown_notify);
+                let look_only_state = Arc::clone(&state);
                 Some(SystemTrayHandle::start(
                     Arc::clone(&runtime),
                     TrayCallbacks {
                         local_ui_url: local_ui.clone(),
                         local_mcp_fallback_url: local_mcp_fallback,
+                        set_look_only: Arc::new(move |on| {
+                            if let Err(e) = look_only_state.console.settings().set_look_only(on) {
+                                tracing::error!("look only from the tray menu: {e:#}");
+                            }
+                        }),
                         on_exit: Arc::new(move || {
                             notify_exit.notify_waiters();
                         }),

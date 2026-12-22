@@ -394,6 +394,12 @@ impl RuntimeState {
         }
     }
 
+    /// Whether the AI has worked with the desktop within this time.
+    pub fn desktop_used_within(&self, time: Duration) -> bool {
+        let used = self.desktop_used_ms.load(Ordering::SeqCst);
+        used > 0 && self.now_ms().saturating_sub(used) <= time.as_millis() as u64
+    }
+
     pub fn guards_are_awake(&self) -> bool {
         self.guards_awake.load(Ordering::SeqCst)
     }

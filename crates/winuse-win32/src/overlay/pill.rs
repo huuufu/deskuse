@@ -156,7 +156,7 @@ fn draw_piece(
 ) -> Option<(Button, Area)> {
     let cx = x + w / 2.0;
     match piece {
-        Piece::Mark => mark(c, x, cy - w / 2.0, w, strength),
+        Piece::Mark => mark(c, x, cy - w / 2.0, w, strength, AMBER),
         Piece::Live(phase) => {
             let r = 3.4 * s;
             let ring = r + 6.5 * s * (1.0 - phase);
@@ -290,7 +290,14 @@ fn draw_piece(
 
 /// The DeskUse mark as in `assets/brand/favicon.svg` (the drawing for 16 to 24 pixels), in a
 /// box of `side` pixels.
-fn mark(c: &mut Canvas, left: f32, top: f32, side: f32, strength: f32) {
+pub(crate) fn mark(
+    c: &mut Canvas,
+    left: f32,
+    top: f32,
+    side: f32,
+    strength: f32,
+    frame_color: Rgba,
+) {
     const POINTER: [(f32, f32); 6] = [
         (2.0, 2.0),
         (10.0, 4.5),
@@ -315,7 +322,7 @@ fn mark(c: &mut Canvas, left: f32, top: f32, side: f32, strength: f32) {
         let frame = tile.max(-hole).max(open);
         PAPER
             .fade(cover(polygon(x, y, &POINTER) * unit))
-            .over(AMBER.fade(cover(frame * unit)))
+            .over(frame_color.fade(cover(frame * unit)))
             .over(INK.fade(cover(tile * unit)))
             .fade(strength)
     });

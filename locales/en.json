@@ -663,6 +663,7 @@
   "settings.err.file": "The settings file could not be read or written: {why}",
 
   "tray.state.ready": "Ready",
+  "tray.state.look_only": "Ready, the AI may only look",
   "tray.state.busy": "AI in control",
   "tray.state.human_takeover": "Paused, you are in control",
   "tray.state.user_yielded": "Paused by your input",
@@ -681,6 +682,7 @@
   "tray.menu.takeover": "Pause AI",
   "tray.menu.resume": "Resume AI control",
   "tray.menu.estop": "Emergency stop (Ctrl+Alt+F12)",
+  "tray.menu.look_only": "Look, but do not touch",
   "tray.menu.autostart": "Start at Windows sign-in",
   "tray.menu.exit": "Exit DeskUse",
 

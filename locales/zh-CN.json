@@ -663,6 +663,7 @@
   "settings.err.file": "无法读取或写入设置文件：{why}",
 
   "tray.state.ready": "就绪",
+  "tray.state.look_only": "就绪，AI 只能看",
   "tray.state.busy": "AI 正在控制",
   "tray.state.human_takeover": "已暂停（人工接管）",
   "tray.state.user_yielded": "已暂停（人工让位）",
@@ -681,6 +682,7 @@
   "tray.menu.takeover": "暂停 AI",
   "tray.menu.resume": "恢复 AI 控制",
   "tray.menu.estop": "紧急停止 (Ctrl+Alt+F12)",
+  "tray.menu.look_only": "只看不动",
   "tray.menu.autostart": "登录 Windows 时启动",
   "tray.menu.exit": "退出 DeskUse",
 

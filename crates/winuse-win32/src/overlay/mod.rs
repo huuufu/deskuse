@@ -18,6 +18,7 @@ mod paint;
 mod pill;
 pub mod preview;
 mod scene;
+mod sign;
 mod stage;
 mod text;
 mod theme;
@@ -27,3 +28,4 @@ mod wording;
 
 #[cfg(windows)]
 pub use host::{covered_rects, start_live_overlay, step_aside, StepAside};
+pub use sign::{icon_pixels, Sign};

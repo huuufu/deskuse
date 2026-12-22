@@ -663,6 +663,7 @@
   "settings.err.file": "設定ファイルを読み書きできませんでした: {why}",
 
   "tray.state.ready": "待機中",
+  "tray.state.look_only": "待機中（AI は見るだけ）",
   "tray.state.busy": "AI が操作中",
   "tray.state.human_takeover": "一時停止中（手動操作）",
   "tray.state.user_yielded": "一時停止中（ユーザー操作優先）",
@@ -681,6 +682,7 @@
   "tray.menu.takeover": "AI を一時停止",
   "tray.menu.resume": "AI 制御を再開",
   "tray.menu.estop": "緊急停止 (Ctrl+Alt+F12)",
+  "tray.menu.look_only": "見るだけで操作しない",
   "tray.menu.autostart": "Windows へのサインイン時に起動",
   "tray.menu.exit": "DeskUse を終了",
 

@@ -91,6 +91,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the AI wants to use marked on the picture. The request and why DeskUse asks
   are in the language of the page. A denial can carry a reason for the AI.
   "Allow similar" can be ended early.
+- The icon in the notification area says who is in control: its frame is amber
+  while the AI is, and it has a badge while the AI is paused or stopped. It was
+  the empty window that Windows shows for programs without an icon. It comes
+  back when the Explorer has crashed.
+- The tray menu begins with the state, offers only what can be done at the
+  moment, and has "Look, but do not touch".
 - A first start opens on Connect, waits for the client and moves on to the live
   view when it arrives.
 - Command palette (Ctrl+K) and keyboard shortcuts (`?` lists them). No key

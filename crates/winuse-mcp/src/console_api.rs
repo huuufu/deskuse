@@ -53,6 +53,10 @@ impl ConsoleContext {
         }
     }
 
+    pub fn settings(&self) -> &SettingsStore {
+        &self.settings
+    }
+
     /// End the open event streams, and every one that is opened from now on. A response that
     /// never ends would keep the server from shutting down.
     pub fn end_streams(&self) {

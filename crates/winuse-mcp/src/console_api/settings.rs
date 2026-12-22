@@ -377,6 +377,18 @@ impl SettingsStore {
         field.live && self.apply.is_some()
     }
 
+    /// Let the AI only look, or act again, as the person has chosen in the tray menu.
+    pub fn set_look_only(&self, look_only: bool) -> Result<()> {
+        let mut changes = Map::new();
+        changes.insert("control_guard.look_only".into(), look_only.into());
+        self.change(Changes(changes))
+            .map(|_| ())
+            .map_err(|refused| {
+                let why = refused.values().map(|why| why.text(Locale::EN));
+                anyhow::anyhow!(why.collect::<Vec<_>>().join(" "))
+            })
+    }
+
     /// The guard settings that are in force.
     pub(super) fn running_guards(&self) -> ControlGuardConfig {
         guards_of(&self.running.lock())
