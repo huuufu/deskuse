@@ -59,7 +59,7 @@ async function post(path, body, busyBtn, refused) {
   let failure = 'web.toast.failed';
   try {
     const r = await fetch(path, { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body), signal: TAKES_LONG.test(path) ? null : AbortSignal.timeout(ANSWER_MS) });
-    if (r.status === 403) { setToken(''); showLock('web.lock.err_session_invalid'); return null; }
+    if (r.status === 403) { setToken(''); showLock('web.lock.err_session_invalid'); failure = ''; }
     if (r.ok) {
       answer = {};
       try { answer = await r.json(); } catch (_) {}
@@ -72,11 +72,11 @@ async function post(path, body, busyBtn, refused) {
     }
   } catch (e) {
     failure = e.name === 'TimeoutError' ? 'web.toast.no_answer' : 'web.lock.err_unreachable';
-  } finally {
-    if (busyBtn) { busyBtn.removeAttribute('aria-busy'); settle(own); }
   }
-  if (!answer) toast(failure, 'error');
-  await refreshStatus();
+  if (!answer && failure) toast(failure, 'error');
+  if (failure) await refreshStatus();
+  // Not before the page shows what the answer means: until then a second click means the same.
+  if (busyBtn) { busyBtn.removeAttribute('aria-busy'); settle(own); }
   return answer;
 }
 

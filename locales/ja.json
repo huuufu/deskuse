@@ -447,7 +447,7 @@
   "web.set.theme_light": "ライト",
   "web.set.theme_dark": "ダーク",
   "web.set.keys": "1 キーのショートカット",
-  "web.set.keys_help": "1～6 で画面を切り替え、P で AI を一時停止します。? で一覧を表示します。",
+  "web.set.keys_help": "1～7 で画面を切り替え、P で AI を一時停止します。? で一覧を表示します。",
   "web.set.g_overlay": "デスクトップの表示",
   "web.set.g_overlay_help": "AI の動作を画面上に表示します。ここの設定で AI にできることは変わらず、AI からは見えません。",
   "web.set.pointer": "AI のポインター",

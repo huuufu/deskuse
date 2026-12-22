@@ -447,7 +447,7 @@
   "web.set.theme_light": "Light",
   "web.set.theme_dark": "Dark",
   "web.set.keys": "Single-key shortcuts",
-  "web.set.keys_help": "1 to 6 change the view, P pauses the AI. Press ? for all of them.",
+  "web.set.keys_help": "1 to 7 change the view, P pauses the AI. Press ? for all of them.",
   "web.set.g_overlay": "What you see on the desktop",
   "web.set.g_overlay_help": "DeskUse shows on the screen what the AI does. None of this changes what the AI may do, and the AI does not see it.",
   "web.set.pointer": "The AI's pointer",

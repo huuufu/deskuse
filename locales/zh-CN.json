@@ -447,7 +447,7 @@
   "web.set.theme_light": "浅色",
   "web.set.theme_dark": "深色",
   "web.set.keys": "单键快捷键",
-  "web.set.keys_help": "1 到 6 切换视图，P 暂停 AI。按 ? 查看全部。",
+  "web.set.keys_help": "1 到 7 切换视图，P 暂停 AI。按 ? 查看全部。",
   "web.set.g_overlay": "桌面上的显示",
   "web.set.g_overlay_help": "DeskUse 会在屏幕上显示 AI 在做什么。这些设置不会改变 AI 能做的事，AI 也看不到它们。",
   "web.set.pointer": "AI 的指针",

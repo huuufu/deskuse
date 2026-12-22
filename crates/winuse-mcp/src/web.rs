@@ -1072,6 +1072,9 @@ mod tests {
         let busy = "getAttribute('aria-busy') === 'true' && !busyBtn.matches(HOLDS_BACK)";
         assert!(post.find(busy).unwrap() < post.find("await fetch(").unwrap());
         assert_eq!(post.matches("settle(own);").count(), 2);
+        // The page is up to date before the button works again.
+        let over = post.find("removeAttribute('aria-busy')").unwrap();
+        assert!(post.find("await refreshStatus();").unwrap() < over);
         // Nor does it reach another view, or what was under a dialog.
         assert!(
             function_of(console_js("shell.js"), "applyRoute").contains("settle(press, press.at);")
