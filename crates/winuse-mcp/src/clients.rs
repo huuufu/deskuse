@@ -32,11 +32,16 @@ pub struct Places {
     pub home: PathBuf,
     /// `%APPDATA%`
     pub roaming: PathBuf,
+    /// `%LOCALAPPDATA%`
+    pub local: PathBuf,
     /// Where programs are looked for.
     pub path: Vec<PathBuf>,
-    /// Folders that the person has told a client to use instead.
+    /// Folders, and a file, that the person has told a client to use instead.
+    pub claude_config_dir: Option<PathBuf>,
     pub codex_home: Option<PathBuf>,
     pub copilot_home: Option<PathBuf>,
+    pub gemini_home: Option<PathBuf>,
+    pub cline_settings: Option<PathBuf>,
 }
 
 impl Places {
@@ -51,9 +56,13 @@ impl Places {
         Some(Self {
             home: place("USERPROFILE")?,
             roaming: place("APPDATA")?,
+            local: place("LOCALAPPDATA")?,
             path: std::env::split_paths(&path).collect(),
+            claude_config_dir: place("CLAUDE_CONFIG_DIR"),
             codex_home: place("CODEX_HOME"),
             copilot_home: place("COPILOT_HOME"),
+            gemini_home: place("GEMINI_CLI_HOME"),
+            cline_settings: place("CLINE_MCP_SETTINGS_PATH"),
         })
     }
 
@@ -74,6 +83,36 @@ impl Places {
     fn copilot(&self) -> PathBuf {
         let usual = || self.home.join(".copilot");
         self.copilot_home.clone().unwrap_or_else(usual)
+    }
+
+    fn gemini_settings(&self) -> PathBuf {
+        let home = self.gemini_home.as_ref().unwrap_or(&self.home);
+        home.join(r".gemini\settings.json")
+    }
+
+    /// Windows gives an app from a package a folder of its own in place of `%APPDATA%`. It is
+    /// left behind by an app that is gone, but then without a file in it.
+    fn packaged_claude(&self) -> Option<PathBuf> {
+        let packages = std::fs::read_dir(self.local.join("Packages")).ok()?;
+        let of_claude = packages.flatten().filter(|package| {
+            let name = package.file_name().to_string_lossy().to_ascii_lowercase();
+            name.starts_with("claude_")
+        });
+        let mut folders =
+            of_claude.map(|package| package.path().join(r"LocalCache\Roaming\Claude"));
+        folders.find(|folder| {
+            let mut inside = std::fs::read_dir(folder).into_iter().flatten().flatten();
+            inside.any(|entry| entry.path().is_file())
+        })
+    }
+
+    /// The app reads the file in its own folder when it has one there, and the usual one
+    /// otherwise.
+    fn claude_desktop_config(&self) -> PathBuf {
+        const NAME: &str = "claude_desktop_config.json";
+        let own = self.packaged_claude().map(|folder| folder.join(NAME));
+        own.filter(|file| file.is_file())
+            .unwrap_or_else(|| self.roaming.join("Claude").join(NAME))
     }
 }
 
@@ -129,11 +168,8 @@ const CLIENTS: &[Client] = &[
     Client {
         id: "claude-desktop",
         name: "Claude Desktop",
-        kind: Kind::Json(
-            |p| p.roaming.join(r"Claude\claude_desktop_config.json"),
-            nothing,
-        ),
-        is_here: |p| p.roaming.join("Claude").is_dir(),
+        kind: Kind::Json(Places::claude_desktop_config, nothing),
+        is_here: |p| p.roaming.join("Claude").is_dir() || p.packaged_claude().is_some(),
     },
     Client {
         id: "codex",
@@ -162,10 +198,8 @@ const CLIENTS: &[Client] = &[
     Client {
         id: "gemini-cli",
         name: "Gemini CLI",
-        kind: Kind::Json(|p| p.home.join(r".gemini\settings.json"), nothing),
-        is_here: |p| {
-            p.home.join(r".gemini\settings.json").is_file() || p.program("gemini").is_some()
-        },
+        kind: Kind::Json(Places::gemini_settings, nothing),
+        is_here: |p| p.gemini_settings().is_file() || p.program("gemini").is_some(),
     },
     Client {
         id: "antigravity",
@@ -177,10 +211,13 @@ const CLIENTS: &[Client] = &[
         id: "cline",
         name: "Cline",
         kind: Kind::Json(
-            |p| p.home.join(r".cline\data\settings\cline_mcp_settings.json"),
+            |p| {
+                let usual = || p.home.join(r".cline\data\settings\cline_mcp_settings.json");
+                p.cline_settings.clone().unwrap_or_else(usual)
+            },
             || json!({"disabled": false, "autoApprove": []}),
         ),
-        is_here: |p| p.home.join(r".cline\data").is_dir(),
+        is_here: |p| p.cline_settings.is_some() || p.home.join(r".cline\data").is_dir(),
     },
 ];
 
@@ -347,7 +384,10 @@ impl Client {
         match self.kind {
             Kind::Json(file, _) => file(places),
             Kind::Toml => places.codex().join("config.toml"),
-            Kind::ClaudeCode => places.home.join(".claude.json"),
+            Kind::ClaudeCode => {
+                let folder = places.claude_config_dir.as_ref().unwrap_or(&places.home);
+                folder.join(".claude.json")
+            }
         }
     }
 
@@ -570,6 +610,9 @@ fn run_claude(places: &Places, args: &[&str]) -> Result<(), NotMade> {
         .stdin(std::process::Stdio::null())
         .stdout(says.try_clone().context("a pipe for its words")?)
         .stderr(says);
+    if let Some(folder) = &places.claude_config_dir {
+        command.env("CLAUDE_CONFIG_DIR", folder);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -910,6 +953,7 @@ mod tests {
                 std::env::temp_dir().join(format!("deskuse-{what}-{}", uuid::Uuid::new_v4()));
             Self(Places {
                 roaming: home.join("roaming"),
+                local: home.join("local"),
                 path: vec![home.join("bin")],
                 home,
                 ..Places::default()
@@ -1286,6 +1330,56 @@ mod tests {
         assert_eq!(home.text(CODEX), "");
         home.codex("model = 'x'\n");
         assert_eq!(home.text(copy), "model = 'x'\n");
+    }
+
+    #[test]
+    fn a_folder_that_the_person_has_named_is_used() {
+        let mut home = Home::new("folders");
+        let own = home.0.home.join("own");
+        home.0.claude_config_dir = Some(own.join("claude"));
+        home.0.codex_home = Some(own.join("codex"));
+        home.0.copilot_home = Some(own.join("copilot"));
+        home.0.gemini_home = Some(own.join("gemini"));
+        home.0.cline_settings = Some(own.join("cline.json"));
+        for (id, file) in [
+            ("claude-code", r"claude\.claude.json"),
+            ("codex", r"codex\config.toml"),
+            ("vscode", r"copilot\mcp-config.json"),
+            ("gemini-cli", r"gemini\.gemini\settings.json"),
+            ("cline", "cline.json"),
+        ] {
+            let client = Client::by_id(id).unwrap();
+            assert_eq!(client.file(&home.0), own.join(file), "{id}");
+        }
+        home.connect("cline").unwrap();
+        assert!(own.join("cline.json").is_file());
+        let ids: Vec<_> = found(&home.0, &start()).iter().map(|f| f.id).collect();
+        assert_eq!(ids, ["cline"]);
+    }
+
+    /// Windows shows an app from a package its own copy of a file, once there is one.
+    #[test]
+    fn claude_desktop_from_a_package_has_its_file_in_the_package() {
+        let home = Home::new("package");
+        let package = r"local\Packages\Claude_x1\LocalCache\Roaming\Claude";
+        let is_there = || {
+            found(&home.0, &start())
+                .iter()
+                .any(|f| f.id == "claude-desktop")
+        };
+        // This is what an app that is gone leaves behind.
+        std::fs::create_dir_all(home.0.home.join(package).join("ChromeNativeHost")).unwrap();
+        assert!(!is_there());
+        home.file(&format!(r"{package}\config.json"), "{}");
+        assert!(is_there());
+        home.connect("claude-desktop").unwrap();
+        let usual = r"roaming\Claude\claude_desktop_config.json";
+        assert!(home.text(usual).contains("deskuse.exe"));
+        let own = format!(r"{package}\claude_desktop_config.json");
+        home.file(&own, "{}");
+        assert_eq!(home.state("claude-desktop"), State::NotAdded);
+        home.connect("claude-desktop").unwrap();
+        assert!(home.text(&own).contains("deskuse.exe"));
     }
 
     /// Stands for the command of Claude Code: notes what it is asked for, and has done it when

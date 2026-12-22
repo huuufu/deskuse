@@ -124,6 +124,7 @@ mod tests {
         let home = std::env::temp_dir().join(id);
         let places = Places {
             roaming: home.join("roaming"),
+            local: home.join("local"),
             home: home.clone(),
             ..Places::default()
         };
