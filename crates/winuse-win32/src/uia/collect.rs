@@ -80,6 +80,9 @@ pub(super) fn control_type_id(name: &str) -> i32 {
         .map_or(0, |(id, _)| id.0)
 }
 
+/// Said about a control with the things it can do: its menu, its list or its branch is open.
+pub const IS_OPEN: &str = "Expanded";
+
 const PATTERNS: [(UIA_PROPERTY_ID, &str); 5] = [
     (UIA_IsInvokePatternAvailablePropertyId, "Invoke"),
     (UIA_IsTogglePatternAvailablePropertyId, "Toggle"),
@@ -120,6 +123,7 @@ impl Questions {
             UIA_ClassNamePropertyId,
             UIA_NativeWindowHandlePropertyId,
             UIA_ValueValuePropertyId,
+            UIA_ExpandCollapseExpandCollapseStatePropertyId,
         ]
         .into_iter()
         .chain(PATTERNS.map(|(id, _)| id))
@@ -523,10 +527,15 @@ pub(super) unsafe fn describe(
             .and_then(|v| bool::try_from(&v).ok())
             .unwrap_or(false)
     };
+    let is_open = el
+        .GetCachedPropertyValue(UIA_ExpandCollapseExpandCollapseStatePropertyId)
+        .is_ok_and(|v| i32::try_from(&v) == Ok(ExpandCollapseState_Expanded.0));
     let patterns: Vec<String> = PATTERNS
         .iter()
         .filter(|(id, _)| is_interactive && has(*id))
-        .map(|(_, name)| (*name).to_string())
+        .map(|(_, name)| *name)
+        .chain(is_open.then_some(IS_OPEN))
+        .map(str::to_string)
         .collect();
     let value = (is_interactive && !is_password)
         .then(|| el.GetCachedPropertyValue(UIA_ValueValuePropertyId).ok())

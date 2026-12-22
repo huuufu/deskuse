@@ -27,6 +27,31 @@ pub(super) struct Permit {
     pub asked: bool,
 }
 
+/// A control that the person has allowed to be clicked.
+#[derive(Debug, Clone)]
+pub(super) struct Allowed {
+    window: isize,
+    name: String,
+    kind: String,
+    risk: RiskLevel,
+}
+
+impl Allowed {
+    fn of(aimed: &Aimed) -> Option<Self> {
+        let control = aimed.known.as_ref()?;
+        Some(Self {
+            window: get_root_window_hwnd(aimed.hwnd()?),
+            name: control.name.clone(),
+            kind: control.control_type.clone(),
+            risk: RiskLevel::L1Low,
+        })
+    }
+
+    fn is_the_same(&self, other: &Self) -> bool {
+        (self.window, &self.name, &self.kind) == (other.window, &other.name, &other.kind)
+    }
+}
+
 /// A text argument that is not empty.
 pub(super) fn arg_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key)
@@ -1359,10 +1384,21 @@ impl ToolRegistry {
 
     /// Click a control or a point.
     pub(super) async fn click(&self, args: &Value) -> WinUseResult<Done> {
-        const LABEL: &str = "desktop_click";
-        if let Some(way) = menus::way_of(args)? {
-            return self.click_menu(args, &way).await;
+        match menus::way_of(args)? {
+            Some(way) => self.click_menu(args, &way).await,
+            None => self.click_allowed(args, &mut None).await,
         }
+    }
+
+    /// The same. `allowed` is a control that the person has allowed in this call already: they
+    /// are not asked about it again. When it is no longer there after they were asked, it is
+    /// put there.
+    pub(super) async fn click_allowed(
+        &self,
+        args: &Value,
+        allowed: &mut Option<Allowed>,
+    ) -> WinUseResult<Done> {
+        const LABEL: &str = "desktop_click";
         let shown = self.begin(args, LiveAction::Click).await?;
         let spot = Spot::of(args)?;
         if spot.at == At::Nothing {
@@ -1392,13 +1428,30 @@ impl ToolRegistry {
         let live_counts = asked_for_live || known.is_some_and(|el| el.source != "ocr");
         let summary = click_summary(&input, known, live, live_counts, aimed.point);
         let reason = arg_str(args, "reason").unwrap_or("UI click");
-        let permit = self
-            .permit(decision, LABEL, &summary, reason, window)
-            .await?;
+        let this = Allowed::of(&aimed);
+        let same = |it: &&Allowed| this.as_ref().is_some_and(|this| this.is_the_same(it));
+        let permit = match allowed.as_ref().filter(same).map(|it| it.risk) {
+            Some(risk) if decision.action == PolicyAction::Approve => {
+                *allowed = None;
+                Permit { risk, asked: false }
+            }
+            _ => {
+                self.permit(decision, LABEL, &summary, reason, window)
+                    .await?
+            }
+        };
         if permit.asked {
-            aimed = self
-                .aim_again(&aimed, &spot, Care::Pointer, LABEL, &shown)
-                .await?;
+            let again = self.aim_again(&aimed, &spot, Care::Pointer, LABEL, &shown);
+            aimed = match again.await {
+                Ok(aimed) => aimed,
+                Err(gone) => {
+                    *allowed = this.map(|it| Allowed {
+                        risk: permit.risk,
+                        ..it
+                    });
+                    return Err(gone);
+                }
+            };
         }
 
         input.element = aimed.element();

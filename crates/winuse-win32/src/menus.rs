@@ -5,19 +5,24 @@
 //! so that it can fill it in and gray out what is of no use now, then that it is gone, and then
 //! what was chosen. Nothing of it needs the window to be in front.
 
+use std::time::{Duration, Instant};
+
 use windows::core::PWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetMenu, GetMenuBarInfo, GetMenuInfo, GetMenuItemCount, GetMenuItemInfoW, PostMessageW,
-    SendMessageTimeoutW, HMENU, MENUBARINFO, MENUINFO, MENUITEMINFOW, MENU_ITEM_TYPE, MFS_CHECKED,
-    MFS_DISABLED, MFT_SEPARATOR, MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_STRING, MIIM_SUBMENU,
-    MIM_STYLE, MNS_NOTIFYBYPOS, OBJID_MENU, SMTO_ABORTIFHUNG, WM_COMMAND, WM_INITMENU,
-    WM_INITMENUPOPUP, WM_MENUCOMMAND, WM_UNINITMENUPOPUP,
+    GetGUIThreadInfo, GetMenu, GetMenuBarInfo, GetMenuInfo, GetMenuItemCount, GetMenuItemInfoW,
+    GetWindowThreadProcessId, PostMessageW, SendMessageTimeoutW, GUITHREADINFO, GUI_INMENUMODE,
+    GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE, HMENU, MENUBARINFO, MENUINFO, MENUITEMINFOW,
+    MENU_ITEM_TYPE, MFS_CHECKED, MFS_DISABLED, MFT_SEPARATOR, MIIM_FTYPE, MIIM_ID, MIIM_STATE,
+    MIIM_STRING, MIIM_SUBMENU, MIM_STYLE, MNS_NOTIFYBYPOS, OBJID_MENU, SMTO_ABORTIFHUNG,
+    WM_CANCELMODE, WM_COMMAND, WM_INITMENU, WM_INITMENUPOPUP, WM_MENUCOMMAND, WM_UNINITMENUPOPUP,
 };
 use winuse_common::{Rect, RuntimeState, WinUseError, WinUseResult};
 
-use crate::behind::has_classic_menu;
+use crate::behind::{has_classic_menu, is_held_by_a_dialog};
 
+/// How long an open menu may take to close.
+const CLOSES_WITHIN: Duration = Duration::from_millis(400);
 /// How long a program may take to prepare one menu.
 const ANSWER_LIMIT_MS: u32 = 1_000;
 /// More entries, and more menus inside of each other, than anybody could use.
@@ -74,6 +79,33 @@ fn bar_of(hwnd: isize) -> Option<isize> {
     // SAFETY: a plain call; a window that is gone has no menu.
     let bar = unsafe { GetMenu(window(hwnd)) }.0 as isize;
     (bar != 0).then_some(bar)
+}
+
+/// Whether the program of a window has a menu open that Windows draws, and waits for a choice.
+pub fn is_menu_open(hwnd: isize) -> bool {
+    let mut info = GUITHREADINFO {
+        cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: fills in the structure; a window that is gone has no thread.
+    let known = unsafe {
+        let thread = GetWindowThreadProcessId(window(hwnd), None);
+        thread != 0 && GetGUIThreadInfo(thread, &mut info).is_ok()
+    };
+    let menu = GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE;
+    known && info.flags.0 & menu.0 != 0
+}
+
+/// Close the menu that a window has open. True when none is open any more.
+pub fn close_open_menu(hwnd: isize) -> bool {
+    let until = Instant::now() + CLOSES_WITHIN;
+    while is_menu_open(hwnd) {
+        if Instant::now() >= until || tell(hwnd, WM_CANCELMODE, 0, 0).is_err() {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    true
 }
 
 /// The entries of a menu as they are now, without the lines between them.
@@ -199,13 +231,17 @@ pub fn follow_menus(
     Ok(Some(way))
 }
 
-/// Tell the program that this entry was chosen. It does it when it gets there.
+/// Tell the program that this entry was chosen. It does it when it gets there. False when a
+/// dialog of the window is open: a person could not use the menu then either.
 pub fn choose_from_menu(
     runtime: &RuntimeState,
     hwnd: isize,
     entry: &MenuEntry,
-) -> WinUseResult<()> {
+) -> WinUseResult<bool> {
     runtime.ensure_may_go_on()?;
+    if is_held_by_a_dialog(hwnd) {
+        return Ok(false);
+    }
     let mut info = MENUINFO {
         cbSize: std::mem::size_of::<MENUINFO>() as u32,
         fMask: MIM_STYLE,
@@ -217,10 +253,12 @@ pub fn choose_from_menu(
     // A program can ask to be told the place of an entry instead of its number.
     let (message, which, menu) = match known && info.dwStyle.contains(MNS_NOTIFYBYPOS) {
         true => (WM_MENUCOMMAND, entry.index, entry.menu),
-        false => (WM_COMMAND, entry.id & 0xffff, 0),
+        // The whole number, as Windows sends it, although most programs look at half of it.
+        false => (WM_COMMAND, entry.id, 0),
     };
     // SAFETY: a message with plain numbers.
-    unsafe { PostMessageW(window(hwnd), message, WPARAM(which as usize), LPARAM(menu)) }
+    let sent = unsafe { PostMessageW(window(hwnd), message, WPARAM(which as usize), LPARAM(menu)) };
+    sent.map(|()| true)
         .map_err(|e| WinUseError::InputBlocked(format!("The window did not take the choice: {e}")))
 }
 
@@ -241,7 +279,8 @@ pub fn place_in_menu_bar(hwnd: isize, entry: &MenuEntry) -> Option<Rect> {
 /// not asked, so what it only fills in when a menu opens is missing.
 pub fn entries_of_menus(hwnd: isize) -> Vec<Vec<String>> {
     fn below(menu: isize, way: &[String], all: &mut Vec<Vec<String>>) {
-        for entry in read(menu) {
+        // What the program draws itself has no name that could be told.
+        for entry in read(menu).into_iter().filter(|e| !e.text.is_empty()) {
             let mut way = way.to_vec();
             way.push(entry.text.clone());
             match entry.is_menu() {

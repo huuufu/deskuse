@@ -7,6 +7,7 @@ use winuse_common::{spawn_vital, ElementNode, Rect};
 
 #[cfg(windows)]
 mod collect;
+pub use collect::IS_OPEN;
 
 const UIA_STATE_PENDING: u8 = 0;
 const UIA_STATE_STARTED: u8 = 1;

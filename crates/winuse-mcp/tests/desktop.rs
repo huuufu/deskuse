@@ -667,11 +667,19 @@ async fn quietly_an_entry_of_a_menu_is_chosen_by_its_way() {
         "Recent >"
     ]);
     assert_eq!(inside["entries"], entries, "{inside}");
+    // They are taken as they are listed.
+    tools.ok(menu("File > Open... (Ctrl+O)")).await;
+    assert_eq!(tools.form.says("command"), "201");
+    let recent = tools.ok(menu("File > Recent >")).await;
+    assert_eq!(recent["entries"], json!(["Ledger & plans.xlsx"]));
     tools.form.hush();
     let gray = tools.fails(menu("File > Undo")).await;
     assert!(gray.contains("gray"), "{gray}");
     let missing = tools.fails(menu("File > Print")).await;
     assert!(missing.contains("Export as PDF; Undo"), "{missing}");
+    // "New" is a part of no other word here, and "or" of nothing that anybody would call so.
+    let part = tools.fails(menu("File > or")).await;
+    assert!(part.contains("ELEMENT_NOT_FOUND"), "{part}");
     assert!(!tools.form.has_said("command"));
 
     // Who looks for it on the screen is told where it is.

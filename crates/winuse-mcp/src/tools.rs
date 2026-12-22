@@ -32,13 +32,13 @@ use winuse_sys::{
 };
 use winuse_win32::{
     bring_to_front, changes_can_be_watched, child_at, choose_from_menu, chord_activation,
-    clipboard_number, clipboard_read, clipboard_write_files, collect_uia_elements,
+    clipboard_number, clipboard_read, clipboard_write_files, close_open_menu, collect_uia_elements,
     desktop_out_of_use, encode_image, ensure_input_arrives, entries_of_menus, field_kind,
     find_window_candidates_hiding_titles, find_window_candidates_in_list, fit, floating_popups,
     follow_menus, get_foreground_window_info, get_root_owner_window_hwnd, get_root_window_hwnd,
     get_window_info, has_classic_menu, has_more_rights, has_stopped_drawing, is_a_server,
     is_ai_host_browser_window, is_browser_window, is_classic_control, is_held_by_a_dialog,
-    is_hwnd_owned_by_or_same, is_page, is_point_on_any_monitor, is_window_busy,
+    is_hwnd_owned_by_or_same, is_menu_open, is_page, is_point_on_any_monitor, is_window_busy,
     is_window_same_app_foreground, keyboard_focus_in, list_monitors, list_windows,
     monitor_index_for_hwnd, monitor_of_window, observe_desktop, observe_place,
     observe_place_behind, place_in_menu_bar, pointer_position, post_click, post_keys, post_text,
@@ -49,7 +49,7 @@ use winuse_win32::{
     wait_until_settled, watch_from_now, window_from_point, ChordActivation, Clipboard, ControlAt,
     FieldKind, Fill, Into, KeepsFront, Look, MenuEntry, MenuWay, ObserveParams, Patience,
     PointProbe, ProbeError, Settled, TextLine, TextOf, Turn, UiaActionError, UiaCollectRequest,
-    WINDOW_PLACES,
+    IS_OPEN, WINDOW_PLACES,
 };
 
 mod aim;

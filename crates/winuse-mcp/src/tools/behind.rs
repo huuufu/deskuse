@@ -39,7 +39,7 @@ impl Before {
 }
 
 /// For what only the real mouse and keyboard can do.
-fn needs_the_front(what: &str) -> WinUseError {
+pub(super) fn needs_the_front(what: &str) -> WinUseError {
     WinUseError::NotSupported(format!(
         "{what} cannot be done in the background, so nothing was done. Call it again with background=false to bring the window to the front."
     ))

@@ -401,7 +401,7 @@ Key rules for reliable GUI control: \
             "near": { "type": "string", "description": "With find: text next to the wanted control, e.g. find='Delete', near='Invoice 42'." },
             "nth": { "type": "integer", "minimum": 1, "description": "With find: which one of several, in the order AMBIGUOUS and the find action list them." },
             "exact": { "type": "boolean", "default": false, "description": "With find: the whole name, not a part of it." },
-            "menu": { "type": "string", "description": "For click, instead of find: the way to an entry in the menus of the window, e.g. 'File > Export as PDF'. Most menus need not be open for that, and it works with background. A way that ends at a menu tells what is in it." },
+            "menu": { "type": "string", "description": "For click, instead of find: the way to an entry in the menus of the window, e.g. 'File > Export as PDF'. Most menus need not be open for that, and it works with background. A way that ends at a menu tells what is in it. When a name has '>' in it: a list of the names." },
             "x": { "type": "number", "description": "Screenshot X coordinate (in returned image pixel space)." },
             "y": { "type": "number", "description": "Screenshot Y coordinate (in returned image pixel space)." },
             "element_id": { "type": "integer", "description": "Set-of-Mark element ID from observe." },
@@ -582,7 +582,7 @@ pub(super) fn build_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
             "region": { "type": "array", "items": { "type": "number" }, "description": "[left, top, right, bottom] in the pixels of the last picture." }
         }), target_args(), window_args(), background_arg()], &[]), true, false),
         tool_def("desktop_click", "Click a control by what it says (find), an entry of a menu by the way to it (menu), a control by its SoM element_id, or a point at screenshot coordinates (x, y). Verifies target_window foreground focus and returns a fresh post-action screenshot by default.", takes(&[target_args(), window_args(), json!({
-            "menu": { "type": "string", "description": "Instead of find: the way to an entry in the menus of the window, e.g. 'File > Export as PDF'. Most menus need not be open for that, and it works with background. A way that ends at a menu tells what is in it." },
+            "menu": { "type": "string", "description": "Instead of find: the way to an entry in the menus of the window, e.g. 'File > Export as PDF'. Most menus need not be open for that, and it works with background. A way that ends at a menu tells what is in it. When a name has '>' in it: a list of the names." },
             "button": { "type": "string", "enum": ["left", "right", "middle"], "default": "left" },
             "clicks": { "type": "integer", "minimum": 1, "maximum": 3, "default": 1 },
             "hold_ms": hold_arg(),
