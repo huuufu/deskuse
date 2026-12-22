@@ -66,7 +66,7 @@ pub struct LaunchAppResult {
 /// Marks the events this program sends (`dwExtraInfo`), so that hooks, also those of another
 /// DeskUse on the same desktop, can tell them from input that other programs inject.
 #[cfg(windows)]
-const INPUT_TAG: usize = 0x4B53_4544;
+pub(crate) const INPUT_TAG: usize = 0x4B53_4544;
 
 /// How long the pointer stays where the server clicked before it goes back to the person.
 /// Programs read its position while they handle a click: to open a menu there, or to see

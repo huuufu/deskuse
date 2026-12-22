@@ -36,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A client can take a call back (`notifications/cancelled`; Esc in Claude Code).
   Input that is under way ends within a few milliseconds and lets go of every
   key and button. Before, the action was carried out to its end.
+- `control_guard.count_remote_input`: a person who uses the PC through
+  remote-control software or an input aid can interrupt the AI with their mouse
+  and keyboard. Off by default, because every other program that sends input
+  would interrupt it too. Such input never counts as a sign that a person is at
+  the PC when an approval is answered.
 - Live overlay: while the AI works, DeskUse draws a pointer of its own that flies
   to where the AI acts, with a soft light around it and the words "Controlling
   the pointer". Clicks, drags, scrolling, typing and shortcuts each have their

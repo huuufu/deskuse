@@ -6,7 +6,7 @@ use winuse_common::{ControlGuardConfig, RuntimeState};
 
 #[cfg(windows)]
 use {
-    crate::input::{release_all_modifiers, release_held_input},
+    crate::input::{release_all_modifiers, release_held_input, INPUT_TAG},
     crate::overlay::start_live_overlay,
     crate::takeover::{Echoes, HandOnMouse},
     parking_lot::Mutex,
@@ -82,6 +82,7 @@ impl DesktopGuardHandle {
         #[cfg(windows)]
         {
             let _ = HOOK_RUNTIME.set(Arc::clone(&runtime));
+            COUNT_REMOTE.store(cfg.count_remote_input, Ordering::Release);
             start_live_overlay(&runtime, &cfg);
             let stop_flag = Arc::clone(&handle.stop_flag);
             let thread_id = Arc::clone(&handle.thread_id);
@@ -241,6 +242,43 @@ static HOOK_RUNTIME: OnceLock<Arc<RuntimeState>> = OnceLock::new();
 static LAST_HOOK_EVENT: AtomicU32 = AtomicU32::new(0);
 #[cfg(windows)]
 static ECHOES: Mutex<Echoes> = Mutex::new(Echoes::new());
+/// Input of other programs counts like the person's (`count_remote_input`).
+#[cfg(windows)]
+static COUNT_REMOTE: AtomicBool = AtomicBool::new(false);
+/// Tick count of the last key of the server itself that a hook has seen, and how long after
+/// it a key of another program is taken for the same one: a program that gives keys another
+/// meaning sends them once more.
+#[cfg(windows)]
+static LAST_OWN_KEY: AtomicU32 = AtomicU32::new(0);
+#[cfg(windows)]
+const KEY_ECHO_MS: u32 = 60;
+
+/// Whose input a hook sees.
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum From {
+    Person,
+    /// Another program, on behalf of a person as the settings say.
+    Remote,
+    /// A server of this program, or another program whose input does not count.
+    Machine,
+}
+
+#[cfg(windows)]
+impl From {
+    fn of(runtime: &RuntimeState, injected: bool, tag: usize) -> Self {
+        let count_remote = COUNT_REMOTE.load(Ordering::Acquire);
+        if runtime.is_synthetic_input_active() || tag == INPUT_TAG {
+            Self::Machine
+        } else if !injected {
+            Self::Person
+        } else if count_remote {
+            Self::Remote
+        } else {
+            Self::Machine
+        }
+    }
+}
 
 #[cfg(windows)]
 thread_local! {
@@ -405,11 +443,17 @@ fn run_win32_guard_loop(
 /// the person are left alone: releasing them here would take Ctrl and Alt out of their
 /// Ctrl+Alt+F12 while they press it.
 #[cfg(windows)]
-fn person_acted(runtime: &RuntimeState, what: &str) {
-    runtime.record_human_input_timestamp();
+fn person_acted(runtime: &RuntimeState, from: From, what: &str) {
+    if from == From::Person {
+        runtime.record_human_input_timestamp();
+    }
     if runtime.is_control_active() {
         release_held_input();
-        runtime.notify_physical_human_input(what);
+    }
+    match from {
+        From::Person => runtime.notify_physical_human_input(what),
+        From::Remote => runtime.notify_remote_input(what),
+        From::Machine => {}
     }
 }
 
@@ -438,22 +482,23 @@ enum Verdict {
 #[cfg(windows)]
 fn on_mouse(runtime: &RuntimeState, msg: u32, info: &MSLLHOOKSTRUCT) -> Verdict {
     let (x, y, now) = (info.pt.x, info.pt.y, now_ms());
-    if info.flags & LLMHF_INJECTED != 0 || runtime.is_synthetic_input_active() {
+    let from = From::of(runtime, info.flags & LLMHF_INJECTED != 0, info.dwExtraInfo);
+    if from == From::Machine {
         ECHOES.lock().placed(x, y, now);
         return Verdict::PassOn;
     }
     match msg {
         WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => {
-            person_acted(runtime, "physical mouse button click");
+            person_acted(runtime, from, "physical mouse button click");
         }
-        WM_MOUSEWHEEL | WM_MOUSEHWHEEL => person_acted(runtime, "physical mouse wheel"),
+        WM_MOUSEWHEEL | WM_MOUSEHWHEEL => person_acted(runtime, from, "physical mouse wheel"),
         WM_MOUSEMOVE => {
             // The event says where the pointer is going; the pointer itself has not moved yet.
-            let mut from = POINT::default();
+            let mut at = POINT::default();
             // SAFETY: fills in the point; reading a system metric.
             let (known, remote) = unsafe {
                 (
-                    GetCursorPos(&mut from).is_ok(),
+                    GetCursorPos(&mut at).is_ok(),
                     GetSystemMetrics(SM_REMOTESESSION) != 0,
                 )
             };
@@ -465,9 +510,9 @@ fn on_mouse(runtime: &RuntimeState, msg: u32, info: &MSLLHOOKSTRUCT) -> Verdict 
             if !known {
                 return Verdict::PassOn;
             }
-            let moved = HAND.with_borrow_mut(|hand| hand.step(x - from.x, y - from.y, now));
+            let moved = HAND.with_borrow_mut(|hand| hand.step(x - at.x, y - at.y, now));
             if moved {
-                person_acted(runtime, "physical mouse movement");
+                person_acted(runtime, from, "physical mouse movement");
             }
         }
         _ => {}
@@ -481,11 +526,14 @@ unsafe extern "system" fn kbd_ll_proc(code: i32, wparam: WPARAM, lparam: LPARAM)
         LAST_HOOK_EVENT.store(GetTickCount(), Ordering::Release);
         let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
         let pressed = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-        if pressed && info.flags.0 & LLKHF_INJECTED == 0 {
-            if let Some(runtime) = HOOK_RUNTIME.get() {
-                if !runtime.is_synthetic_input_active() {
-                    person_acted(runtime, "physical keyboard press");
-                }
+        if let (true, Some(runtime)) = (pressed, HOOK_RUNTIME.get()) {
+            let injected = info.flags.0 & LLKHF_INJECTED != 0;
+            let now = GetTickCount();
+            match From::of(runtime, injected, info.dwExtraInfo) {
+                From::Machine => LAST_OWN_KEY.store(now, Ordering::Release),
+                From::Remote
+                    if now.wrapping_sub(LAST_OWN_KEY.load(Ordering::Acquire)) < KEY_ECHO_MS => {}
+                from => person_acted(runtime, from, "physical keyboard press"),
             }
         }
     }

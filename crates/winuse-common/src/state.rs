@@ -112,6 +112,9 @@ pub struct RuntimeState {
     /// Number of the last action that began.
     last_action_id: AtomicU64,
     last_human_input_ms: AtomicU64,
+    /// The same for input of other programs that counts like the person's; see
+    /// `notify_remote_input`.
+    last_remote_input_ms: AtomicU64,
     /// Input calls of the server's own tools that are running now; see `enter_own_input`.
     own_input_calls: AtomicU32,
     /// When such a call last started or ended (ms since `start_instant`; 0 = never).
@@ -170,6 +173,7 @@ impl RuntimeState {
             total_actions: AtomicU64::new(0),
             last_action_id: AtomicU64::new(0),
             last_human_input_ms: AtomicU64::new(0),
+            last_remote_input_ms: AtomicU64::new(0),
             own_input_calls: AtomicU32::new(0),
             last_own_input_ms: AtomicU64::new(0),
             look_only: AtomicBool::new(false),
@@ -576,7 +580,19 @@ impl RuntimeState {
     /// while an AI desktop control session is active.
     pub fn notify_physical_human_input(&self, reason: &str) {
         self.record_human_input_timestamp();
+        self.yield_to_the_person(reason);
+    }
 
+    /// The same for input that another program sends for a person who is somewhere else. It
+    /// pauses the AI, and the AI waits for it to end. But anybody can send such input, the AI
+    /// too, so it says nothing about who is at the PC: approvals do not go by it.
+    pub fn notify_remote_input(&self, reason: &str) {
+        self.last_remote_input_ms
+            .store(self.now_ms(), Ordering::Release);
+        self.yield_to_the_person(reason);
+    }
+
+    fn yield_to_the_person(&self, reason: &str) {
         // Only interrupt if AI is actively controlling the desktop and not paused/stopped.
         if self.active_control_sessions.load(Ordering::Acquire) == 0 {
             return;
@@ -681,7 +697,10 @@ impl RuntimeState {
     }
 
     pub fn millis_since_human_input(&self) -> Option<u64> {
-        let last = self.last_human_input_ms.load(Ordering::Acquire);
+        let last = self
+            .last_human_input_ms
+            .load(Ordering::Acquire)
+            .max(self.last_remote_input_ms.load(Ordering::Acquire));
         if last == 0 {
             None
         } else {
@@ -1287,6 +1306,24 @@ mod tests {
             assert!(rt.ensure_can_act().is_err());
             rt.reset_emergency_stop();
         }
+    }
+
+    /// A person who uses the PC through remote-control software could not interrupt the AI.
+    /// They can now, but what that software sends is still no proof of a person at the PC.
+    #[test]
+    fn remote_input_pauses_the_ai_but_does_not_vouch_for_a_person() {
+        let rt = RuntimeState::new(IsolationMode::Host);
+        rt.set_resume_after_idle(Some(Duration::from_secs(10)));
+        rt.notify_remote_input("remote input");
+        assert_eq!(rt.state(), EngineState::Ready, "the AI does nothing now");
+        let click = rt.enter_own_input();
+        let working = rt.enter_control_session().unwrap();
+        rt.notify_remote_input("remote input");
+        assert_eq!(rt.state(), EngineState::UserYielded);
+        drop((click, working));
+        assert!(rt.millis_since_human_input().unwrap() < 1_000);
+        assert!(rt.resumes_in().is_some(), "control returns as always");
+        assert!(rt.own_input_just_sent(Duration::from_secs(5)));
     }
 
     /// Every running server listened to every mouse movement of the PC, whether its AI did

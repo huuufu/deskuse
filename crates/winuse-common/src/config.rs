@@ -179,6 +179,11 @@ pub struct ControlGuardConfig {
     pub look_only: bool,
     /// Immediately yield control to user upon detecting real physical mouse/keyboard input.
     pub enable_human_yield: bool,
+    /// Input that another program sends counts like that of the person at the PC. For people
+    /// who use this PC through remote-control software or an input aid; a program that
+    /// automates something else would interrupt the AI too. It never counts as a sign that a
+    /// person is at the PC.
+    pub count_remote_input: bool,
     /// Seconds without physical input after which such a pause ends by itself (0 = only when
     /// the person resumes). A takeover and an emergency stop never end by themselves.
     pub resume_after_idle_sec: u32,
@@ -199,6 +204,7 @@ impl Default for ControlGuardConfig {
         Self {
             look_only: false,
             enable_human_yield: true,
+            count_remote_input: false,
             resume_after_idle_sec: 10,
             enable_amber_border: true,
             overlay: OverlayConfig::default(),
