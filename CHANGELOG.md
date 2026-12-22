@@ -174,6 +174,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   percentile, for each kind of action) and the codes of the last errors. It holds
   no window titles, paths, addresses or texts of errors, so it can be pasted into
   an issue.
+- `wait` for `chrome_open` and `chrome_navigate`: `interactive` returns when the
+  page can be read and used, while pictures and frames still load; `complete`,
+  the default, waits for those too.
 
 ### Changed
 
@@ -253,6 +256,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `control_guard.enable_amber_border` now switches the lit screen edges. The old
   border was on the main screen only, and so late that short actions ended before
   it appeared.
+- `chrome_open` and `chrome_navigate` return when Chrome reports that the page has
+  loaded. They looked every 150 ms before. A "leave page?" dialog, or one that
+  the new page opens, is reported at once; the call used to wait 20 seconds.
 
 ### Fixed
 

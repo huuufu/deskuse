@@ -103,6 +103,9 @@ pub(super) fn chrome_ext_client_for(
     (ChromeExtClient::with_dir(&own), Some(own))
 }
 
+/// What the schemas say about `wait` (see [`load_wait`]).
+pub(super) const WAIT_DESCRIPTION: &str = "How far the page has to be when the call returns: complete (default) = loaded with its pictures and frames; interactive = the document is there and can be read and used, while the rest still loads.";
+
 const DIALOG_NEXT: &str =
     "The page is blocked by this dialog until it is answered with chrome_dialog.";
 
@@ -274,6 +277,17 @@ fn parse_tab_id(args: &Value) -> WinUseResult<i64> {
         .ok_or_else(|| {
             WinUseError::InvalidParams(format!("'tab_id' must be a Chrome tab id number, got {v}"))
         })
+}
+
+/// `wait` of chrome_open and chrome_navigate: how far the page has to be when the call returns.
+fn load_wait(args: &Value) -> WinUseResult<&'static str> {
+    match str_arg(args, "wait") {
+        None | Some("complete") => Ok("complete"),
+        Some("interactive") => Ok("interactive"),
+        Some(other) => Err(WinUseError::InvalidParams(format!(
+            "'wait' must be interactive or complete, got '{other}'"
+        ))),
+    }
 }
 
 fn str_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
@@ -983,6 +997,9 @@ impl ToolRegistry {
         }
         if let Some(loaded) = tab.get("loaded").and_then(|v| v.as_bool()) {
             out["loaded"] = json!(loaded);
+            if !loaded {
+                out["load_state"] = tab["load_state"].clone();
+            }
         }
         out
     }
@@ -1090,8 +1107,13 @@ impl ToolRegistry {
     }
 
     async fn chrome_open(&self, args: &Value) -> WinUseResult<(Vec<Value>, String, RiskLevel)> {
+        let wait = load_wait(args)?;
         // An old extension is refused before it opens anything.
         check_bridge_protocol(&self.chrome_call("hello", json!({}), CALL_TIMEOUT).await?)?;
+        let new_window = args
+            .get("new_window")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let url = str_arg(args, "url");
         let reason = str_arg(args, "reason").unwrap_or("open a Chrome tab");
         let risk = match url {
@@ -1101,14 +1123,10 @@ impl ToolRegistry {
                 RiskLevel::L1Low
             }
         };
-        let new_window = args
-            .get("new_window")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
         let tab = self
             .chrome_call(
                 "tab_create",
-                json!({ "url": url, "new_window": new_window }),
+                json!({ "url": url, "new_window": new_window, "wait": wait }),
                 LOAD_TIMEOUT,
             )
             .await?;
@@ -1122,11 +1140,12 @@ impl ToolRegistry {
     }
 
     async fn chrome_navigate(&self, args: &Value) -> WinUseResult<(Vec<Value>, String, RiskLevel)> {
+        let wait = load_wait(args)?;
         let tab = self.chrome_check_tab(args, Use::Act).await?;
         let reason = str_arg(args, "reason").unwrap_or("navigate a Chrome tab");
         let (params, risk) = if let Some(url) = str_arg(args, "url") {
             let risk = self.chrome_rate_url("chrome_navigate", url, reason).await?;
-            (tab.params(json!({ "url": url })), risk)
+            (tab.params(json!({ "url": url, "wait": wait })), risk)
         } else {
             let history = str_arg(args, "history").unwrap_or("");
             if !matches!(history, "back" | "forward" | "reload") {
@@ -1135,7 +1154,10 @@ impl ToolRegistry {
                 ));
             }
             self.chrome_rate_limit()?;
-            (tab.params(json!({ "history": history })), RiskLevel::L1Low)
+            (
+                tab.params(json!({ "history": history, "wait": wait })),
+                RiskLevel::L1Low,
+            )
         };
         let res = self.chrome_call("navigate", params, LOAD_TIMEOUT).await?;
         // Where the tab ended up (redirects, history) is checked like any other tab, so that
@@ -1147,7 +1169,12 @@ impl ToolRegistry {
         } else {
             json!({ "tab_id": tab.id, "note": "the tab now shows a page DeskUse may not read" })
         };
-        let content = vec![self.chrome_wrapped(&json!({ "ok": true, "tab": tab_view }))];
+        let mut payload = json!({ "ok": true, "tab": tab_view });
+        if !res["dialog"].is_null() {
+            payload["dialog_opened"] = res["dialog"].clone();
+            payload["next"] = json!(DIALOG_NEXT);
+        }
+        let content = vec![self.chrome_wrapped(&payload)];
         Ok((content, format!("navigated Chrome tab {}", tab.id), risk))
     }
 
@@ -2167,10 +2194,11 @@ pub(super) fn chrome_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
     let tab = json!({ "type": "string", "description": "Chrome tab id from chrome_tabs or chrome_open." });
     let reason = json!({ "type": "string" });
     let shot = json!({ "type": "boolean", "default": false, "description": "Also return a screenshot of the tab after the action." });
+    let wait = json!({ "type": "string", "enum": ["interactive", "complete"], "default": "complete", "description": WAIT_DESCRIPTION });
     vec![
         tool_def("chrome_tabs", "List the tabs of the \"DeskUse\" tab group in the person's own Chrome (signed in to their sites). Chrome tools work only in those tabs, in the background: the person's mouse, keyboard and windows are not touched.", json!({"type":"object","properties":{"filter":{"type":"string","description":"Optional case-insensitive substring of title or URL."}}}), true, false),
-        tool_def("chrome_open", "Open a new tab in the DeskUse tab group of the person's Chrome, in the background (it does not come to the front), and wait for it to load.", json!({"type":"object","properties":{"url":{"type":"string","description":"http(s) URL; omit for an empty tab."},"new_window":{"type":"boolean","default":false,"description":"Open it in a new Chrome window (not focused) instead of the person's current window."},"reason":reason}}), false, false),
-        tool_def("chrome_navigate", "Load a URL in a DeskUse tab, or go back, forward or reload, and wait for the page to load.", json!({"type":"object","properties":{"tab_id":tab,"url":{"type":"string"},"history":{"type":"string","enum":["back","forward","reload"]},"reason":reason},"required":["tab_id"]}), false, false),
+        tool_def("chrome_open", "Open a new tab in the DeskUse tab group of the person's Chrome, in the background (it does not come to the front), and wait for it to load.", json!({"type":"object","properties":{"url":{"type":"string","description":"http(s) URL; omit for an empty tab."},"new_window":{"type":"boolean","default":false,"description":"Open it in a new Chrome window (not focused) instead of the person's current window."},"wait":wait,"reason":reason}}), false, false),
+        tool_def("chrome_navigate", "Load a URL in a DeskUse tab, or go back, forward or reload, and wait for the page to load.", json!({"type":"object","properties":{"tab_id":tab,"url":{"type":"string"},"history":{"type":"string","enum":["back","forward","reload"]},"wait":wait,"reason":reason},"required":["tab_id"]}), false, false),
         tool_def("chrome_close", "Close a DeskUse tab.", json!({"type":"object","properties":{"tab_id":tab},"required":["tab_id"]}), false, false),
         tool_def("chrome_screenshot", "Screenshot of a DeskUse tab's visible area. Password fields are blacked out, and so are embedded frames that show a blocked site or that DeskUse could not look into; the result says what is hidden. x/y of chrome_click and chrome_scroll are pixels of this image. Not available while the tab's Chrome window is minimized.", json!({"type":"object","properties":{"tab_id":tab},"required":["tab_id"]}), true, false),
         tool_def("chrome_read_page", "Read a DeskUse tab's page as a list of elements with refs ([e12] button \"Send\"). scope 'interactive' (default) lists controls and headings; 'all' adds the page's text in a tree. Pass ref to read only below that element. Embedded frames from other sites are not read (use chrome_screenshot and x/y for them).", json!({"type":"object","properties":{"tab_id":tab,"scope":{"type":"string","enum":["interactive","all"],"default":"interactive"},"ref":{"type":"string"},"max_chars":{"type":"integer","default":20000}},"required":["tab_id"]}), true, false),
@@ -2725,6 +2753,83 @@ mod tests {
             .await;
             let res = reg.call("chrome_read_page", json!({ "tab_id": 1 })).await;
             assert_eq!(result_json(&res)["error"], code);
+        }
+    }
+
+    /// `wait` reaches the extension as given, and the answer says when the page still loads or
+    /// asks something.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_navigation_waits_as_long_as_the_call_says() {
+        let (reg, _) = chrome_registry(|_| {});
+        let mut extension = FakeExtension::start(&reg, |method, params| {
+            let tab = |extra: Value| {
+                let mut tab = json!({
+                    "tab_id": 1,
+                    "url": "https://example.com/",
+                    "title": "Example",
+                    "bridge_protocol": BRIDGE_PROTOCOL,
+                });
+                tab.as_object_mut()
+                    .unwrap()
+                    .extend(extra.as_object().unwrap().clone());
+                Ok(tab)
+            };
+            match (method, params["wait"].as_str()) {
+                ("navigate" | "tab_create", Some("interactive")) => {
+                    tab(json!({ "loaded": false, "load_state": "interactive" }))
+                }
+                ("navigate", _) if params["history"] == "back" => tab(json!({
+                    "loaded": false,
+                    "load_state": "loading",
+                    "dialog": { "type": "beforeunload", "message": "" },
+                })),
+                ("navigate" | "tab_create", _) => {
+                    tab(json!({ "loaded": true, "load_state": "complete" }))
+                }
+                _ => tab(json!({})),
+            }
+        })
+        .await;
+        let early = reg
+            .call(
+                "chrome_navigate",
+                json!({ "tab_id": 1, "history": "reload", "wait": "interactive" }),
+            )
+            .await;
+        let tab = &result_json(&early)["tab"];
+        assert_eq!(tab["loaded"], false);
+        assert_eq!(tab["load_state"], "interactive");
+        let whole = reg
+            .call(
+                "chrome_navigate",
+                json!({ "tab_id": 1, "history": "reload" }),
+            )
+            .await;
+        let tab = &result_json(&whole)["tab"];
+        assert_eq!(tab["loaded"], true);
+        assert!(tab.get("load_state").is_none(), "{tab}");
+        let asked = reg
+            .call("chrome_navigate", json!({ "tab_id": 1, "history": "back" }))
+            .await;
+        let asked = result_json(&asked);
+        assert_eq!(asked["dialog_opened"]["type"], "beforeunload");
+        assert_eq!(asked["next"], DIALOG_NEXT);
+        let opened = reg.call("chrome_open", json!({})).await;
+        assert_eq!(result_json(&opened)["tab"]["loaded"], true);
+        let waits: Vec<Value> = extension
+            .asked()
+            .into_iter()
+            .filter(|(method, _)| matches!(method.as_str(), "navigate" | "tab_create"))
+            .map(|(_, params)| params["wait"].clone())
+            .collect();
+        assert_eq!(waits, ["interactive", "complete", "complete", "complete"]);
+        // A value the schema does not have is the caller's mistake; nothing is asked.
+        for name in ["chrome_open", "chrome_navigate"] {
+            let res = reg
+                .call(name, json!({ "tab_id": 1, "wait": "forever" }))
+                .await;
+            assert_eq!(result_json(&res)["error"], "INVALID_PARAMS", "{name}");
         }
     }
 

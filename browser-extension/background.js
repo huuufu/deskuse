@@ -299,20 +299,86 @@ async function addToGroup(tab) {
   }
 }
 
-async function waitForLoad(tabId, timeoutMs = LOAD_TIMEOUT_MS) {
-  const deadline = Date.now() + timeoutMs;
-  await sleep(150);
-  while (Date.now() < deadline) {
-    let tab;
-    try {
-      tab = await chrome.tabs.get(tabId);
-    } catch (_) {
-      throw new BridgeError('NO_TAB', 'The tab was closed.');
-    }
-    if (tab.status === 'complete') return true;
-    await sleep(150);
+// ---------------------------------------------------------------------------------------
+// Loading
+// ---------------------------------------------------------------------------------------
+
+// Chrome reports a page when it replaces the old one ('loading') and when it has loaded
+// ('complete'). A download or an answer without content replaces nothing and is not reported:
+// after this long without a word, the tab's own state counts.
+const NO_PAGE_MS = 150;
+
+// The id of the document a tab shows; with `parsed`, once it is parsed. Undefined for a page that
+// extensions may not look at, and when another document takes its place in the meantime.
+async function documentIn(tabId, { parsed = false } = {}) {
+  try {
+    const [frame] = await chrome.scripting.executeScript({
+      target: { tabId },
+      injectImmediately: true,
+      func: (wait) => !wait || document.readyState !== 'loading' || new Promise((resolve) => {
+        document.addEventListener('DOMContentLoaded', () => resolve(true), { once: true });
+      }),
+      args: [parsed],
+    });
+    return frame && frame.result ? frame.documentId : undefined;
+  } catch (_) {
+    return undefined;
   }
-  return false;
+}
+
+// Follow a tab's loading by Chrome's own events. Made before the navigation starts, so that none
+// is missed. `wait`: 'complete' (the page and what it embeds have loaded) or 'interactive' (the
+// page is parsed: it can be read and used, while pictures, frames and late scripts still load).
+// `until` answers the state the page has reached: 'interactive', 'complete', or 'loading' when
+// the time is up.
+async function watchLoad(tabId, wait) {
+  const early = wait === 'interactive';
+  // What the tab shows now. It stays there until the new page's first bytes arrive, and must not
+  // be taken for the new page.
+  const old = early ? await documentIn(tabId) : undefined;
+  let reported = false;
+  let parsed = false;
+  let asking = false;
+  let stopped = false;
+  let wake = () => {};
+  const onUpdated = (id, change) => {
+    if (id !== tabId || change.status === undefined) return;
+    reported = true;
+    wake();
+  };
+  chrome.tabs.onUpdated.addListener(onUpdated);
+
+  const askDocument = async () => {
+    asking = true;
+    const shown = await documentIn(tabId, { parsed: true });
+    asking = false;
+    parsed = shown !== undefined && shown !== old;
+    if (parsed) wake();
+  };
+
+  return {
+    async until(timeoutMs) {
+      const started = Date.now();
+      while (!stopped) {
+        const tab = await chrome.tabs.get(tabId).catch(() => null);
+        if (!tab) throw new BridgeError('NO_TAB', 'The tab was closed.');
+        const passed = Date.now() - started;
+        // An event may still be about the page before: only the tab's own state decides.
+        if (tab.status === 'complete' && !tab.pendingUrl && (reported || passed >= NO_PAGE_MS)) return 'complete';
+        if (parsed) return 'interactive';
+        if (passed >= timeoutMs) return 'loading';
+        const next = new Promise((resolve) => { wake = resolve; });
+        if (early && !asking && !tab.pendingUrl) askDocument();
+        await Promise.race([next, sleep(Math.min(NO_PAGE_MS, timeoutMs - passed))]);
+      }
+      return 'loading';
+    },
+    stop() {
+      stopped = true;
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+      wake();
+    },
+  };
 }
 
 // Which tab is in front in each window, and which was before it, so that a tab that a DeskUse
@@ -1680,9 +1746,14 @@ const HANDLERS = {
     } else {
       tab = await chrome.tabs.create({ windowId, url, active: false });
     }
-    await addToGroup(tab);
-    const loaded = params.url ? await waitForLoad(tab.id) : true;
-    return { ...summary(await chrome.tabs.get(tab.id)), loaded, bridge_protocol: BRIDGE_PROTOCOL };
+    const load = await watchLoad(tab.id, params.wait);
+    try {
+      await addToGroup(tab);
+      const state = params.url ? await load.until(LOAD_TIMEOUT_MS) : 'complete';
+      return { ...summary(await chrome.tabs.get(tab.id)), loaded: state === 'complete', load_state: state, bridge_protocol: BRIDGE_PROTOCOL };
+    } finally {
+      load.stop();
+    }
   },
 
   async tab_close(params, call) {
@@ -1698,19 +1769,30 @@ const HANDLERS = {
     await ensureNotPaused();
     const tab = await ownTab(params.tab_id);
     checkExpected(tab, params);
-    call.ensureLive();
+    const load = await watchLoad(tab.id, params.wait);
     try {
-      if (params.url) await chrome.tabs.update(tab.id, { url: params.url });
-      else if (params.history === 'back') await chrome.tabs.goBack(tab.id);
-      else if (params.history === 'forward') await chrome.tabs.goForward(tab.id);
-      else if (params.history === 'reload') await chrome.tabs.reload(tab.id);
-      else throw new BridgeError('BAD_PARAMS', 'Give url, or history: back, forward or reload.');
-    } catch (e) {
-      if (e instanceof BridgeError) throw e;
-      throw new BridgeError('NAVIGATION_FAILED', String((e && e.message) || e));
+      call.ensureLive();
+      try {
+        if (params.url) await chrome.tabs.update(tab.id, { url: params.url });
+        else if (params.history === 'back') await chrome.tabs.goBack(tab.id);
+        else if (params.history === 'forward') await chrome.tabs.goForward(tab.id);
+        else if (params.history === 'reload') await chrome.tabs.reload(tab.id);
+        else throw new BridgeError('BAD_PARAMS', 'Give url, or history: back, forward or reload.');
+      } catch (e) {
+        if (e instanceof BridgeError) throw e;
+        throw new BridgeError('NAVIGATION_FAILED', String((e && e.message) || e));
+      }
+      // The old page may ask "leave page?" first; a new one may open a dialog while it loads.
+      const { value: state, dialog } = await untilDialog(tab.id, load.until(LOAD_TIMEOUT_MS));
+      return {
+        ...summary(await chrome.tabs.get(tab.id)),
+        loaded: state === 'complete',
+        load_state: state || 'loading',
+        dialog: dialog || null,
+      };
+    } finally {
+      load.stop();
     }
-    const loaded = await waitForLoad(tab.id);
-    return { ...summary(await chrome.tabs.get(tab.id)), loaded };
   },
 
   async screenshot(params, call) {

@@ -500,6 +500,7 @@ Key rules for reliable GUI control: \
         let chrome_props = json!({
             "new_window": { "type": "boolean", "description": "For chrome_open: open the tab in a new (unfocused) Chrome window." },
             "history": { "type": "string", "enum": ["back", "forward", "reload"], "description": "For chrome_navigate instead of url." },
+            "wait": { "type": "string", "enum": ["interactive", "complete"], "description": format!("For chrome_open and chrome_navigate. {}", chrome_ext::WAIT_DESCRIPTION) },
             "ref": { "type": "string", "description": "Element ref (e.g. e12) from chrome_read_page or chrome_find." },
             "modifiers": { "type": "array", "items": { "type": "string" }, "description": "Keys held during click, scroll, drag and chrome_click: ctrl, shift, alt, win (chrome_click: meta)." },
             "scope": { "type": "string", "enum": ["interactive", "all"], "description": "For chrome_read_page." },

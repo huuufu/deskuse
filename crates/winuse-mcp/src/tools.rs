@@ -2536,6 +2536,7 @@ mod tests {
             "code",
             "paths",
             "new_window",
+            "wait",
         ] {
             assert!(
                 schema["properties"].get(p).is_some(),
@@ -2763,6 +2764,11 @@ mod tests {
                 .await
                 .expect("a request within 10 s")
                 .expect("the stand-in is running")
+        }
+
+        /// The requests that have come in since the last look.
+        pub(super) fn asked(&mut self) -> Vec<(String, Value)> {
+            std::iter::from_fn(|| self.asked.try_recv().ok()).collect()
         }
     }
 
