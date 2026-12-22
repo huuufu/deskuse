@@ -9,8 +9,11 @@ use axum::{Json, Router};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use serde_json::{json, Value};
-use winuse_common::{AppConfig, ElementNode, IsolationMode, RuntimeState};
-use winuse_isolation::{HostDriver, IsolationDriver};
+use winuse_common::{AppConfig, IsolationMode, RuntimeState, WinUseResult};
+use winuse_isolation::{
+    ActionOutcome, ClickInput, DragInput, HostDriver, IsolationDriver, KeysInput, ScrollInput,
+    TypeInput,
+};
 use winuse_security::{constant_time_eq, PolicyEngine};
 
 struct GuestState {
@@ -51,6 +54,7 @@ pub async fn run_guest_agent_server(
         .route("/api/list_windows", post(h_list_windows))
         .route("/api/observe", post(h_observe))
         .route("/api/click", post(h_click))
+        .route("/api/move", post(h_move))
         .route("/api/type", post(h_type))
         .route("/api/hotkey", post(h_hotkey))
         .route("/api/scroll", post(h_scroll))
@@ -135,151 +139,97 @@ async fn h_observe(
     Ok(Json(json!({ "observation": obs, "image_b64": image_b64 })))
 }
 
+type Answer = Result<Json<Value>, (StatusCode, Json<Value>)>;
+
+/// The request of an action. Checked after the token, so a caller without one learns nothing.
+fn read<T: serde::de::DeserializeOwned>(body: Value) -> Result<T, (StatusCode, Json<Value>)> {
+    serde_json::from_value(body).map_err(|e| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": format!("invalid request: {e}") })),
+        )
+    })
+}
+
+fn answer(done: WinUseResult<ActionOutcome>) -> Answer {
+    match done {
+        Ok(done) => Ok(Json(json!({ "ok": true, "detail": done.detail }))),
+        Err(e) => Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )),
+    }
+}
+
 async fn h_click(
     State(st): State<Arc<GuestState>>,
     headers: HeaderMap,
     Json(body): Json<Value>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+) -> Answer {
     check_auth(&headers, &st.token)?;
-    let el: Option<ElementNode> = body
-        .get("element")
-        .and_then(|v| serde_json::from_value(v.clone()).ok());
-    let xy: Option<(i32, i32)> = body
-        .get("screen_xy")
-        .and_then(|v| serde_json::from_value(v.clone()).ok());
-    let out = st
-        .driver
-        .click(
-            el.as_ref(),
-            xy,
-            body.get("button")
-                .and_then(|v| v.as_str())
-                .unwrap_or("left"),
-            body.get("clicks").and_then(|v| v.as_u64()).unwrap_or(1) as u32,
-            body.get("prefer_cursorless")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true),
-        )
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": e.to_string() })),
-            )
-        })?;
-    Ok(Json(json!({ "ok": true, "detail": out.detail })))
+    let input: ClickInput = read(body)?;
+    answer(st.driver.click(&input).await)
+}
+
+async fn h_move(
+    State(st): State<Arc<GuestState>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Answer {
+    check_auth(&headers, &st.token)?;
+    #[derive(serde::Deserialize)]
+    struct To {
+        x: i32,
+        y: i32,
+    }
+    let to: To = read(body)?;
+    answer(st.driver.move_pointer(to.x, to.y).await)
 }
 
 async fn h_type(
     State(st): State<Arc<GuestState>>,
     headers: HeaderMap,
     Json(body): Json<Value>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+) -> Answer {
     check_auth(&headers, &st.token)?;
-    let el: Option<ElementNode> = body
-        .get("element")
-        .and_then(|v| serde_json::from_value(v.clone()).ok());
-    let out = st
-        .driver
-        .type_text(
-            el.as_ref(),
-            body.get("text").and_then(|v| v.as_str()).unwrap_or(""),
-            body.get("clear_first")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
-            body.get("press_enter")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
-            body.get("prefer_cursorless")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true),
-        )
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": e.to_string() })),
-            )
-        })?;
-    Ok(Json(json!({ "ok": true, "detail": out.detail })))
+    let input: TypeInput = read(body)?;
+    answer(st.driver.type_text(&input).await)
 }
 
 async fn h_hotkey(
     State(st): State<Arc<GuestState>>,
     headers: HeaderMap,
     Json(body): Json<Value>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+) -> Answer {
     check_auth(&headers, &st.token)?;
-    let keys: Vec<String> = serde_json::from_value(body["keys"].clone()).unwrap_or_default();
-    let out = st.driver.hotkey(&keys).await.map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": e.to_string() })),
-        )
-    })?;
-    Ok(Json(json!({ "ok": true, "detail": out.detail })))
+    let input: KeysInput = read(body)?;
+    answer(st.driver.hotkey(&input).await)
 }
 
 async fn h_scroll(
     State(st): State<Arc<GuestState>>,
     headers: HeaderMap,
     Json(body): Json<Value>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+) -> Answer {
     check_auth(&headers, &st.token)?;
-    let el: Option<ElementNode> = body
-        .get("element")
-        .and_then(|v| serde_json::from_value(v.clone()).ok());
-    let xy: Option<(i32, i32)> = body
-        .get("screen_xy")
-        .and_then(|v| serde_json::from_value(v.clone()).ok());
-    let out = st
-        .driver
-        .scroll(
-            el.as_ref(),
-            xy,
-            body.get("direction")
-                .and_then(|v| v.as_str())
-                .unwrap_or("down"),
-            body.get("amount").and_then(|v| v.as_i64()).unwrap_or(4) as i32,
-        )
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": e.to_string() })),
-            )
-        })?;
-    Ok(Json(json!({ "ok": true, "detail": out.detail })))
+    let input: ScrollInput = read(body)?;
+    answer(st.driver.scroll(&input).await)
 }
 
 async fn h_drag(
     State(st): State<Arc<GuestState>>,
     headers: HeaderMap,
     Json(body): Json<Value>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+) -> Answer {
     check_auth(&headers, &st.token)?;
-    let out = st
-        .driver
-        .drag(
-            body["sx"].as_i64().unwrap_or(0) as i32,
-            body["sy"].as_i64().unwrap_or(0) as i32,
-            body["ex"].as_i64().unwrap_or(0) as i32,
-            body["ey"].as_i64().unwrap_or(0) as i32,
-            body.get("button")
-                .and_then(|v| v.as_str())
-                .unwrap_or("left"),
-            body.get("duration_ms")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(280),
-        )
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": e.to_string() })),
-            )
-        })?;
-    Ok(Json(json!({ "ok": true, "detail": out.detail })))
+    // A server of version 2.1 or older sends the first and the last point only.
+    let corner = |name: &str| body[name].as_i64().unwrap_or(0) as i32;
+    let ends = [(corner("sx"), corner("sy")), (corner("ex"), corner("ey"))];
+    let mut input: DragInput = read(body)?;
+    if input.path.is_empty() {
+        input.path = ends.to_vec();
+    }
+    answer(st.driver.drag(&input).await)
 }
 
 async fn h_window_control(

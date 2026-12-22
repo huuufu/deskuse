@@ -13,17 +13,18 @@ use std::sync::{mpsc, Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use windows::core::w;
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, CreateSolidBrush, DeleteDC,
-    DeleteObject, GetDC, GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
-    CAPTUREBLT, DIB_RGB_COLORS, SRCCOPY,
+    DeleteObject, FillRect, GetDC, GetDIBits, ReleaseDC, SelectObject, BITMAPINFO,
+    BITMAPINFOHEADER, CAPTUREBLT, DIB_RGB_COLORS, SRCCOPY,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
+use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use winuse_common::{
     ControlGuardConfig, IsolationMode, LiveAction, LiveCue, PointerButton, Rect, RuntimeState,
@@ -31,7 +32,8 @@ use winuse_common::{
 use winuse_win32::overlay::{covered_rects, start_live_overlay, step_aside};
 use winuse_win32::{
     capture_screen_or_window, focus_window, init_dpi_awareness, send_hotkey, send_mouse_click,
-    send_mouse_drag, send_mouse_scroll, send_unicode_text, window_from_point, DesktopGuardHandle,
+    send_mouse_drag, send_mouse_move, send_mouse_scroll, send_unicode_text, wait_until_settled,
+    watch_from_now, window_from_point, ClickStyle, DesktopGuardHandle, Patience, Settled,
 };
 
 /// The desktop, for one test at a time, with the guards of a running server.
@@ -56,9 +58,20 @@ fn desktop() -> (MutexGuard<'static, ()>, &'static Arc<RuntimeState>) {
     (turn, runtime)
 }
 
+/// One left click that leaves the pointer where it is.
+const ONCE: ClickStyle<'static> = ClickStyle {
+    button: PointerButton::Left,
+    clicks: 1,
+    modifiers: &[],
+    hold: Duration::ZERO,
+    give_back: false,
+};
+
 /// What the test window was told, in the order in which it was told.
 #[derive(Debug, Clone, PartialEq)]
 enum Got {
+    /// A mouse button with the keys that were down (`MK_CONTROL`, `MK_SHIFT`).
+    With(usize),
     Down(u32, i32, i32),
     Up(u32, i32, i32),
     Move(i32, i32),
@@ -71,6 +84,12 @@ enum Got {
 static GOT: Mutex<Vec<Got>> = Mutex::new(Vec::new());
 
 const BLUE: [u8; 3] = [0x10, 0x50, 0xB0];
+/// Keys that a mouse message says are down.
+const MK_SHIFT: usize = 0x0004;
+const MK_CONTROL: usize = 0x0008;
+/// Asks the window to fill a place inside of it: the colour in `wparam`, and in `lparam`
+/// left, top, width and height with 16 bits each.
+const PAINT: u32 = WM_APP + 1;
 
 unsafe extern "system" fn window_proc(
     hwnd: HWND,
@@ -89,6 +108,10 @@ unsafe extern "system" fn window_proc(
     let got = match msg {
         WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
             let (x, y) = screen();
+            let keys = wparam.0 & (MK_CONTROL | MK_SHIFT);
+            if keys != 0 {
+                GOT.lock().unwrap().push(Got::With(keys));
+            }
             Got::Down(msg, x, y)
         }
         WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => {
@@ -102,6 +125,21 @@ unsafe extern "system" fn window_proc(
         WM_MOUSEWHEEL => Got::Wheel(i32::from((wparam.0 >> 16) as i16)),
         WM_CHAR => Got::Char(wparam.0 as u16),
         WM_KEYDOWN => Got::Key(wparam.0 as u16, (lparam.0 as u32 >> 16) & 0xff),
+        PAINT => {
+            let screen = GetDC(hwnd);
+            let brush = CreateSolidBrush(COLORREF(wparam.0 as u32));
+            let part = |n: u32| (lparam.0 >> (n * 16)) as u16 as i32;
+            let place = RECT {
+                left: part(0),
+                top: part(1),
+                right: part(0) + part(2),
+                bottom: part(1) + part(3),
+            };
+            FillRect(screen, &place, brush);
+            let _ = DeleteObject(brush);
+            ReleaseDC(hwnd, screen);
+            return LRESULT(0);
+        }
         WM_DESTROY => {
             PostQuitMessage(0);
             return LRESULT(0);
@@ -169,6 +207,20 @@ impl Window {
         pause(150);
         window.take();
         window
+    }
+
+    /// Fill a place, given relative to the window, with a colour.
+    fn paint(&self, [x, y, w, h]: [u16; 4], colour: u32) {
+        let place = u64::from(x) | u64::from(y) << 16 | u64::from(w) << 32 | u64::from(h) << 48;
+        unsafe {
+            PostMessageW(
+                HWND(self.hwnd as _),
+                PAINT,
+                WPARAM(colour as usize),
+                LPARAM(place as isize),
+            )
+            .unwrap();
+        }
     }
 
     fn take(&self) -> Vec<Got> {
@@ -239,7 +291,7 @@ fn clicks_drags_and_the_wheel_arrive_on_the_exact_pixel() {
     points.extend((0..40).map(|n| (PLACE.left + n * 17 + 3, PLACE.top + n * 11 + 1)));
     let started = Instant::now();
     for &(x, y) in &points {
-        send_mouse_click(runtime, x, y, "left", 1, false).unwrap();
+        send_mouse_click(runtime, x, y, ONCE).unwrap();
     }
     println!("one click: {:.2} ms", ms(started) / points.len() as f64);
     pause(80);
@@ -257,8 +309,18 @@ fn clicks_drags_and_the_wheel_arrive_on_the_exact_pixel() {
 
     // The pointer goes back to the person a moment after the last click.
     unsafe { SetCursorPos(150, 150).unwrap() };
-    send_mouse_click(runtime, 500, 400, "right", 1, true).unwrap();
-    send_mouse_click(runtime, 520, 420, "left", 2, true).unwrap();
+    let right = ClickStyle {
+        button: PointerButton::Right,
+        give_back: true,
+        ..ONCE
+    };
+    let double = ClickStyle {
+        clicks: 2,
+        give_back: true,
+        ..ONCE
+    };
+    send_mouse_click(runtime, 500, 400, right).unwrap();
+    send_mouse_click(runtime, 520, 420, double).unwrap();
     assert!(until(|| mouse() == (150, 150)), "{:?}", mouse());
     let got = window.take();
     assert!(got.contains(&Got::Down(WM_RBUTTONDOWN, 500, 400)));
@@ -267,7 +329,7 @@ fn clicks_drags_and_the_wheel_arrive_on_the_exact_pixel() {
     // A drag with a corner.
     let path = [(400, 300), (700, 300), (700, 500)];
     let started = Instant::now();
-    send_mouse_drag(runtime, &path, "left", 300).unwrap();
+    send_mouse_drag(runtime, &path, PointerButton::Left, 300, &[]).unwrap();
     let took = ms(started);
     assert!((300.0..520.0).contains(&took), "{took:.0} ms");
     pause(60);
@@ -289,7 +351,7 @@ fn clicks_drags_and_the_wheel_arrive_on_the_exact_pixel() {
         "on the path: {moves:?}"
     );
 
-    send_mouse_scroll(runtime, Some(600), Some(400), "down", 3, false).unwrap();
+    send_mouse_scroll(runtime, Some(600), Some(400), "down", 3, &[], false).unwrap();
     pause(60);
     let mut wheel = window.take();
     wheel.retain(|g| matches!(g, Got::Wheel(_)));
@@ -302,7 +364,7 @@ fn text_and_keys_arrive_complete_and_with_scan_codes() {
     let (_turn, runtime) = desktop();
     let _home = Home(mouse());
     let window = Window::open();
-    send_mouse_click(runtime, 600, 400, "left", 1, false).unwrap();
+    send_mouse_click(runtime, 600, 400, ONCE).unwrap();
     assert!(focus_window(window.hwnd), "needs the focus");
     pause(60);
     window.take();
@@ -325,11 +387,103 @@ fn text_and_keys_arrive_complete_and_with_scan_codes() {
         .collect();
     assert_eq!(String::from_utf16_lossy(&units), text);
 
-    send_hotkey(runtime, &["shift".into(), "right".into()]).unwrap();
+    send_hotkey(
+        runtime,
+        &["shift".into(), "right".into()],
+        1,
+        Duration::ZERO,
+    )
+    .unwrap();
     pause(60);
     let mut keys = window.take();
     keys.retain(|g| matches!(g, Got::Key(..)));
     assert_eq!(keys, [Got::Key(0x10, 0x2a), Got::Key(0x27, 0x4d)]);
+}
+
+#[test]
+#[ignore = "uses the mouse and the keyboard of the real desktop"]
+fn keys_and_buttons_can_be_held_and_always_come_up_again() {
+    let (_turn, runtime) = desktop();
+    let _home = Home(mouse());
+    let window = Window::open();
+    send_mouse_click(runtime, 600, 400, ONCE).unwrap();
+    assert!(focus_window(window.hwnd), "needs the focus");
+    pause(60);
+    window.take();
+    let names = |keys: &[&str]| -> Vec<String> { keys.iter().map(|k| (*k).into()).collect() };
+    let is_up = |key: i32| unsafe { GetAsyncKeyState(key) } >= 0;
+    let all_up = || [0x11, 0x10, 0x12, 0x01, 0x41].into_iter().all(is_up);
+
+    // Ctrl and Shift are down while the button is, and up afterwards.
+    let both = names(&["ctrl", "shift"]);
+    let with_keys = ClickStyle {
+        modifiers: &both,
+        ..ONCE
+    };
+    send_mouse_click(runtime, 610, 410, with_keys).unwrap();
+    pause(60);
+    let got = window.take();
+    assert!(got.contains(&Got::With(MK_CONTROL | MK_SHIFT)), "{got:?}");
+    assert!(got.contains(&Got::Down(WM_LBUTTONDOWN, 610, 410)));
+    assert!(all_up());
+    let odd = names(&["a"]);
+    let refused = ClickStyle {
+        modifiers: &odd,
+        ..ONCE
+    };
+    let err = send_mouse_click(runtime, 610, 410, refused).unwrap_err();
+    assert_eq!(err.code(), "INVALID_PARAMS");
+
+    // A long press: the release comes after the time, at the same place.
+    let long = ClickStyle {
+        hold: Duration::from_millis(250),
+        ..ONCE
+    };
+    let started = Instant::now();
+    send_mouse_click(runtime, 620, 420, long).unwrap();
+    assert!((245.0..400.0).contains(&ms(started)), "{}", ms(started));
+    pause(60);
+    let got = window.take();
+    assert!(got.contains(&Got::Down(WM_LBUTTONDOWN, 620, 420)));
+    assert!(got.contains(&Got::Up(WM_LBUTTONUP, 620, 420)));
+
+    // A key pressed five times, and one that is held.
+    send_hotkey(runtime, &names(&["down"]), 5, Duration::ZERO).unwrap();
+    pause(60);
+    let presses = window.take();
+    let downs = presses
+        .iter()
+        .filter(|g| matches!(g, Got::Key(0x28, _)))
+        .count();
+    assert_eq!(downs, 5);
+    send_hotkey(runtime, &names(&["a"]), 1, Duration::from_millis(120)).unwrap();
+    assert!(all_up());
+
+    // A stop in the middle of a long press lets go at once.
+    let stopping = Arc::clone(runtime);
+    let stop = std::thread::spawn(move || {
+        pause(120);
+        winuse_win32::release_held_input();
+        stopping.trigger_emergency_stop("test");
+    });
+    let endless = ClickStyle {
+        hold: Duration::from_secs(8),
+        modifiers: &both,
+        ..ONCE
+    };
+    let started = Instant::now();
+    let err = send_mouse_click(runtime, 630, 430, endless).unwrap_err();
+    stop.join().unwrap();
+    runtime.reset_emergency_stop();
+    assert_eq!(err.code(), "EMERGENCY_STOPPED");
+    assert!(ms(started) < 400.0, "{}", ms(started));
+    assert!(until(all_up));
+
+    // Resting on something: the pointer is there and stays there.
+    window.take();
+    send_mouse_move(runtime, 700, 500).unwrap();
+    pause(120);
+    assert!(window.take().contains(&Got::Move(700, 500)));
 }
 
 /// A copy of `rect` of the screen as a screen recorder would get it, as BGRA.
@@ -504,4 +658,158 @@ fn the_overlay_is_seen_by_the_person_and_by_nobody_else() {
         "and it is back"
     );
     assert_eq!(foreign_to_deskuse(PLACE), 0);
+
+    // Leave nothing behind for the next test.
+    runtime.cue(LiveCue::Done {
+        action: LiveAction::Click,
+        ok: true,
+    });
+    config.overlay.show_in_recordings = false;
+    start_live_overlay(runtime, &config);
+    assert!(until(|| covered_rects().is_empty()));
+}
+
+/// Wait until the fast way to read the screen is open; the first captures use GDI.
+fn warm_up() {
+    assert!(until(watch_from_now), "the desktop cannot be duplicated");
+}
+
+/// What a settle wait in the test window reports. `after` runs right after the start.
+fn settle(patience: Patience, after: impl FnOnce() + Send + 'static) -> Settled {
+    assert!(watch_from_now());
+    let acting = std::thread::spawn(after);
+    let settled = wait_until_settled(PLACE, patience, || false, || true).unwrap();
+    acting.join().unwrap();
+    settled
+}
+
+#[test]
+#[ignore = "reads the real screen"]
+fn the_screen_is_read_fast_and_exactly() {
+    let (_turn, _) = desktop();
+    let window = Window::open();
+    warm_up();
+    window.paint([100, 100, 200, 50], 0x0000_80FF);
+    pause(100);
+
+    let mut times: Vec<f64> = (0..20)
+        .map(|_| {
+            let started = Instant::now();
+            capture_screen_or_window(None, 0).unwrap();
+            ms(started)
+        })
+        .collect();
+    times.sort_by(f64::total_cmp);
+    println!(
+        "the main screen: {:.1} ms (median), {:.1} ms (longest)",
+        times[10], times[19]
+    );
+    assert!(times[10] < 12.0, "{times:?}");
+
+    // The same pixels as GDI sees, and the painted place in the painted colour.
+    let shot = capture_screen_or_window(Some(window.hwnd), 0).unwrap();
+    assert_eq!(shot.capture_rect, PLACE);
+    assert_eq!(shot.bgra.len(), recorded(PLACE).len());
+    let differ = shot
+        .bgra
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(recorded(PLACE).as_chunks::<4>().0)
+        .filter(|(a, b)| a[..3] != b[..3])
+        .count();
+    assert_eq!(differ, 0);
+    let at = (120 * PLACE.width() as usize + 150) * 4;
+    assert_eq!(
+        shot.bgra[at..at + 3],
+        [0x00, 0x80, 0xFF],
+        "blue, green, red"
+    );
+}
+
+#[test]
+#[ignore = "watches the real screen"]
+fn a_wait_ends_when_the_screen_is_at_rest_and_says_what_changed() {
+    let (_turn, runtime) = desktop();
+    let window = Window::open();
+    warm_up();
+    let hwnd = window.hwnd;
+    let paint = move |place: [u16; 4], colour: u32| {
+        let window = std::mem::ManuallyDrop::new(Window { hwnd, thread: None });
+        window.paint(place, colour);
+    };
+
+    let nothing = settle(Patience::AfterClick, || {});
+    println!("no change: {:?}", nothing);
+    assert_eq!(nothing.changed, None);
+    assert!(nothing.at_rest);
+    assert!((130..230).contains(&nothing.waited.as_millis()));
+
+    // Something slides open for about 130 ms.
+    let slides = settle(Patience::AfterClick, move || {
+        for n in 1..=8u16 {
+            pause(16);
+            paint([50, 40, 300, n * 40], 0x0020_C040);
+        }
+    });
+    println!("a menu that slides open: {slides:?}");
+    assert_eq!(slides.changed, Some(Rect::new(350, 240, 650, 560)));
+    assert!(slides.at_rest);
+    assert!((190..330).contains(&slides.waited.as_millis()));
+
+    // Painted again in the same colour: nothing to see, nothing to wait for.
+    let same = settle(Patience::AfterClick, move || {
+        pause(30);
+        paint([50, 40, 300, 320], 0x0020_C040);
+    });
+    assert_eq!(same.changed, None, "{same:?}");
+
+    // A blinking caret.
+    let caret = settle(Patience::AfterInput, move || {
+        pause(40);
+        paint([400, 100, 2, 20], 0x00FF_FFFF);
+    });
+    assert_eq!(caret.changed, None, "{caret:?}");
+
+    // Our own overlay flies over the window and is no change of the screen.
+    let mut config = ControlGuardConfig::default();
+    config.overlay.linger_sec = 1;
+    config.overlay.motion = "full".into();
+    start_live_overlay(runtime, &config);
+    let live = Arc::clone(runtime);
+    let flown_over = settle(Patience::AfterClick, move || {
+        live.cue(LiveCue::Press {
+            point: (640, 420),
+            button: PointerButton::Left,
+            clicks: 1,
+        });
+    });
+    assert!(!covered_rects().is_empty(), "the overlay is there");
+    assert_eq!(flown_over.changed, None, "{flown_over:?}");
+    runtime.cue(LiveCue::Done {
+        action: LiveAction::Click,
+        ok: true,
+    });
+
+    // Something that never rests is recognised, and ignored the next time.
+    let plays = |ms: u64| {
+        move || {
+            let end = Instant::now() + Duration::from_millis(ms);
+            for n in 0u32.. {
+                if Instant::now() > end {
+                    break;
+                }
+                paint([400, 200, 250, 200], 0x0010_1010 * (n % 14));
+                pause(25);
+            }
+        }
+    };
+    let video = settle(Patience::AfterClick, plays(700));
+    println!("a video: {video:?}");
+    assert!(!video.at_rest);
+    assert!((400..640).contains(&video.waited.as_millis()));
+    let next = settle(Patience::AfterClick, plays(400));
+    println!("the next action: {next:?}");
+    assert_eq!(next.changed, None);
+    assert!((130..260).contains(&next.waited.as_millis()));
 }

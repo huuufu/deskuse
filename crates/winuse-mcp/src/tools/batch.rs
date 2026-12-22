@@ -1,0 +1,295 @@
+//! Several actions in one call.
+//!
+//! A step often needs what the one before it has opened. So the screen is given a moment to
+//! react between two steps, and no more than it needs.
+
+use super::*;
+
+/// Most steps of one batch.
+pub(super) const STEPS_MAX: usize = 50;
+/// How much of a step's text goes into the report.
+const PREVIEW_CHARS: usize = 500;
+
+/// Whether an action changes what is on the screen, so that the next step has to wait for it.
+fn acts_on_the_screen(action: &str) -> bool {
+    matches!(
+        action,
+        "click"
+            | "move"
+            | "type"
+            | "hotkey"
+            | "scroll"
+            | "drag"
+            | "focus_window"
+            | "window_control"
+            | "launch_app"
+    )
+}
+
+/// Whether an action depends on what is on the screen now.
+fn needs_the_screen(action: &str) -> bool {
+    acts_on_the_screen(action) || action == "observe"
+}
+
+/// What to do when a step fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OnFail {
+    Stop,
+    Continue,
+}
+
+impl OnFail {
+    fn of(step: &Value) -> WinUseResult<Self> {
+        match step.get("on_fail").and_then(Value::as_str) {
+            None | Some("stop") => Ok(Self::Stop),
+            Some("continue") => Ok(Self::Continue),
+            Some(other) => Err(WinUseError::InvalidParams(format!(
+                "unknown on_fail '{}' (expected \"stop\" or \"continue\")",
+                truncate(other, 40)
+            ))),
+        }
+    }
+}
+
+impl ToolRegistry {
+    pub(super) async fn dispatch_batch(&self, args: &Value) -> WinUseResult<DispatchOutput> {
+        let _gui_guard = self.gui_lock.lock().await;
+        self.runtime.ensure_can_act()?;
+        let steps = check_steps(args)?;
+        // Stopping and resuming between two steps voids the rest: the person did not stop
+        // the AI to have it go on where it was.
+        let generation = self.runtime.stop_generation();
+
+        let default_hwnd = arg_hwnd(args);
+        let default_window = args
+            .get("target_window")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let mut report: Vec<Value> = Vec::with_capacity(steps.len());
+        let mut last_hwnd = default_hwnd;
+        let mut failures = 0usize;
+
+        for (index, step) in steps.iter().enumerate() {
+            let number = index + 1;
+            let asked = step.get("action").and_then(Value::as_str).unwrap_or("");
+            let action = action_name("deskuse", step);
+            let mut step = step.clone();
+            if let Some(map) = step.as_object_mut() {
+                // One picture at the end is enough.
+                map.entry("return_screenshot").or_insert(json!(false));
+                let own_hwnd = map
+                    .get("hwnd")
+                    .and_then(Value::as_i64)
+                    .filter(|&h| h != 0)
+                    .map(|h| h as isize);
+                let own_window = map
+                    .get("target_window")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty());
+                if own_hwnd.is_some() {
+                    last_hwnd = own_hwnd;
+                } else if !own_window {
+                    if let Some(hwnd) = default_hwnd {
+                        map.insert("hwnd".into(), json!(hwnd));
+                        last_hwnd = Some(hwnd);
+                    } else if let Some(window) = default_window {
+                        map.insert("target_window".into(), json!(window));
+                    }
+                }
+            }
+
+            let trace = Trace::begin(&self.runtime, action.clone());
+            let run = async {
+                self.runtime.ensure_can_act()?;
+                if self.runtime.stop_generation() != generation {
+                    return Err(WinUseError::UserControlYielded {
+                        reason: "the person stopped the AI during this batch".into(),
+                    });
+                }
+                Box::pin(self.dispatch_unified(&step, true)).await
+            };
+            let outcome = trace.run(run).await;
+            let tool = format!("batch:{asked}");
+            let mut entry = json!({ "step": number, "action": asked });
+            let failure = match outcome {
+                Ok(out) if !out.is_error => {
+                    entry["ok"] = json!(true);
+                    entry["summary"] = json!(out.summary);
+                    if let Some(text) = extract_text_preview(&out.content, PREVIEW_CHARS) {
+                        entry["output"] = json!(text);
+                    }
+                    let done = trace.entry(tool, out.summary, true, Some(out.risk), None);
+                    self.runtime.log_action(done);
+                    None
+                }
+                Ok(out) => {
+                    let why = out.error_detail.unwrap_or(out.summary);
+                    let line = format!("step {number} failed: {}", truncate(&why, 120));
+                    let done = trace.entry(tool, line, false, Some(out.risk), Some(why.clone()));
+                    self.runtime.log_action(done);
+                    Some((None, why))
+                }
+                Err(e) => {
+                    let (code, why) = (e.code(), self.safe_error(&e));
+                    let line = format!("{code}: {}", truncate(&why, 120));
+                    let done = trace.entry(tool, line, false, None, Some(why.clone()));
+                    self.runtime.log_action(done);
+                    Some((Some(code), why))
+                }
+            };
+
+            if let Some((code, why)) = failure {
+                entry["ok"] = json!(false);
+                if let Some(code) = code {
+                    entry["error_code"] = json!(code);
+                }
+                entry["error"] = json!(why);
+                report.push(entry);
+                failures += 1;
+                // Whoever is in control now decides; no step may go on against that.
+                let still_in_control = self.runtime.ensure_can_act().is_ok()
+                    && self.runtime.stop_generation() == generation;
+                if still_in_control && OnFail::of(&step)? == OnFail::Continue {
+                    continue;
+                }
+                return Ok(self
+                    .batch_stopped(args, number, asked, code, why, report, last_hwnd)
+                    .await);
+            }
+            report.push(entry);
+
+            let next = steps
+                .get(index + 1)
+                .map(|next| action_name("deskuse", next))
+                .unwrap_or_default();
+            let waits_itself = step.get("wait_after_ms").is_some();
+            if acts_on_the_screen(&action) && needs_the_screen(&next) && !waits_itself {
+                self.settle(last_hwnd, Patience::BetweenSteps).await;
+            }
+        }
+
+        let count = report.len();
+        let mut payload = json!({
+            "ok": failures == 0,
+            "completed_steps": count - failures,
+            "steps": report
+        });
+        if failures > 0 {
+            payload["failed_steps"] = json!(failures);
+        }
+        let content = self
+            .finalize_gui_result(
+                args,
+                payload,
+                None,
+                last_hwnd,
+                Some(Patience::AfterClick),
+                true,
+            )
+            .await;
+        Ok(DispatchOutput::ok(
+            content,
+            match failures {
+                0 => format!("batch executed {count} steps"),
+                _ => format!("batch executed {count} steps, {failures} failed"),
+            },
+            RiskLevel::L2Medium,
+        ))
+    }
+
+    /// The answer when a batch ends before its last step.
+    #[allow(clippy::too_many_arguments)]
+    async fn batch_stopped(
+        &self,
+        args: &Value,
+        number: usize,
+        action: &str,
+        code: Option<&'static str>,
+        why: String,
+        report: Vec<Value>,
+        hwnd: Option<isize>,
+    ) -> DispatchOutput {
+        let done = report.iter().filter(|s| s["ok"] == true).count();
+        let mut payload = json!({
+            "ok": false,
+            "completed_steps": done,
+            "failed_step": number,
+            "error": why,
+            "steps": report
+        });
+        if let Some(code) = code {
+            payload["error_code"] = json!(code);
+        }
+        // The person used the PC in the middle of it. When they stop, the call can still end
+        // with a picture of where things stand now.
+        if code == Some("USER_CONTROL") && self.wait_until_control_returns().await {
+            payload["control"] = json!("returned");
+            payload["hint"] = json!(CONTROL_RETURNED_HINT);
+        }
+        let content = self
+            .finalize_gui_result(args, payload, None, hwnd, Some(Patience::AfterClick), true)
+            .await;
+        DispatchOutput::err_with_content(
+            content,
+            format!("batch stopped at step {number} ({action}): {why}"),
+            RiskLevel::L2Medium,
+            why,
+        )
+    }
+}
+
+/// The steps of a batch, checked before the first one runs.
+fn check_steps(args: &Value) -> WinUseResult<&Vec<Value>> {
+    let invalid = |why: String| Err(WinUseError::InvalidParams(why));
+    let Some(steps) = args.get("steps").and_then(Value::as_array) else {
+        return invalid("batch action requires 'steps' array".into());
+    };
+    if steps.is_empty() {
+        return invalid("batch 'steps' cannot be empty".into());
+    }
+    if steps.len() > STEPS_MAX {
+        return invalid(format!("batch supports at most {STEPS_MAX} steps per call"));
+    }
+    for (index, step) in steps.iter().enumerate() {
+        let number = index + 1;
+        if !step.is_object() {
+            return invalid(format!("step {number} is not an object"));
+        }
+        if action_name("deskuse", step) == "batch" {
+            return invalid(format!("step {number} cannot be nested 'batch'"));
+        }
+        OnFail::of(step)?;
+    }
+    Ok(steps)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_batch_is_checked_before_its_first_step_runs() {
+        let why = |args: Value| check_steps(&args).unwrap_err().to_string();
+        assert!(why(json!({})).contains("requires 'steps'"));
+        assert!(why(json!({"steps": []})).contains("cannot be empty"));
+        let step = json!({"action": "status"});
+        let many = vec![step.clone(); STEPS_MAX + 1];
+        assert!(why(json!({ "steps": many })).contains("at most 50"));
+        assert!(why(json!({"steps": [step, "click"]})).contains("step 2 is not an object"));
+        let nested = json!({"steps": [step, {"action": "Batch", "steps": []}]});
+        assert!(why(nested).contains("step 2 cannot be nested 'batch'"));
+        let odd = json!({"steps": [{"action": "click", "on_fail": "retry"}]});
+        assert!(why(odd).contains("unknown on_fail 'retry'"));
+        assert_eq!(check_steps(&json!({"steps": [step]})).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_screen_is_waited_for_only_where_it_matters() {
+        assert!(acts_on_the_screen("click") && needs_the_screen("observe"));
+        // A wait or a file action after a click needs no extra moment, and nothing on the
+        // screen moves because of a file action.
+        assert!(!needs_the_screen("wait") && !needs_the_screen("fs_read"));
+        assert!(!acts_on_the_screen("fs_write") && !acts_on_the_screen("wait"));
+    }
+}

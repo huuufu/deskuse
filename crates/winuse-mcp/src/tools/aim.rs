@@ -1,0 +1,481 @@
+//! What an action is aimed at: from the arguments of a call to a point on the screen, with
+//! everything known about what is really there now.
+//!
+//! Every action with the mouse goes through here. A cached control is never clicked where it
+//! was once seen without looking: if something lies over its middle another place on it is
+//! used, and if it has moved it is looked up again in its window.
+
+use super::desktop::{focused_control_for_untargeted_typing, probe_point};
+use super::*;
+
+/// Where a call points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum At {
+    Nothing,
+    /// A numbered control of an observation.
+    Element(u32),
+    /// A place in the picture of an observation.
+    Picture(f64, f64),
+}
+
+/// What a call says about its target.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Spot<'a> {
+    pub window: Option<&'a str>,
+    pub hwnd: Option<isize>,
+    pub observation: Option<&'a str>,
+    pub at: At,
+}
+
+impl<'a> Spot<'a> {
+    pub fn of(args: &'a Value) -> Self {
+        Self::named(args, "element_id", "x", "y")
+    }
+
+    /// A target whose arguments have names of their own, such as the end of a drag.
+    pub fn named(args: &'a Value, element: &str, x: &str, y: &str) -> Self {
+        let id = args.get(element).and_then(Value::as_u64);
+        let at = match (id, parse_coord_f64(args, x), parse_coord_f64(args, y)) {
+            (Some(id), _, _) => At::Element(id as u32),
+            (None, Some(x), Some(y)) => At::Picture(x, y),
+            _ => At::Nothing,
+        };
+        Self {
+            window: args.get("target_window").and_then(Value::as_str),
+            hwnd: arg_hwnd(args),
+            observation: args.get("observation_id").and_then(Value::as_str),
+            at,
+        }
+    }
+}
+
+pub(super) fn arg_hwnd(args: &Value) -> Option<isize> {
+    args.get("hwnd")
+        .and_then(Value::as_i64)
+        .map(|v| v as isize)
+        .filter(|&h| h != 0)
+}
+
+/// What an action needs to know about its target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Care {
+    /// The mouse pointer: which window is at the point, and which control if it can be told.
+    Pointer,
+    /// Text: refused when it cannot be told whether the control takes a password. Without a
+    /// point it goes to the control with the keyboard focus.
+    Text,
+    /// Keys: only the window in front matters.
+    Keys,
+}
+
+/// A target after every check.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Aimed {
+    /// In screen pixels.
+    pub point: Option<(i32, i32)>,
+    /// The control the call named, as an observation knew it.
+    pub known: Option<ElementNode>,
+    /// The control that is at the point now, or that has the keyboard focus.
+    pub live: Option<ElementNode>,
+    /// The window at the point, or the one in front. `None` in a guest mode.
+    pub window: Option<WindowInfo>,
+    /// The window the call asked for.
+    pub asked: Option<WindowInfo>,
+    /// Set when it had to be brought to the front.
+    pub refocused: Option<WindowInfo>,
+    /// The control had moved since it was observed.
+    pub moved: bool,
+}
+
+impl Aimed {
+    /// The window whose screen the picture has to show.
+    pub fn hwnd(&self) -> Option<isize> {
+        let window = self.asked.as_ref().or(self.window.as_ref());
+        window.map(|w| w.hwnd).filter(|&h| h != 0)
+    }
+
+    /// The control as the input goes to it: where it is now.
+    pub fn element(&self) -> Option<ElementNode> {
+        self.known.clone()
+    }
+}
+
+/// What is at a point of the screen now.
+struct Seen {
+    window: Option<WindowInfo>,
+    control: PointProbe,
+}
+
+/// Places on a control where it can be hit: the middle, then the middles of its left and right
+/// part. Something that lies over the middle (a badge, a tooltip, another window) rarely
+/// covers all of them.
+fn places_on(rect: winuse_common::Rect) -> Vec<(i32, i32)> {
+    let (x, y) = rect.center();
+    let mut places = vec![(x, y)];
+    if rect.width() >= 24 {
+        let step = (rect.width() / 4).max(8);
+        places.extend([(x - step, y), (x + step, y)]);
+    }
+    if rect.height() >= 48 {
+        let step = rect.height() / 4;
+        places.extend([(x, y - step), (x, y + step)]);
+    }
+    places
+}
+
+impl ToolRegistry {
+    /// Find out where a call points, bring its window to the front, and check what is there.
+    /// `label` names the action in messages.
+    pub(super) async fn aim(
+        &self,
+        spot: &Spot<'_>,
+        care: Care,
+        label: &str,
+        shown: &Shown<'_>,
+    ) -> WinUseResult<Aimed> {
+        // What the call refers to is looked up first: a wrong number fails before any window
+        // is touched.
+        let elements = self.resolve_observation_for_element(spot.observation)?;
+        let picture = self.resolve_observation_for_coords(spot.observation)?;
+        let known = match spot.at {
+            At::Element(id) => Some(
+                elements
+                    .as_ref()
+                    .and_then(|o| o.find_element(id))
+                    .cloned()
+                    .ok_or(WinUseError::ElementNotFound(id))?,
+            ),
+            _ => None,
+        };
+        let to_the_keyboard = care != Care::Pointer;
+        let (asked, refocused) = self
+            .ensure_target_window_foreground(spot.window, spot.hwnd, to_the_keyboard, true)
+            .await?;
+        let point = match (&known, spot.at) {
+            (Some(el), _) => Some(el.rect.center()),
+            (None, At::Picture(x, y)) => Some(match &picture {
+                Some(o) => o.image_to_screen_f64(x, y),
+                None => (x.round() as i32, y.round() as i32),
+            }),
+            _ => None,
+        };
+        if let Some(point) = point {
+            shown.aim(Some(point), known.as_ref());
+        }
+        let mut aimed = Aimed {
+            point,
+            known,
+            asked,
+            refocused,
+            ..Aimed::default()
+        };
+        if !self.is_host_desktop() {
+            // In a guest the agent there looks at its own desktop.
+            if let (Some(obs), Some(el)) = (&elements, &aimed.known) {
+                self.validate_element_age(obs, el)?;
+            }
+            return Ok(aimed);
+        }
+
+        let _checking = phase("check");
+        let expected = spot
+            .hwnd
+            .or_else(|| aimed.asked.as_ref().map(|w| w.hwnd))
+            .or_else(|| self.runtime.locked_hwnd())
+            .or_else(|| picture.as_ref().and_then(|o| o.target_hwnd));
+        match (elements, aimed.known.take(), point) {
+            (Some(obs), Some(el), _) => {
+                self.aim_at_control(&obs, el, expected, label, &mut aimed)
+                    .await?;
+                shown.aim(aimed.point, aimed.known.as_ref());
+            }
+            (_, _, Some(point)) => {
+                self.validate_host_screen_point(point, label)?;
+                let seen = look_at(point).await;
+                self.verify_point_matches_target_window(
+                    point,
+                    seen.window.as_ref(),
+                    expected,
+                    label,
+                )?;
+                aimed.live = match (seen.control, care) {
+                    (Ok(control), _) => control,
+                    // A program that does not answer in time hangs or is in the middle of
+                    // something. One that answers with an error has no usable support for UI
+                    // Automation, and can be clicked all the same.
+                    (Err(ProbeError::Failed(_)), Care::Pointer) => None,
+                    (Err(why), Care::Pointer) => {
+                        return Err(WinUseError::StaleElement(format!(
+                            "The program at the target does not answer ({why}); wait a moment and call observe again."
+                        )));
+                    }
+                    (Err(why), _) => {
+                        return Err(WinUseError::StaleElement(format!(
+                            "The control at the target could not be checked before typing ({why}); call observe again, or focus the field and type without a target."
+                        )));
+                    }
+                };
+                aimed.window = Some(self.window_to_act_on(seen.window, Some(point), label)?);
+                shown.aim(Some(point), aimed.live.as_ref());
+            }
+            _ => {
+                let front = self.window_to_act_on(get_foreground_window_info(), None, label)?;
+                aimed.window = Some(front);
+                if care == Care::Text {
+                    // The text goes to whatever control has the keyboard focus. Look at that
+                    // control now, so the password-field rule covers this path like the
+                    // targeted ones. A probe that cannot answer fails closed.
+                    let probe = tokio::task::spawn_blocking(uia_focused_element_checked)
+                        .await
+                        .unwrap_or_else(|e| Err(format!("UIA focus probe task failed: {e}")));
+                    aimed.live = focused_control_for_untargeted_typing(probe)?;
+                    let place = aimed.live.as_ref().map(|e| e.rect.center());
+                    shown.aim(place, aimed.live.as_ref());
+                }
+            }
+        }
+        Ok(aimed)
+    }
+
+    /// Like [`Self::aim`], for a place that may lie in any window: the end of a drag.
+    pub(super) async fn aim_anywhere(
+        &self,
+        spot: &Spot<'_>,
+        label: &str,
+        shown: &Shown<'_>,
+    ) -> WinUseResult<Aimed> {
+        if let (true, At::Picture(x, y)) = (self.is_host_desktop(), spot.at) {
+            let picture = self.resolve_observation_for_coords(spot.observation)?;
+            let point = match &picture {
+                Some(o) => o.image_to_screen_f64(x, y),
+                None => (x.round() as i32, y.round() as i32),
+            };
+            self.validate_host_screen_point(point, label)?;
+            let window = window_from_point(point.0, point.1);
+            return Ok(Aimed {
+                point: Some(point),
+                window: Some(self.window_to_act_on(window, Some(point), label)?),
+                ..Aimed::default()
+            });
+        }
+        self.aim(spot, Care::Pointer, label, shown).await
+    }
+
+    /// The window an action is about to touch: it exists, and it is not one of DeskUse's own.
+    fn window_to_act_on(
+        &self,
+        window: Option<WindowInfo>,
+        point: Option<(i32, i32)>,
+        label: &str,
+    ) -> WinUseResult<WindowInfo> {
+        let window = window.ok_or_else(|| match point {
+            Some((x, y)) => WinUseError::StaleElement(format!(
+                "No live window found at target coordinate ({x},{y}) for {label}; refusing blind input."
+            )),
+            None => WinUseError::FocusFailed(format!(
+                "No active foreground window available for {label}; focus a target window first."
+            )),
+        })?;
+        self.ensure_not_self_or_control_window(&window, label)?;
+        Ok(window)
+    }
+
+    /// Find a place where a control of an observation can be hit now.
+    async fn aim_at_control(
+        &self,
+        obs: &ObservationResult,
+        el: ElementNode,
+        expected: Option<isize>,
+        label: &str,
+        aimed: &mut Aimed,
+    ) -> WinUseResult<()> {
+        let first = self.check_control(obs, &el, expected, label).await;
+        let (el, seen, point) = match first {
+            Ok((point, seen)) => (el, seen, point),
+            Err(WinUseError::StaleElement(why)) => {
+                let home = expected.or(Some(el.hwnd).filter(|&h| h != 0));
+                let Some(found) = self.find_again(&el, home.or(obs.target_hwnd)).await else {
+                    return Err(WinUseError::StaleElement(why));
+                };
+                let (point, seen) = self
+                    .check_control(obs, &found, expected, label)
+                    .await
+                    .map_err(|_| WinUseError::StaleElement(why))?;
+                aimed.moved = true;
+                (found, seen, point)
+            }
+            Err(other) => return Err(other),
+        };
+        aimed.window = Some(self.window_to_act_on(seen.window, Some(point), label)?);
+        aimed.live = seen.control.ok().flatten();
+        aimed.point = Some(point);
+        aimed.known = Some(el);
+        Ok(())
+    }
+
+    /// Look at the places of a control until one shows the control itself.
+    async fn check_control(
+        &self,
+        obs: &ObservationResult,
+        el: &ElementNode,
+        expected: Option<isize>,
+        label: &str,
+    ) -> WinUseResult<((i32, i32), Seen)> {
+        let mut first_error = None;
+        for point in places_on(el.rect) {
+            let checked = async {
+                self.validate_host_screen_point(point, label)?;
+                let seen = look_at(point).await;
+                self.verify_point_matches_target_window(
+                    point,
+                    seen.window.as_ref(),
+                    expected,
+                    label,
+                )?;
+                self.validate_element_freshness(obs, el, seen.window.as_ref(), &seen.control)?;
+                Ok(seen)
+            };
+            match checked.await {
+                Ok(seen) => return Ok((point, seen)),
+                // Something else lies over this place, or the control is not there: that can
+                // be different a few pixels away. Any other answer is final.
+                Err(e @ WinUseError::StaleElement(_)) => {
+                    first_error.get_or_insert(e);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Err(first_error.unwrap_or_else(|| WinUseError::StaleElement(label.to_string())))
+    }
+
+    /// A control is not where it was observed: the page was scrolled, the window was moved.
+    /// Look for it once more in its window. Only a control that cannot be mistaken for
+    /// another one is taken: same kind, same name, same id, and the only one of these.
+    async fn find_again(&self, el: &ElementNode, hwnd: Option<isize>) -> Option<ElementNode> {
+        let hwnd = hwnd.filter(|&h| h != 0)?;
+        let named = !el.name.is_empty() || !el.automation_id.is_empty();
+        if el.source != "uia" || !named || el.is_password {
+            return None;
+        }
+        let window = get_window_info(hwnd)?;
+        if self.policy.is_sensitive_window(&window) {
+            return None;
+        }
+        let request = UiaCollectRequest {
+            hwnd: Some(hwnd),
+            popups: floating_popups(hwnd).iter().map(|(h, _)| *h).collect(),
+            capture_rect: window.rect,
+            max_elements: 2_000,
+            max_depth: self.cfg.capture.uia_max_depth,
+            timeout_ms: 1_000,
+        };
+        let found = tokio::task::spawn_blocking(move || collect_uia_elements(request))
+            .await
+            .ok()?;
+        self.only_match(el, found.elements)
+    }
+
+    /// The one control among `candidates` that `el` can only be. Names are compared the way
+    /// an observation shows them, with secrets removed.
+    pub(super) fn only_match(
+        &self,
+        el: &ElementNode,
+        candidates: Vec<ElementNode>,
+    ) -> Option<ElementNode> {
+        let mut same = candidates.into_iter().filter(|c| {
+            c.control_type == el.control_type
+                && c.automation_id == el.automation_id
+                && !c.is_password
+                && self.policy.redact_text(&c.name) == el.name
+        });
+        let one = same.next()?;
+        same.next().is_none().then(|| ElementNode {
+            element_id: el.element_id,
+            name: el.name.clone(),
+            image_rect: el.image_rect,
+            ..one
+        })
+    }
+
+    /// Look again after the person was asked for their approval. That took them a while: the
+    /// window may be behind the console now, and another control may be at the same place. The
+    /// action goes on only when it would hit what they approved.
+    pub(super) async fn aim_again(
+        &self,
+        before: &Aimed,
+        spot: &Spot<'_>,
+        care: Care,
+        label: &str,
+        shown: &Shown<'_>,
+    ) -> WinUseResult<Aimed> {
+        // Back to the window it was about, also when the call did not name one.
+        let spot = Spot {
+            window: None,
+            hwnd: before.hwnd(),
+            ..*spot
+        };
+        let now = self.aim(&spot, care, label, shown).await?;
+        let window = |a: &Aimed| a.window.as_ref().map(|w| (w.hwnd, w.pid));
+        let control = |a: &Aimed| {
+            a.live
+                .as_ref()
+                .map(|e| (e.control_type.clone(), e.name.clone()))
+        };
+        if window(before) != window(&now) || control(before) != control(&now) {
+            return Err(WinUseError::StaleElement(format!(
+                "What {label} was aimed at changed while the person was asked for approval; nothing was done. Call observe again."
+            )));
+        }
+        Ok(now)
+    }
+}
+
+/// Look at a point: its window at once, its control through UI Automation.
+async fn look_at(point: (i32, i32)) -> Seen {
+    Seen {
+        window: window_from_point(point.0, point.1),
+        control: probe_point(point).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winuse_common::Rect;
+
+    #[test]
+    fn a_target_is_read_from_the_arguments() {
+        let args = json!({
+            "target_window": "Notepad", "hwnd": 0, "x": 10, "y": 20.5,
+            "end_element_id": 7, "end_x": 1, "end_y": 2
+        });
+        let spot = Spot::of(&args);
+        assert_eq!(spot.at, At::Picture(10.0, 20.5));
+        assert_eq!((spot.window, spot.hwnd), (Some("Notepad"), None));
+        // A number wins over a place, as it always did.
+        let end = Spot::named(&args, "end_element_id", "end_x", "end_y");
+        assert_eq!(end.at, At::Element(7));
+        assert_eq!(Spot::of(&json!({"x": 5})).at, At::Nothing);
+        assert_eq!(Spot::of(&json!({"x": "5", "y": 5})).at, At::Nothing);
+    }
+
+    #[test]
+    fn every_place_on_a_control_is_inside_of_it_and_the_middle_comes_first() {
+        for rect in [
+            Rect::new(0, 0, 6, 6),
+            Rect::new(100, 100, 124, 116),
+            Rect::new(-500, 20, -100, 60),
+            Rect::new(10, 10, 400, 300),
+        ] {
+            let places = places_on(rect);
+            assert_eq!(places[0], rect.center());
+            for (x, y) in &places {
+                assert!(*x >= rect.left && *x < rect.right, "{rect:?} {x}");
+                assert!(*y >= rect.top && *y < rect.bottom, "{rect:?} {y}");
+            }
+        }
+        assert_eq!(places_on(Rect::new(0, 0, 16, 16)).len(), 1);
+        assert_eq!(places_on(Rect::new(0, 0, 80, 24)).len(), 3);
+        assert_eq!(places_on(Rect::new(0, 0, 80, 60)).len(), 5);
+    }
+}

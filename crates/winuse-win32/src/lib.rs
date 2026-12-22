@@ -11,6 +11,8 @@ pub mod ocr;
 pub mod overlay;
 #[cfg(windows)]
 pub mod rights;
+#[cfg(windows)]
+pub mod settle;
 pub mod single_instance;
 pub mod som;
 mod takeover;
@@ -27,6 +29,8 @@ pub use observe::*;
 pub use ocr::*;
 #[cfg(windows)]
 pub use rights::*;
+#[cfg(windows)]
+pub use settle::*;
 pub use single_instance::*;
 pub use som::*;
 pub use tray::*;

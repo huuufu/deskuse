@@ -4,31 +4,124 @@
 //! What they have in common comes first: who is in control, which window is meant, what is
 //! really under a point, and the picture that answers an action.
 
+use super::aim::{arg_hwnd, Aimed, At, Care, Spot};
 use super::*;
 
 /// What a handler returns: the content of the answer, a line for the log, and the risk.
-type Done = (Vec<Value>, String, RiskLevel);
+pub(super) type Done = (Vec<Value>, String, RiskLevel);
+
+/// An action that may go ahead.
+struct Permit {
+    risk: RiskLevel,
+    /// The person was asked, so time has passed since the target was looked at.
+    asked: bool,
+}
+
+/// A text argument that is not empty.
+fn arg_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn arg_u64(args: &Value, key: &str) -> Option<u64> {
+    args.get(key).and_then(Value::as_u64)
+}
+
+fn arg_bool(args: &Value, key: &str) -> Option<bool> {
+    args.get(key).and_then(Value::as_bool)
+}
+
+/// `modifiers`: keys that are held during a mouse action, as a list or as `ctrl+shift`.
+fn modifiers_arg(args: &Value) -> WinUseResult<Vec<String>> {
+    match args.get("modifiers") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(list)) if list.is_empty() => Ok(Vec::new()),
+        some => parse_keys_arg(some),
+    }
+}
+
+/// `path`: the points between the start and the end of a drag, as `[[x, y], ...]`.
+fn path_arg(args: &Value) -> WinUseResult<Vec<(f64, f64)>> {
+    const MOST: usize = 200;
+    let points = match args.get("path") {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(points)) if points.len() <= MOST => points,
+        _ => {
+            return Err(WinUseError::InvalidParams(format!(
+                "'path' must be a list of at most {MOST} points like [[100, 200], [150, 220]]"
+            )))
+        }
+    };
+    points
+        .iter()
+        .map(|point| {
+            let x = point.get(0).and_then(Value::as_f64);
+            let y = point.get(1).and_then(Value::as_f64);
+            x.zip(y).ok_or_else(|| {
+                WinUseError::InvalidParams(format!(
+                    "'path' has a point that is not [x, y]: {point}"
+                ))
+            })
+        })
+        .collect()
+}
+
+/// How the screen reacted, for the model: whether anything changed, where (in pixels of the
+/// picture), and whether it was still changing when the picture was taken.
+fn screen_report(settled: &Settled, obs: &ObservationResult) -> Value {
+    let mut report = json!({
+        "changed": settled.changed.is_some(),
+        "waited_ms": settled.waited.as_millis() as u64
+    });
+    if !settled.at_rest {
+        report["still_changing"] = json!(true);
+    }
+    if let Some(place) = settled.changed {
+        let x = |v: i32| (f64::from(v - obs.capture_rect.left) / obs.scale_x).round() as i32;
+        let y = |v: i32| (f64::from(v - obs.capture_rect.top) / obs.scale_y).round() as i32;
+        let (w, h) = (obs.image_width as i32, obs.image_height as i32);
+        report["area"] = json!([
+            x(place.left).clamp(0, w),
+            y(place.top).clamp(0, h),
+            x(place.right).clamp(0, w),
+            y(place.bottom).clamp(0, h)
+        ]);
+    }
+    report
+}
 
 impl ToolRegistry {
-    /// Gate GUI write operations against both runtime stop/takeover state and the configured
-    /// `human_yield_cooldown_ms` after physical user mouse/keyboard input between AI turns.
-    pub(super) fn check_human_yield_cooldown(&self) -> WinUseResult<()> {
+    /// Wait for the person to take their hands off before the AI uses the mouse or the keyboard.
+    ///
+    /// A call often arrives right after they pressed Enter in the chat window. The rest of
+    /// `human_yield_cooldown_ms` is waited for then. When they go on typing or moving the
+    /// mouse, they are using the PC, and the call fails with `USER_CONTROL`.
+    pub(super) async fn wait_for_the_person(&self) -> WinUseResult<()> {
+        /// Longest wait for a pause in the person's input.
+        const LONGEST: Duration = Duration::from_secs(4);
         self.runtime.ensure_can_act()?;
-        if self.cfg.control_guard.enable_human_yield
-            && self.cfg.control_guard.human_yield_cooldown_ms > 0
-        {
-            if let Some(elapsed_ms) = self.runtime.millis_since_human_input() {
-                if elapsed_ms < self.cfg.control_guard.human_yield_cooldown_ms {
-                    return Err(WinUseError::UserControlYielded {
-                        reason: format!(
-                            "physical user input detected {}ms ago (cooldown {}ms)",
-                            elapsed_ms, self.cfg.control_guard.human_yield_cooldown_ms
-                        ),
-                    });
-                }
-            }
+        let guard = &self.cfg.control_guard;
+        let cooldown = guard.human_yield_cooldown_ms;
+        if !guard.enable_human_yield || cooldown == 0 {
+            return Ok(());
         }
-        Ok(())
+        let until = Instant::now() + LONGEST.max(Duration::from_millis(cooldown + 250));
+        let _waiting = phase("person");
+        loop {
+            let since = match self.runtime.millis_since_human_input() {
+                Some(ms) if ms < cooldown => ms,
+                _ => return Ok(()),
+            };
+            if Instant::now() >= until {
+                return Err(WinUseError::UserControlYielded {
+                    reason: "the person is typing or moving the mouse".into(),
+                });
+            }
+            tokio::time::sleep(Duration::from_millis((cooldown - since).min(60))).await;
+            self.runtime.ensure_can_act()?;
+        }
     }
 
     /// Reject out-of-bounds physical coordinates (including dead gaps between heterogeneous
@@ -408,10 +501,11 @@ impl ToolRegistry {
             return Ok(false);
         }
 
-        for attempt in 0..2 {
-            let focus_ok = tokio::time::timeout(
+        for _ in 0..2 {
+            let limit = Duration::from_millis(160);
+            let in_front = tokio::time::timeout(
                 Duration::from_secs(3),
-                tokio::task::spawn_blocking(move || focus_window(hwnd)),
+                tokio::task::spawn_blocking(move || bring_to_front(hwnd, pid, limit)),
             )
             .await
             .map_err(|_| {
@@ -422,29 +516,13 @@ impl ToolRegistry {
                 ))
             })?
             .map_err(|e| WinUseError::Internal(e.to_string()))?;
-
-            tokio::time::sleep(Duration::from_millis(if attempt == 0 { 95 } else { 90 })).await;
             self.runtime.ensure_can_act()?;
-
-            let verified = tokio::time::timeout(
-                Duration::from_secs(3),
-                tokio::task::spawn_blocking(move || is_window_same_app_foreground(hwnd, pid)),
-            )
-            .await
-            .map_err(|_| {
-                WinUseError::FocusFailed(format!(
-                    "Foreground verification timed out for hwnd={hwnd}"
-                ))
-            })?
-            .map_err(|e| WinUseError::Internal(e.to_string()))?;
-
-            if verified {
+            if in_front {
                 return Ok(true);
             }
-            if !focus_ok && attempt == 1 {
-                break;
-            }
         }
+        // A window that Windows shields from this program keeps the focus whatever is tried.
+        ensure_input_arrives()?;
 
         Err(WinUseError::FocusFailed(format!(
             "Failed to bring target window '{}' ({}, hwnd={hwnd}) to foreground; refusing to send blind input.",
@@ -642,40 +720,101 @@ impl ToolRegistry {
         }
     }
 
-    /// Capture a fast (~20ms) composited screenshot right after a GUI action while preserving
-    /// `latest_som_observation`, honoring `locked_hwnd` privacy boundaries, and tracking the
-    /// active monitor on multi-display setups.
+    /// Remember what the screen looks like now, so that only the effect of the action that
+    /// follows counts as a change.
+    pub(super) async fn before_action(&self) {
+        if self.is_host_desktop() {
+            let _ = tokio::task::spawn_blocking(watch_from_now).await;
+        }
+    }
+
+    /// The part of the screen in which the effect of an action on window `hwnd` shows.
+    fn region_of(&self, hwnd: Option<isize>) -> winuse_common::Rect {
+        let pinned = self.runtime.locked_hwnd().and_then(get_window_info);
+        if let Some(window) = pinned {
+            return window.rect;
+        }
+        let monitor = hwnd.map_or(0, monitor_index_for_hwnd) as usize;
+        let monitors = list_monitors();
+        monitors
+            .get(monitor)
+            .or_else(|| monitors.first())
+            .map_or_else(virtual_screen_rect, |m| m.rect)
+    }
+
+    /// Wait until the screen has come to rest after an action. Where changes cannot be watched
+    /// (in a guest, or before the connection to the screen is open), wait for a fixed time.
+    pub(super) async fn settle(&self, hwnd: Option<isize>, patience: Patience) -> Option<Settled> {
+        let _settling = phase("settle");
+        let mut settled = None;
+        if self.is_host_desktop() {
+            let hwnd = hwnd
+                .or_else(|| get_foreground_window_info().map(|w| w.hwnd))
+                .filter(|&h| h != 0);
+            let region = self.region_of(hwnd);
+            let runtime = Arc::clone(&self.runtime);
+            settled = tokio::task::spawn_blocking(move || {
+                wait_until_settled(
+                    region,
+                    patience,
+                    || is_window_busy(hwnd.unwrap_or(0)),
+                    || runtime.ensure_can_act().is_ok(),
+                )
+            })
+            .await
+            .ok()
+            .flatten();
+        }
+        if settled.is_none() {
+            let ms = match patience {
+                Patience::BetweenSteps => 80,
+                Patience::AfterClick | Patience::AfterInput => 180,
+            };
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+        }
+        settled
+    }
+
+    /// Complete the answer to an action: wait for its effect, say which window is in front and
+    /// what changed, and attach a picture unless the call does not want one.
+    ///
+    /// The observation that a later call refers to by element number stays as it is; the
+    /// picture gets an observation id of its own. A pinned window is the only one shown.
+    /// `patience` is what to wait for; with `wait_after_ms` in the call that exact time is
+    /// waited instead, and with `None` nothing.
     pub(super) async fn finalize_gui_result(
         &self,
         args: &Value,
         mut payload: Value,
         refocused: Option<WindowInfo>,
         target_hwnd_hint: Option<isize>,
+        patience: Option<Patience>,
         default_return_screenshot: bool,
     ) -> Vec<Value> {
-        let can_capture = self.runtime.ensure_can_act().is_ok();
-        let return_screenshot = can_capture
-            && args
-                .get("return_screenshot")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(default_return_screenshot);
-        let wait_after_ms = args
+        let wants_picture = args
+            .get("return_screenshot")
+            .and_then(Value::as_bool)
+            .unwrap_or(default_return_screenshot);
+        let asked_wait = args
             .get("wait_after_ms")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(180)
-            .clamp(0, 3000);
-        let draw_grid = args
-            .get("draw_grid")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-
-        if return_screenshot && wait_after_ms > 0 {
-            let _settling = phase("settle");
-            tokio::time::sleep(Duration::from_millis(wait_after_ms)).await;
+            .and_then(Value::as_u64)
+            .map(|ms| ms.min(3_000));
+        let mut settled = None;
+        if self.runtime.ensure_can_act().is_ok() {
+            match (asked_wait, patience) {
+                (Some(ms), _) => {
+                    let _settling = phase("settle");
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                }
+                (None, Some(patience)) if wants_picture => {
+                    settled = self.settle(target_hwnd_hint, patience).await;
+                }
+                _ => {}
+            }
         }
-        // Re-check after sleep so an emergency stop / human takeover arriving during wait_after_ms
-        // still prevents capturing a screenshot.
-        let return_screenshot = return_screenshot && self.runtime.ensure_can_act().is_ok();
+        // Checked after the wait: a stop or a takeover that came meanwhile still prevents a
+        // picture of what the person does now.
+        let return_screenshot = wants_picture && self.runtime.ensure_can_act().is_ok();
 
         let fg_now = if self.is_host_desktop() {
             self.refresh_last_target_from_foreground();
@@ -716,7 +855,7 @@ impl ToolRegistry {
                         obj.insert("locked_window_closed".into(), json!(true));
                     }
                     let wrapped = wrap_untrusted_screen_text(
-                        &serde_json::to_string_pretty(&payload).unwrap_or_default(),
+                        &serde_json::to_string(&payload).unwrap_or_default(),
                     );
                     return vec![raw_text_content(wrapped)];
                 }
@@ -733,6 +872,10 @@ impl ToolRegistry {
                 (target_hwnd_hint, 0)
             };
 
+            let draw_grid = args
+                .get("draw_grid")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let seeing = phase("screenshot");
             let seen = self
                 .isolation
@@ -759,10 +902,12 @@ impl ToolRegistry {
                             obs.capture_rect.bottom
                         ]),
                     );
-                    obj.insert("visual_ms".into(), json!(obs.timing_ms.total_ms));
+                    if let Some(settled) = settled {
+                        obj.insert("screen".into(), screen_report(&settled, &obs));
+                    }
                 }
                 let wrapped = wrap_untrusted_screen_text(
-                    &serde_json::to_string_pretty(&payload).unwrap_or_default(),
+                    &serde_json::to_string(&payload).unwrap_or_default(),
                 );
                 return vec![
                     json!({ "type": "image", "data": b64, "mimeType": obs.mime_type }),
@@ -772,7 +917,7 @@ impl ToolRegistry {
         }
 
         let wrapped =
-            wrap_untrusted_screen_text(&serde_json::to_string_pretty(&payload).unwrap_or_default());
+            wrap_untrusted_screen_text(&serde_json::to_string(&payload).unwrap_or_default());
         vec![raw_text_content(wrapped)]
     }
 
@@ -879,8 +1024,7 @@ impl ToolRegistry {
             "elements_count": elements_json.len(),
             "elements": elements_json
         });
-        let wrapped =
-            wrap_untrusted_screen_text(&serde_json::to_string_pretty(&meta).unwrap_or_default());
+        let wrapped = wrap_untrusted_screen_text(&serde_json::to_string(&meta).unwrap_or_default());
         let b64 = B64.encode(&obs.image_bytes);
         let summary = format!(
             "observed {}x{} ({} elements, {:.1}ms)",
@@ -900,391 +1044,180 @@ impl ToolRegistry {
         ))
     }
 
+    /// Rate an action, and ask the person when the policy says so.
+    async fn permit(
+        &self,
+        decision: PolicyDecision,
+        label: &str,
+        summary: &str,
+        reason: &str,
+        window: Option<&WindowInfo>,
+    ) -> WinUseResult<Permit> {
+        let asked = decision.action == PolicyAction::Approve && !self.cfg.autonomous_mode;
+        let risk = self
+            .enforce_policy(decision, label, summary, reason, window)
+            .await?;
+        Ok(Permit { risk, asked })
+    }
+
+    /// What an action did, in the words of the answer: how it was done, what was hit, and
+    /// which window. The names of controls are text from the screen.
+    fn outcome(&self, out: &ActionOutcome, aimed: &Aimed) -> Value {
+        let mut payload = json!({ "ok": true, "method": out.method, "detail": out.detail });
+        if let Some(hit) = aimed.live.as_ref().or(aimed.known.as_ref()) {
+            let mut target = json!({ "type": hit.control_type });
+            if !hit.name.is_empty() && !hit.is_password {
+                target["name"] = json!(truncate(&self.policy.redact_text(&hit.name), 80));
+            }
+            if !hit.is_enabled {
+                target["enabled"] = json!(false);
+            }
+            payload["hit"] = target;
+        }
+        if aimed.moved {
+            payload["note"] = json!(
+                "The control had moved since the observation; it was found at its new place."
+            );
+        }
+        payload
+    }
+
     /// Click a control or a point.
     pub(super) async fn click(&self, args: &Value) -> WinUseResult<Done> {
-        self.check_human_yield_cooldown()?;
+        const LABEL: &str = "desktop_click";
+        self.wait_for_the_person().await?;
         let shown = Shown::start(&self.runtime, LiveAction::Click);
-        let target_window = args.get("target_window").and_then(|v| v.as_str());
-        let explicit_hwnd = args
-            .get("hwnd")
-            .and_then(|v| v.as_i64())
-            .map(|v| v as isize);
-        let obs_id = args.get("observation_id").and_then(|v| v.as_str());
-        let element_id = args
-            .get("element_id")
-            .and_then(|v| v.as_u64())
-            .map(|v| v as u32);
-        let x = parse_coord_f64(args, "x");
-        let y = parse_coord_f64(args, "y");
-        if element_id.is_none() && (x.is_none() || y.is_none()) {
+        let spot = Spot::of(args);
+        if spot.at == At::Nothing {
             return Err(WinUseError::InvalidParams(
                 "click requires 'element_id' or both '(x, y)' coordinates".into(),
             ));
         }
-        let button = args
-            .get("button")
-            .and_then(|v| v.as_str())
-            .unwrap_or("left");
-        let clicks = args.get("clicks").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
-        let prefer_cursorless = args
-            .get("prefer_cursorless")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true);
-        let reason = args
-            .get("reason")
-            .and_then(|v| v.as_str())
-            .unwrap_or("UI click");
-
-        let som_obs = self.resolve_observation_for_element(obs_id)?;
-        let coord_obs = self.resolve_observation_for_coords(obs_id)?;
-        let target_el = if let Some(eid) = element_id {
-            let o = som_obs.as_ref().ok_or(WinUseError::ElementNotFound(eid))?;
-            Some(
-                o.find_element(eid)
-                    .cloned()
-                    .ok_or(WinUseError::ElementNotFound(eid))?,
-            )
-        } else {
-            None
+        let mut input = ClickInput {
+            button: PointerButton::from_arg(arg_str(args, "button").unwrap_or("left")),
+            clicks: arg_u64(args, "clicks").unwrap_or(1) as u32,
+            prefer_cursorless: arg_bool(args, "prefer_cursorless").unwrap_or(true),
+            modifiers: modifiers_arg(args)?,
+            hold_ms: arg_u64(args, "hold_ms").unwrap_or(0).min(HOLD_MS_MAX),
+            ..ClickInput::default()
         };
+        let mut aimed = self.aim(&spot, Care::Pointer, LABEL, &shown).await?;
 
-        let (resolved_target, refocused) = self
-            .ensure_target_window_foreground(target_window, explicit_hwnd, false, true)
-            .await?;
-
-        // When targeting a SoM element_id, always anchor screen_xy to the element's center
-        // so freshness probes, occlusion checks, and the actual click target never diverge.
-        let screen_xy = if let Some(ref el) = target_el {
-            Some(el.rect.center())
-        } else if let (Some(ix), Some(iy)) = (x, y) {
-            if let Some(ref o) = coord_obs {
-                Some(o.image_to_screen_f64(ix, iy))
-            } else {
-                Some((ix.round() as i32, iy.round() as i32))
-            }
-        } else {
-            None
-        };
-
-        if self.is_host_desktop() {
-            if let Some(xy) = screen_xy {
-                self.validate_host_screen_point(xy, "desktop_click")?;
-            }
-        }
-        shown.aim(screen_xy, target_el.as_ref());
-
-        // Always probe the live window and UIA control at target screen coordinates on host
-        // desktop (both for (x, y) coordinates and cached SoM element_id) to block occlusion
-        // by always-on-top windows and TOCTOU spoofing.
-        let (point_win, uia_probe) = if self.is_host_desktop() {
-            let win = screen_xy.and_then(|(sx, sy)| window_from_point(sx, sy));
-            let _checking = phase("check");
-            let probe = match screen_xy {
-                Some(point) => probe_point(point).await,
-                None => Ok(None),
-            };
-            (win, probe)
-        } else {
-            (None, Ok(None))
-        };
-
-        let expected_hwnd = explicit_hwnd
-            .or_else(|| resolved_target.as_ref().map(|w| w.hwnd))
-            .or_else(|| self.runtime.locked_hwnd())
-            .or_else(|| coord_obs.as_ref().and_then(|o| o.target_hwnd));
-        if let Some(xy) = screen_xy {
-            self.verify_point_matches_target_window(
-                xy,
-                point_win.as_ref(),
-                expected_hwnd,
-                "desktop_click",
-            )?;
-        }
-
-        if let (Some(obs), Some(el)) = (som_obs.as_ref(), target_el.as_ref()) {
-            self.validate_element_freshness(obs, el, point_win.as_ref(), &uia_probe)?;
-        } else if self.is_host_desktop() && screen_xy.is_some() {
-            // A program that does not answer in time hangs or is in the middle of
-            // something. One that answers with an error has no usable support for UI
-            // Automation, and can be clicked all the same.
-            if let Err(ProbeError::TimedOut(ref probe_err)) = uia_probe {
-                return Err(WinUseError::StaleElement(format!(
-                    "Real-time UIA safety probe timed out at target coordinates ({probe_err}); call observe again."
-                )));
-            }
-        }
-
-        let point_el = uia_probe.ok().flatten();
-        if target_el.is_none() {
-            shown.aim(screen_xy, point_el.as_ref());
-        }
-        let target_win = if self.is_host_desktop() {
-            let Some(pw) = point_win else {
-                return Err(WinUseError::StaleElement(format!(
-                    "No live window found at target coordinate {:?} for desktop_click; refusing blind click.",
-                    screen_xy
-                )));
-            };
-            self.ensure_not_self_or_control_window(&pw, "desktop_click")?;
-            Some(pw)
-        } else {
-            None
-        };
-
-        let decision = match (point_el.as_ref(), target_el.as_ref()) {
-            (Some(live), Some(cached)) => stricter_decision(
-                self.policy.evaluate_click(target_win.as_ref(), Some(live)),
-                self.policy
-                    .evaluate_click(target_win.as_ref(), Some(cached)),
-            ),
-            (Some(live), None) => self.policy.evaluate_click(target_win.as_ref(), Some(live)),
-            (None, Some(cached)) => self
-                .policy
-                .evaluate_click(target_win.as_ref(), Some(cached)),
-            (None, None) => self.policy.evaluate_click(target_win.as_ref(), None),
-        };
+        let window = aimed.window.as_ref();
+        let decision = aimed
+            .live
+            .iter()
+            .chain(&aimed.known)
+            .map(|el| self.policy.evaluate_click(window, Some(el)))
+            .reduce(stricter_decision)
+            .unwrap_or_else(|| self.policy.evaluate_click(window, None));
         let summary = format!(
-            "click {button} x{clicks} on {}",
-            target_el
-                .as_ref()
-                .map(|e| format!("#{} '{}'", e.element_id, e.name))
-                .unwrap_or_else(|| format!("{screen_xy:?}"))
+            "click {} x{} on {}",
+            input.button.as_str(),
+            input.clicks,
+            match (&aimed.known, aimed.point) {
+                (Some(el), _) => format!("#{} '{}'", el.element_id, el.name),
+                (None, point) => format!("{point:?}"),
+            }
         );
-        let risk = self
-            .enforce_policy(
-                decision,
-                "desktop_click",
-                &summary,
-                reason,
-                target_win.as_ref(),
-            )
+        let reason = arg_str(args, "reason").unwrap_or("UI click");
+        let permit = self
+            .permit(decision, LABEL, &summary, reason, window)
             .await?;
+        if permit.asked {
+            aimed = self
+                .aim_again(&aimed, &spot, Care::Pointer, LABEL, &shown)
+                .await?;
+        }
 
-        let out = self
-            .isolation
-            .active()
-            .click(
-                target_el.as_ref(),
-                screen_xy,
-                button,
-                clicks,
-                prefer_cursorless,
-            )
-            .await?;
-        let hint_hwnd = explicit_hwnd
-            .or_else(|| resolved_target.as_ref().map(|w| w.hwnd))
-            .or_else(|| target_win.as_ref().map(|w| w.hwnd));
+        input.element = aimed.element();
+        input.screen_xy = aimed.point;
+        self.before_action().await;
+        let out = self.isolation.active().click(&input).await?;
         let content = self
             .finalize_gui_result(
                 args,
-                json!({ "ok": true, "method": out.method, "detail": out.detail }),
-                refocused,
-                hint_hwnd,
+                self.outcome(&out, &aimed),
+                aimed.refocused.clone(),
+                aimed.hwnd(),
+                Some(Patience::AfterClick),
                 true,
             )
             .await;
         shown.done();
-        Ok((content, out.detail, risk))
+        Ok((content, out.detail, permit.risk))
+    }
+
+    /// Move the mouse pointer onto something and leave it there.
+    pub(super) async fn move_pointer(&self, args: &Value) -> WinUseResult<Done> {
+        const LABEL: &str = "desktop_move";
+        self.wait_for_the_person().await?;
+        let shown = Shown::start(&self.runtime, LiveAction::Hover);
+        let spot = Spot::of(args);
+        if spot.at == At::Nothing {
+            return Err(WinUseError::InvalidParams(
+                "move requires 'element_id' or both '(x, y)' coordinates".into(),
+            ));
+        }
+        let aimed = self.aim(&spot, Care::Pointer, LABEL, &shown).await?;
+        self.refuse_sensitive(aimed.window.as_ref(), "Moving the pointer over")?;
+        let (x, y) = aimed
+            .point
+            .ok_or_else(|| WinUseError::InvalidParams("move needs a point".into()))?;
+        self.before_action().await;
+        let out = self.isolation.active().move_pointer(x, y).await?;
+        let content = self
+            .finalize_gui_result(
+                args,
+                self.outcome(&out, &aimed),
+                aimed.refocused.clone(),
+                aimed.hwnd(),
+                Some(Patience::AfterClick),
+                true,
+            )
+            .await;
+        shown.done();
+        Ok((content, out.detail, RiskLevel::L1Low))
     }
 
     /// Type text into a control, at a point, or where the keyboard focus is.
     pub(super) async fn type_text(&self, args: &Value) -> WinUseResult<Done> {
-        self.check_human_yield_cooldown()?;
+        const LABEL: &str = "desktop_type";
+        self.wait_for_the_person().await?;
         let shown = Shown::start(&self.runtime, LiveAction::Type);
         let text = args
             .get("text")
-            .and_then(|v| v.as_str())
+            .and_then(Value::as_str)
             .ok_or_else(|| WinUseError::InvalidParams("missing 'text'".into()))?;
-        let target_window = args.get("target_window").and_then(|v| v.as_str());
-        let explicit_hwnd = args
-            .get("hwnd")
-            .and_then(|v| v.as_i64())
-            .map(|v| v as isize);
-        let obs_id = args.get("observation_id").and_then(|v| v.as_str());
-        let element_id = args
-            .get("element_id")
-            .and_then(|v| v.as_u64())
-            .map(|v| v as u32);
-        let x = parse_coord_f64(args, "x");
-        let y = parse_coord_f64(args, "y");
-        let clear_first = args
-            .get("clear_first")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let press_enter = args
-            .get("press_enter")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let prefer_cursorless = args
-            .get("prefer_cursorless")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true);
-        let reason = args
-            .get("reason")
-            .and_then(|v| v.as_str())
-            .unwrap_or("type text");
+        let press_enter = arg_bool(args, "press_enter").unwrap_or(false);
+        let reason = arg_str(args, "reason").unwrap_or("type text");
+        let spot = Spot::of(args);
+        let mut aimed = self.aim(&spot, Care::Text, LABEL, &shown).await?;
 
-        let som_obs = self.resolve_observation_for_element(obs_id)?;
-        let coord_obs = self.resolve_observation_for_coords(obs_id)?;
-        let target_el = if let Some(eid) = element_id {
-            let o = som_obs.as_ref().ok_or(WinUseError::ElementNotFound(eid))?;
-            Some(
-                o.find_element(eid)
-                    .cloned()
-                    .ok_or(WinUseError::ElementNotFound(eid))?,
-            )
-        } else {
-            None
-        };
-
-        let (resolved_target, refocused) = self
-            .ensure_target_window_foreground(target_window, explicit_hwnd, true, true)
-            .await?;
-
-        let click_screen_xy = if target_el.is_none() {
-            if let (Some(ix), Some(iy)) = (x, y) {
-                Some(
-                    coord_obs
-                        .as_ref()
-                        .map(|o| o.image_to_screen_f64(ix, iy))
-                        .unwrap_or((ix.round() as i32, iy.round() as i32)),
-                )
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
-        // Inspect live window & UIA element BEFORE performing any click or typing
-        // (covers both explicit (x, y) click-to-focus AND cached SoM element_id targets).
-        let probe_xy = click_screen_xy.or_else(|| target_el.as_ref().map(|e| e.rect.center()));
-        if self.is_host_desktop() {
-            if let Some(xy) = probe_xy {
-                self.validate_host_screen_point(xy, "desktop_type")?;
-            }
-        }
-        if probe_xy.is_some() {
-            shown.aim(probe_xy, target_el.as_ref());
-        }
-        let (point_win, uia_probe) = if let Some((sx, sy)) = probe_xy {
-            if self.is_host_desktop() {
-                let _checking = phase("check");
-                let win = window_from_point(sx, sy);
-                let probe = probe_point((sx, sy)).await;
-                (win, probe)
-            } else {
-                (None, Ok(None))
-            }
-        } else {
-            (None, Ok(None))
-        };
-
-        let expected_hwnd = explicit_hwnd
-            .or_else(|| resolved_target.as_ref().map(|w| w.hwnd))
-            .or_else(|| self.runtime.locked_hwnd())
-            .or_else(|| coord_obs.as_ref().and_then(|o| o.target_hwnd));
-        if let Some(xy) = probe_xy {
-            self.verify_point_matches_target_window(
-                xy,
-                point_win.as_ref(),
-                expected_hwnd,
-                "desktop_type",
-            )?;
-        }
-
-        if let (Some(obs), Some(el)) = (som_obs.as_ref(), target_el.as_ref()) {
-            self.validate_element_freshness(obs, el, point_win.as_ref(), &uia_probe)?;
-        } else if self.is_host_desktop() && probe_xy.is_some() {
-            // Any error: whether the field takes a password is not known then.
-            if let Err(ref probe_err) = uia_probe {
-                return Err(WinUseError::StaleElement(format!(
-                    "The control at the target could not be checked before typing ({probe_err}); call observe again, or focus the field and type without a target."
-                )));
-            }
-        }
-
-        let click_point_el = uia_probe.ok().flatten();
-        let target_win = if self.is_host_desktop() {
-            let resolved_win = if probe_xy.is_some() {
-                let Some(pw) = point_win else {
-                    return Err(WinUseError::StaleElement(format!(
-                        "No live window found at target coordinate {:?} for desktop_type; refusing blind input.",
-                        probe_xy
-                    )));
-                };
-                pw
-            } else {
-                get_foreground_window_info().ok_or_else(|| {
-                    WinUseError::FocusFailed(
-                        "No active foreground window available for desktop_type; focus a target window first."
-                            .into(),
-                    )
-                })?
-            };
-            self.ensure_not_self_or_control_window(&resolved_win, "desktop_type")?;
-            Some(resolved_win)
-        } else {
-            None
-        };
-
-        // A call with neither element_id nor (x, y) types into whatever control has the
-        // keyboard focus. Look at that control now, so the password-field rule covers
-        // this path like the targeted ones. A probe that cannot answer fails closed:
-        // a timeout, no UI Automation, an error for the focused control or an
-        // unreadable IsPassword all refuse the call. Only UI Automation's own answer
-        // "no control has the focus" lets it through without a control to judge.
-        let focused_el = if probe_xy.is_none() && self.is_host_desktop() {
-            let _checking = phase("check");
-            let probe = match tokio::task::spawn_blocking(uia_focused_element_checked).await {
-                Ok(res) => res,
-                Err(e) => Err(format!("UIA focus probe task failed: {e}")),
-            };
-            focused_control_for_untargeted_typing(probe)?
-        } else {
-            None
-        };
-        // The live control the text will go to: the one at the target point, or the
-        // focused one when the call has no target.
-        let live_el = click_point_el.as_ref().or(focused_el.as_ref());
-        if target_el.is_none() {
-            let place = probe_xy.or_else(|| focused_el.as_ref().map(|e| e.rect.center()));
-            shown.aim(place, live_el);
-        }
-
-        if let Some((sx, sy)) = click_screen_xy {
-            let click_dec = self
+        // A place that is clicked to focus it is rated like a click there.
+        let clicks_first = aimed.known.is_none().then_some(aimed.point).flatten();
+        let mut asked = false;
+        if let Some((x, y)) = clicks_first {
+            let decision = self
                 .policy
-                .evaluate_click(target_win.as_ref(), click_point_el.as_ref());
-            self.enforce_policy(
-                click_dec,
-                "desktop_type",
-                &format!("click-to-focus ({sx}, {sy}) before typing"),
-                reason,
-                target_win.as_ref(),
-            )
-            .await?;
+                .evaluate_click(aimed.window.as_ref(), aimed.live.as_ref());
+            let summary = format!("click-to-focus ({x}, {y}) before typing");
+            asked = self
+                .permit(decision, LABEL, &summary, reason, aimed.window.as_ref())
+                .await?
+                .asked;
         }
-
-        let decision = match (live_el, target_el.as_ref()) {
-            (Some(live), Some(cached)) => stricter_decision(
+        let window = aimed.window.as_ref();
+        let decision = aimed
+            .live
+            .iter()
+            .chain(&aimed.known)
+            .map(|el| {
                 self.policy
-                    .evaluate_type(target_win.as_ref(), Some(live), text, press_enter),
-                self.policy
-                    .evaluate_type(target_win.as_ref(), Some(cached), text, press_enter),
-            ),
-            (Some(live), None) => {
-                self.policy
-                    .evaluate_type(target_win.as_ref(), Some(live), text, press_enter)
-            }
-            (None, Some(cached)) => {
-                self.policy
-                    .evaluate_type(target_win.as_ref(), Some(cached), text, press_enter)
-            }
-            (None, None) => self
-                .policy
-                .evaluate_type(target_win.as_ref(), None, text, press_enter),
-        };
+                    .evaluate_type(window, Some(el), text, press_enter)
+            })
+            .reduce(stricter_decision)
+            .unwrap_or_else(|| self.policy.evaluate_type(window, None, text, press_enter));
         // A `type` call can activate a control in two more ways than by its text.
         // It can press Enter (`press_enter`, or a line break in `text`, which is sent
         // as the Enter key), and when it cannot set the text of its target directly
@@ -1297,245 +1230,133 @@ impl ToolRegistry {
             &self.policy,
             decision,
             text_presses_enter(text, press_enter),
-            [live_el, target_el.as_ref()],
+            [aimed.live.as_ref(), aimed.known.as_ref()],
         );
         let summary = format!("type {} chars (enter={press_enter})", text.chars().count());
-        let risk = self
-            .enforce_policy(
-                decision,
-                "desktop_type",
-                &summary,
-                reason,
-                target_win.as_ref(),
-            )
+        let permit = self
+            .permit(decision, LABEL, &summary, reason, window)
             .await?;
-
-        // Only click-to-focus AFTER both click and type policies have passed, and propagate errors.
-        if let Some(screen_xy) = click_screen_xy {
-            self.isolation
-                .active()
-                .click(None, Some(screen_xy), "left", 1, false)
+        if permit.asked || asked {
+            aimed = self
+                .aim_again(&aimed, &spot, Care::Text, LABEL, &shown)
                 .await?;
-            tokio::time::sleep(Duration::from_millis(55)).await;
-            self.runtime.ensure_can_act()?;
         }
 
-        let out = self
-            .isolation
-            .active()
-            .type_text(
-                target_el.as_ref(),
-                text,
-                clear_first,
-                press_enter,
-                prefer_cursorless,
-            )
-            .await?;
-        let hint_hwnd = explicit_hwnd
-            .or_else(|| resolved_target.as_ref().map(|w| w.hwnd))
-            .or_else(|| target_win.as_ref().map(|w| w.hwnd));
+        let input = TypeInput {
+            element: aimed.element(),
+            screen_xy: aimed.point.filter(|_| clicks_first.is_some()),
+            text: text.to_string(),
+            clear_first: arg_bool(args, "clear_first").unwrap_or(false),
+            press_enter,
+            prefer_cursorless: arg_bool(args, "prefer_cursorless").unwrap_or(true),
+        };
+        self.before_action().await;
+        let out = self.isolation.active().type_text(&input).await?;
+        // Enter starts something, text alone only shows itself.
+        let patience = if text_presses_enter(text, press_enter) {
+            Patience::AfterClick
+        } else {
+            Patience::AfterInput
+        };
         let content = self
             .finalize_gui_result(
                 args,
-                json!({ "ok": true, "method": out.method, "detail": out.detail }),
-                refocused,
-                hint_hwnd,
+                self.outcome(&out, &aimed),
+                aimed.refocused.clone(),
+                aimed.hwnd(),
+                Some(patience),
                 true,
             )
             .await;
         shown.done();
-        Ok((content, out.detail, risk))
+        Ok((content, out.detail, permit.risk))
     }
 
-    /// Press keys at the same time.
+    /// Press keys at the same time, several times in a row, or for a while.
     pub(super) async fn hotkey(&self, args: &Value) -> WinUseResult<Done> {
-        self.check_human_yield_cooldown()?;
+        const LABEL: &str = "desktop_hotkey";
+        self.wait_for_the_person().await?;
         let shown = Shown::start(&self.runtime, LiveAction::Keys);
-        let keys = parse_keys_arg(args.get("keys"))?;
-        let target_window = args.get("target_window").and_then(|v| v.as_str());
-        let explicit_hwnd = args
-            .get("hwnd")
-            .and_then(|v| v.as_i64())
-            .map(|v| v as isize);
-        let (resolved_target, refocused) = self
-            .ensure_target_window_foreground(target_window, explicit_hwnd, true, true)
-            .await?;
-
-        let reason = args
-            .get("reason")
-            .and_then(|v| v.as_str())
-            .unwrap_or("hotkey");
-        let fg = if self.is_host_desktop() {
-            let win = get_foreground_window_info().ok_or_else(|| {
-                WinUseError::FocusFailed(
-                    "No active foreground window available for desktop_hotkey; focus a target window first."
-                        .into(),
-                )
-            })?;
-            self.ensure_not_self_or_control_window(&win, "desktop_hotkey")?;
-            if self.policy.is_sensitive_window(&win) {
-                return Err(WinUseError::PolicyDenied(format!(
-                    "Sending hotkey to blocked/sensitive window '{}' ({}) is forbidden.",
-                    self.safe_window_title(&win),
-                    win.process_name
-                )));
-            }
-            Some(win)
-        } else {
-            None
+        let input = KeysInput {
+            keys: parse_keys_arg(args.get("keys"))?,
+            repeat: arg_u64(args, "repeat")
+                .unwrap_or(1)
+                .clamp(1, u64::from(REPEAT_MAX)) as u32,
+            hold_ms: arg_u64(args, "hold_ms").unwrap_or(0).min(HOLD_MS_MAX),
         };
-        let mut decision = self.policy.evaluate_hotkey(fg.as_ref(), &keys);
+        let spot = Spot {
+            at: At::Nothing,
+            ..Spot::of(args)
+        };
+        let mut aimed = self.aim(&spot, Care::Keys, LABEL, &shown).await?;
+        self.refuse_sensitive(aimed.window.as_ref(), "Sending keys to")?;
+        let mut decision = self
+            .policy
+            .evaluate_hotkey(aimed.window.as_ref(), &input.keys);
         // Enter and Space activate the control that has the keyboard focus, like a
         // click on it, in whatever chord they are sent. With approval prompts on,
         // that control is looked up and rated by the risk keywords a click would be
         // rated by. (With prompts off nothing would be asked either way, so the
         // lookup is skipped.)
         if !self.cfg.autonomous_mode && self.is_host_desktop() {
-            if let Some(key) = chord_activation(&keys) {
-                let probe = match tokio::task::spawn_blocking(uia_focused_element_checked).await {
-                    Ok(res) => res,
-                    Err(e) => Err(format!("UIA focus probe task failed: {e}")),
-                };
+            if let Some(key) = chord_activation(&input.keys) {
+                let probe = tokio::task::spawn_blocking(uia_focused_element_checked)
+                    .await
+                    .unwrap_or_else(|e| Err(format!("UIA focus probe task failed: {e}")));
                 decision =
                     stricter_decision(decision, activation_key_decision(&self.policy, key, probe));
             }
         }
-        let summary = format!("hotkey {}", keys.join("+"));
-        let risk = self
-            .enforce_policy(decision, "desktop_hotkey", &summary, reason, fg.as_ref())
+        let summary = format!("hotkey {}", input.keys.join("+"));
+        let reason = arg_str(args, "reason").unwrap_or("hotkey");
+        let permit = self
+            .permit(decision, LABEL, &summary, reason, aimed.window.as_ref())
             .await?;
-        let out = self.isolation.active().hotkey(&keys).await?;
-        let hint_hwnd = explicit_hwnd
-            .or_else(|| resolved_target.as_ref().map(|w| w.hwnd))
-            .or_else(|| fg.as_ref().map(|w| w.hwnd));
+        if permit.asked {
+            aimed = self
+                .aim_again(&aimed, &spot, Care::Keys, LABEL, &shown)
+                .await?;
+        }
+        self.before_action().await;
+        let out = self.isolation.active().hotkey(&input).await?;
         let content = self
             .finalize_gui_result(
                 args,
-                json!({ "ok": true, "method": out.method, "detail": out.detail }),
-                refocused,
-                hint_hwnd,
+                self.outcome(&out, &aimed),
+                aimed.refocused.clone(),
+                aimed.hwnd(),
+                Some(Patience::AfterClick),
                 true,
             )
             .await;
         shown.done();
-        Ok((content, out.detail, risk))
+        Ok((content, out.detail, permit.risk))
     }
 
     /// Turn the mouse wheel.
     pub(super) async fn scroll(&self, args: &Value) -> WinUseResult<Done> {
-        self.check_human_yield_cooldown()?;
+        const LABEL: &str = "desktop_scroll";
+        self.wait_for_the_person().await?;
         let shown = Shown::start(&self.runtime, LiveAction::Scroll);
-        let target_window = args.get("target_window").and_then(|v| v.as_str());
-        let explicit_hwnd = args
-            .get("hwnd")
-            .and_then(|v| v.as_i64())
-            .map(|v| v as isize);
-        let obs_id = args.get("observation_id").and_then(|v| v.as_str());
-        let direction = args
-            .get("direction")
-            .and_then(|v| v.as_str())
-            .unwrap_or("down");
-        let amount = args.get("amount").and_then(|v| v.as_i64()).unwrap_or(4) as i32;
-        let element_id = args
-            .get("element_id")
-            .and_then(|v| v.as_u64())
-            .map(|v| v as u32);
-        let x = parse_coord_f64(args, "x");
-        let y = parse_coord_f64(args, "y");
-
-        let som_obs = self.resolve_observation_for_element(obs_id)?;
-        let coord_obs = self.resolve_observation_for_coords(obs_id)?;
-        let target_el = if let Some(eid) = element_id {
-            let o = som_obs.as_ref().ok_or(WinUseError::ElementNotFound(eid))?;
-            Some(
-                o.find_element(eid)
-                    .cloned()
-                    .ok_or(WinUseError::ElementNotFound(eid))?,
-            )
-        } else {
-            None
+        let spot = Spot::of(args);
+        let aimed = self.aim(&spot, Care::Pointer, LABEL, &shown).await?;
+        self.refuse_sensitive(aimed.window.as_ref(), "Scrolling")?;
+        let input = ScrollInput {
+            element: aimed.element(),
+            screen_xy: aimed.point,
+            direction: arg_str(args, "direction").unwrap_or("down").to_string(),
+            amount: args.get("amount").and_then(Value::as_i64).unwrap_or(4) as i32,
+            modifiers: modifiers_arg(args)?,
         };
-
-        let (resolved_target, refocused) = self
-            .ensure_target_window_foreground(target_window, explicit_hwnd, false, true)
-            .await?;
-
-        let screen_xy = if let Some(ref el) = target_el {
-            Some(el.rect.center())
-        } else if let (Some(ix), Some(iy)) = (x, y) {
-            Some(
-                coord_obs
-                    .as_ref()
-                    .map(|o| o.image_to_screen_f64(ix, iy))
-                    .unwrap_or((ix.round() as i32, iy.round() as i32)),
-            )
-        } else {
-            None
-        };
-
-        if self.is_host_desktop() {
-            if let Some(xy) = screen_xy {
-                self.validate_host_screen_point(xy, "desktop_scroll")?;
-                shown.aim(Some(xy), target_el.as_ref());
-                let point_win = window_from_point(xy.0, xy.1);
-                let expected_hwnd = explicit_hwnd
-                    .or_else(|| resolved_target.as_ref().map(|w| w.hwnd))
-                    .or_else(|| self.runtime.locked_hwnd())
-                    .or_else(|| coord_obs.as_ref().and_then(|o| o.target_hwnd));
-                self.verify_point_matches_target_window(
-                    xy,
-                    point_win.as_ref(),
-                    expected_hwnd,
-                    "desktop_scroll",
-                )?;
-                if let (Some(obs), Some(el)) = (som_obs.as_ref(), target_el.as_ref()) {
-                    let uia_probe = probe_point(xy).await;
-                    self.validate_element_freshness(obs, el, point_win.as_ref(), &uia_probe)?;
-                }
-                let Some(ref pw) = point_win else {
-                    return Err(WinUseError::StaleElement(format!(
-                        "No live window found at target coordinate ({},{}) for desktop_scroll; refusing blind scroll.",
-                        xy.0, xy.1
-                    )));
-                };
-                self.ensure_not_self_or_control_window(pw, "desktop_scroll")?;
-                if self.policy.is_sensitive_window(pw) {
-                    return Err(WinUseError::PolicyDenied(format!(
-                        "Scrolling blocked/sensitive window '{}' ({}) is forbidden.",
-                        self.safe_window_title(pw),
-                        pw.process_name
-                    )));
-                }
-            } else {
-                let fg = get_foreground_window_info().ok_or_else(|| {
-                    WinUseError::FocusFailed(
-                        "No active foreground window available for desktop_scroll; focus a target window first."
-                            .into(),
-                    )
-                })?;
-                self.ensure_not_self_or_control_window(&fg, "desktop_scroll")?;
-                if self.policy.is_sensitive_window(&fg) {
-                    return Err(WinUseError::PolicyDenied(format!(
-                        "Scrolling blocked/sensitive window '{}' ({}) is forbidden.",
-                        self.safe_window_title(&fg),
-                        fg.process_name
-                    )));
-                }
-            }
-        }
-
-        let out = self
-            .isolation
-            .active()
-            .scroll(target_el.as_ref(), screen_xy, direction, amount)
-            .await?;
-        let hint_hwnd = explicit_hwnd.or_else(|| resolved_target.as_ref().map(|w| w.hwnd));
+        self.before_action().await;
+        let out = self.isolation.active().scroll(&input).await?;
         let content = self
             .finalize_gui_result(
                 args,
-                json!({ "ok": true, "method": out.method, "detail": out.detail }),
-                refocused,
-                hint_hwnd,
+                self.outcome(&out, &aimed),
+                aimed.refocused.clone(),
+                aimed.hwnd(),
+                Some(Patience::AfterInput),
                 true,
             )
             .await;
@@ -1543,111 +1364,152 @@ impl ToolRegistry {
         Ok((content, out.detail, RiskLevel::L1Low))
     }
 
-    /// Drag from one point to another.
+    /// Drag from one point to another, straight or along a path.
     pub(super) async fn drag(&self, args: &Value) -> WinUseResult<Done> {
-        self.check_human_yield_cooldown()?;
+        const LABEL: &str = "desktop_drag";
+        self.wait_for_the_person().await?;
         let shown = Shown::start(&self.runtime, LiveAction::Drag);
-        let target_window = args.get("target_window").and_then(|v| v.as_str());
-        let explicit_hwnd = args
-            .get("hwnd")
-            .and_then(|v| v.as_i64())
-            .map(|v| v as isize);
-        let obs_id = args.get("observation_id").and_then(|v| v.as_str());
-
-        let sx = parse_coord_f64(args, "start_x")
-            .ok_or_else(|| WinUseError::InvalidParams("missing start_x".into()))?;
-        let sy = parse_coord_f64(args, "start_y")
-            .ok_or_else(|| WinUseError::InvalidParams("missing start_y".into()))?;
-        let ex = parse_coord_f64(args, "end_x")
-            .ok_or_else(|| WinUseError::InvalidParams("missing end_x".into()))?;
-        let ey = parse_coord_f64(args, "end_y")
-            .ok_or_else(|| WinUseError::InvalidParams("missing end_y".into()))?;
-        let button = args
-            .get("button")
-            .and_then(|v| v.as_str())
-            .unwrap_or("left");
-        let duration_ms = clamp_drag_duration_ms(args.get("duration_ms").and_then(|v| v.as_u64()));
-        let reason = args
-            .get("reason")
-            .and_then(|v| v.as_str())
-            .unwrap_or("drag");
-
-        let obs = self.resolve_observation_for_coords(obs_id)?;
-
-        let (resolved_target, refocused) = self
-            .ensure_target_window_foreground(target_window, explicit_hwnd, false, true)
-            .await?;
-
-        let (psx, psy) = obs
-            .as_ref()
-            .map(|o| o.image_to_screen_f64(sx, sy))
-            .unwrap_or((sx.round() as i32, sy.round() as i32));
-        let (pex, pey) = obs
-            .as_ref()
-            .map(|o| o.image_to_screen_f64(ex, ey))
-            .unwrap_or((ex.round() as i32, ey.round() as i32));
-        let risk = if self.is_host_desktop() {
-            self.validate_host_screen_point((psx, psy), "desktop_drag")?;
-            self.validate_host_screen_point((pex, pey), "desktop_drag")?;
-            shown.aim(Some((psx, psy)), None);
-            let start_win = window_from_point(psx, psy);
-            let end_win = window_from_point(pex, pey);
-            let expected_hwnd = explicit_hwnd
-                .or_else(|| resolved_target.as_ref().map(|w| w.hwnd))
-                .or_else(|| self.runtime.locked_hwnd())
-                .or_else(|| obs.as_ref().and_then(|o| o.target_hwnd));
-            self.verify_point_matches_target_window(
-                (psx, psy),
-                start_win.as_ref(),
-                expected_hwnd,
-                "desktop_drag",
-            )?;
-            let Some(sw) = start_win else {
-                return Err(WinUseError::StaleElement(format!(
-                    "No live window found at drag start ({psx},{psy}); refusing blind drag."
-                )));
-            };
-            let Some(ew) = end_win else {
-                return Err(WinUseError::StaleElement(format!(
-                    "No live window found at drag end ({pex},{pey}); refusing blind drag."
-                )));
-            };
-            self.ensure_not_self_or_control_window(&sw, "desktop_drag")?;
-            self.ensure_not_self_or_control_window(&ew, "desktop_drag")?;
-            let dec = stricter_decision(
-                self.policy.evaluate_click(Some(&sw), None),
-                self.policy.evaluate_click(Some(&ew), None),
-            );
-            let r = self
-                .enforce_policy(
-                    dec,
-                    "desktop_drag",
-                    &format!("drag ({psx},{psy}) -> ({pex},{pey})"),
-                    reason,
-                    Some(&sw),
-                )
-                .await?;
-            r.max(RiskLevel::L2Medium)
-        } else {
-            RiskLevel::L2Medium
+        let start = Spot::named(args, "start_element_id", "start_x", "start_y");
+        let end = Spot {
+            // The window is in front once the start was looked at.
+            window: None,
+            hwnd: None,
+            ..Spot::named(args, "end_element_id", "end_x", "end_y")
         };
-        let out = self
-            .isolation
-            .active()
-            .drag(psx, psy, pex, pey, button, duration_ms)
-            .await?;
-        let hint_hwnd = explicit_hwnd.or_else(|| resolved_target.as_ref().map(|w| w.hwnd));
+        let through = path_arg(args)?;
+        for (spot, name) in [(&start, "start"), (&end, "end")] {
+            if spot.at == At::Nothing {
+                return Err(WinUseError::InvalidParams(format!(
+                    "missing {name}_x and {name}_y (or {name}_element_id)"
+                )));
+            }
+        }
+        let from = self.aim(&start, Care::Pointer, LABEL, &shown).await?;
+        let to = self.aim_anywhere(&end, LABEL, &shown).await?;
+        let (Some(first), Some(last)) = (from.point, to.point) else {
+            return Err(WinUseError::InvalidParams(
+                "a drag needs a start and an end".into(),
+            ));
+        };
+        let picture = self.resolve_observation_for_coords(start.observation)?;
+        let mut path = vec![first];
+        for (x, y) in through {
+            let point = match &picture {
+                Some(o) => o.image_to_screen_f64(x, y),
+                None => (x.round() as i32, y.round() as i32),
+            };
+            self.validate_host_screen_point(point, LABEL)?;
+            path.push(point);
+        }
+        path.push(last);
+
+        let mut risk = RiskLevel::L2Medium;
+        if self.is_host_desktop() {
+            let decision = stricter_decision(
+                self.policy.evaluate_click(from.window.as_ref(), None),
+                self.policy.evaluate_click(to.window.as_ref(), None),
+            );
+            let summary = format!("drag ({},{}) -> ({},{})", first.0, first.1, last.0, last.1);
+            let reason = arg_str(args, "reason").unwrap_or("drag");
+            let permit = self
+                .permit(decision, LABEL, &summary, reason, from.window.as_ref())
+                .await?;
+            if permit.asked {
+                self.aim_again(&from, &start, Care::Pointer, LABEL, &shown)
+                    .await?;
+            }
+            risk = permit.risk.max(risk);
+        }
+        let input = DragInput {
+            path,
+            button: PointerButton::from_arg(arg_str(args, "button").unwrap_or("left")),
+            duration_ms: clamp_drag_duration_ms(arg_u64(args, "duration_ms")),
+            modifiers: modifiers_arg(args)?,
+        };
+        self.before_action().await;
+        let out = self.isolation.active().drag(&input).await?;
         let content = self
             .finalize_gui_result(
                 args,
-                json!({ "ok": true, "method": out.method, "detail": out.detail }),
-                refocused,
-                hint_hwnd,
+                self.outcome(&out, &from),
+                from.refocused.clone(),
+                from.hwnd(),
+                Some(Patience::AfterInput),
                 true,
             )
             .await;
         shown.done();
         Ok((content, out.detail, risk))
+    }
+
+    /// Keys, wheel turns and pointer movements never go to a password manager, a credential
+    /// prompt or another window the policy keeps out of reach.
+    fn refuse_sensitive(&self, window: Option<&WindowInfo>, doing: &str) -> WinUseResult<()> {
+        match window {
+            Some(w) if self.policy.is_sensitive_window(w) => {
+                Err(WinUseError::PolicyDenied(format!(
+                    "{doing} a blocked/sensitive window '{}' ({}) is forbidden.",
+                    self.safe_window_title(w),
+                    w.process_name
+                )))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Bring a window to the front.
+    pub(super) async fn focus_window_action(&self, args: &Value) -> WinUseResult<Done> {
+        self.runtime.ensure_can_act()?;
+        let window = if let Some(query) = arg_str(args, "target_window") {
+            self.resolve_target_window_unique(query).await?
+        } else if let Some(hwnd) = arg_hwnd(args) {
+            if self.is_host_desktop() {
+                get_window_info(hwnd)
+            } else {
+                let windows = self.isolation.active().list_windows().await?;
+                windows.into_iter().find(|w| w.hwnd == hwnd)
+            }
+            .ok_or(WinUseError::WindowNotFound(hwnd))?
+        } else {
+            return Err(WinUseError::InvalidParams(
+                "focus_window requires 'target_window' (title/process) or 'hwnd'".into(),
+            ));
+        };
+        let hwnd = window.hwnd;
+        let title = self.safe_window_title(&window);
+        let shown = Shown::start_named(&self.runtime, LiveAction::Window, Some(&title));
+        self.before_action().await;
+        if self.is_host_desktop() {
+            self.ensure_not_self_or_control_window(&window, "focus_window")?;
+            if self.policy.is_sensitive_window(&window) {
+                return Err(WinUseError::PolicyDenied(format!(
+                    "Focusing blocked/sensitive window '{title}' ({}) is forbidden.",
+                    window.process_name
+                )));
+            }
+            self.focus_and_verify_host_window(&window).await?;
+        } else {
+            self.isolation
+                .active()
+                .window_control(hwnd, "focus", None, None, None, None)
+                .await?;
+        }
+        if !is_ai_host_browser_window(&window) {
+            self.runtime.set_last_target_window(Some(window.clone()));
+        }
+        let detail = format!("Focused '{title}' ({}, hwnd={hwnd})", window.process_name);
+        let content = self
+            .finalize_gui_result(
+                args,
+                json!({ "ok": true, "method": "focus_window", "detail": detail }),
+                Some(window),
+                Some(hwnd),
+                Some(Patience::AfterClick),
+                true,
+            )
+            .await;
+        shown.done();
+        Ok((content, detail, RiskLevel::L1Low))
     }
 
     /// Focus, move, resize, close or pin a window.
@@ -1745,6 +1607,7 @@ impl ToolRegistry {
                 json!({ "ok": true, "detail": out.detail }),
                 win.filter(|_| matches!(action, "focus" | "maximize" | "restore")),
                 Some(hwnd),
+                Some(Patience::AfterClick),
                 matches!(action, "focus" | "maximize" | "restore" | "move_resize"),
             )
             .await;
@@ -1825,6 +1688,7 @@ impl ToolRegistry {
                 json!({ "ok": true, "method": out.method, "detail": out.detail }),
                 None,
                 None,
+                Some(Patience::AfterClick),
                 args.get("return_screenshot")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false),
@@ -1914,7 +1778,7 @@ impl ToolRegistry {
                     shown.done();
                     let safe_title = self.safe_window_title(&found);
                     let wrapped = wrap_untrusted_screen_text(
-                        &serde_json::to_string_pretty(&json!({
+                        &serde_json::to_string(&json!({
                             "matched": true,
                             "hwnd": found.hwnd,
                             "title": safe_title,
@@ -1948,7 +1812,7 @@ impl ToolRegistry {
         }
         self.runtime.ensure_can_act()?;
         let content = self
-            .finalize_gui_result(args, json!({ "waited_ms": ms }), None, None, false)
+            .finalize_gui_result(args, json!({ "waited_ms": ms }), None, None, None, false)
             .await;
         shown.done();
         Ok((content, format!("waited {ms}ms"), RiskLevel::L0ReadOnly))

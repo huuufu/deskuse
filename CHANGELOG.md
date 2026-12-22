@@ -24,6 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   interrupts again within 30 seconds keeps control until they press Resume, and
   so they do after a takeover and an emergency stop, which never end by
   themselves.
+- `move` rests the pointer on something, for menus and hints that open by
+  themselves. `click`, `scroll` and `drag` take `modifiers` (Ctrl, Shift, Alt,
+  Win), `click` and `hotkey` take `hold_ms`, `hotkey` takes `repeat`, and `drag`
+  follows a `path` and can start and end at numbered controls.
+- The answer to an action says what was hit, whether anything on the screen
+  changed, and where.
+- `on_fail: "continue"` for a step of a batch. A batch takes 50 steps instead
+  of 25.
 - `control_guard.overlay` in `config.json`: `pointer`, `status`, `linger_sec`,
   `motion` (`auto`, `full`, `reduced`) and `show_in_recordings`. The overlay lets
   every click through, never takes the focus and is left out of screenshots and
@@ -31,12 +39,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- An action waits until the screen has come to rest instead of a fixed 180 ms:
+  about 150 ms when nothing changes, longer while a menu slides open or a
+  program is still working. A blinking text cursor, a video and DeskUse's own
+  overlay do not count. `wait_after_ms` still waits for an exact time.
+- Between two steps of a batch the screen gets a moment to react. Until now the
+  next step started at once, and models had to add waits of their own.
+- A window that has to come to the front is waited for as long as it takes, not
+  for a fixed 95 ms.
+- Right after the person's last key press an action waits for the rest of the
+  pause (`human_yield_cooldown_ms`) instead of failing.
+- When the person's input interrupts an action and control returns by itself,
+  the call waits for that. It then ends with `CONTROL_RETURNED` and the advice to
+  look again; looking is simply repeated. `USER_CONTROL` means that the person
+  is still using the PC.
+- A control that has moved since it was observed is looked up again in its
+  window. When something lies over its middle, another place on it is used.
+  Both used to end with `STALE_ELEMENT`.
+- After an approval the target is looked at again, and nothing is done when it
+  is not what the person approved.
+- `observe` finds all controls of a window with one question to UI Automation, also
+  in menus and lists that float above it, and reads the screen through desktop
+  duplication. On the PC it was measured on, an observation takes 35 to 45 ms
+  instead of 115 to 135, and the picture after an action 21 to 25 ms instead
+  of 63.
 - `control_guard.enable_amber_border` now switches the lit screen edges. The old
   border was on the main screen only, and so late that short actions ended before
   it appeared.
 
 ### Fixed
 
+- `type` with `clear_first: false` replaced the text of a field that UI Automation
+  can set. It is added at the end now.
+- Stopping and resuming between two steps of a batch ends the batch.
+- `INPUT_BLOCKED` while a program that runs as administrator is in front: Windows
+  drops all input then, and every action reported success.
+- Password fields that a search for controls had not reached stayed visible in
+  the picture of `observe`, and their content could be read by the text
+  recognition.
+- Typing at a point is refused when the control there cannot be read, because it
+  may be a password field.
 - The emergency-stop hotkey could fail while an action was running. The keyboard
   hook answered every key press of the person by releasing the modifier keys, and
   so took Ctrl and Alt out of Ctrl+Alt+F12.

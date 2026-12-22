@@ -4,19 +4,24 @@ use std::time::Duration;
 use async_trait::async_trait;
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
+use serde::Serialize;
 use serde_json::{json, Value};
 use winuse_common::{
-    display_chord, AppConfig, ElementNode, IsolationMode, LiveCue, ObservationResult,
-    PointerButton, RuntimeState, WinUseError, WinUseResult, WindowInfo,
+    display_chord, AppConfig, IsolationMode, LiveCue, ObservationResult, RuntimeState, WinUseError,
+    WinUseResult, WindowInfo,
 };
 use winuse_security::{is_loopback_http_url, PolicyEngine};
 use winuse_win32::{
     clipboard_read_text, clipboard_write_text, control_window, focus_window,
-    is_valid_child_of_root, launch_app_with_options, list_windows, observe_desktop,
+    is_valid_child_of_root, is_window_busy, launch_app_with_options, list_windows, observe_desktop,
     observe_fast_visual, post_background_click, post_background_text, send_hotkey,
-    send_mouse_click, send_mouse_drag, send_mouse_scroll, send_unicode_text, uia_invoke_element,
-    uia_scroll_element, uia_set_value, ObserveParams, UiaActionError,
+    send_mouse_click, send_mouse_drag, send_mouse_move, send_mouse_scroll, send_unicode_text,
+    uia_invoke_element, uia_scroll_element, uia_set_value, virtual_screen_rect, wait_until_settled,
+    watch_from_now, ClickStyle, ObserveParams, Patience, UiaActionError,
 };
+
+mod input;
+pub use input::*;
 
 #[derive(Debug, Clone)]
 pub struct ActionOutcome {
@@ -54,39 +59,13 @@ pub trait IsolationDriver: Send + Sync {
         monitor_index: i32,
         draw_grid: bool,
     ) -> WinUseResult<ObservationResult>;
-    async fn click(
-        &self,
-        element: Option<&ElementNode>,
-        screen_xy: Option<(i32, i32)>,
-        button: &str,
-        clicks: u32,
-        prefer_cursorless: bool,
-    ) -> WinUseResult<ActionOutcome>;
-    async fn type_text(
-        &self,
-        element: Option<&ElementNode>,
-        text: &str,
-        clear_first: bool,
-        press_enter: bool,
-        prefer_cursorless: bool,
-    ) -> WinUseResult<ActionOutcome>;
-    async fn hotkey(&self, keys: &[String]) -> WinUseResult<ActionOutcome>;
-    async fn scroll(
-        &self,
-        element: Option<&ElementNode>,
-        screen_xy: Option<(i32, i32)>,
-        direction: &str,
-        amount: i32,
-    ) -> WinUseResult<ActionOutcome>;
-    async fn drag(
-        &self,
-        sx: i32,
-        sy: i32,
-        ex: i32,
-        ey: i32,
-        button: &str,
-        duration_ms: u64,
-    ) -> WinUseResult<ActionOutcome>;
+    async fn click(&self, input: &ClickInput) -> WinUseResult<ActionOutcome>;
+    /// Move the pointer and leave it there.
+    async fn move_pointer(&self, x: i32, y: i32) -> WinUseResult<ActionOutcome>;
+    async fn type_text(&self, input: &TypeInput) -> WinUseResult<ActionOutcome>;
+    async fn hotkey(&self, input: &KeysInput) -> WinUseResult<ActionOutcome>;
+    async fn scroll(&self, input: &ScrollInput) -> WinUseResult<ActionOutcome>;
+    async fn drag(&self, input: &DragInput) -> WinUseResult<ActionOutcome>;
     async fn window_control(
         &self,
         hwnd: isize,
@@ -104,6 +83,15 @@ pub trait IsolationDriver: Send + Sync {
     ) -> WinUseResult<ActionOutcome>;
     async fn clipboard_read(&self) -> WinUseResult<String>;
     async fn clipboard_write(&self, text: &str) -> WinUseResult<()>;
+}
+
+/// Run something that blocks (input, UI Automation) away from the threads that serve requests.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> WinUseResult<T> + Send + 'static,
+) -> WinUseResult<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| WinUseError::Internal(e.to_string()))?
 }
 
 /// Default host driver (acts on the interactive desktop; isolates nothing):
@@ -186,24 +174,15 @@ impl IsolationDriver for HostDriver {
         .map_err(|e| WinUseError::Internal(e.to_string()))?
     }
 
-    async fn click(
-        &self,
-        element: Option<&ElementNode>,
-        screen_xy: Option<(i32, i32)>,
-        button: &str,
-        clicks: u32,
-        prefer_cursorless: bool,
-    ) -> WinUseResult<ActionOutcome> {
+    async fn click(&self, input: &ClickInput) -> WinUseResult<ActionOutcome> {
         let _session = self.runtime.enter_control_session()?;
-        let el_opt = element.cloned();
-        let btn = button.to_string();
+        let input = input.clone();
         let rt = Arc::clone(&self.runtime);
-        let restore_cursor = self.policy.restore_cursor_after_fallback();
-
-        tokio::task::spawn_blocking(move || {
+        let give_back = self.policy.restore_cursor_after_fallback();
+        blocking(move || {
             // 1. Cursorless UIA Invoke/Toggle/Select for single left-click
-            if prefer_cursorless && btn == "left" && clicks == 1 {
-                if let Some(ref el) = el_opt {
+            if input.prefer_cursorless && input.is_plain() {
+                if let Some(ref el) = input.element {
                     match uia_invoke_element(el.hwnd, el.rect, &el.name) {
                         Ok(method) => {
                             return Ok(ActionOutcome::new(
@@ -222,25 +201,23 @@ impl IsolationDriver for HostDriver {
                         Err(UiaActionError::Stale(msg)) => {
                             return Err(WinUseError::StaleElement(msg));
                         }
-                        Err(UiaActionError::FallbackAllowed(_)) => {}
+                        Err(UiaActionError::FallbackAllowed(_) | UiaActionError::HasText) => {}
                     }
                 }
             }
 
-            let (sx, sy) = screen_xy
-                .or_else(|| el_opt.as_ref().map(|e| e.rect.center()))
-                .ok_or_else(|| {
-                    WinUseError::InvalidParams("click requires element_id or (x, y)".into())
-                })?;
+            let (sx, sy) = input.point().ok_or_else(|| {
+                WinUseError::InvalidParams("click requires element_id or (x, y)".into())
+            })?;
 
             // 2. If element exposes its own native Win32 child HWND (distinct from the top-level
             //    root window), try non-focusing background click for standard Win32 Button controls.
             //    NEVER post background messages to a top-level root window or windowless element.
-            if prefer_cursorless && clicks == 1 {
-                if let Some(ref el) = el_opt {
+            if input.prefer_cursorless && input.is_plain() {
+                if let Some(ref el) = input.element {
                     if el.control_type == "Button"
                         && is_valid_child_of_root(el.native_hwnd, el.hwnd)
-                        && post_background_click(el.native_hwnd, sx, sy, &btn)
+                        && post_background_click(el.native_hwnd, sx, sy, "left")
                     {
                         return Ok(ActionOutcome::new(
                             "bg_postmessage",
@@ -253,35 +230,62 @@ impl IsolationDriver for HostDriver {
                 }
             }
 
-            // 3. Fast Win32 SendInput with instant cursor restoration
-            send_mouse_click(&rt, sx, sy, &btn, clicks, restore_cursor)?;
+            // 3. The mouse. The pointer goes back to the person afterwards.
+            let style = ClickStyle {
+                button: input.button,
+                clicks: input.clicks,
+                modifiers: &input.modifiers,
+                hold: Duration::from_millis(input.hold_ms.min(HOLD_MS_MAX)),
+                give_back,
+            };
+            send_mouse_click(&rt, sx, sy, style)?;
+            let with = if input.modifiers.is_empty() {
+                String::new()
+            } else {
+                format!(" with {}", input.modifiers.join("+"))
+            };
+            let held = if input.hold_ms > 0 {
+                format!(", held {} ms", input.hold_ms.min(HOLD_MS_MAX))
+            } else {
+                String::new()
+            };
             Ok(ActionOutcome::new(
                 "send_input",
-                format!("Clicked {btn} x{clicks} at ({sx}, {sy})"),
+                format!(
+                    "Clicked {} x{} at ({sx}, {sy}){with}{held}",
+                    input.button.as_str(),
+                    input.clicks.max(1)
+                ),
             ))
         })
         .await
-        .map_err(|e| WinUseError::Internal(e.to_string()))?
     }
 
-    async fn type_text(
-        &self,
-        element: Option<&ElementNode>,
-        text: &str,
-        clear_first: bool,
-        press_enter: bool,
-        prefer_cursorless: bool,
-    ) -> WinUseResult<ActionOutcome> {
+    async fn move_pointer(&self, x: i32, y: i32) -> WinUseResult<ActionOutcome> {
         let _session = self.runtime.enter_control_session()?;
-        let el_opt = element.cloned();
-        let text_owned = text.to_string();
         let rt = Arc::clone(&self.runtime);
-        let restore_cursor = self.policy.restore_cursor_after_fallback();
+        blocking(move || {
+            send_mouse_move(&rt, x, y)?;
+            Ok(ActionOutcome::new(
+                "send_input_move",
+                format!("Moved the pointer to ({x}, {y})"),
+            ))
+        })
+        .await
+    }
 
-        tokio::task::spawn_blocking(move || {
-            if prefer_cursorless && !press_enter {
-                if let Some(ref el) = el_opt {
-                    match uia_set_value(el.hwnd, el.rect, &text_owned) {
+    async fn type_text(&self, input: &TypeInput) -> WinUseResult<ActionOutcome> {
+        let _session = self.runtime.enter_control_session()?;
+        let input = input.clone();
+        let rt = Arc::clone(&self.runtime);
+        let give_back = self.policy.restore_cursor_after_fallback();
+        blocking(move || {
+            let text = input.text.as_str();
+            // Text that is added to what is there goes to the end of it.
+            let mut to_the_end = false;
+            if input.prefer_cursorless && !input.press_enter {
+                if let Some(ref el) = input.element {
+                    match uia_set_value(el.hwnd, el.rect, text, !input.clear_first) {
                         Ok(method) => {
                             return Ok(ActionOutcome::new(
                                 method.to_string(),
@@ -294,12 +298,14 @@ impl IsolationDriver for HostDriver {
                         Err(UiaActionError::Stale(msg)) => {
                             return Err(WinUseError::StaleElement(msg));
                         }
+                        Err(UiaActionError::HasText) => to_the_end = true,
                         Err(UiaActionError::FallbackAllowed(_)) => {}
                     }
-                    if !clear_first
+                    if !input.clear_first
+                        && !to_the_end
                         && el.control_type == "Edit"
                         && is_valid_child_of_root(el.native_hwnd, el.hwnd)
-                        && post_background_text(el.native_hwnd, &text_owned)
+                        && post_background_text(el.native_hwnd, text)
                     {
                         return Ok(ActionOutcome::new(
                             "bg_wm_char",
@@ -309,78 +315,114 @@ impl IsolationDriver for HostDriver {
                 }
             }
 
-            if let Some(ref el) = el_opt {
-                if el.hwnd != 0 {
-                    let _ = focus_window(el.hwnd);
+            let place = input
+                .element
+                .as_ref()
+                .map(|el| (el.rect.center(), el.hwnd))
+                .or_else(|| input.screen_xy.map(|at| (at, 0)));
+            if let Some(((x, y), hwnd)) = place {
+                if hwnd != 0 {
+                    let _ = focus_window(hwnd);
                 }
-                let (cx, cy) = el.rect.center();
-                send_mouse_click(&rt, cx, cy, "left", 1, restore_cursor)?;
-                std::thread::sleep(Duration::from_millis(35));
+                let watched = watch_from_now();
+                let style = ClickStyle {
+                    clicks: 1,
+                    give_back,
+                    ..ClickStyle::default()
+                };
+                send_mouse_click(&rt, x, y, style)?;
+                // The click may open the field that takes the text (a search box that unfolds).
+                let settled = watched
+                    .then(|| {
+                        wait_until_settled(
+                            virtual_screen_rect(),
+                            Patience::BetweenSteps,
+                            || is_window_busy(hwnd),
+                            || rt.ensure_can_act().is_ok(),
+                        )
+                    })
+                    .flatten();
+                if settled.is_none() {
+                    std::thread::sleep(Duration::from_millis(55));
+                }
+                rt.ensure_can_act()?;
             }
-            if clear_first {
-                send_hotkey(&rt, &["ctrl".into(), "a".into()])?;
+            let press = |keys: &[&str]| -> WinUseResult<()> {
+                let keys: Vec<String> = keys.iter().map(|k| (*k).to_string()).collect();
+                send_hotkey(&rt, &keys, 1, Duration::ZERO)?;
                 std::thread::sleep(Duration::from_millis(20));
-                send_hotkey(&rt, &["backspace".into()])?;
-                std::thread::sleep(Duration::from_millis(20));
+                Ok(())
+            };
+            if input.clear_first {
+                press(&["ctrl", "a"])?;
+                press(&["backspace"])?;
+            } else if to_the_end {
+                press(&["ctrl", "end"])?;
             }
-            send_unicode_text(&rt, &text_owned, press_enter)?;
+            send_unicode_text(&rt, text, input.press_enter)?;
             Ok(ActionOutcome::new(
                 "send_input_unicode",
                 format!(
-                    "Typed {} chars (enter={press_enter})",
-                    text_owned.chars().count()
+                    "Typed {} chars (enter={})",
+                    text.chars().count(),
+                    input.press_enter
                 ),
             ))
         })
         .await
-        .map_err(|e| WinUseError::Internal(e.to_string()))?
     }
 
-    async fn hotkey(&self, keys: &[String]) -> WinUseResult<ActionOutcome> {
+    async fn hotkey(&self, input: &KeysInput) -> WinUseResult<ActionOutcome> {
         let _session = self.runtime.enter_control_session()?;
-        let keys_owned = keys.to_vec();
+        let input = input.clone();
         let rt = Arc::clone(&self.runtime);
-        tokio::task::spawn_blocking(move || {
-            send_hotkey(&rt, &keys_owned)?;
+        blocking(move || {
+            let repeat = input.repeat.clamp(1, REPEAT_MAX);
+            let hold = Duration::from_millis(input.hold_ms.min(HOLD_MS_MAX));
+            send_hotkey(&rt, &input.keys, repeat, hold)?;
+            let keys = input.keys.join("+");
             Ok(ActionOutcome::new(
                 "send_input_hotkey",
-                format!("Pressed hotkey {}", keys_owned.join("+")),
+                if !hold.is_zero() {
+                    format!("Held {keys} for {} ms", hold.as_millis())
+                } else if repeat > 1 {
+                    format!("Pressed hotkey {keys} {repeat} times")
+                } else {
+                    format!("Pressed hotkey {keys}")
+                },
             ))
         })
         .await
-        .map_err(|e| WinUseError::Internal(e.to_string()))?
     }
 
-    async fn scroll(
-        &self,
-        element: Option<&ElementNode>,
-        screen_xy: Option<(i32, i32)>,
-        direction: &str,
-        amount: i32,
-    ) -> WinUseResult<ActionOutcome> {
+    async fn scroll(&self, input: &ScrollInput) -> WinUseResult<ActionOutcome> {
         let _session = self.runtime.enter_control_session()?;
-        let el_opt = element.cloned();
-        let dir = direction.to_string();
+        let input = input.clone();
         let rt = Arc::clone(&self.runtime);
-        let restore_cursor = self.policy.restore_cursor_after_fallback();
-
-        tokio::task::spawn_blocking(move || {
-            if let Some(ref el) = el_opt {
-                if let Ok(method) = uia_scroll_element(el.hwnd, el.rect, &dir, amount) {
+        let give_back = self.policy.restore_cursor_after_fallback();
+        blocking(move || {
+            let (dir, amount) = (input.direction.as_str(), input.amount);
+            if let Some(el) = input
+                .element
+                .as_ref()
+                .filter(|_| input.modifiers.is_empty())
+            {
+                if let Ok(method) = uia_scroll_element(el.hwnd, el.rect, dir, amount) {
                     return Ok(ActionOutcome::new(
                         method.to_string(),
                         format!("Cursorless UIA scroll {dir} x{amount}"),
                     ));
                 }
             }
-            let xy = screen_xy.or_else(|| el_opt.as_ref().map(|e| e.rect.center()));
+            let at = input.point();
             send_mouse_scroll(
                 &rt,
-                xy.map(|p| p.0),
-                xy.map(|p| p.1),
-                &dir,
+                at.map(|p| p.0),
+                at.map(|p| p.1),
+                dir,
                 amount,
-                restore_cursor,
+                &input.modifiers,
+                give_back,
             )?;
             Ok(ActionOutcome::new(
                 "send_input_wheel",
@@ -388,30 +430,31 @@ impl IsolationDriver for HostDriver {
             ))
         })
         .await
-        .map_err(|e| WinUseError::Internal(e.to_string()))?
     }
 
-    async fn drag(
-        &self,
-        sx: i32,
-        sy: i32,
-        ex: i32,
-        ey: i32,
-        button: &str,
-        duration_ms: u64,
-    ) -> WinUseResult<ActionOutcome> {
+    async fn drag(&self, input: &DragInput) -> WinUseResult<ActionOutcome> {
         let _session = self.runtime.enter_control_session()?;
-        let btn = button.to_string();
+        let input = input.clone();
         let rt = Arc::clone(&self.runtime);
-        tokio::task::spawn_blocking(move || {
-            send_mouse_drag(&rt, &[(sx, sy), (ex, ey)], &btn, duration_ms)?;
+        blocking(move || {
+            send_mouse_drag(
+                &rt,
+                &input.path,
+                input.button,
+                input.duration_ms,
+                &input.modifiers,
+            )?;
+            let stops: Vec<String> = input
+                .path
+                .iter()
+                .map(|(x, y)| format!("({x},{y})"))
+                .collect();
             Ok(ActionOutcome::new(
                 "send_input_drag",
-                format!("Dragged ({sx},{sy}) -> ({ex},{ey})"),
+                format!("Dragged {}", stops.join(" -> ")),
             ))
         })
         .await
-        .map_err(|e| WinUseError::Internal(e.to_string()))?
     }
 
     async fn window_control(
@@ -495,6 +538,16 @@ impl GuestAgentDriver {
             token: token.to_string(),
             http,
         }
+    }
+
+    /// An input action: what was asked for goes along as JSON, the answer says what was done.
+    async fn act(&self, path: &str, input: &impl Serialize) -> WinUseResult<ActionOutcome> {
+        let body = serde_json::to_value(input).map_err(|e| WinUseError::Internal(e.to_string()))?;
+        let answer = self.post_rpc(path, body).await?;
+        Ok(ActionOutcome::new(
+            format!("guest_{}", self.mode.as_str()),
+            answer["detail"].as_str().unwrap_or("ok").to_string(),
+        ))
     }
 
     async fn post_rpc(&self, path: &str, body: Value) -> WinUseResult<Value> {
@@ -581,111 +634,36 @@ impl IsolationDriver for GuestAgentDriver {
             .await
     }
 
-    async fn click(
-        &self,
-        element: Option<&ElementNode>,
-        screen_xy: Option<(i32, i32)>,
-        button: &str,
-        clicks: u32,
-        prefer_cursorless: bool,
-    ) -> WinUseResult<ActionOutcome> {
-        let v = self
-            .post_rpc(
-                "/api/click",
-                json!({
-                    "element": element,
-                    "screen_xy": screen_xy,
-                    "button": button,
-                    "clicks": clicks,
-                    "prefer_cursorless": prefer_cursorless
-                }),
-            )
-            .await?;
-        Ok(ActionOutcome::new(
-            format!("guest_{}", self.mode.as_str()),
-            v["detail"].as_str().unwrap_or("ok").to_string(),
-        ))
+    async fn click(&self, input: &ClickInput) -> WinUseResult<ActionOutcome> {
+        self.act("/api/click", input).await
     }
 
-    async fn type_text(
-        &self,
-        element: Option<&ElementNode>,
-        text: &str,
-        clear_first: bool,
-        press_enter: bool,
-        prefer_cursorless: bool,
-    ) -> WinUseResult<ActionOutcome> {
-        let v = self
-            .post_rpc(
-                "/api/type",
-                json!({
-                    "element": element,
-                    "text": text,
-                    "clear_first": clear_first,
-                    "press_enter": press_enter,
-                    "prefer_cursorless": prefer_cursorless
-                }),
-            )
-            .await?;
-        Ok(ActionOutcome::new(
-            format!("guest_{}", self.mode.as_str()),
-            v["detail"].as_str().unwrap_or("ok").to_string(),
-        ))
+    async fn move_pointer(&self, x: i32, y: i32) -> WinUseResult<ActionOutcome> {
+        self.act("/api/move", &json!({ "x": x, "y": y })).await
     }
 
-    async fn hotkey(&self, keys: &[String]) -> WinUseResult<ActionOutcome> {
-        let v = self
-            .post_rpc("/api/hotkey", json!({ "keys": keys }))
-            .await?;
-        Ok(ActionOutcome::new(
-            format!("guest_{}", self.mode.as_str()),
-            v["detail"].as_str().unwrap_or("ok").to_string(),
-        ))
+    async fn type_text(&self, input: &TypeInput) -> WinUseResult<ActionOutcome> {
+        self.act("/api/type", input).await
     }
 
-    async fn scroll(
-        &self,
-        element: Option<&ElementNode>,
-        screen_xy: Option<(i32, i32)>,
-        direction: &str,
-        amount: i32,
-    ) -> WinUseResult<ActionOutcome> {
-        let v = self
-            .post_rpc(
-                "/api/scroll",
-                json!({
-                    "element": element,
-                    "screen_xy": screen_xy,
-                    "direction": direction,
-                    "amount": amount
-                }),
-            )
-            .await?;
-        Ok(ActionOutcome::new(
-            format!("guest_{}", self.mode.as_str()),
-            v["detail"].as_str().unwrap_or("ok").to_string(),
-        ))
+    async fn hotkey(&self, input: &KeysInput) -> WinUseResult<ActionOutcome> {
+        self.act("/api/hotkey", input).await
     }
 
-    async fn drag(
-        &self,
-        sx: i32,
-        sy: i32,
-        ex: i32,
-        ey: i32,
-        button: &str,
-        duration_ms: u64,
-    ) -> WinUseResult<ActionOutcome> {
-        let v = self
-            .post_rpc(
-                "/api/drag",
-                json!({ "sx": sx, "sy": sy, "ex": ex, "ey": ey, "button": button, "duration_ms": duration_ms }),
-            )
-            .await?;
-        Ok(ActionOutcome::new(
-            format!("guest_{}", self.mode.as_str()),
-            v["detail"].as_str().unwrap_or("ok").to_string(),
-        ))
+    async fn scroll(&self, input: &ScrollInput) -> WinUseResult<ActionOutcome> {
+        self.act("/api/scroll", input).await
+    }
+
+    async fn drag(&self, input: &DragInput) -> WinUseResult<ActionOutcome> {
+        let mut body = json!(input);
+        // An agent of version 2.1 or older knows the first and the last point only.
+        if let (Some(from), Some(to)) = (input.path.first(), input.path.last()) {
+            body["sx"] = json!(from.0);
+            body["sy"] = json!(from.1);
+            body["ex"] = json!(to.0);
+            body["ey"] = json!(to.1);
+        }
+        self.act("/api/drag", &body).await
     }
 
     async fn window_control(
@@ -788,89 +766,59 @@ impl IsolationDriver for OwnInputMarking {
             .observe_fast_visual(hwnd, monitor_index, draw_grid)
             .await
     }
-    async fn click(
-        &self,
-        element: Option<&ElementNode>,
-        screen_xy: Option<(i32, i32)>,
-        button: &str,
-        clicks: u32,
-        prefer_cursorless: bool,
-    ) -> WinUseResult<ActionOutcome> {
+    async fn click(&self, input: &ClickInput) -> WinUseResult<ActionOutcome> {
         let _own_input = self.runtime.enter_own_input();
-        if let Some(point) = screen_xy.or_else(|| element.map(|e| e.rect.center())) {
+        if let Some(point) = input.point() {
             self.runtime.cue(LiveCue::Press {
                 point,
-                button: PointerButton::from_arg(button),
-                clicks,
+                button: input.button,
+                clicks: input.clicks,
             });
         }
-        self.inner
-            .click(element, screen_xy, button, clicks, prefer_cursorless)
-            .await
+        self.inner.click(input).await
     }
-    async fn type_text(
-        &self,
-        element: Option<&ElementNode>,
-        text: &str,
-        clear_first: bool,
-        press_enter: bool,
-        prefer_cursorless: bool,
-    ) -> WinUseResult<ActionOutcome> {
+    async fn move_pointer(&self, x: i32, y: i32) -> WinUseResult<ActionOutcome> {
+        let _own_input = self.runtime.enter_own_input();
+        self.inner.move_pointer(x, y).await
+    }
+    async fn type_text(&self, input: &TypeInput) -> WinUseResult<ActionOutcome> {
         let _own_input = self.runtime.enter_own_input();
         self.runtime.cue(LiveCue::Typing {
-            chars: text.chars().count(),
+            chars: input.text.chars().count(),
         });
-        self.inner
-            .type_text(element, text, clear_first, press_enter, prefer_cursorless)
-            .await
+        self.inner.type_text(input).await
     }
-    async fn hotkey(&self, keys: &[String]) -> WinUseResult<ActionOutcome> {
+    async fn hotkey(&self, input: &KeysInput) -> WinUseResult<ActionOutcome> {
         let _own_input = self.runtime.enter_own_input();
-        self.runtime.cue(match display_chord(keys) {
+        self.runtime.cue(match display_chord(&input.keys) {
             Some(chord) => LiveCue::Keys { chord },
             // A character that could be part of a text is not shown.
             None => LiveCue::Typing { chars: 1 },
         });
-        self.inner.hotkey(keys).await
+        self.inner.hotkey(input).await
     }
-    async fn scroll(
-        &self,
-        element: Option<&ElementNode>,
-        screen_xy: Option<(i32, i32)>,
-        direction: &str,
-        amount: i32,
-    ) -> WinUseResult<ActionOutcome> {
+    async fn scroll(&self, input: &ScrollInput) -> WinUseResult<ActionOutcome> {
         let _own_input = self.runtime.enter_own_input();
-        let (dx, dy) = match direction {
-            "up" => (0, -amount),
-            "left" => (-amount, 0),
-            "right" => (amount, 0),
-            _ => (0, amount),
+        let (dx, dy) = match input.direction.as_str() {
+            "up" => (0, -input.amount),
+            "left" => (-input.amount, 0),
+            "right" => (input.amount, 0),
+            _ => (0, input.amount),
         };
         self.runtime.cue(LiveCue::Scroll {
-            point: screen_xy.or_else(|| element.map(|e| e.rect.center())),
+            point: input.point(),
             dx,
             dy,
         });
-        self.inner
-            .scroll(element, screen_xy, direction, amount)
-            .await
+        self.inner.scroll(input).await
     }
-    async fn drag(
-        &self,
-        sx: i32,
-        sy: i32,
-        ex: i32,
-        ey: i32,
-        button: &str,
-        duration_ms: u64,
-    ) -> WinUseResult<ActionOutcome> {
+    async fn drag(&self, input: &DragInput) -> WinUseResult<ActionOutcome> {
         let _own_input = self.runtime.enter_own_input();
         self.runtime.cue(LiveCue::Drag {
-            path: vec![(sx, sy), (ex, ey)],
-            duration_ms,
+            path: input.path.clone(),
+            duration_ms: input.duration_ms,
         });
-        self.inner.drag(sx, sy, ex, ey, button, duration_ms).await
+        self.inner.drag(input).await
     }
     async fn window_control(
         &self,
@@ -1024,6 +972,7 @@ impl IsolationManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use winuse_common::PointerButton;
 
     /// A driver that does nothing and says so.
     struct Idle(IsolationMode);
@@ -1057,47 +1006,22 @@ mod tests {
         ) -> WinUseResult<ObservationResult> {
             Err(WinUseError::NotSupported("test".into()))
         }
-        async fn click(
-            &self,
-            _: Option<&ElementNode>,
-            _: Option<(i32, i32)>,
-            _: &str,
-            _: u32,
-            _: bool,
-        ) -> WinUseResult<ActionOutcome> {
+        async fn click(&self, _: &ClickInput) -> WinUseResult<ActionOutcome> {
             Ok(ActionOutcome::new("idle", "click"))
         }
-        async fn type_text(
-            &self,
-            _: Option<&ElementNode>,
-            _: &str,
-            _: bool,
-            _: bool,
-            _: bool,
-        ) -> WinUseResult<ActionOutcome> {
+        async fn move_pointer(&self, _: i32, _: i32) -> WinUseResult<ActionOutcome> {
+            Ok(ActionOutcome::new("idle", "move"))
+        }
+        async fn type_text(&self, _: &TypeInput) -> WinUseResult<ActionOutcome> {
             Ok(ActionOutcome::new("idle", "type"))
         }
-        async fn hotkey(&self, _: &[String]) -> WinUseResult<ActionOutcome> {
+        async fn hotkey(&self, _: &KeysInput) -> WinUseResult<ActionOutcome> {
             Ok(ActionOutcome::new("idle", "hotkey"))
         }
-        async fn scroll(
-            &self,
-            _: Option<&ElementNode>,
-            _: Option<(i32, i32)>,
-            _: &str,
-            _: i32,
-        ) -> WinUseResult<ActionOutcome> {
+        async fn scroll(&self, _: &ScrollInput) -> WinUseResult<ActionOutcome> {
             Ok(ActionOutcome::new("idle", "scroll"))
         }
-        async fn drag(
-            &self,
-            _: i32,
-            _: i32,
-            _: i32,
-            _: i32,
-            _: &str,
-            _: u64,
-        ) -> WinUseResult<ActionOutcome> {
+        async fn drag(&self, _: &DragInput) -> WinUseResult<ActionOutcome> {
             Ok(ActionOutcome::new("idle", "drag"))
         }
         async fn window_control(
@@ -1135,18 +1059,41 @@ mod tests {
                 runtime: Arc::clone(&runtime),
             };
             let at = Some((40, 50));
-            driver.click(None, at, "right", 2, true).await.unwrap();
-            driver
-                .type_text(None, "hunter2 \u{65e5}", false, false, true)
-                .await
-                .unwrap();
-            let chord = ["ctrl".to_string(), "s".to_string()];
-            driver.hotkey(&chord).await.unwrap();
+            let click = ClickInput {
+                screen_xy: at,
+                button: PointerButton::Right,
+                clicks: 2,
+                ..Default::default()
+            };
+            driver.click(&click).await.unwrap();
+            let typing = TypeInput {
+                text: "hunter2 \u{65e5}".into(),
+                ..Default::default()
+            };
+            driver.type_text(&typing).await.unwrap();
             // One letter could belong to a password that is sent key by key.
-            driver.hotkey(&["h".to_string()]).await.unwrap();
-            driver.scroll(None, at, "down", 3).await.unwrap();
-            driver.scroll(None, None, "left", 2).await.unwrap();
-            driver.drag(1, 2, 30, 40, "left", 300).await.unwrap();
+            for keys in [&["ctrl", "s"][..], &["h"]] {
+                let keys = KeysInput {
+                    keys: keys.iter().map(|k| (*k).to_string()).collect(),
+                    ..Default::default()
+                };
+                driver.hotkey(&keys).await.unwrap();
+            }
+            for (screen_xy, direction, amount) in [(at, "down", 3), (None, "left", 2)] {
+                let scroll = ScrollInput {
+                    screen_xy,
+                    direction: direction.into(),
+                    amount,
+                    ..Default::default()
+                };
+                driver.scroll(&scroll).await.unwrap();
+            }
+            let drag = DragInput {
+                path: vec![(1, 2), (90, 2), (30, 40)],
+                duration_ms: 300,
+                ..Default::default()
+            };
+            driver.drag(&drag).await.unwrap();
 
             let mut cues = Vec::new();
             while let Ok(cue) = shown.try_recv() {
@@ -1180,7 +1127,7 @@ mod tests {
                         dy: 0,
                     },
                     LiveCue::Drag {
-                        path: vec![(1, 2), (30, 40)],
+                        path: vec![(1, 2), (90, 2), (30, 40)],
                         duration_ms: 300,
                     },
                 ]

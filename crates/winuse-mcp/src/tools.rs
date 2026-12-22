@@ -11,11 +11,14 @@ use winuse_browser::{
 };
 use winuse_common::{
     clamp_drag_duration_ms, is_protected_control_window_title, AppConfig, ElementNode, EngineState,
-    IsolationMode, LiveAction, ObservationResult, PolicyAction, PolicyDecision, RiskLevel,
-    RuntimeEvent, RuntimeState, UtcTimestamp, WinUseError, WinUseResult, WindowInfo,
+    IsolationMode, LiveAction, ObservationResult, PointerButton, PolicyAction, PolicyDecision,
+    RiskLevel, RuntimeEvent, RuntimeState, UtcTimestamp, WinUseError, WinUseResult, WindowInfo,
     DRAG_DURATION_MS_DEFAULT, DRAG_DURATION_MS_MAX, DRAG_DURATION_MS_MIN, SOM_OBSERVATION_TTL_SEC,
 };
-use winuse_isolation::IsolationManager;
+use winuse_isolation::{
+    ActionOutcome, ClickInput, DragInput, IsolationManager, KeysInput, ScrollInput, TypeInput,
+    HOLD_MS_MAX, REPEAT_MAX,
+};
 use winuse_security::{
     arg_contains_loopback_http_url, args_contain_executable_or_script,
     is_local_control_url_for_port, is_loopback_http_url, is_script_interpreter,
@@ -27,21 +30,29 @@ use winuse_sys::{
     fs_edit, fs_list, fs_read, fs_search_filtered, fs_write, list_system_processes, ShellManager,
 };
 use winuse_win32::{
-    chord_activation, find_window_candidates_hiding_titles, find_window_candidates_in_list,
-    focus_window, get_foreground_window_info, get_root_owner_window_hwnd, get_root_window_hwnd,
-    get_window_info, is_ai_host_browser_window, is_hwnd_owned_by_or_same, is_point_on_any_monitor,
+    bring_to_front, chord_activation, collect_uia_elements, ensure_input_arrives,
+    find_window_candidates_hiding_titles, find_window_candidates_in_list, floating_popups,
+    get_foreground_window_info, get_root_owner_window_hwnd, get_root_window_hwnd, get_window_info,
+    is_ai_host_browser_window, is_hwnd_owned_by_or_same, is_point_on_any_monitor, is_window_busy,
     is_window_same_app_foreground, list_monitors, monitor_index_for_hwnd,
-    uia_element_at_point_checked, uia_focused_element_checked, window_from_point, ChordActivation,
-    PointProbe, ProbeError,
+    uia_element_at_point_checked, uia_focused_element_checked, virtual_screen_rect,
+    wait_until_settled, watch_from_now, window_from_point, ChordActivation, Patience, PointProbe,
+    ProbeError, Settled, UiaCollectRequest,
 };
 
+mod aim;
+mod batch;
 mod chrome_ext;
 mod desktop;
 mod live;
 mod trace;
 
+use aim::arg_hwnd;
 use live::Shown;
 use trace::{action_name, phase, Trace};
+
+/// For the model, after the person has used the PC for a while and stopped.
+const CONTROL_RETURNED_HINT: &str = "The person used the mouse or the keyboard and has stopped; control is back. The screen may have changed: call observe, then go on with the task.";
 
 struct DispatchOutput {
     content: Vec<Value>,
@@ -232,8 +243,20 @@ impl ToolRegistry {
     }
 
     pub async fn call(&self, name: &str, args: Value) -> Value {
-        let trace = Trace::begin(&self.runtime, action_name(name, &args));
-        match trace.run(self.dispatch(name, &args)).await {
+        let action = action_name(name, &args);
+        let trace = Trace::begin(&self.runtime, action.clone());
+        let mut outcome = trace.run(self.dispatch(name, &args)).await;
+        if let Err(WinUseError::UserControlYielded { reason }) = &outcome {
+            let reason = reason.clone();
+            if self.wait_until_control_returns().await {
+                outcome = if only_looks(&action) {
+                    trace.run(self.dispatch(name, &args)).await
+                } else {
+                    Err(WinUseError::ControlReturned { reason })
+                };
+            }
+        }
+        match outcome {
             Ok(out) => {
                 self.runtime.log_action(trace.entry(
                     name,
@@ -250,11 +273,7 @@ impl ToolRegistry {
             Err(err) => {
                 self.runtime.show_refusal();
                 let code = err.code().to_string();
-                // An error message is not inside the untrusted-content wrapper, and it can
-                // quote text the server did not write: a window title, a file name, what a
-                // guest agent or the browser answered. It gets the same scrubbing as other
-                // output, and nothing in it may read as one of the wrapper's own tags.
-                let msg = neutralize_untrusted_markers(&self.policy.redact_text(&err.to_string()));
+                let msg = self.safe_error(&err);
                 let elapsed_ms = trace.elapsed_ms();
                 self.runtime.log_action(trace.entry(
                     name,
@@ -266,7 +285,7 @@ impl ToolRegistry {
                 json!({
                     "content": [{
                         "type": "text",
-                        "text": serde_json::to_string_pretty(&json!({
+                        "text": serde_json::to_string(&json!({
                             "error": code,
                             "message": msg,
                             "elapsed_ms": elapsed_ms
@@ -275,6 +294,36 @@ impl ToolRegistry {
                     "isError": true
                 })
             }
+        }
+    }
+
+    /// An error message as the model gets it. It is not inside the untrusted-content wrapper,
+    /// and it can quote text the server did not write: a window title, a file name, what a
+    /// guest agent or the browser answered. It gets the same scrubbing as other output, and
+    /// nothing in it may read as one of the wrapper's own tags.
+    fn safe_error(&self, err: &WinUseError) -> String {
+        neutralize_untrusted_markers(&self.policy.redact_text(&err.to_string()))
+    }
+
+    /// The person touched the mouse or the keyboard in the middle of an action. When control
+    /// returns by itself, wait for that (with the seconds counting down in the status pill)
+    /// instead of ending the work. False when it does not, or not soon enough for a caller
+    /// that waits for an answer.
+    async fn wait_until_control_returns(&self) -> bool {
+        const LONGEST: Duration = Duration::from_secs(45);
+        if self.runtime.state() != EngineState::UserYielded {
+            return false;
+        }
+        self.runtime.show_refusal();
+        let until = Instant::now() + LONGEST;
+        loop {
+            if self.runtime.ensure_can_act().is_ok() {
+                return true;
+            }
+            if self.runtime.resumes_in().is_none() || Instant::now() >= until {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
 
@@ -504,80 +553,8 @@ impl ToolRegistry {
             } else {
                 None
             };
-            self.runtime.ensure_can_act()?;
-            let tw = merged.get("target_window").and_then(|v| v.as_str());
-            let explicit_hwnd = merged
-                .get("hwnd")
-                .and_then(|v| v.as_i64())
-                .map(|v| v as isize);
-            let target_win = if let Some(q) = tw.filter(|s| !s.trim().is_empty()) {
-                self.resolve_target_window_unique(q).await?
-            } else if let Some(h) = explicit_hwnd.filter(|&v| v != 0) {
-                if self.is_host_desktop() {
-                    tokio::time::timeout(
-                        Duration::from_secs(3),
-                        tokio::task::spawn_blocking(move || get_window_info(h)),
-                    )
-                    .await
-                    .map_err(|_| {
-                        WinUseError::FocusFailed(format!("Window query timed out for hwnd={h}"))
-                    })?
-                    .map_err(|e| WinUseError::Internal(e.to_string()))?
-                    .ok_or(WinUseError::WindowNotFound(h))?
-                } else {
-                    self.isolation
-                        .active()
-                        .list_windows()
-                        .await?
-                        .into_iter()
-                        .find(|w| w.hwnd == h)
-                        .ok_or(WinUseError::WindowNotFound(h))?
-                }
-            } else {
-                return Err(WinUseError::InvalidParams(
-                    "focus_window requires 'target_window' (title/process) or 'hwnd'".into(),
-                ));
-            };
-
-            let hwnd = target_win.hwnd;
-            let title = self.safe_window_title(&target_win);
-            let shown = Shown::start_named(&self.runtime, LiveAction::Window, Some(&title));
-            if self.is_host_desktop() {
-                self.ensure_not_self_or_control_window(&target_win, "focus_window")?;
-                if self.policy.is_sensitive_window(&target_win) {
-                    return Err(WinUseError::PolicyDenied(format!(
-                        "Focusing blocked/sensitive window '{}' ({}) is forbidden.",
-                        self.safe_window_title(&target_win),
-                        target_win.process_name
-                    )));
-                }
-                let _ = self.focus_and_verify_host_window(&target_win).await?;
-            } else {
-                self.isolation
-                    .active()
-                    .window_control(hwnd, "focus", None, None, None, None)
-                    .await?;
-            }
-            if !is_ai_host_browser_window(&target_win) {
-                self.runtime
-                    .set_last_target_window(Some(target_win.clone()));
-            }
-            let detail = format!(
-                "Focused '{}' ({}, hwnd={hwnd})",
-                self.safe_window_title(&target_win),
-                target_win.process_name
-            );
-            let content = self
-                .finalize_gui_result(
-                    &merged,
-                    json!({ "ok": true, "method": "focus_window", "detail": detail }),
-                    Some(target_win),
-                    Some(hwnd),
-                    true,
-                )
-                .await;
-            shown.done();
-            return Ok(DispatchOutput::ok(content, detail, RiskLevel::L1Low));
+            let (content, summary, risk) = self.focus_window_action(&merged).await?;
+            return Ok(DispatchOutput::ok(content, summary, risk));
         }
 
         let mapped = map_unified_action_name(action);
@@ -602,259 +579,6 @@ impl ToolRegistry {
         };
         let (content, summary, risk) = Box::pin(self.dispatch_single(mapped, &routed)).await?;
         Ok(DispatchOutput::ok(content, summary, risk))
-    }
-
-    async fn dispatch_batch(&self, args: &Value) -> WinUseResult<DispatchOutput> {
-        let _gui_guard = self.gui_lock.lock().await;
-        self.runtime.ensure_can_act()?;
-        let steps = args
-            .get("steps")
-            .and_then(|v| v.as_array())
-            .ok_or_else(|| {
-                WinUseError::InvalidParams("batch action requires 'steps' array".into())
-            })?;
-        if steps.is_empty() {
-            return Err(WinUseError::InvalidParams(
-                "batch 'steps' cannot be empty".into(),
-            ));
-        }
-        if steps.len() > 25 {
-            return Err(WinUseError::InvalidParams(
-                "batch supports at most 25 steps per call".into(),
-            ));
-        }
-
-        for (idx, step) in steps.iter().enumerate() {
-            let act = step
-                .get("action")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim();
-            if act.eq_ignore_ascii_case("batch") {
-                return Err(WinUseError::InvalidParams(format!(
-                    "step {} cannot be nested 'batch'",
-                    idx + 1
-                )));
-            }
-        }
-
-        let default_target_win = args
-            .get("target_window")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(String::from);
-        let default_hwnd = args
-            .get("hwnd")
-            .and_then(|v| v.as_i64())
-            .filter(|&h| h != 0)
-            .map(|h| h as isize);
-        let mut step_logs: Vec<Value> = Vec::with_capacity(steps.len());
-        let mut last_step_hwnd: Option<isize> = default_hwnd;
-
-        for (idx, step) in steps.iter().enumerate() {
-            let act_name = step
-                .get("action")
-                .and_then(|v| v.as_str())
-                .unwrap_or("unknown")
-                .to_string();
-            // Re-check emergency stop / human takeover / user yield before EVERY step without
-            // discarding logs of already completed steps.
-            if let Err(e) = self.runtime.ensure_can_act() {
-                self.runtime.show_refusal();
-                let err_code = e.code().to_string();
-                let err_msg = e.to_string();
-                let refused = Trace::begin(&self.runtime, action_name("deskuse", step));
-                self.runtime.log_action(refused.entry(
-                    format!("batch:{act_name}"),
-                    format!("{err_code}: {}", truncate(&err_msg, 120)),
-                    false,
-                    None,
-                    Some(err_msg.clone()),
-                ));
-                step_logs.push(json!({
-                    "step": idx + 1,
-                    "action": act_name,
-                    "ok": false,
-                    "error_code": err_code,
-                    "error": err_msg
-                }));
-                let content = self
-                    .finalize_gui_result(
-                        args,
-                        json!({
-                            "ok": false,
-                            "completed_steps": idx,
-                            "failed_step": idx + 1,
-                            "error_code": err_code,
-                            "error": err_msg,
-                            "steps": step_logs
-                        }),
-                        None,
-                        last_step_hwnd,
-                        false,
-                    )
-                    .await;
-                return Ok(DispatchOutput::err_with_content(
-                    content,
-                    format!(
-                        "batch interrupted before step {} ({act_name}): {err_msg}",
-                        idx + 1
-                    ),
-                    RiskLevel::L2Medium,
-                    err_msg,
-                ));
-            }
-            let mut step_obj = step.clone();
-            if let Some(map) = step_obj.as_object_mut() {
-                // Suppress intermediate screenshots during batch steps; one crisp screenshot is attached at the end.
-                map.entry("return_screenshot".to_string())
-                    .or_insert(json!(false));
-                let step_hwnd = map
-                    .get("hwnd")
-                    .and_then(|v| v.as_i64())
-                    .filter(|&h| h != 0)
-                    .map(|h| h as isize);
-                let step_has_tw = map
-                    .get("target_window")
-                    .and_then(|v| v.as_str())
-                    .map(|s| !s.trim().is_empty())
-                    .unwrap_or(false);
-                if let Some(h) = step_hwnd {
-                    last_step_hwnd = Some(h);
-                } else if !step_has_tw {
-                    if let Some(dh) = default_hwnd {
-                        map.insert("hwnd".to_string(), json!(dh));
-                        last_step_hwnd = Some(dh);
-                    } else if let Some(ref tw) = default_target_win {
-                        map.insert("target_window".to_string(), json!(tw));
-                    }
-                }
-            }
-            let trace = Trace::begin(&self.runtime, action_name("deskuse", &step_obj));
-            let step_run = Box::pin(self.dispatch_unified(&step_obj, true));
-            match trace.run(step_run).await {
-                Ok(out) if !out.is_error => {
-                    let output_preview = extract_text_preview(&out.content, 500);
-                    self.runtime.log_action(trace.entry(
-                        format!("batch:{act_name}"),
-                        out.summary.clone(),
-                        true,
-                        Some(out.risk),
-                        None,
-                    ));
-                    let mut entry = json!({
-                        "step": idx + 1,
-                        "action": act_name,
-                        "ok": true,
-                        "summary": out.summary
-                    });
-                    if let Some(preview) = output_preview {
-                        if let Some(m) = entry.as_object_mut() {
-                            m.insert("output".into(), json!(preview));
-                        }
-                    }
-                    step_logs.push(entry);
-                }
-                Ok(out) => {
-                    let err_msg = out.error_detail.unwrap_or_else(|| out.summary.clone());
-                    self.runtime.log_action(trace.entry(
-                        format!("batch:{act_name}"),
-                        format!("step {} failed: {}", idx + 1, truncate(&err_msg, 120)),
-                        false,
-                        Some(out.risk),
-                        Some(err_msg.clone()),
-                    ));
-                    step_logs.push(json!({
-                        "step": idx + 1,
-                        "action": act_name,
-                        "ok": false,
-                        "error": err_msg
-                    }));
-                    let content = self
-                        .finalize_gui_result(
-                            args,
-                            json!({
-                                "ok": false,
-                                "completed_steps": idx,
-                                "failed_step": idx + 1,
-                                "error": err_msg,
-                                "steps": step_logs
-                            }),
-                            None,
-                            last_step_hwnd,
-                            true,
-                        )
-                        .await;
-                    return Ok(DispatchOutput::err_with_content(
-                        content,
-                        format!("batch stopped at step {} ({act_name}): {err_msg}", idx + 1),
-                        RiskLevel::L2Medium,
-                        err_msg,
-                    ));
-                }
-                Err(e) => {
-                    let err_code = e.code().to_string();
-                    let err_msg = e.to_string();
-                    self.runtime.log_action(trace.entry(
-                        format!("batch:{act_name}"),
-                        format!("{err_code}: {}", truncate(&err_msg, 120)),
-                        false,
-                        None,
-                        Some(err_msg.clone()),
-                    ));
-                    step_logs.push(json!({
-                        "step": idx + 1,
-                        "action": act_name,
-                        "ok": false,
-                        "error_code": err_code,
-                        "error": err_msg
-                    }));
-                    let content = self
-                        .finalize_gui_result(
-                            args,
-                            json!({
-                                "ok": false,
-                                "completed_steps": idx,
-                                "failed_step": idx + 1,
-                                "error_code": err_code,
-                                "error": err_msg,
-                                "steps": step_logs
-                            }),
-                            None,
-                            last_step_hwnd,
-                            true,
-                        )
-                        .await;
-                    return Ok(DispatchOutput::err_with_content(
-                        content,
-                        format!("batch stopped at step {} ({act_name}): {err_msg}", idx + 1),
-                        RiskLevel::L2Medium,
-                        err_msg,
-                    ));
-                }
-            }
-        }
-
-        let count = step_logs.len();
-        let content = self
-            .finalize_gui_result(
-                args,
-                json!({
-                    "ok": true,
-                    "completed_steps": count,
-                    "steps": step_logs
-                }),
-                None,
-                last_step_hwnd,
-                true,
-            )
-            .await;
-        Ok(DispatchOutput::ok(
-            content,
-            format!("batch executed {count} steps"),
-            RiskLevel::L2Medium,
-        ))
     }
 
     async fn dispatch_single(
@@ -911,7 +635,7 @@ impl ToolRegistry {
                     }
                 }
                 let wrapped = wrap_untrusted_screen_text(
-                    &serde_json::to_string_pretty(&payload).unwrap_or_default(),
+                    &serde_json::to_string(&payload).unwrap_or_default(),
                 );
                 Ok((
                     vec![raw_text_content(wrapped)],
@@ -925,7 +649,7 @@ impl ToolRegistry {
                 let windows = driver.list_windows().await?;
                 let (payload, count) = self.window_list_payload(windows, filter.as_ref());
                 let wrapped = wrap_untrusted_screen_text(
-                    &serde_json::to_string_pretty(&payload).unwrap_or_default(),
+                    &serde_json::to_string(&payload).unwrap_or_default(),
                 );
                 Ok((
                     vec![raw_text_content(wrapped)],
@@ -935,6 +659,7 @@ impl ToolRegistry {
             }
             "desktop_observe" => self.observe(args).await,
             "desktop_click" => self.click(args).await,
+            "desktop_move" => self.move_pointer(args).await,
             "desktop_type" => self.type_text(args).await,
             "desktop_hotkey" => self.hotkey(args).await,
             "desktop_scroll" => self.scroll(args).await,
@@ -1552,7 +1277,7 @@ impl ToolRegistry {
                 // Tab titles and URLs are chosen by web pages: scrubbed, and marked as
                 // untrusted content like every other text that comes from the screen.
                 let wrapped = wrap_untrusted_screen_text(
-                    &serde_json::to_string_pretty(&payload).unwrap_or_default(),
+                    &serde_json::to_string(&payload).unwrap_or_default(),
                 );
                 Ok((
                     vec![raw_text_content(wrapped)],
@@ -1603,7 +1328,7 @@ impl ToolRegistry {
                     let tab = self.browser.open_tab(url).await.map_err(|e| self.cdp_hint(e))?;
                     let payload = json!({ "ok": true, "result": self.tab_for_model(&tab) });
                     raw_text_content(wrap_untrusted_screen_text(
-                        &serde_json::to_string_pretty(&payload).unwrap_or_default(),
+                        &serde_json::to_string(&payload).unwrap_or_default(),
                     ))
                 } else {
                     let val = self
@@ -1653,7 +1378,7 @@ impl ToolRegistry {
                 }
                 redact_json_strings(&mut snap, &self.policy);
                 let safe = wrap_untrusted_screen_text(
-                    &serde_json::to_string_pretty(&snap).unwrap_or_default(),
+                    &serde_json::to_string(&snap).unwrap_or_default(),
                 );
                 Ok((
                     vec![raw_text_content(safe)],
@@ -1678,7 +1403,7 @@ impl ToolRegistry {
                 let mut res = scrape_webpage(url, max_chars).await?;
                 res.text = self.policy.redact_text(&res.text);
                 let safe = wrap_untrusted_screen_text(
-                    &serde_json::to_string_pretty(&res).unwrap_or_default(),
+                    &serde_json::to_string(&res).unwrap_or_default(),
                 );
                 Ok((
                     vec![raw_text_content(safe)],
@@ -1835,6 +1560,7 @@ fn needs_gui_lock(mapped_tool: &str) -> bool {
         mapped_tool,
         "desktop_observe"
             | "desktop_click"
+            | "desktop_move"
             | "desktop_type"
             | "desktop_hotkey"
             | "desktop_scroll"
@@ -1912,6 +1638,11 @@ fn is_readonly_tool_call(name: &str, _args: &Value) -> bool {
     matches!(name, "desktop_status")
 }
 
+/// Actions that change nothing: after a pause of the person they can simply be done again.
+fn only_looks(action: &str) -> bool {
+    matches!(action, "observe" | "list_windows")
+}
+
 fn ensure_enabled(flag: bool, group: &str) -> WinUseResult<()> {
     if flag {
         Ok(())
@@ -1925,7 +1656,7 @@ fn ensure_enabled(flag: bool, group: &str) -> WinUseResult<()> {
 fn text_content<T: serde::Serialize>(val: T) -> Value {
     json!({
         "type": "text",
-        "text": serde_json::to_string_pretty(&val).unwrap_or_default()
+        "text": serde_json::to_string(&val).unwrap_or_default()
     })
 }
 
@@ -1995,6 +1726,7 @@ fn map_unified_action_name(action: &str) -> &str {
         "list_windows" | "windows" | "desktop_list_windows" => "desktop_list_windows",
         "status" | "desktop_status" => "desktop_status",
         "click" | "desktop_click" => "desktop_click",
+        "move" | "hover" | "mouse_move" | "desktop_move" => "desktop_move",
         "type" | "input" | "type_text" | "desktop_type" => "desktop_type",
         "hotkey" | "key" | "keys" | "press" | "desktop_hotkey" => "desktop_hotkey",
         "scroll" | "desktop_scroll" => "desktop_scroll",
@@ -4692,9 +4424,12 @@ mod tests {
             .iter()
             .find_map(|c| c.get("text").and_then(|v| v.as_str()))
             .unwrap();
-        assert!(text.contains("\"failed_step\": 2"));
         assert!(text.contains("ELEMENT_NOT_FOUND"));
-        assert!(text.contains("\"output\""));
+        let report = result_json(&partial);
+        assert_eq!(report["failed_step"], 2);
+        assert_eq!(report["completed_steps"], 1);
+        assert!(report["steps"][0]["output"].is_string());
+        assert_eq!(report["steps"][1]["error_code"], "ELEMENT_NOT_FOUND");
         // Both sub-steps and outer batch should be present in action audit log
         let snap = rt.snapshot(10);
         assert!(snap
@@ -4797,24 +4532,38 @@ mod tests {
             .contains("STALE_ELEMENT"));
     }
 
+    /// A call that comes right after the person's last key press waits for the rest of the
+    /// cooldown: they pressed Enter in the chat, and nothing speaks against going on. When
+    /// they keep typing, the PC is theirs, and the call fails.
     #[tokio::test]
-    async fn human_yield_cooldown_blocks_gui_actions_between_turns() {
+    async fn an_action_waits_for_a_pause_in_the_persons_input_and_gives_up_without_one() {
         let (reg, rt) = make_registry();
+        let started = Instant::now();
+        reg.wait_for_the_person().await.unwrap();
+        assert!(started.elapsed() < Duration::from_millis(50));
+
         rt.record_human_input_timestamp();
-        let res = reg
-            .call(
-                "winuse",
-                json!({
-                    "action": "hotkey",
-                    "keys": ["ctrl", "c"]
-                }),
-            )
-            .await;
-        assert_eq!(res["isError"], true);
-        assert!(res["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("USER_CONTROL"));
+        let started = Instant::now();
+        reg.wait_for_the_person().await.unwrap();
+        let waited = started.elapsed().as_millis();
+        assert!((1_450..2_400).contains(&waited), "{waited} ms");
+
+        let typing = Arc::clone(&rt);
+        let person = tokio::spawn(async move {
+            loop {
+                typing.record_human_input_timestamp();
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        });
+        rt.record_human_input_timestamp();
+        let err = reg.wait_for_the_person().await.unwrap_err();
+        person.abort();
+        assert_eq!(err.code(), "USER_CONTROL");
+
+        // And at once when the AI was stopped.
+        rt.trigger_emergency_stop("test");
+        let err = reg.wait_for_the_person().await.unwrap_err();
+        assert_eq!(err.code(), "EMERGENCY_STOPPED");
     }
 
     #[tokio::test]
@@ -4835,10 +4584,10 @@ mod tests {
             )
             .await;
         assert_eq!(res["isError"], true);
-        let text = res["content"][0]["text"].as_str().unwrap();
-        assert!(text.contains("\"completed_steps\": 1"));
-        assert!(text.contains("\"failed_step\": 2"));
-        assert!(text.contains("WINDOW_NOT_FOUND"));
+        let report = result_json(&res);
+        assert_eq!(report["completed_steps"], 1);
+        assert_eq!(report["failed_step"], 2);
+        assert_eq!(report["error_code"], "WINDOW_NOT_FOUND");
     }
 
     #[tokio::test]

@@ -95,7 +95,7 @@ pub struct WindowInfo {
     pub is_responding: bool,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ElementNode {
     pub element_id: u32,
     pub name: String,

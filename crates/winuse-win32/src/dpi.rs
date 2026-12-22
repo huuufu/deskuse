@@ -6,7 +6,9 @@ use winuse_common::{MonitorInfo, Rect, WindowInfo};
 #[cfg(windows)]
 use windows::core::PWSTR;
 #[cfg(windows)]
-use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{
+    GetLastError, BOOL, ERROR_TIMEOUT, HWND, LPARAM, POINT, RECT, WPARAM,
+};
 #[cfg(windows)]
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
@@ -36,11 +38,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetAncestor, GetClassNameW, GetForegroundWindow, GetLastActivePopup,
     GetSystemMetrics, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
     GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, IsWindowVisible,
-    IsZoomed, MoveWindow, PostMessageW, SetForegroundWindow, SetWindowPos, ShowWindowAsync,
-    WindowFromPoint, GA_ROOT, GA_ROOTOWNER, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, HWND_TOP,
-    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_MAXIMIZE, SW_MINIMIZE,
-    SW_RESTORE, SW_SHOW, WM_CLOSE, WS_CAPTION, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    IsZoomed, MoveWindow, PostMessageW, SendMessageTimeoutW, SetForegroundWindow, SetWindowPos,
+    ShowWindowAsync, WindowFromPoint, GA_ROOT, GA_ROOTOWNER, GWL_EXSTYLE, GWL_STYLE, GW_OWNER,
+    HWND_TOP, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, WM_CLOSE, WM_NULL, WS_CAPTION,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 static DPI_INIT: Once = Once::new();
@@ -1038,7 +1041,8 @@ pub fn floating_popups(hwnd_val: isize) -> Vec<(isize, Rect)> {
         if pid != c.pid {
             return BOOL(1);
         }
-        // Never merge Windows shell surfaces (taskbar, desktop Progman/WorkerW, tray overflow).
+        // Never merge Windows shell surfaces (taskbar, desktop Progman/WorkerW, tray overflow),
+        // nor the live overlay, which floats above everything.
         let class_name = read_window_class(hwnd);
         if matches!(
             class_name.as_str(),
@@ -1049,7 +1053,8 @@ pub fn floating_popups(hwnd_val: isize) -> Vec<(isize, Rect)> {
                 | "NotifyIconOverflowWindow"
                 | "TaskListThumbnailWnd"
                 | "Windows.UI.Core.CoreWindow"
-        ) {
+        ) || class_name.starts_with("DeskUseLive")
+        {
             return BOOL(1);
         }
 
@@ -1240,6 +1245,61 @@ pub fn focus_window(hwnd_val: isize) -> bool {
         );
         SetForegroundWindow(hwnd).as_bool()
             || is_window_same_app_foreground(hwnd.0 as isize, target_pid)
+    }
+}
+
+/// Bring a window to the front and wait until it is there and its program has taken note, at
+/// most for `limit`. Returns at once when it is in front already.
+#[cfg(windows)]
+pub fn bring_to_front(hwnd: isize, pid: u32, limit: std::time::Duration) -> bool {
+    use std::time::{Duration, Instant};
+    let until = Instant::now() + limit;
+    let mut asked: Option<Instant> = None;
+    loop {
+        if is_window_same_app_foreground(hwnd, pid) {
+            if asked.is_some() {
+                // The window learns about it through its message queue. When it has answered
+                // this, keys go to the control that got the focus with it.
+                is_window_answering(hwnd, Duration::from_millis(100));
+            }
+            return true;
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        // Windows does it at once or refuses. Refusals can be a matter of the moment (a menu
+        // that is still open), so it is asked again now and then.
+        if asked.is_none_or(|at| at.elapsed() >= Duration::from_millis(90)) {
+            focus_window(hwnd);
+            asked = Some(Instant::now());
+        } else {
+            std::thread::sleep(Duration::from_millis(4));
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn bring_to_front(_hwnd: isize, _pid: u32, _limit: std::time::Duration) -> bool {
+    true
+}
+
+/// Whether the program of a window handles its messages: it answers an empty one in time. A
+/// window that is gone counts as answering, there is nothing to wait for.
+#[cfg(windows)]
+pub fn is_window_answering(hwnd: isize, limit: std::time::Duration) -> bool {
+    let mut answer = 0usize;
+    // SAFETY: an empty message to a window that may be gone.
+    unsafe {
+        let sent = SendMessageTimeoutW(
+            HWND(hwnd as *mut std::ffi::c_void),
+            WM_NULL,
+            WPARAM(0),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG | SMTO_BLOCK,
+            limit.as_millis() as u32,
+            Some(&mut answer),
+        );
+        sent.0 != 0 || GetLastError() != ERROR_TIMEOUT
     }
 }
 

@@ -24,6 +24,9 @@ pub enum UiaActionError {
     InFlightOrCommitted(String),
     /// Live UIA control identity changed compared to cached observation; refuse action.
     Stale(String),
+    /// The text was to be added, and there is text in the field already. Setting the value
+    /// would replace it; the text has to be typed.
+    HasText,
 }
 
 /// Returns true ONLY for COM HRESULTs guaranteed to fail BEFORE a UIA pattern invocation could
@@ -165,6 +168,7 @@ enum UiaCommand {
         hwnd: isize,
         rect: Rect,
         text: String,
+        only_if_empty: bool,
         exec_state: Arc<AtomicU8>,
         reply: mpsc::Sender<Result<&'static str, UiaActionError>>,
     },
@@ -375,10 +379,16 @@ pub fn uia_invoke_element(
     }
 }
 
-/// Attempt cursorless UIA ValuePattern::SetValue on the target element.
+/// Attempt cursorless UIA ValuePattern::SetValue on the target element. With `only_if_empty` it
+/// does nothing when there is text in the field already (`HasText`).
 /// Uses the same atomic Pending/Started/Cancelled state machine to prevent double typing when
 /// `SetValue()` already started before timeout.
-pub fn uia_set_value(hwnd: isize, rect: Rect, text: &str) -> Result<&'static str, UiaActionError> {
+pub fn uia_set_value(
+    hwnd: isize,
+    rect: Rect,
+    text: &str,
+    only_if_empty: bool,
+) -> Result<&'static str, UiaActionError> {
     let exec_state = Arc::new(AtomicU8::new(UIA_STATE_PENDING));
     let (reply_tx, reply_rx) = mpsc::channel();
     worker()
@@ -387,6 +397,7 @@ pub fn uia_set_value(hwnd: isize, rect: Rect, text: &str) -> Result<&'static str
             hwnd,
             rect,
             text: text.to_string(),
+            only_if_empty,
             exec_state: Arc::clone(&exec_state),
             reply: reply_tx,
         })
@@ -750,6 +761,7 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                     hwnd,
                     rect,
                     text,
+                    only_if_empty,
                     exec_state,
                     reply,
                 } => {
@@ -757,7 +769,14 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                         continue;
                     }
                     limit(ACTION_LIMIT);
-                    let _ = reply.send(set_value_impl(uia, hwnd, rect, &text, &exec_state));
+                    let _ = reply.send(set_value_impl(
+                        uia,
+                        hwnd,
+                        rect,
+                        &text,
+                        only_if_empty,
+                        &exec_state,
+                    ));
                 }
                 UiaCommand::Scroll {
                     hwnd,
@@ -936,6 +955,7 @@ unsafe fn set_value_impl(
     hwnd: isize,
     rect: Rect,
     text: &str,
+    only_if_empty: bool,
     exec_state: &AtomicU8,
 ) -> Result<&'static str, UiaActionError> {
     if exec_state.load(Ordering::Acquire) == UIA_STATE_CANCELLED {
@@ -955,6 +975,9 @@ unsafe fn set_value_impl(
     let vp = unk
         .cast::<IUIAutomationValuePattern>()
         .map_err(|e| UiaActionError::FallbackAllowed(format!("cast ValuePattern failed: {e}")))?;
+    if only_if_empty && vp.CurrentValue().map_or(true, |v| !v.is_empty()) {
+        return Err(UiaActionError::HasText);
+    }
     if !try_claim_uia_start(exec_state) {
         return Err(UiaActionError::FallbackAllowed(
             "UIA set_value cancelled before COM SetValue()".into(),

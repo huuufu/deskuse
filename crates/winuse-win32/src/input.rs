@@ -121,6 +121,8 @@ fn still_in_control(runtime: &RuntimeState, generation: u64) -> WinUseResult<()>
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Held {
     Button(PointerButton),
+    #[cfg(windows)]
+    Key(VIRTUAL_KEY),
 }
 
 static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
@@ -130,17 +132,18 @@ impl Held {
     fn input(self, up: bool, at: Option<(i32, i32)>) -> INPUT {
         match self {
             Self::Button(button) => mouse_input(button_flag(button, up), at, 0),
+            Self::Key(key) => vk_input(key, up),
         }
     }
 }
 
-/// Press something at `at` and remember it, so that a stop can let go of it.
+/// Press something, at `at` if it is a button, and remember it, so that a stop can let go of it.
 #[cfg(windows)]
-fn hold(runtime: &Arc<RuntimeState>, held: Held, at: (i32, i32)) -> WinUseResult<()> {
+fn hold(runtime: &Arc<RuntimeState>, held: Held, at: Option<(i32, i32)>) -> WinUseResult<()> {
     // The lock is never kept while input is sent: the hook that sees the input may be waiting
     // for it.
     HELD.lock().push(held);
-    let sent = send(runtime, &[held.input(false, Some(at))]);
+    let sent = send(runtime, &[held.input(false, at)]);
     if sent.is_err() {
         HELD.lock().retain(|h| *h != held);
     } else if !HELD.lock().contains(&held) {
@@ -164,6 +167,71 @@ fn let_go(runtime: &Arc<RuntimeState>, held: Held, at: Option<(i32, i32)>) -> Wi
         send(runtime, &[held.input(true, at)])?;
     }
     Ok(())
+}
+
+/// Wait with something held down. Ends early when the person takes over or stops the AI.
+#[cfg(windows)]
+fn keep_holding(runtime: &RuntimeState, generation: u64, time: Duration) -> WinUseResult<()> {
+    let until = Instant::now() + time;
+    loop {
+        still_in_control(runtime, generation)?;
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(());
+        }
+        thread::sleep(left.min(Duration::from_millis(15)));
+    }
+}
+
+/// The keys that may be held during a mouse action.
+#[cfg(windows)]
+fn modifier_keys(names: &[String]) -> WinUseResult<Vec<VIRTUAL_KEY>> {
+    let mut keys = Vec::new();
+    for name in names {
+        let key = parse_virtual_key(name).filter(|key| {
+            matches!(
+                *key,
+                VK_CONTROL
+                    | VK_LCONTROL
+                    | VK_RCONTROL
+                    | VK_SHIFT
+                    | VK_LSHIFT
+                    | VK_RSHIFT
+                    | VK_MENU
+                    | VK_LMENU
+                    | VK_RMENU
+                    | VK_LWIN
+                    | VK_RWIN
+            )
+        });
+        let Some(key) = key else {
+            return Err(WinUseError::InvalidParams(format!(
+                "'{name}' cannot be held during a mouse action; use ctrl, shift, alt or win"
+            )));
+        };
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    Ok(keys)
+}
+
+/// Do something with `keys` held down, and let go of them whatever happens.
+#[cfg(windows)]
+fn with_keys_held(
+    runtime: &Arc<RuntimeState>,
+    keys: &[VIRTUAL_KEY],
+    action: impl FnOnce() -> WinUseResult<()>,
+) -> WinUseResult<()> {
+    let mut result = Ok(());
+    for key in keys {
+        result = result.and_then(|()| hold(runtime, Held::Key(*key), None));
+    }
+    let result = result.and_then(|()| action());
+    keys.iter().rev().fold(result, |result, key| {
+        let released = let_go(runtime, Held::Key(*key), None);
+        result.and(released)
+    })
 }
 
 /// Let go of everything the server holds down. Called when a person takes over and on every
@@ -365,42 +433,77 @@ fn give_back_pointer() {
         .spawn(put_back);
 }
 
+/// How a click is made.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ClickStyle<'a> {
+    pub button: PointerButton,
+    /// 2 for a double click, 3 for a triple click.
+    pub clicks: u32,
+    /// Names of the keys that are down meanwhile: ctrl, shift, alt, win.
+    pub modifiers: &'a [String],
+    /// Keep the button down this long.
+    pub hold: Duration,
+    /// Put the pointer back where the person had it, a moment later.
+    pub give_back: bool,
+}
+
 /// Click at physical desktop coordinates. The press and the release carry the position
 /// themselves: whatever moves the pointer in between, a hand on the mouse or a remote desktop
-/// client that repeats an old position, cannot redirect them. With `restore_cursor` the
-/// pointer then returns to where the person had it.
+/// client that repeats an old position, cannot redirect them.
 #[cfg(windows)]
 pub fn send_mouse_click(
     runtime: &Arc<RuntimeState>,
     x: i32,
     y: i32,
-    button: &str,
-    clicks: u32,
-    restore_cursor: bool,
+    style: ClickStyle<'_>,
 ) -> WinUseResult<()> {
     runtime.ensure_can_act()?;
     ensure_input_arrives()?;
-    let button = PointerButton::from_arg(button);
-    if restore_cursor {
+    let keys = modifier_keys(style.modifiers)?;
+    if style.give_back {
         borrow_pointer();
+    } else {
+        *BORROWED.lock() = None;
     }
     let at = Some((x, y));
-    let click = [
-        mouse_input(button_flag(button, false), at, 0),
-        mouse_input(button_flag(button, true), at, 0),
-    ];
-    let clicks = clicks.clamp(1, 3);
-    for n in 0..clicks {
-        if n > 0 {
-            thread::sleep(Duration::from_millis(25));
-            runtime.ensure_can_act()?;
+    let clicks = style.clicks.clamp(1, 3);
+    if style.hold.is_zero() {
+        let mut click: Vec<INPUT> = keys.iter().map(|&key| vk_input(key, false)).collect();
+        click.push(mouse_input(button_flag(style.button, false), at, 0));
+        click.push(mouse_input(button_flag(style.button, true), at, 0));
+        click.extend(keys.iter().rev().map(|&key| vk_input(key, true)));
+        for n in 0..clicks {
+            if n > 0 {
+                thread::sleep(Duration::from_millis(25));
+                runtime.ensure_can_act()?;
+            }
+            send(runtime, &click)?;
         }
-        send(runtime, &click)?;
+    } else {
+        let generation = runtime.stop_generation();
+        let button = Held::Button(style.button);
+        with_keys_held(runtime, &keys, || {
+            hold(runtime, button, at)?;
+            let held = keep_holding(runtime, generation, style.hold);
+            let released = let_go(runtime, button, at);
+            held.and(released)
+        })?;
     }
-    if restore_cursor {
+    if style.give_back {
         give_back_pointer();
     }
     Ok(())
+}
+
+/// Move the pointer and leave it there, for what appears when the mouse rests on something.
+#[cfg(windows)]
+pub fn send_mouse_move(runtime: &Arc<RuntimeState>, x: i32, y: i32) -> WinUseResult<()> {
+    runtime.ensure_can_act()?;
+    ensure_input_arrives()?;
+    *BORROWED.lock() = None;
+    // Programs notice a movement, not a position: come from next to it.
+    let aside = if x > 0 { x - 1 } else { x + 1 };
+    send(runtime, &[move_input((aside, y)), move_input((x, y))])
 }
 
 /// Send background mouse click directly to a target window via PostMessage (without stealing physical cursor).
@@ -524,9 +627,15 @@ pub fn send_unicode_text(
     Ok(())
 }
 
-/// Press a simultaneous key chord (e.g. `["ctrl", "a"]` or `["alt", "tab"]`).
+/// Press keys at the same time (e.g. `["ctrl", "a"]` or `["alt", "tab"]`), `repeat` times in a
+/// row, or keep them down for `hold`.
 #[cfg(windows)]
-pub fn send_hotkey(runtime: &Arc<RuntimeState>, keys: &[String]) -> WinUseResult<()> {
+pub fn send_hotkey(
+    runtime: &Arc<RuntimeState>,
+    keys: &[String],
+    repeat: u32,
+    hold: Duration,
+) -> WinUseResult<()> {
     runtime.ensure_can_act()?;
     ensure_input_arrives()?;
     let mut vks: Vec<VIRTUAL_KEY> = Vec::with_capacity(keys.len());
@@ -538,10 +647,21 @@ pub fn send_hotkey(runtime: &Arc<RuntimeState>, keys: &[String]) -> WinUseResult
     if vks.is_empty() {
         return Err(WinUseError::InvalidParams("empty keys sequence".into()));
     }
+    let generation = runtime.stop_generation();
+    if !hold.is_zero() {
+        return with_keys_held(runtime, &vks, || keep_holding(runtime, generation, hold));
+    }
     let downs = vks.iter().map(|&vk| vk_input(vk, false));
     let ups = vks.iter().rev().map(|&vk| vk_input(vk, true));
     let chord: Vec<INPUT> = downs.chain(ups).collect();
-    send(runtime, &chord)
+    for n in 0..repeat.max(1) {
+        if n > 0 {
+            thread::sleep(Duration::from_millis(12));
+            still_in_control(runtime, generation)?;
+        }
+        send(runtime, &chord)?;
+    }
+    Ok(())
 }
 
 /// Scroll mouse wheel at `(x, y)` (or current cursor if omitted).
@@ -552,10 +672,12 @@ pub fn send_mouse_scroll(
     y: Option<i32>,
     direction: &str,
     amount: i32,
+    modifiers: &[String],
     restore_cursor: bool,
 ) -> WinUseResult<()> {
     runtime.ensure_can_act()?;
     ensure_input_arrives()?;
+    let keys = modifier_keys(modifiers)?;
     let at = x.zip(y);
     let restore = restore_cursor && at.is_some();
     if restore {
@@ -569,9 +691,11 @@ pub fn send_mouse_scroll(
     };
     // One event per notch, as a wheel sends them: some programs look only at the direction.
     let notches = amount.clamp(1, 20) as usize;
-    let mut inputs = Vec::with_capacity(notches + 1);
+    let mut inputs = Vec::with_capacity(notches + 1 + keys.len() * 2);
     inputs.extend(at.map(move_input));
+    inputs.extend(keys.iter().map(|&key| vk_input(key, false)));
     inputs.extend(std::iter::repeat_n(mouse_input(flag, None, notch), notches));
+    inputs.extend(keys.iter().rev().map(|&key| vk_input(key, true)));
     send(runtime, &inputs)?;
     if restore {
         give_back_pointer();
@@ -609,8 +733,9 @@ fn along(path: &[(i32, i32)], part: f64) -> (i32, i32) {
 pub fn send_mouse_drag(
     runtime: &Arc<RuntimeState>,
     path: &[(i32, i32)],
-    button: &str,
+    button: PointerButton,
     duration_ms: u64,
+    modifiers: &[String],
 ) -> WinUseResult<()> {
     let (Some(&start), true) = (path.first(), path.len() >= 2) else {
         return Err(WinUseError::InvalidParams(
@@ -619,12 +744,12 @@ pub fn send_mouse_drag(
     };
     runtime.ensure_can_act()?;
     ensure_input_arrives()?;
+    let keys = modifier_keys(modifiers)?;
     let generation = runtime.stop_generation();
-    let held = Held::Button(PointerButton::from_arg(button));
+    let held = Held::Button(button);
     // The pointer stays at the end of a drag.
     *BORROWED.lock() = None;
 
-    hold(runtime, held, start)?;
     let glide = || -> WinUseResult<()> {
         let length = clamp_drag_duration_ms(Some(duration_ms));
         let steps = length.div_ceil(DRAG_STEP_MS).max(4);
@@ -644,10 +769,13 @@ pub fn send_mouse_drag(
         wait_until(whole + DROP_REST);
         still_in_control(runtime, generation)
     };
-    let result = glide();
-    let drop_at = path.last().copied().filter(|_| result.is_ok());
-    let released = let_go(runtime, held, drop_at);
-    result.and(released)
+    with_keys_held(runtime, &keys, || {
+        hold(runtime, held, Some(start))?;
+        let result = glide();
+        let drop_at = path.last().copied().filter(|_| result.is_ok());
+        let released = let_go(runtime, held, drop_at);
+        result.and(released)
+    })
 }
 
 /// Detect whether the current process is running elevated (Administrator).

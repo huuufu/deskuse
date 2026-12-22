@@ -153,6 +153,64 @@ pub(crate) fn grab(rect: Rect) -> Option<Vec<u8>> {
     with_desktop(|desktop| desktop.grab(rect))
 }
 
+/// Forget what has changed so far. The next [`next_change`] reports only what comes after
+/// this. False when changes cannot be seen here.
+pub(crate) fn forget_changes() -> bool {
+    with_desktop(|desktop| {
+        desktop.check()?;
+        for output in &mut desktop.outputs {
+            output.catch_up()?;
+        }
+        Ok(Some(()))
+    })
+    .is_some()
+}
+
+/// What happened on the screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Change {
+    /// Something inside of this place looks different now.
+    At(Rect),
+    Nothing,
+}
+
+/// Wait at most `wait` for a change inside `region`. Only pixels that really look different
+/// count: many programs draw the same picture again, and the overlay, which no screenshot
+/// contains, moves too. `None` when changes cannot be seen here.
+pub(crate) fn next_change(region: Rect, wait: Duration) -> Option<Change> {
+    with_desktop(|desktop| {
+        desktop.check()?;
+        let mut parts: Vec<&mut Output> = desktop
+            .outputs
+            .iter_mut()
+            .filter(|o| o.rect.intersects(&region))
+            .collect();
+        let deadline = Instant::now() + wait;
+        let alone = parts.len() == 1;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let mut seen: Option<Rect> = None;
+            for output in &mut parts {
+                let wait = if alone { left.as_millis() as u32 } else { 0 };
+                for place in output.next(wait)?.into_iter().flatten() {
+                    if let Some(inside) = intersection(place, region) {
+                        seen = Some(seen.map_or(inside, |s| union(s, inside)));
+                    }
+                }
+            }
+            if let Some(place) = seen {
+                return Ok(Some(Change::At(place)));
+            }
+            if left.is_zero() || parts.is_empty() {
+                return Ok(Some(Change::Nothing));
+            }
+            if !alone {
+                std::thread::sleep(left.min(Duration::from_millis(4)));
+            }
+        }
+    })
+}
+
 impl Desktop {
     fn open() -> Option<Self> {
         let mut outputs = Vec::new();
@@ -502,7 +560,7 @@ fn from_rect(r: RECT) -> Rect {
     Rect::new(r.left, r.top, r.right, r.bottom)
 }
 
-fn intersection(a: Rect, b: Rect) -> Option<Rect> {
+pub(crate) fn intersection(a: Rect, b: Rect) -> Option<Rect> {
     let r = Rect::new(
         a.left.max(b.left),
         a.top.max(b.top),
@@ -512,7 +570,7 @@ fn intersection(a: Rect, b: Rect) -> Option<Rect> {
     r.is_valid().then_some(r)
 }
 
-fn union(a: Rect, b: Rect) -> Rect {
+pub(crate) fn union(a: Rect, b: Rect) -> Rect {
     Rect::new(
         a.left.min(b.left),
         a.top.min(b.top),
