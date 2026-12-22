@@ -139,6 +139,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Taking secrets out of the names of 200 controls takes 0.2 ms instead of 13.
   The date of the policy file was read once for every name; now it is looked at
   four times a second at most.
+- The skill for Gemini (`deskuse build-skill`) teaches the new way of working: name a
+  control instead of observing first, use the screenshot that every action
+  returns, and wait for what is expected.
 - `control_guard.enable_amber_border` now switches the lit screen edges. The old
   border was on the main screen only, and so late that short actions ended before
   it appeared.
