@@ -135,6 +135,8 @@ pub struct ToolRegistry {
     #[cfg(test)]
     chrome_bridge_dir: Option<std::path::PathBuf>,
     gui_lock: tokio::sync::Mutex<()>,
+    /// When the last action that changes the screen was carried out.
+    acted: parking_lot::Mutex<Option<Instant>>,
     definitions: Vec<Value>,
 }
 
@@ -188,6 +190,7 @@ impl ToolRegistry {
                 #[cfg(test)]
                 chrome_bridge_dir: own_bridge_dir,
                 gui_lock: tokio::sync::Mutex::new(()),
+                acted: parking_lot::Mutex::new(None),
                 definitions,
             }
         })

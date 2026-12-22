@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `near` ("Delete" near "Invoice 42") and `nth` tell twins apart, and
   `AMBIGUOUS` lists them. A control that is scrolled out of sight is brought
   into view first, and words that only the pixels show are read.
+- What a call names is waited for when the action before it may only be about to
+  bring it: a menu, a dialog, the next page, a button that is still grey. The
+  steps of a batch need no `wait` in between. When nothing was done in the last
+  2.5 seconds, the answer comes at once.
 - The action `find` lists what fits without touching anything. `scroll` with
   `find` scrolls until it is in view.
 - `wait` waits for what is expected: with `find` until a control or a text is

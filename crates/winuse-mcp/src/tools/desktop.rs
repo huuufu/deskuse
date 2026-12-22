@@ -451,17 +451,31 @@ impl ToolRegistry {
             .filter(|o| o.mode == cur_mode))
     }
 
+    /// The one window that a call means. When the last action may be about to open it, it is
+    /// waited for.
     pub(super) async fn resolve_target_window_unique(
         &self,
         query: &str,
     ) -> WinUseResult<WindowInfo> {
+        let until = self.last_effects_until();
+        let mut candidates = self.windows_called(query).await?;
+        while candidates.is_empty() && self.is_host_desktop() && Instant::now() < until {
+            self.runtime.ensure_can_act()?;
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            candidates = self.windows_called(query).await?;
+        }
+        self.the_one_window(query.trim(), candidates)
+    }
+
+    /// The windows a call may mean with `query`.
+    pub(super) async fn windows_called(&self, query: &str) -> WinUseResult<Vec<WindowInfo>> {
         let q = query.trim().to_string();
         if q.is_empty() {
             return Err(WinUseError::InvalidParams(
                 "target_window cannot be empty".into(),
             ));
         }
-        let candidates = if self.is_host_desktop() {
+        if self.is_host_desktop() {
             let q_clone = q.clone();
             // A blocked or sensitive window is found by its process name only. If its
             // title took part in the match, "matched" versus "no window matched" would
@@ -481,12 +495,14 @@ impl ToolRegistry {
                     "Window lookup for '{q}' timed out (system UI may be unresponsive)"
                 ))
             })?
-            .map_err(|e| WinUseError::Internal(e.to_string()))?
+            .map_err(|e| WinUseError::Internal(e.to_string()))
         } else {
             let wins = self.isolation.active().list_windows().await?;
-            find_window_candidates_in_list(&q, &wins)
-        };
+            Ok(find_window_candidates_in_list(&q, &wins))
+        }
+    }
 
+    fn the_one_window(&self, q: &str, candidates: Vec<WindowInfo>) -> WinUseResult<WindowInfo> {
         match candidates.len() {
             0 => Err(WinUseError::FocusFailed(format!(
                 "No visible window matched target_window='{q}'. Call list_windows to inspect available windows."
@@ -827,6 +843,9 @@ impl ToolRegistry {
         patience: Option<Patience>,
         default_return_screenshot: bool,
     ) -> Vec<Value> {
+        if matches!(patience, Some(Patience::AfterClick | Patience::AfterInput)) {
+            *self.acted.lock() = Some(Instant::now());
+        }
         let wants_picture = args
             .get("return_screenshot")
             .and_then(Value::as_bool)

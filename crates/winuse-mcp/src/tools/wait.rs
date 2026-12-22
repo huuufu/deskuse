@@ -277,8 +277,7 @@ impl ToolRegistry {
         }
     }
 
-    /// Check until it is so: after every change on the screen, and now and then without one. A
-    /// program is not kept busy with questions more than half of the time.
+    /// Check until it is so: after every change on the screen, and now and then without one.
     async fn check_until(
         &self,
         goal: &Goal,
@@ -298,15 +297,29 @@ impl ToolRegistry {
             if matches!(check, Check::Yes(_)) || Instant::now() >= until {
                 return Ok(check);
             }
-            let pause = asked.elapsed().clamp(Duration::from_millis(30), LOOK_AGAIN);
-            tokio::time::sleep(pause).await;
-            let next = (Instant::now() + LOOK_AGAIN).min(until);
-            if self.next_look(window, next).await?.is_none() {
-                let left = next.saturating_duration_since(Instant::now());
-                tokio::time::sleep(left.min(Duration::from_millis(150))).await;
-                self.before_action().await;
-            }
+            self.next_look_at(window, asked, until).await?;
         }
+    }
+
+    /// Wait until it is worth looking again: something has changed, or some time has passed.
+    /// `looked` is when the last look began. A program is not kept busy with questions more
+    /// than half of the time.
+    pub(super) async fn next_look_at(
+        &self,
+        window: Option<&WindowInfo>,
+        looked: Instant,
+        until: Instant,
+    ) -> WinUseResult<()> {
+        let pause = looked.elapsed();
+        let pause = pause.clamp(Duration::from_millis(30), LOOK_AGAIN);
+        tokio::time::sleep(pause).await;
+        let next = (Instant::now() + LOOK_AGAIN).min(until);
+        if self.next_look(window, next).await?.is_none() {
+            let left = next.saturating_duration_since(Instant::now());
+            tokio::time::sleep(left.min(Duration::from_millis(150))).await;
+            self.before_action().await;
+        }
+        Ok(())
     }
 
     /// Whether a window with this title is there (or, for `gone`, is not). With it, what the

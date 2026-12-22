@@ -181,8 +181,8 @@ impl ToolRegistry {
         // A control that is called by its name was seen just now, not in an observation.
         let mut observed = elements.filter(|_| known.is_some());
         if let At::Named(wanted) = &spot.at {
-            let window = self.window_to_search(asked.as_ref())?;
-            known = Some(self.find_one(&window, wanted).await?);
+            let (window, el) = self.find_one(asked.as_ref(), wanted, true).await?;
+            known = Some(el);
             expected = expected.or(Some(window.hwnd).filter(|&h| h != 0));
             observed = None;
         }

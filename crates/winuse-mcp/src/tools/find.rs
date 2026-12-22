@@ -623,22 +623,58 @@ impl ToolRegistry {
             .ok_or(WinUseError::WindowNotFound(hwnd))
     }
 
-    /// The one control a call names, to act on it. When it is scrolled out of sight, it is
-    /// brought into view.
+    /// Until when something may still come of the last action: a menu that opens, a page that
+    /// loads, a button that can be used at last. In the past when nothing was done lately.
+    pub(super) fn last_effects_until(&self) -> Instant {
+        const LONGEST: Duration = Duration::from_millis(2_500);
+        let acted = *self.acted.lock();
+        acted.map_or_else(Instant::now, |at| at + LONGEST)
+    }
+
+    /// The one control a call names, and its window. When it is not there yet, or cannot be
+    /// used yet, because the last action has not had all its effects, it is waited for. `to_use`:
+    /// when it is scrolled out of sight, it is brought into view.
     pub(super) async fn find_one(
         &self,
-        window: &WindowInfo,
+        asked: Option<&WindowInfo>,
         wanted: &Wanted,
-    ) -> WinUseResult<ElementNode> {
-        let mut fits = self.look_for(window, wanted, true).await?;
-        if fits.none() && self.bring_into_view(window, wanted).await? {
-            fits = self.look_for(window, wanted, true).await?;
+        to_use: bool,
+    ) -> WinUseResult<(WindowInfo, ElementNode)> {
+        let until = self.last_effects_until();
+        let mut watching = false;
+        loop {
+            let looked = Instant::now();
+            // The window in front may be another one by now: a dialog has opened.
+            let mut window = None;
+            let found = match self.window_to_search(asked) {
+                Ok(there) => {
+                    let there = window.insert(there);
+                    let mut fits = self.look_for(there, wanted, true).await?;
+                    if to_use && fits.none() && self.bring_into_view(there, wanted).await? {
+                        fits = self.look_for(there, wanted, true).await?;
+                    }
+                    self.the_one(there, wanted, fits)
+                }
+                Err(e) => Err(e),
+            };
+            let not_yet = match &found {
+                Ok(el) => to_use && !el.is_enabled,
+                // For a moment no window is in front while one closes and another one opens.
+                Err(WinUseError::ElementNotFound(_) | WinUseError::FocusFailed(_)) => true,
+                Err(_) => false,
+            };
+            if !not_yet || !self.is_host_desktop() || Instant::now() >= until {
+                return found.map(|el| (window.unwrap_or_default(), el));
+            }
+            if !std::mem::replace(&mut watching, true) {
+                self.before_action().await;
+            }
+            self.next_look_at(window.as_ref(), looked, until).await?;
         }
-        self.the_one(window, wanted, fits)
     }
 
     /// The control that is meant, or an error that says why there is not exactly one.
-    pub(super) fn the_one(
+    fn the_one(
         &self,
         window: &WindowInfo,
         wanted: &Wanted,

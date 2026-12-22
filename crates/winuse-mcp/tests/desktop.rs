@@ -32,12 +32,14 @@ mod form {
     use windows::core::{w, HSTRING};
     use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::*;
+    use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     pub const LEFT: i32 = 220;
     pub const TOP: i32 = 160;
     const START: usize = 110;
     const RESULT: usize = 111;
+    const CONTINUE: usize = 112;
     const FILE_MENU_FIRST: usize = 200;
     const DELAY: usize = 1;
     /// Open a dialog with a secret in it.
@@ -74,6 +76,8 @@ mod form {
                 let _ = KillTimer(hwnd, DELAY);
                 let result = GetDlgItem(hwnd, RESULT as i32).unwrap();
                 let _ = SetWindowTextW(result, w!("Finished at last"));
+                let next = GetDlgItem(hwnd, CONTINUE as i32).unwrap();
+                let _ = EnableWindow(next, true);
                 println!("finished");
                 LRESULT(0)
             }
@@ -219,6 +223,8 @@ mod form {
             add("BUTTON", "Remember me", check, 107, [270, 150, 140, 28]);
             add("BUTTON", "Start", tab, START, [20, 190, 110, 28]);
             add("STATIC", "Nothing yet", 0, RESULT, [140, 196, 200, 20]);
+            let gray = tab | WS_DISABLED.0;
+            add("BUTTON", "Continue", gray, CONTINUE, [360, 190, 110, 28]);
             let list = tab | border | WS_VSCROLL.0 | LBS_NOINTEGRALHEIGHT as u32;
             let list = add("LISTBOX", "", list, 108, [20, 232, 300, 150]);
             for n in 1..=100 {
@@ -631,6 +637,29 @@ async fn controls_are_used_by_name() {
     form.hush();
     tools.ok(steps).await;
     assert_eq!(form.says("command"), "202");
+}
+
+/// The next step names a button that cannot be used yet, and the one after it a text that is
+/// not there yet. Both come 700 ms after the first click.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "uses the mouse and the keyboard of the real desktop"]
+async fn what_the_last_action_brings_is_waited_for() {
+    let tools = tools(true);
+    let steps = json!({"action": "batch", "steps": [
+        {"action": "click", "find": "start"},
+        {"action": "click", "find": "continue"},
+        {"action": "read", "find": "finished at last"}
+    ]});
+    let done = tools.ok(steps).await;
+    assert_eq!(done["completed_steps"], 3, "{done}");
+    assert_eq!(tools.form.says("command"), "110");
+    assert_eq!(tools.form.says("command"), "112");
+    // Nothing more can come of it after a while, and the answer comes at once.
+    tokio::time::sleep(Duration::from_millis(2_600)).await;
+    let missing = json!({"action": "click", "find": "no such thing"});
+    let (_, why, took) = tools.call(missing).await;
+    assert!(why.contains("ELEMENT_NOT_FOUND"), "{why}");
+    assert!(took < 1_500.0, "{took}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

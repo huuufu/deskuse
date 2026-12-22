@@ -130,10 +130,9 @@ impl ToolRegistry {
                 el.rect
             }
             At::Named(wanted) => {
-                let window = self.window_to_search(window)?;
+                let (window, el) = self.find_one(window, wanted, false).await?;
                 expected = Some(window.hwnd);
-                let fits = self.look_for(&window, wanted, true).await?;
-                self.the_one(&window, wanted, fits)?.rect
+                el.rect
             }
             At::Picture(x, y) => {
                 expected = window.map(|w| w.hwnd);
