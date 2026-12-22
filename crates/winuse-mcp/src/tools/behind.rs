@@ -90,6 +90,17 @@ impl ToolRegistry {
         }
     }
 
+    /// What is sent to a window can end in another one: a dialog of its program lies over that
+    /// place, or has the cursor. One that the AI must not see gets nothing either.
+    fn ensure_may_reach(&self, window: isize, gets_it: isize) -> WinUseResult<()> {
+        let there = get_root_window_hwnd(gets_it);
+        if there == window {
+            return Ok(());
+        }
+        let there = get_window_info(there).ok_or(WinUseError::WindowNotFound(there))?;
+        self.window_to_search(Some(&there)).map(drop)
+    }
+
     /// The window a call wants to work with where it is. `home` is the one that its observation
     /// was made of.
     pub(super) async fn window_behind(
@@ -205,6 +216,7 @@ impl ToolRegistry {
                 // What the picture shows there, and not what lies under it. That can be something
                 // that tells no control.
                 let surface = surface_at(window.hwnd, point);
+                self.ensure_may_reach(window.hwnd, surface)?;
                 let mut all = self.controls_of(&window, None).await.all;
                 all.retain(|el| el.told_by == surface);
                 aimed.live = innermost(&all, point).cloned();
@@ -250,9 +262,11 @@ impl ToolRegistry {
     /// Text without a target goes to where the cursor is. In a window without the focus only a
     /// field of Windows itself tells that, and whether it takes a password.
     async fn ensure_cursor_is_in_a_field(&self, window: &WindowInfo) -> WinUseResult<()> {
-        let hwnd = window.hwnd;
-        let field = tokio::task::spawn_blocking(move || keyboard_focus_in(hwnd).map(field_kind));
-        match field.await.ok().flatten() {
+        let field = keyboard_focus_in(window.hwnd);
+        if let Some(field) = field {
+            self.ensure_may_reach(window.hwnd, field)?;
+        }
+        match field.map(field_kind) {
             Some(FieldKind::Text) => Ok(()),
             Some(FieldKind::Password) => Err(WinUseError::PolicyDenied(
                 "The cursor is in a password field; nothing was typed. Let the person fill it in (request_human)."
@@ -348,6 +362,8 @@ impl ToolRegistry {
         let (hwnd, point) = aimed.window_and_point()?;
         let double = input.clicks == 2;
         let control = aimed.control_behind();
+        let surface = surface_of(hwnd, control.as_ref(), point);
+        self.ensure_may_reach(hwnd, surface)?;
         self.runtime.cue(LiveCue::Press {
             point,
             button: input.button,
@@ -355,7 +371,6 @@ impl ToolRegistry {
         });
         self.act_behind(hwnd, move |runtime| {
             let go_on = || runtime.ensure_may_go_on().is_ok();
-            let surface = surface_of(hwnd, control.as_ref(), point);
             if is_held_by_a_dialog(surface) {
                 return Err(held_by_a_dialog());
             }
@@ -412,6 +427,15 @@ impl ToolRegistry {
         let control = aimed.control_behind();
         let (text, clear, enter) = (input.text.clone(), input.clear_first, input.press_enter);
         let chars = text.chars().count();
+        // A field of Windows itself takes text as from the keyboard.
+        let own = match &control {
+            Some(el) => Some(el.native_hwnd).filter(|&h| h != 0),
+            None => keyboard_focus_in(hwnd),
+        };
+        let surface = point.map_or(hwnd, |point| surface_of(hwnd, control.as_ref(), point));
+        for gets_it in own.into_iter().chain([surface]) {
+            self.ensure_may_reach(hwnd, gets_it)?;
+        }
         self.runtime.cue(LiveCue::Typing { chars });
         self.act_behind(hwnd, move |runtime| {
             let press = |keys: &[&str], there: isize| {
@@ -427,11 +451,6 @@ impl ToolRegistry {
             } else {
                 Into::TheEnd
             };
-            // A field of Windows itself takes text as from the keyboard.
-            let own = match &control {
-                Some(el) => Some(el.native_hwnd).filter(|&h| h != 0),
-                None => keyboard_focus_in(hwnd),
-            };
             if let Some(field) = own.filter(|&field| field_kind(field) == FieldKind::Text) {
                 if put_text(runtime, field, &text, into)? {
                     if enter {
@@ -440,7 +459,6 @@ impl ToolRegistry {
                     return done("bg_text");
                 }
             }
-            let surface = point.map_or(hwnd, |point| surface_of(hwnd, control.as_ref(), point));
             if is_held_by_a_dialog(surface) {
                 return Err(held_by_a_dialog());
             }
@@ -511,6 +529,8 @@ impl ToolRegistry {
         }
         let chord = display_chord(&input.keys);
         let (keys, repeat) = (input.keys.clone(), input.repeat);
+        let there = keyboard_focus_in(hwnd).unwrap_or(hwnd);
+        self.ensure_may_reach(hwnd, there)?;
         // As in front: which character a key types is not said.
         let what = match &chord {
             Some(_) => format!("Sent {} in the background", keys.join("+")),
@@ -521,7 +541,6 @@ impl ToolRegistry {
             None => LiveCue::Typing { chars: 1 },
         });
         self.act_behind(hwnd, move |runtime| {
-            let there = keyboard_focus_in(hwnd).unwrap_or(hwnd);
             if there == hwnd && is_held_by_a_dialog(hwnd) {
                 return Err(held_by_a_dialog());
             }
@@ -546,6 +565,8 @@ impl ToolRegistry {
         let (hwnd, middle) = (window.hwnd, window.rect.center());
         let point = aimed.point.unwrap_or(middle);
         let control = aimed.control_behind();
+        let surface = surface_of(hwnd, control.as_ref(), point);
+        self.ensure_may_reach(hwnd, surface)?;
         let (direction, amount) = (input.direction.clone(), input.amount);
         let (dx, dy) = input.way();
         self.runtime.cue(LiveCue::Scroll {
@@ -555,7 +576,6 @@ impl ToolRegistry {
         });
         self.act_behind(hwnd, move |runtime| {
             let what = format!("Scrolled {direction} x{amount} in the background");
-            let surface = surface_of(hwnd, control.as_ref(), point);
             if is_held_by_a_dialog(surface) {
                 return Err(held_by_a_dialog());
             }

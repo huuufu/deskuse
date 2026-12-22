@@ -23,9 +23,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    ChildWindowFromPointEx, GetClientRect, GetGUIThreadInfo, GetMenu, GetWindowLongW,
+    ChildWindowFromPointEx, GetAncestor, GetClientRect, GetGUIThreadInfo, GetMenu, GetWindowLongW,
     GetWindowThreadProcessId, IsIconic, IsWindow, PostMessageW, SendMessageTimeoutW, SetWindowPos,
-    ShowWindow, CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, ES_PASSWORD,
+    ShowWindow, CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, ES_PASSWORD, GA_ROOT,
     GUITHREADINFO, GWL_EXSTYLE, GWL_STYLE, HWND_TOP, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOSIZE, SW_SHOWNOACTIVATE, WM_CHAR, WM_GETTEXTLENGTH, WM_KEYDOWN, WM_KEYUP,
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
@@ -34,7 +34,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use winuse_common::{Rect, RuntimeState, WinUseError, WinUseResult};
 
 use crate::capture::{capture_behind, RawCapture};
-use crate::dpi::{floating_popups, foreground_window, is_window_answering, read_window_class};
+use crate::dpi::{
+    floating_popups, foreground_window, is_hwnd_owned_by_hwnd, is_window_answering,
+    read_window_class,
+};
 pub use crate::hidden::has_stopped_drawing;
 use crate::input::parse_virtual_key;
 use crate::settle::{Judge, Patience, Settled, Verdict};
@@ -251,20 +254,33 @@ pub fn post_wheel(
     Ok(true)
 }
 
-/// The window inside of `hwnd` that gets the keys when its program is in front. `None` when the
-/// program does not say.
+/// The window inside of the main window `hwnd`, or in a dialog of it, that gets the keys when
+/// its program is in front. `None` when the program does not say, or when it is in another
+/// window of the program.
 pub fn keyboard_focus_in(hwnd: isize) -> Option<isize> {
+    let focus = about_the_thread_of(hwnd)?.hwndFocus;
+    // SAFETY: plain calls; a window that is gone has no ancestors.
+    let belongs = unsafe {
+        let (its, own) = (
+            GetAncestor(focus, GA_ROOT),
+            GetAncestor(window(hwnd), GA_ROOT),
+        );
+        its == own || is_hwnd_owned_by_hwnd(its, own)
+    };
+    Some(focus.0 as isize).filter(|&focus| focus != 0 && belongs)
+}
+
+/// What the thread of a window knows about its windows: which one is active, which one has the
+/// cursor.
+fn about_the_thread_of(hwnd: isize) -> Option<GUITHREADINFO> {
+    let mut about = GUITHREADINFO {
+        cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
     // SAFETY: fills in the structure; a window that is gone has no thread.
     unsafe {
         let thread = GetWindowThreadProcessId(window(hwnd), None);
-        let mut about = GUITHREADINFO {
-            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
-            ..Default::default()
-        };
-        if thread == 0 || GetGUIThreadInfo(thread, &mut about).is_err() {
-            return None;
-        }
-        Some(about.hwndFocus.0 as isize).filter(|&h| h != 0)
+        (thread != 0 && GetGUIThreadInfo(thread, &mut about).is_ok()).then_some(about)
     }
 }
 
@@ -730,6 +746,52 @@ mod tests {
             height,
             capture_rect: Rect::new(100, 50, 100 + width as i32, 50 + height as i32),
             elapsed_ms: 0.0,
+        }
+    }
+
+    /// Keys for one window of a program must not end in another one that has the cursor. The
+    /// windows belong to the thread of this test, and nobody sees them.
+    #[test]
+    fn the_cursor_counts_only_in_the_window_that_is_meant() {
+        use windows::core::{w, PCWSTR};
+        use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WINDOW_STYLE, WS_CHILD, WS_OVERLAPPED, WS_POPUP,
+        };
+        let make = |class: PCWSTR, style: WINDOW_STYLE, of: HWND| {
+            let (class, none) = (class, w!(""));
+            let ex = Default::default();
+            // SAFETY: windows of Windows' own classes, which are destroyed below.
+            unsafe { CreateWindowExW(ex, class, none, style, 0, 0, 90, 30, of, None, None, None) }
+                .unwrap()
+        };
+        let field_in = |of: HWND| make(w!("EDIT"), WS_CHILD, of);
+        let nobody = HWND::default();
+        let first = make(w!("STATIC"), WS_OVERLAPPED, nobody);
+        let second = make(w!("STATIC"), WS_OVERLAPPED, nobody);
+        let dialog = make(w!("STATIC"), WS_POPUP, first);
+        let number = |hwnd: HWND| hwnd.0 as isize;
+        for (window, in_first, in_second) in [
+            (first, true, false),
+            (second, false, true),
+            (dialog, true, false),
+        ] {
+            let field = field_in(window);
+            // SAFETY: a window of this thread.
+            let _ = unsafe { SetFocus(field) };
+            let there = |yes: bool| yes.then_some(number(field));
+            assert_eq!(keyboard_focus_in(number(first)), there(in_first));
+            assert_eq!(keyboard_focus_in(number(second)), there(in_second));
+        }
+        // What has the cursor in the main window has it not in its dialog.
+        let field = field_in(first);
+        // SAFETY: windows of this thread.
+        unsafe {
+            let _ = SetFocus(field);
+            assert_eq!(keyboard_focus_in(number(dialog)), None);
+            for window in [dialog, second, first] {
+                let _ = DestroyWindow(window);
+            }
         }
     }
 
