@@ -357,6 +357,21 @@ pub struct ShellManager {
     sessions: DashMap<String, Arc<ShellSession>>,
 }
 
+/// A command whose number the caller does not know yet. When the call is dropped now, because the
+/// client took it back, nobody could ever end the command, so it ends here.
+struct Unanswered(Option<Arc<ShellSession>>);
+
+impl Drop for Unanswered {
+    fn drop(&mut self) {
+        let runtime = tokio::runtime::Handle::try_current();
+        if let (Some(session), Ok(runtime)) = (self.0.take(), runtime) {
+            runtime.spawn(async move {
+                let _ = ShellManager::terminate_session_inner(&session).await;
+            });
+        }
+    }
+}
+
 impl ShellManager {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
@@ -469,6 +484,7 @@ impl ShellManager {
         });
 
         self.sessions.insert(id.clone(), Arc::clone(&session));
+        let mut unanswered = Unanswered(Some(Arc::clone(&session)));
 
         if let Some(out) = stdout {
             let s = Arc::clone(&session);
@@ -542,6 +558,7 @@ impl ShellManager {
         // Brief flush yield for reader tasks to push final lines.
         tokio::time::sleep(Duration::from_millis(25)).await;
 
+        unanswered.0 = None;
         Ok(session.read_slice(0, 16_384))
     }
 
@@ -904,6 +921,35 @@ pub async fn kill_pid_tree(pid: u32) -> WinUseResult<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The person pressed Esc in the client while a command ran. The call was dropped, the
+    /// command went on, and nobody had been told its number.
+    #[tokio::test]
+    async fn a_command_ends_with_the_call_that_started_it() {
+        let shell = ShellManager::new();
+        let start = shell.start_command("Start-Sleep 30", Some("powershell"), None, 20_000, false);
+        let dropped = tokio::time::timeout(Duration::from_millis(1_200), start).await;
+        assert!(dropped.is_err(), "it was still running");
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while shell.list_sessions().iter().any(|s| s.running) {
+            assert!(std::time::Instant::now() < until, "the command goes on");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // One that has been answered goes on: that is how a server is started.
+        let answered = shell
+            .start_command("Start-Sleep 30", Some("powershell"), None, 300, false)
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let runs = |id: &str| {
+            shell
+                .list_sessions()
+                .iter()
+                .any(|s| s.session_id == id && s.running)
+        };
+        assert!(runs(&answered.session_id));
+        shell.kill_all_sessions().await;
+    }
 
     #[tokio::test]
     async fn runs_powershell_command_and_reads_output() {

@@ -955,6 +955,11 @@ impl ToolRegistry {
                 if let (Some(reloc), Some(obj)) = (fallback_cwd_owned.as_deref(), payload.as_object_mut()) {
                     obj.insert("relocated_cwd".into(), json!(reloc));
                 }
+                if CALL.try_with(|call| call.is_off()).unwrap_or(false) {
+                    // Taken back at the last moment: this answer reaches nobody.
+                    let _ = self.shell.kill_session(&res.session_id).await;
+                    return Err(WinUseError::Cancelled);
+                }
                 Ok((
                     vec![text_content(payload)],
                     format!("shell_start '{}'", truncate(command, 60)),

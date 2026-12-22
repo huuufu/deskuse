@@ -1046,6 +1046,8 @@ async fn h_mcp_delete(
             }
             _ => return StatusCode::NOT_FOUND.into_response(),
         }
+        // Nobody could take a call of this session back any more.
+        st.dispatcher.call_off_all(sid);
     }
     StatusCode::NO_CONTENT.into_response()
 }
