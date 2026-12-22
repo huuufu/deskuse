@@ -1,3 +1,4 @@
+pub mod clients;
 pub mod console_api;
 pub mod guest_server;
 pub mod http_server;

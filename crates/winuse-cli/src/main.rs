@@ -1,4 +1,5 @@
 mod chrome_setup;
+mod connect;
 mod log_writer;
 
 use std::path::PathBuf;
@@ -114,6 +115,17 @@ enum Commands {
         /// Turn on approval prompts for high-risk actions (off by default: they then run without asking)
         #[arg(long)]
         strict_approvals: bool,
+    },
+    /// Add DeskUse to the AI clients on this PC; without a name, list them
+    Connect {
+        /// Which ones, for example claude-code cursor codex
+        clients: Vec<String>,
+        /// Every client that is found on this PC
+        #[arg(long, conflicts_with = "clients")]
+        all: bool,
+        /// Take DeskUse out again
+        #[arg(long)]
+        remove: bool,
     },
     /// Configure or inspect Windows startup auto-launch (HKCU Run, no admin privileges required)
     Autostart {
@@ -761,6 +773,11 @@ async fn main() -> Result<()> {
             }
             server_res?;
         }
+        Commands::Connect {
+            clients,
+            all,
+            remove,
+        } => connect::run(&clients, all, remove, cli.config.as_deref())?,
         Commands::Autostart {
             enable,
             disable,
