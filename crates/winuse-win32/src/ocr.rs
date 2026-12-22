@@ -1,3 +1,4 @@
+use crate::capture::resized;
 use std::time::Instant;
 use winuse_common::{ElementNode, Rect};
 
@@ -26,24 +27,61 @@ pub struct TextLine {
 impl TextLine {
     fn of(words: Vec<(String, Rect)>) -> Option<Self> {
         let rect = words.iter().map(|(_, r)| *r).reduce(|a, b| a.union(b))?;
+        let height = words.iter().map(|(_, r)| r.height()).max()?;
         let mut text = String::new();
-        for (word, _) in &words {
-            let joins = text.chars().next_back().is_some_and(is_east_asian)
-                && word.chars().next().is_some_and(is_east_asian);
-            if !text.is_empty() && !joins {
+        let mut end = rect.left;
+        for (word, at) in &words {
+            let last = text.chars().next_back();
+            let word = match last {
+                Some(last) if !is_east_asian(last) => word.chars().map(half_width).collect(),
+                _ => word.clone(),
+            };
+            let gap = at.left - end;
+            if !text.is_empty() && !are_joined(&text, &word, gap, height) {
                 text.push(' ');
             }
-            text.push_str(word);
+            text.push_str(&word);
+            end = at.right;
         }
         (!text.is_empty() && rect.is_valid()).then_some(Self { text, rect, words })
     }
 
-    /// The words that `wanted` is written in, as a line of their own. Capitals and spaces do
-    /// not matter.
-    pub fn part(&self, wanted: &str) -> Option<Self> {
+    /// The words that `wanted` is written in, as a line of their own, and what this line says.
+    /// Capitals do not matter, and neither do spaces: a word is read in pieces now and then, and
+    /// the line has it in one then.
+    ///
+    /// With `loosely` letters that look alike are the same, for whole words: small ones are read
+    /// as `lnsert` and `TooIs`.
+    pub fn part(&self, wanted: &str, loosely: bool) -> Option<(Self, String)> {
+        let seen = |c| match c {
+            'i' | '|' if loosely => 'l',
+            c => c,
+        };
+        let (first, last, whole_words) = self.words_with(wanted, seen)?;
+        if loosely && !whole_words {
+            return None;
+        }
+        let part = Self::of(self.words[first..=last].to_vec())?;
+        let is_as_written = self.text.to_lowercase().contains(&wanted.to_lowercase());
+        if is_as_written || !whole_words {
+            return Some((part, self.text.clone()));
+        }
+        let mut words = self.words.clone();
+        words.splice(first..=last, [(wanted.trim().to_string(), part.rect)]);
+        Some((part, Self::of(words)?.text))
+    }
+
+    /// The first and the last word that `wanted` is in, when its letters are compared as `seen`
+    /// makes them, and whether these words say nothing else.
+    fn words_with(
+        &self,
+        wanted: &str,
+        seen: impl Fn(char) -> char,
+    ) -> Option<(usize, usize, bool)> {
         let plain = |s: &str| -> Vec<char> {
             let visible = s.chars().filter(|c| !c.is_whitespace());
-            visible.flat_map(char::to_lowercase).collect()
+            let small = visible.map(half_width).flat_map(char::to_lowercase);
+            small.map(&seen).collect()
         };
         let wanted = plain(wanted);
         if wanted.is_empty() {
@@ -59,9 +97,44 @@ impl TextLine {
         let at = letters
             .windows(wanted.len())
             .position(|w| w.iter().map(|(c, _)| c).eq(&wanted))?;
-        let (first, last) = (letters[at].1, letters[at + wanted.len() - 1].1);
-        Self::of(self.words[first..=last].to_vec())
+        let end = at + wanted.len();
+        let (first, last) = (letters[at].1, letters[end - 1].1);
+        let begins = at == 0 || letters[at - 1].1 != first;
+        let ends = letters.get(end).is_none_or(|(_, n)| *n != last);
+        Some((first, last, begins && ends))
     }
+}
+
+/// A sign as wide as a letter for one that is as wide as a Chinese character: the recognizer for
+/// an East Asian language reads `1,250` with such a comma, and as three words.
+fn half_width(c: char) -> char {
+    match c {
+        '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+        c => c,
+    }
+}
+
+/// Whether what was read as a word of its own belongs to the text before it: `gap` pixels are
+/// between them, in a line that is `height` pixels high.
+fn are_joined(before: &str, word: &str, gap: i32, height: i32) -> bool {
+    let (Some(last), Some(first)) = (before.chars().next_back(), word.chars().next()) else {
+        return true;
+    };
+    if is_east_asian(last) && is_east_asian(first) {
+        return true;
+    }
+    // A space is wider than a fifth of the height, and the gap between two letters narrower than
+    // a tenth. Words are often read in pieces.
+    if gap * 100 <= height * 15 {
+        return true;
+    }
+    let is_sign = |c: char| matches!(c, '.' | ',' | ':');
+    let near = gap * 2 <= height;
+    let in_a_number = || {
+        let mut before = before.chars().rev().skip(1);
+        is_sign(last) && first.is_ascii_digit() && before.next().is_some_and(|c| c.is_ascii_digit())
+    };
+    near && (in_a_number() || (is_sign(first) && last.is_ascii_alphanumeric()))
 }
 
 /// Characters that are written without spaces between them.
@@ -99,6 +172,26 @@ const BANDS_MAX: u32 = 8;
 /// Every band looks this far into its neighbours, so that a line on the border is read whole
 /// by one of them.
 const OVERLAP: u32 = 48;
+
+/// How much a picture of a monitor with this scaling (1.5 for 150 %) is enlarged before it is
+/// read. The recognizer is made for photos of paper and misses a third of the words that are as
+/// small as those of a program at 100 %. Letters twice as large cost a quarter more time, and
+/// larger ones bring nothing.
+fn enlarged_by(scaling: f64) -> f64 {
+    match (2.25 / scaling).min(2.0) {
+        // A little larger is only less sharp.
+        ratio if ratio < 1.2 => 1.0,
+        ratio => ratio,
+    }
+}
+
+/// The scaling of the monitor that shows the middle of a place.
+fn scaling_at(place: Rect) -> f64 {
+    let (x, y) = place.center();
+    let monitors = crate::dpi::list_monitors();
+    let monitor = monitors.iter().find(|m| m.rect.contains(x, y));
+    monitor.map_or(1.0, |m| m.scale_factor)
+}
 
 /// Read the text inside `area` (screen coordinates) of a captured picture with the offline
 /// text recognition of Windows. `capture_rect` is where the picture was taken.
@@ -169,6 +262,7 @@ pub fn read_text(
     if right <= left || bottom <= top {
         return Vec::new();
     }
+    let ratio = enlarged_by(scaling_at(area));
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get() as u32 / 2);
     let mut lines: Vec<TextLine> = std::thread::scope(|scope| {
         let readers: Vec<_> = bands(bottom - top, threads)
@@ -186,7 +280,7 @@ pub fn read_text(
                         capture_rect.left + left as i32,
                         capture_rect.top + (top + seen.0) as i32,
                     );
-                    read_lines(&part, w, h)
+                    read_lines(&part, w, h, ratio)
                         .into_iter()
                         // A line on the border is read by both bands and belongs to the one
                         // that its middle lies in.
@@ -219,16 +313,40 @@ pub fn read_text(
 /// The words of a line and where they are in the picture.
 type Words = Vec<(String, Rect)>;
 
+/// Read a picture that is enlarged by `ratio` first. The places are those in the picture as it
+/// was.
 #[cfg(windows)]
-fn read_lines(bgra: &[u8], width: u32, height: u32) -> Vec<Words> {
-    recognize(bgra, width, height).unwrap_or_else(|e| {
+fn read_lines(bgra: &[u8], width: u32, height: u32, ratio: f64) -> Vec<Words> {
+    // Longer edges are refused, and all monitors side by side can have one.
+    let longest = OcrEngine::MaxImageDimension().unwrap_or(2_600);
+    let ratio = ratio.min(f64::from(longest) / f64::from(width.max(height).max(1)));
+    let other = resized(bgra, width, height, ratio);
+    let (pixels, w, h) = match &other {
+        Some((pixels, w, h)) => (&pixels[..], *w, *h),
+        None => (bgra, width, height),
+    };
+    let mut lines = recognize(pixels, w, h).unwrap_or_else(|e| {
         tracing::debug!("WinRT OCR fallback unavailable: {e}");
         Vec::new()
-    })
+    });
+    let (across, down) = (
+        f64::from(width) / f64::from(w.max(1)),
+        f64::from(height) / f64::from(h.max(1)),
+    );
+    let back = |v: i32, by: f64| (f64::from(v) * by).round() as i32;
+    for (_, r) in lines.iter_mut().flatten() {
+        *r = Rect::new(
+            back(r.left, across),
+            back(r.top, down),
+            back(r.right, across),
+            back(r.bottom, down),
+        );
+    }
+    lines
 }
 
 #[cfg(not(windows))]
-fn read_lines(_bgra: &[u8], _width: u32, _height: u32) -> Vec<Words> {
+fn read_lines(_bgra: &[u8], _width: u32, _height: u32, _ratio: f64) -> Vec<Words> {
     Vec::new()
 }
 
@@ -455,8 +573,8 @@ mod tests {
         ]);
         let line = TextLine::of(line).unwrap();
         let place = |wanted: &str| {
-            line.part(wanted)
-                .map(|p| (p.text, p.rect.left, p.rect.right))
+            line.part(wanted, false)
+                .map(|(p, _)| (p.text, p.rect.left, p.rect.right))
         };
         assert_eq!(place("settings"), Some(("Settings".into(), 60, 110)));
         assert_eq!(
@@ -472,8 +590,120 @@ mod tests {
             ("\u{9001}", 17, 33),
             ("\u{6d88}", 34, 50),
         ]);
-        let part = TextLine::of(cjk).unwrap().part("\u{53d1}\u{9001}").unwrap();
+        let line = TextLine::of(cjk).unwrap();
+        let (part, _) = line.part("\u{53d1}\u{9001}", false).unwrap();
         assert_eq!((part.rect.left, part.rect.right), (0, 33));
+    }
+
+    /// Where small letters were read as others, or a word in two pieces, what a call looked for
+    /// was not there, although everybody could see it.
+    #[test]
+    fn a_word_is_found_as_it_was_read() {
+        let menu = words(&[
+            ("File", 0, 20),
+            ("lnsert", 28, 58),
+            ("TooIs", 66, 94),
+            ("Messag", 102, 140),
+            ("e", 143, 148),
+        ]);
+        let menu = TextLine::of(menu).unwrap();
+        assert_eq!(menu.text, "File lnsert TooIs Messag e");
+        let found = |wanted: &str, loosely| {
+            let (part, line) = menu.part(wanted, loosely)?;
+            Some((part.rect.left, line))
+        };
+        let line = |text: &str| Some(text.to_string());
+        assert_eq!(found("file", false), Some((0, menu.text.clone())));
+        assert_eq!(
+            found("Message", false).map(|f| f.1),
+            line("File lnsert TooIs Message")
+        );
+        assert_eq!(found("Insert", false), None);
+        assert_eq!(
+            found("Insert", true),
+            Some((28, "File Insert TooIs Messag e".into()))
+        );
+        assert_eq!(
+            found("tools", true).map(|f| f.1),
+            line("File lnsert tools Messag e")
+        );
+        // Not a part of a word: too much looks like it.
+        assert_eq!(found("Tool", true), None);
+        assert_eq!(found("Delete", true), None);
+    }
+
+    /// The recognizer for Chinese reads the signs of a number as wide ones, and as words of their
+    /// own, and many a word in pieces.
+    #[test]
+    fn spaces_are_where_the_letters_are_apart() {
+        let text = |line: &[(&str, i32, i32)]| TextLine::of(words(line)).unwrap().text;
+        // The letters are 16 pixels high here.
+        assert_eq!(text(&[("Ca", 0, 14), ("ncel", 16, 40)]), "Cancel");
+        assert_eq!(text(&[("Save", 0, 30), ("as", 34, 48)]), "Save as");
+        let price = [
+            ("1", 0, 6),
+            ("\u{ff0c}", 7, 9),
+            ("250", 14, 38),
+            ("\u{ff0e}", 39, 41),
+            ("00", 45, 61),
+        ];
+        assert_eq!(text(&price), "1,250.00");
+        assert_eq!(text(&[("Name", 0, 30), ("\u{ff1a}", 35, 38)]), "Name:");
+        assert_eq!(text(&[("9:30", 0, 30), ("Uhr", 36, 60)]), "9:30 Uhr");
+        // In a Chinese sentence the wide sign is the right one.
+        let sentence = [
+            ("\u{597d}", 0, 16),
+            ("\u{ff0c}", 17, 22),
+            ("\u{7684}", 26, 42),
+        ];
+        assert_eq!(text(&sentence), "\u{597d}\u{ff0c}\u{7684}");
+    }
+
+    #[test]
+    fn small_letters_are_enlarged_before_they_are_read() {
+        assert_eq!(enlarged_by(1.0), 2.0);
+        assert_eq!(enlarged_by(1.25), 1.8);
+        assert_eq!(enlarged_by(1.5), 1.5);
+        for scaling in [2.0, 2.5, 3.0] {
+            assert_eq!(enlarged_by(scaling), 1.0);
+        }
+    }
+
+    /// The places are those in the picture as it was taken, also where it was made smaller to be
+    /// read at all.
+    #[cfg(windows)]
+    #[test]
+    fn an_enlarged_picture_has_its_words_where_they_are() {
+        if !is_winrt_ocr_available() {
+            println!("no text recognition on this PC");
+            return;
+        }
+        let (width, band) = (600, 100);
+        let picture = picture_of(&["", "the words are here", ""], width, band);
+        let place = |ratio| {
+            let lines = read_lines(&picture, width as u32, 3 * band as u32, ratio);
+            let words = lines.into_iter().flatten().map(|(_, r)| r);
+            words.reduce(|a, b| a.union(b)).expect("has words")
+        };
+        let as_it_is = place(1.0);
+        for ratio in [1.5, 2.0, 3.0] {
+            let enlarged = place(ratio);
+            for (a, b) in [
+                (as_it_is.left, enlarged.left),
+                (as_it_is.top, enlarged.top),
+                (as_it_is.right, enlarged.right),
+                (as_it_is.bottom, enlarged.bottom),
+            ] {
+                assert!((a - b).abs() <= 3, "{ratio}: {as_it_is:?} {enlarged:?}");
+            }
+        }
+        // Wider than the recognizer takes: all monitors side by side.
+        let longest = OcrEngine::MaxImageDimension().unwrap() as i32;
+        let wide = longest + 2_000;
+        let picture = picture_of(&["the words are here"], wide, band);
+        let lines = read_lines(&picture, wide as u32, band as u32, 2.0);
+        let first = lines.iter().flatten().map(|(_, r)| r.left).min();
+        assert!(first.is_some_and(|x| (10..60).contains(&x)), "{lines:?}");
     }
 
     #[test]

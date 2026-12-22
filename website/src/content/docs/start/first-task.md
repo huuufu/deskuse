@@ -37,7 +37,7 @@ The model calls `deskuse` with `action` set to `observe` (or `list_windows` for 
 An observation contains:
 
 - **A screenshot** of the first monitor by default. With `target_window`, the server first brings that window to the front. With a window handle (`hwnd`), or a window the model locked with `window_control`, it captures just that window. Every element found has a colored box and a number.
-- **A list of numbered elements**: buttons, fields, list items, links and other controls read from Windows UI Automation, each with its number, type, name and position. When UI Automation finds fewer than 8 elements, Windows OCR adds lines of text as extra elements.
+- **A list of numbered elements**: buttons, fields, list items, links and other controls read from Windows UI Automation, each with its number, type, name and position. When UI Automation finds fewer than 8 elements with a name or a value, Windows OCR adds lines of text as extra elements.
 - **An `observation_id`** that names this screenshot.
 
 UI Automation reads the window in front (or the target window), up to 120 elements. Password-manager windows and password fields are blacked out before the image leaves the server.

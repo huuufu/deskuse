@@ -37,7 +37,7 @@ Look at the screen and tell me which windows are open. Do not click anything.
 一次观测包含：
 
 - **一张截图**，默认是第一台显示器的画面。指定了 `target_window` 时，服务器会先把该窗口切到最前面。指定窗口句柄（`hwnd`），或者模型已经用 `window_control` 锁定了某个窗口时，只截取那个窗口。找到的每个元素都有一个彩色方框和一个编号。
-- **一份编号元素列表**：从 Windows UI Automation（UI 自动化）读取的按钮、输入框、列表项、链接和其他控件，每个都带有编号、类型、名称和位置。UI Automation 找到的元素少于 8 个时，Windows OCR 会把识别出的文本行作为额外的元素补充进来。
+- **一份编号元素列表**：从 Windows UI Automation（UI 自动化）读取的按钮、输入框、列表项、链接和其他控件，每个都带有编号、类型、名称和位置。UI Automation 找到的有名称或值的元素少于 8 个时，Windows OCR 会把识别出的文本行作为额外的元素补充进来。
 - **一个 `observation_id`**，用来标识这张截图。
 
 UI Automation 读取最前面的窗口（或目标窗口），最多 120 个元素。图片离开服务器之前，密码管理器窗口和密码框会被涂黑。

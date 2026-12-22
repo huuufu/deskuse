@@ -406,33 +406,44 @@ pub fn enlarge(bgra: &[u8], width: u32, height: u32, max_edge: u32) -> (RgbImage
 }
 
 fn scaled(bgra: &[u8], width: u32, height: u32, ratio: f64) -> (RgbImage, f64, f64) {
-    if ratio != 1.0 {
-        let fit = |edge: u32| (f64::from(edge) * ratio).round().max(1.0) as u32;
-        let (w, h) = (fit(width), fit(height));
-        let mut small = FirImage::new(w, h, PixelType::U8x4);
-        let filter = if ratio < 1.0 {
-            FilterType::Bilinear
-        } else {
-            FilterType::CatmullRom
-        };
-        // The fourth byte is no transparency.
-        let options = ResizeOptions::new()
-            .resize_alg(ResizeAlg::Convolution(filter))
-            .use_alpha(false);
-        let done = FirImageRef::new(width, height, bgra, PixelType::U8x4).is_ok_and(|from| {
-            Resizer::new()
-                .resize(&from, &mut small, Some(&options))
-                .is_ok()
-        });
-        if done {
-            return (
-                rgb_image(small.buffer(), w, h),
-                f64::from(width) / f64::from(w),
-                f64::from(height) / f64::from(h),
-            );
-        }
+    match resized(bgra, width, height, ratio) {
+        Some((pixels, w, h)) => (
+            rgb_image(&pixels, w, h),
+            f64::from(width) / f64::from(w),
+            f64::from(height) / f64::from(h),
+        ),
+        None => (rgb_image(bgra, width, height), 1.0, 1.0),
     }
-    (rgb_image(bgra, width, height), 1.0, 1.0)
+}
+
+/// A picture `ratio` times as large, with its size, in the same pixels. `None` when it stays as
+/// it is.
+pub(crate) fn resized(
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+    ratio: f64,
+) -> Option<(Vec<u8>, u32, u32)> {
+    if ratio == 1.0 {
+        return None;
+    }
+    let fit = |edge: u32| (f64::from(edge) * ratio).round().max(1.0) as u32;
+    let (w, h) = (fit(width), fit(height));
+    let mut other = FirImage::new(w, h, PixelType::U8x4);
+    let filter = if ratio < 1.0 {
+        FilterType::Bilinear
+    } else {
+        FilterType::CatmullRom
+    };
+    // The fourth byte is no transparency.
+    let options = ResizeOptions::new()
+        .resize_alg(ResizeAlg::Convolution(filter))
+        .use_alpha(false);
+    let from = FirImageRef::new(width, height, bgra, PixelType::U8x4).ok()?;
+    Resizer::new()
+        .resize(&from, &mut other, Some(&options))
+        .ok()?;
+    Some((other.into_vec(), w, h))
 }
 
 fn rgb_image(bgra: &[u8], width: u32, height: u32) -> RgbImage {

@@ -180,16 +180,16 @@ impl Default for ObserveParams {
 
 /// Whether an observation runs offline OCR. An explicit `include_ocr` always wins. When the
 /// caller leaves it out, OCR runs only as a fallback: the fallback must be enabled and UI
-/// Automation must have found fewer than `ocr_min_uia_elements` elements. The tool schema
-/// describes exactly this rule to the model.
+/// Automation must have found fewer than `ocr_min_uia_elements` elements that tell something
+/// ([`controls_that_tell`]). The tool schema describes exactly this rule to the model.
 pub fn should_run_ocr(
     include_ocr: Option<bool>,
     cfg: &CaptureConfig,
-    uia_element_count: usize,
+    controls_that_tell: usize,
 ) -> bool {
     match include_ocr {
         Some(flag) => flag,
-        None => cfg.enable_ocr_fallback && uia_element_count < cfg.ocr_min_uia_elements,
+        None => cfg.enable_ocr_fallback && controls_that_tell < cfg.ocr_min_uia_elements,
     }
 }
 
@@ -443,8 +443,9 @@ pub fn observe_desktop(
         let reading = ocr_likely.then(|| scope.spawn(read_text));
         let picture = Picture::of(&raw, cfg.max_image_edge);
         let controls = collecting.wait();
+        let telling = controls_that_tell(&controls.elements);
         let text: Option<OcrOutcome> =
-            should_run_ocr(params.include_ocr, cfg, controls.elements.len()).then(|| {
+            should_run_ocr(params.include_ocr, cfg, telling).then(|| {
                 reading
                     .and_then(|reading| reading.join().ok())
                     .unwrap_or_else(read_text)

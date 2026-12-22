@@ -9,7 +9,7 @@ use super::*;
 pub(super) fn include_ocr_description(cfg: &AppConfig) -> String {
     let when_omitted = if cfg.capture.enable_ocr_fallback && cfg.capture.ocr_min_uia_elements > 0 {
         format!(
-            "When omitted, OCR is skipped unless UI Automation finds fewer than {} elements; then it runs automatically as a fallback.",
+            "When omitted, OCR is skipped unless UI Automation finds fewer than {} elements with a name or a value; then it runs automatically as a fallback.",
             cfg.capture.ocr_min_uia_elements
         )
     } else {

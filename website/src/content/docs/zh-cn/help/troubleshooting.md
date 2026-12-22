@@ -111,7 +111,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 - 一次观测只读取前台窗口或目标窗口，最多 120 个元素，限时 2.5 秒。后面的窗口和任务栏不会读取。在很大的窗口中，用 `find` 加上控件的名称能查找得更远。
 - 游戏、基于画布（canvas）的应用以及一些自绘界面的应用暴露的控件很少。这时 OCR 会补充文本行，但它们只是文字的位置，不是控件。
-- AI 不传 `include_ocr` 时，只有 UI Automation 找到的元素少于 8 个，OCR 才会自动运行。`include_ocr: false` 会关闭 OCR。
+- AI 不传 `include_ocr` 时，只有 UI Automation 找到的有名称或值的元素少于 8 个，或者除标题栏和菜单外什么都没找到，OCR 才会自动运行。`include_ocr: false` 会关闭 OCR。
 - OCR 只识别你的 Windows 用户已安装的语言。`doctor` 会报告 `winrt_ocr_available`。
 
 **详见**：[UI Automation 树](../concepts/observation.md#3-the-ui-automation-tree)、[离线 OCR](../concepts/observation.md#4-offline-ocr)。

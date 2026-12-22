@@ -111,7 +111,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 - 観測が読み取るのは前面のウィンドウ、または対象ウィンドウだけで、最大 120 要素、2.5 秒以内です。その背後にあるウィンドウやタスクバーは読み取りません。大きなウィンドウでは、コントロールの名前を指定した `find` のほうが広い範囲を調べます。
 - ゲーム、キャンバスで描画するアプリ、独自描画の一部のアプリは、公開するコントロールが少なくなります。その場合は OCR がテキスト行を追加しますが、これは文字の位置であって、コントロールではありません。
-- AI が `include_ocr` を省略した場合、OCR が自動で動くのは、UI Automation で見つかった要素が 8 個未満のときだけです。`include_ocr: false` で無効になります。
+- AI が `include_ocr` を省略した場合、OCR が自動で動くのは、UI Automation で見つかった、名前か値を持つ要素が 8 個未満のとき、またはタイトルバーとメニュー以外に何も見つからなかったときだけです。`include_ocr: false` で無効になります。
 - OCR が認識するのは、お使いの Windows ユーザーにインストールされている言語だけです。`doctor` は `winrt_ocr_available` を報告します。
 
 **詳細：** [UI Automation ツリー](../concepts/observation.md#3-the-ui-automation-tree)、[オフライン OCR](../concepts/observation.md#4-offline-ocr)

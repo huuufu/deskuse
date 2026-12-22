@@ -562,7 +562,7 @@ Each entry of `elements` holds what is needed to choose and use the control:
 | `background` | boolean | no | `false` | With `target_window` or `hwnd`: a picture of that window where it is; see [Working in the background](#working-in-the-background). |
 | `monitor_index` | integer | no | `0` | Monitor to capture (0-based) when no window is given or locked. |
 | `include_som` | boolean | no | `true` | Draw the numbered marks. |
-| `include_ocr` | boolean | no | automatic | `true` or `false` forces OCR on or off. Omitted: OCR runs when UI Automation finds fewer than `capture.ocr_min_uia_elements` (8) elements and `capture.enable_ocr_fallback` is on; with the fallback off, or `ocr_min_uia_elements` set to 0, it does not run. The description sent to the model states the same rule with the configured numbers. |
+| `include_ocr` | boolean | no | automatic | `true` or `false` forces OCR on or off. Omitted: OCR runs when UI Automation finds fewer than `capture.ocr_min_uia_elements` (8) elements with a name or a value, or only those of the title bar and the menus, and `capture.enable_ocr_fallback` is on; with the fallback off, or `ocr_min_uia_elements` set to 0, it does not run. The description sent to the model states the same rule with the configured numbers. |
 | `draw_grid` | boolean | no | `false` | Draw a coordinate grid on the image. Has an effect only with `include_som`. |
 
 ```json

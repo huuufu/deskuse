@@ -484,7 +484,7 @@ impl ToolRegistry {
         }
         // A program that tells its controls tells its text, too. Where it tells next to
         // nothing, only the pixels can say what is there.
-        let tells = all.len() >= self.cfg.capture.ocr_min_uia_elements;
+        let tells = controls_that_tell(&all) >= self.cfg.capture.ocr_min_uia_elements;
         let read = self.text_in_pixels(window, wanted).await;
         let sure = found.complete && (tells || read.is_some());
         let mut read = self.shown_names(read.unwrap_or_default());
@@ -568,17 +568,21 @@ impl ToolRegistry {
         let (text, near) = (wanted.text.clone(), wanted.near.clone());
         let hwnd = window.hwnd;
         let lines = self.read_window(window).await?;
-        let places = lines
+        // Words that are nowhere as they are written are looked for as they may have been read.
+        let sought: Vec<(&String, bool)> = [Some(&text), near.as_ref()]
             .into_iter()
+            .flatten()
+            .map(|words| (words, !lines.iter().any(|l| l.part(words, false).is_some())))
+            .collect();
+        let places = lines
+            .iter()
             .filter_map(|line| {
                 // Whatever says more than the text is shown whole, so that "Save" and "Save
                 // as" can be told apart, but only its own words are hit.
-                let part = [Some(&text), near.as_ref()]
-                    .into_iter()
-                    .flatten()
-                    .find_map(|t| line.part(t))?;
+                let mut parts = sought.iter();
+                let (part, name) = parts.find_map(|(words, loosely)| line.part(words, *loosely))?;
                 Some(ElementNode {
-                    name: line.text,
+                    name,
                     control_type: "OcrText".into(),
                     rect: part.rect,
                     is_enabled: true,
