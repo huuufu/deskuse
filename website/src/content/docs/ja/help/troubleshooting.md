@@ -1,6 +1,6 @@
 ---
 title: "トラブルシューティング：接続できない・動かないとき"
-description: "DeskUse の MCP サーバーに接続できない・動かないときの対処法。切断、spawn ENOENT、画面キャプチャの失敗、ショートカットキーが効かない、トンネルのサインイン待ちなど。"
+description: "DeskUse の MCP サーバーに接続できない・動かないときの対処法。切断、spawn ENOENT、画面キャプチャの失敗、入力のブロック、AI の一時停止、トンネルのサインイン待ちなど。"
 sidebar:
   order: 10
 ---
@@ -75,11 +75,11 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### クライアントでツールの呼び出しがタイムアウトする
 
-**対処法：** AI が停止または一時停止していないか（[停止・一時停止・拒否](#stopped-paused-or-refused)を参照）、stdio モードで厳格承認モードが有効になっていないかを確認します。そのうえで、長いシェルコマンドのために必要なら、クライアント側のタイムアウトを延ばします。**原因：** stdio モードで `--strict-approvals` を付けていると、高リスクの操作はどれも 60 秒待ってから失敗します。シェルコマンドは、結果を返すまで最大で `timeout_ms`（既定は 30 秒）待ちます。stdio モードでは、そうした呼び出しが終わるまで、後続の呼び出しはすべて待たされます（[stdio モードの制限](../clients/index.md#limits-of-stdio-mode)）。さらに、クライアントごとに独自の制限があります。**詳細：** [Cursor の MCP タイムアウト](../clients/cursor.md#cursor-mcp-timeout-or-failed-tool-call)、[Codex](../clients/codex.md#tool-calls-time-out)、[Claude Code の制限](../clients/claude-code.md#claude-code-limits-that-matter-here)
+**対処法：** AI が停止または一時停止していないか（[停止・一時停止・拒否](#stopped-paused-or-refused)を参照）、stdio モードで厳格承認モードが有効になっていないかを確認します。そのうえで、長いシェルコマンドのために必要なら、クライアント側のタイムアウトを延ばします。**原因：** stdio モードで `--strict-approvals` を付けていると、高リスクの操作はどれも 60 秒待ってから失敗します。シェルコマンドは、結果を返すまで最大で `timeout_ms`（既定は 30 秒）待ちます。`wait` には最大 30 秒かかることがあり、あなたがマウスで割り込んだ呼び出しは、制御が戻るまで最大 45 秒待ちます。stdio モードでは、そうした呼び出しが終わるまで、後続のツール呼び出しはすべて待たされます（[stdio モードの制限](../clients/index.md#limits-of-stdio-mode)）。さらに、クライアントごとに独自の制限があります。**詳細：** [Cursor の MCP タイムアウト](../clients/cursor.md#cursor-mcp-timeout-or-failed-tool-call)、[Codex](../clients/codex.md#tool-calls-time-out)、[Claude Code の制限](../clients/claude-code.md#claude-code-limits-that-matter-here)
 
 ### クライアントに表示されるツールが `deskuse` の 1 つだけ
 
-**対処法：** 修正の必要はありません。35 個のツール（`deskuse` と 34 個の個別ツール）を使いたい場合は、`--full-tools` を付けてサーバーを起動します。**原因：** 既定では、サーバーは統合ツール `deskuse` を 1 つだけ公開し、その `action` パラメーターで操作を選びます。どのクライアントでも、どのトランスポートでも、同じ一覧が見えます。**詳細：** [ツールは 1 つ、または 35 個](../reference/tools.md#one-tool-or-35)
+**対処法：** 修正の必要はありません。41 個のツール（`deskuse` と 40 個の個別ツール）を使いたい場合は、`--full-tools` を付けてサーバーを起動します。**原因：** 既定では、サーバーは統合ツール `deskuse` を 1 つだけ公開し、その `action` パラメーターで操作を選びます。どのクライアントでも、どのトランスポートでも、同じ一覧が見えます。**詳細：** [ツールは 1 つ、または 41 個](../reference/tools.md#one-tool-or-41)
 
 ### Gemini アプリでサーバーを追加できない、または使えない
 
@@ -91,15 +91,24 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ## 画面と入力
 
-### `BitBlt/GetDIBits captured 0 scanlines (screen locked or non-interactive session)`
+### `Windows gave no picture of the screen (…)`
 
-**対処法：** パソコンのロックを解除し、サインインしているデスクトップセッションでサーバーを実行します。**原因：** 画面のキャプチャには、ロックされていない対話型のデスクトップが必要です。ロック画面、切断されたリモートセッション、サービスのようにデスクトップのないセッションでは失敗します。このエラーはコード `INTERNAL` とともに返されます。**詳細：** [画面の読み取り方：キャプチャ](../concepts/observation.md#1-capture)
+**対処法：** パソコンのロックを解除し、サインインしているデスクトップセッションでサーバーを実行します。リモートデスクトップで接続している場合は、リモートデスクトップクライアントのウィンドウを元のサイズに戻します。**原因：** 画面のキャプチャには、Windows が描画している、ロックされていない対話型のデスクトップが必要です。ロック画面、リモートデスクトップクライアントのウィンドウを最小化したか閉じた状態、サービスのようにデスクトップのないセッションでは失敗します。このエラーはコード `INTERNAL` とともに返されます。デスクトップを使えるかどうか、使えない場合はその理由は、`status` アクションの `desktop` でわかります。バージョン 2.1.1 以前では、代わりに `BitBlt/GetDIBits captured 0 scanlines` と表示されていました。**詳細：** [画面の読み取り方：キャプチャ](../concepts/observation.md#1-capture)
+
+### `INPUT_BLOCKED: …`
+
+**対処法：** 別のウィンドウを前面に出すか、デスクトップのロックを解除するか、UAC の確認に応答してから、AI にもう一度試させます。**原因：** Windows がマウスやキーボードの入力を通しませんでした。次の 2 つの場合があります。
+
+- `The window in front belongs to '…', which runs with administrator rights, …`：そのようなウィンドウが前面にある間、Windows は、入力の宛先がどこであっても、管理者権限のないプログラムからの入力を捨てます。画面を見ることはできます。DeskUse を管理者として起動すればこの制限はなくなりますが、AI が起動するものもすべて管理者として実行されるようになります。
+- `Windows did not take the mouse or keyboard input. …`：デスクトップがロックまたは切断されている、UAC の確認が表示されている、またはほかのプログラムが入力をブロックしています。
+
+**詳細：** [`INPUT_BLOCKED`](../reference/error-codes.md#input_blocked)
 
 ### 要素がほとんど、またはまったく見つからない／文字が認識されない
 
 **対処法：** 操作したいアプリを前面に出すか名前で指定して、もう一度観測します。アプリに表示されるコントロールが少ない場合は、`include_ocr: true` を付けて観測するよう AI に頼みます。ほかの言語の文字を読ませるには、その言語をお使いの Windows ユーザーにインストールします。**原因：**
 
-- UI Automation が読み取るのは前面のウィンドウ、または対象ウィンドウだけで、最大 120 要素、2.5 秒以内です。その背後にあるウィンドウやタスクバーは読み取りません。
+- 観測が読み取るのは前面のウィンドウ、または対象ウィンドウだけで、最大 120 要素、2.5 秒以内です。その背後にあるウィンドウやタスクバーは読み取りません。大きなウィンドウでは、コントロールの名前を指定した `find` のほうが広い範囲を調べます。
 - ゲーム、キャンバスで描画するアプリ、独自描画の一部のアプリは、公開するコントロールが少なくなります。その場合は OCR がテキスト行を追加しますが、これは文字の位置であって、コントロールではありません。
 - AI が `include_ocr` を省略した場合、OCR が自動で動くのは、UI Automation で見つかった要素が 8 個未満のときだけです。`include_ocr: false` で無効になります。
 - OCR が認識するのは、お使いの Windows ユーザーにインストールされている言語だけです。`doctor` は `winrt_ocr_available` を報告します。
@@ -112,7 +121,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### `ELEMENT_NOT_FOUND`、`STALE_ELEMENT`、`STALE_OBSERVATION_ID`
 
-**対処法：** モデルがもう一度観測し、新しい結果の番号を使えば解決します。あなたが何かをする必要はありません。**原因：** 要素の番号は、1 回の観測に属するものです。サーバーは、次のような `element_id` を拒否します。その観測にない番号（`ELEMENT_NOT_FOUND: SoM element_id=<n> not found in latest observation.`）、60 秒より古い観測の番号、変化した、または今は隠れているウィンドウの番号（`STALE_ELEMENT`。通常は `call observe again.` で終わる）、サーバーがもう保持していない観測の番号（保持するのは直近の 24 件）です。対象を指定しない `type` の呼び出しは、キーボードフォーカスのあるコントロールを UI Automation が答えられないとき、`STALE_ELEMENT`（`Could not check which control has the keyboard focus before typing (…); refusing to type into an unverified control.`）で終わります。UI Automation が時間内に応答しなかった、エラーを返した、またはそのコントロールがパスワード欄かどうかを読み取れなかった場合です。モデルが要素の番号か位置でその欄を指定すれば解決します。特定のアプリで繰り返し起きる場合は、一度あなた自身がその欄をクリックしてください。**詳細：** [`STALE_ELEMENT`](../reference/error-codes.md#stale_element)、[`ELEMENT_NOT_FOUND`](../reference/error-codes.md#element_not_found)、[`STALE_OBSERVATION_ID`](../reference/error-codes.md#stale_observation_id)
+**対処法：** モデルがもう一度観測するか、`find` でコントロールを名前で指定すれば解決します。あなたが何かをする必要はありません。**原因：** `find` で指定した名前のものがウィンドウの中にないか（`ELEMENT_NOT_FOUND: Nothing in window '…' (…) says '…'.`）、要素の番号がもう使えません。番号は、1 回の観測に属するものです。サーバーは、次のような `element_id` を拒否します。その観測にない番号（`ELEMENT_NOT_FOUND: SoM element_id=<n> not found in latest observation.`）、60 秒より古い観測の番号、なくなったか完全に覆われているコントロールの番号（`STALE_ELEMENT`。通常は `call observe again.` で終わる）、サーバーがもう保持していない観測の番号（保持するのは直近の 24 件）です。対象を指定しない `type` の呼び出しは、キーボードフォーカスのあるコントロールを UI Automation が答えられないとき、`STALE_ELEMENT`（`Could not check which control has the keyboard focus before typing (…); refusing to type into an unverified control.`）で終わります。UI Automation が時間内に応答しなかった、エラーを返した、またはそのコントロールがパスワード欄かどうかを読み取れなかった場合です。モデルが要素の番号か位置でその欄を指定すれば解決します。特定のアプリで繰り返し起きる場合は、一度あなた自身がその欄をクリックしてください。**詳細：** [`STALE_ELEMENT`](../reference/error-codes.md#stale_element)、[`ELEMENT_NOT_FOUND`](../reference/error-codes.md#element_not_found)、[`STALE_OBSERVATION_ID`](../reference/error-codes.md#stale_observation_id)
 
 ### `FOCUS_FAILED`
 
@@ -128,23 +137,55 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 **対処法：** モデルが、メッセージにある候補のうち正しいものの `hwnd`、またはタイトルのより長い部分を使って再試行すれば解決します。**原因：** `target_window` が、表示されている複数のウィンドウに一致しました。メッセージには最大 6 つの候補が表示されます。**詳細：** [`AMBIGUOUS`](../reference/error-codes.md#ambiguous)
 
+### `AMBIGUOUS: … controls fit '…' in window '…'`
+
+**対処法：** モデルが、`nth`、`near`（隣にあるテキスト）、`role`、または名前のより長い部分を使って、どれを指すのかを示せば解決します。**原因：** `find` に指定した名前に、複数のコントロールが同じ程度に当てはまりました。たとえば、すべての行に「Delete」ボタンがある場合です。何もクリックされていません。コントロールは、結果の 2 つ目の部分に番号付きで一覧になっています。**詳細：** [コントロールを名前で指定する](../concepts/observation.md#naming-a-control-instead)、[`AMBIGUOUS`](../reference/error-codes.md#ambiguous)
+
+### `TIMEOUT: Waited … s: …`
+
+**対処法：** モデルは、代わりに何が表示されているかを画面で確かめ、プログラムがまだ処理中の場合にだけ、より長く待つ必要があります（`timeout_ms`、最大 30 秒）。**原因：** `wait` が、待っていたものが現れないまま終わりました。バージョン 2.1.1 以前では、こうした呼び出しは `matched: false` の付いた成功として扱われていましたが、現在はエラーになり、バッチはそこで止まります。メッセージの続きが `The program did not answer, or its window is behind others …` の場合は、まずウィンドウを前面に出す必要があります。動画は動きが収まらないため、`until: "rest"` による待機は終わりません。**詳細：** [`TIMEOUT`](../reference/error-codes.md#timeout)
+
+### AI がプログラムを見ることはできるのに、クリックできない
+
+**対処法：** ボタンに書かれているテキストを名前で指定するか、スクリーンショット上の位置を使うよう AI に頼みます。**原因：** すべてを自分で描画し、UI Automation に何も伝えないプログラムがあります。そのテキストは OCR で見つけ、書かれている場所をクリックします。テキストのない記号は、位置でしかクリックできません。**詳細：** [オフライン OCR](../concepts/observation.md#4-offline-ocr)、[既知の制限](./known-limitations.md#works-only-under-conditions)
+
+### スクリーンショットの一部が黒い領域で覆われる
+
+**対処法：** パスワードマネージャーを閉じるか最小化するか、AI が操作しているウィンドウから離れた場所に移動します。**原因：** 機密ウィンドウは、見えている部分が黒塗りにされます。ターミナル、透明なウィンドウ、開いたばかりのウィンドウの背後にあるものも、透けて見える可能性があるため黒塗りにされます。**詳細：** [機密ウィンドウ](../concepts/observation.md#2-sensitive-windows)
+
 ## 停止・一時停止・拒否
 
 ### `USER_CONTROL: Physical mouse or keyboard input detected …`
 
-**対処法：** ローカルコンソールかトレイメニューで **AI 制御を再開**を選びます。stdio モードでは、クライアントからサーバーを再起動します。**原因：** AI がクリックや入力をしている最中にあなたがマウスやキーボードを使ったため、AI があなたに操作を譲り、人が再開するまで一時停止しています。メッセージが `ms ago (cooldown 1500ms)` で終わっている場合は、2 つの操作の間にマウスやキーボードに触れただけです。このブロックは 1.5 秒後に自動で解除されます。**詳細：** [ユーザー操作優先](../concepts/human-control.md#human-yield)、[`USER_CONTROL`](../reference/error-codes.md#user_control)
+**対処法：** 画面上部のステータス表示、ローカルコンソール、トレイメニューのいずれかで再開するか、マウスとキーボードから 10 秒間手を離します。**原因：** AI がクリックや入力をしている最中にあなたがマウスやキーボードを使ったため、AI が操作を中断しました。制御は、入力が 10 秒間なければ自動的に戻ります。ただし、短い間に 2 回割り込んだ場合、`control_guard.resume_after_idle_sec` が `0` の場合、ステータス表示をオフにしている場合は戻りません。メッセージに `the person is typing or moving the mouse` とある場合は、アクションが届いたときにあなたがパソコンを使っていただけです。一時停止はしておらず、AI はそのままもう一度試せます。**詳細：** [ユーザー操作優先](../concepts/human-control.md#human-yield)、[`USER_CONTROL`](../reference/error-codes.md#user_control)
+
+### `CONTROL_RETURNED: The person used the PC …`
+
+**対処法：** 何もする必要はありません。モデルが画面を見直して続ければ解決します。**原因：** あなたがアクションに割り込んだ後に入力をやめたため、制御が AI に戻りました。アクションは実行されなかったか、最後までは実行されていません。**詳細：** [`CONTROL_RETURNED`](../reference/error-codes.md#control_returned)
+
+### `LOOK_ONLY: The person lets the AI look at the desktop but not touch it …`
+
+**対処法：** AI に操作させたい場合は、`config.json` で `control_guard.look_only` を `false` にして、サーバーを再起動します。**原因：** この設定では、AI はデスクトップを見られますが、クリック、キー入力、ウィンドウの変更、プログラムの起動はすべて拒否されます。**詳細：** [閲覧のみ](../concepts/human-control.md#look-only)、[`LOOK_ONLY`](../reference/error-codes.md#look_only)
+
+### マウスを使っても AI が気づかない
+
+**対処法：** リモート操作ソフトや入力補助ツールを通じてパソコンを使っている場合は、`config.json` で `control_guard.count_remote_input` を `true` にして、サーバーを再起動します。**原因：** ほかのプログラムが送る入力は、既定ではあなたの入力と見なされません。また、AI が画面を見ているだけのときやシェルコマンドを実行しているときは、あなたの入力に効果はありません。<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> なら、それも止められます。`--no-guards` を付けている場合は、あなたの操作に気づくしくみがありません。**詳細：** [リモート操作ソフト](../concepts/human-control.md#remote-control-software-and-input-aids)
+
+### ポインター、光る縁、ステータス表示が見えない
+
+**対処法：** `config.json` の `control_guard.overlay` の各キーと `enable_amber_border`、そしてサーバーを `--no-guards` 付きで起動していないことを確認します。**原因：** オーバーレイが描かれるのは、AI がデスクトップを操作している間と、その後の 12 秒間だけです。シェル、ファイル、`browser_*` のアクションは表示されず、ゲストモードではゲストの中で起きていることも表示されません。画面の録画や共有した画面には、`control_guard.overlay.show_in_recordings` を有効にしないかぎり、意図的に写らないようになっています。**詳細：** [ライブオーバーレイ](../concepts/human-control.md#the-live-overlay)
 
 ### `EMERGENCY_STOPPED: Global kill switch is active. Reset emergency stop before resuming.`
 
-**対処法：** AI に続けさせたいときは、ローカルコンソールかトレイメニューで **AI 制御を再開**を選びます。stdio モードでは、クライアントからサーバーを再起動します。**原因：** 誰かが <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> か <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd> を押したか、コンソールかトレイで**緊急停止**を選びました。`desktop_status`（`status` アクション）以外のすべてのツールが拒否され、AI のシェルセッションは終了しています。再開するためのショートカットキーはありません。**詳細：** [緊急停止](../concepts/human-control.md#emergency-stop)
+**対処法：** AI に続けさせたいときは、ステータス表示で**再開**を押すか、ローカルコンソールかトレイメニューで **AI 制御を再開**を選びます。ステータス表示は 30 秒後に消えますが、AI が何かをしようとするとまた現れます。stdio モードでステータス表示をオフにしている場合は、クライアントからサーバーを再起動します。**原因：** 誰かが <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> か <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd> を押したか、ステータス表示で**停止**を押したか、コンソールかトレイで**緊急停止**を選びました。`desktop_status`（`status` アクション）以外のすべてのツールが拒否され、AI のシェルセッションは終了しています。再開するためのショートカットキーはありません。**詳細：** [緊急停止](../concepts/human-control.md#emergency-stop)
 
 ### `HUMAN_TAKEOVER: User manually took over desktop control.`
 
-**対処法：** 手作業で行う手順を済ませてから、ローカルコンソールかトレイメニューで **AI 制御を再開**を選びます。stdio モードでは、サーバーを再起動します。**原因：** あなたがコンソールかトレイで **AI を一時停止**を選んだか、AI が `request_human` で操作をあなたに引き渡しました（パスワード、CAPTCHA、支払いのため）。**詳細：** [手動操作への切り替え](../concepts/human-control.md#human-takeover)
+**対処法：** 手作業で行う手順を済ませてから、ステータス表示で**再開**を押すか、ローカルコンソールかトレイメニューで **AI 制御を再開**を選びます。**原因：** あなたがコンソールかトレイで **AI を一時停止**を選んだか、AI が `request_human` で操作をあなたに引き渡しました（パスワード、CAPTCHA、支払いのため）。**詳細：** [手動操作への切り替え](../concepts/human-control.md#human-takeover)
 
 ### <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> を押しても何も起きない
 
-**対処法：** コンソールかトレイの停止ボタンを使ってから、どのプログラムがこのショートカットキーを使っているかを調べます。DeskUse がもう 1 つ動いている場合は、不要なほうを終了します。**原因：** ショートカットキーは、サーバーの起動時に登録されます。ほかのプログラムや、もう 1 つの DeskUse（たとえばトレイで動いているものと、クライアントが起動した stdio のもの）がすでにこの組み合わせを登録していると、登録に失敗し、ログに `Global emergency stop hotkeys registered: F12=false, Pause=false` と記録されます。HTTP モードでは、コンソールに「緊急停止のホットキー Ctrl+Alt+F12 は有効になっていません」と表示され、起動時のバナーの `Emergency Stop` の行にも同じことが示される場合があります。stdio で動いているものは、ログに記録するだけです。その場合、ショートカットキーで止まるのはもう一方で、こちらではありません。`--no-guards` または `control_guard.enable_global_hotkey: false` でも、ショートカットキーは無効になります。**詳細：** [緊急停止の制限](../concepts/human-control.md#emergency-stop)、[stdio モードの制限](../clients/index.md#limits-of-stdio-mode)
+**対処法：** コンソールかトレイの停止ボタンを使うか、AI がクリックや入力をしている最中にマウスを動かして、現れたステータス表示の**停止**を押します。そのうえで、どのプログラムがこのショートカットキーを使っているかを調べます。DeskUse がもう 1 つ動いている場合は、不要なほうを終了します。**原因：** ショートカットキーは、サーバーの起動時に登録されます。ほかのプログラムや、もう 1 つの DeskUse（たとえばトレイで動いているものと、クライアントが起動した stdio のもの）がすでにこの組み合わせを登録していると、登録に失敗し、ログに `Global emergency stop hotkeys registered: F12=false, Pause=false` と記録されます。HTTP モードでは、コンソールに「緊急停止のホットキー Ctrl+Alt+F12 は有効になっていません」と表示され、起動時のバナーの `Emergency Stop` の行にも同じことが示される場合があります。stdio で動いているものは、ログに記録するだけで、ステータス表示にもショートカットキーは示されません。その場合、ショートカットキーで止まるのはもう一方で、こちらではありません。`--no-guards` または `control_guard.enable_global_hotkey: false` でも、ショートカットキーは無効になります。**詳細：** [緊急停止の制限](../concepts/human-control.md#emergency-stop)、[stdio モードの制限](../clients/index.md#limits-of-stdio-mode)
 
 ### `APPROVAL_TIMEOUT: User approval timed out after 60s (fail-closed).`
 

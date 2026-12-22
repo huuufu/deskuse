@@ -1,6 +1,6 @@
 ---
 title: "ハウツーガイド"
-description: DeskUse の使い方ガイド。リモートアクセス、厳格承認モード、ポリシーの変更、Office 文書、Chrome、自動起動、ソースからのビルドを手順ごとに説明します。
+description: DeskUse の使い方ガイド。リモートアクセス、厳格承認モード、ポリシーの変更、レシピ、Office 文書、Chrome、自動起動、ソースからのビルドを手順ごとに説明します。
 sidebar:
   label: 概要
   order: 0
@@ -22,6 +22,7 @@ sidebar:
 
 ## アプリやファイルを扱う
 
+- [レシピ](./recipes.md)：うまくいった手順に名前を付けて残し、別の値でもう一度実行します。
 - [Office 文書](./office-documents.md)：Excel、Word、PDF、CSV ファイルを読み取り、`.xlsx` と `.docx` のファイルを新規作成します。
 - [Chrome](./chrome-cdp.md)：リモートデバッグ用のポートを付けて自分で起動した Chrome のタブを使います。
 

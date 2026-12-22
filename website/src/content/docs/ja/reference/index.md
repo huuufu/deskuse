@@ -1,6 +1,6 @@
 ---
 title: "リファレンス"
-description: "DeskUse のリファレンス。deskuse ツールと 35 個のツール一覧、コマンドライン、config.json、ポリシーファイル、HTTP エンドポイント、エラーコードを扱います。"
+description: "DeskUse のリファレンス。deskuse ツールと 41 個のツール一覧、コマンドライン、config.json、ポリシーファイル、HTTP エンドポイント、エラーコードを扱います。"
 sidebar:
   label: 概要
   order: 0
@@ -12,7 +12,7 @@ sidebar:
 
 | ページ | 内容 |
 | --- | --- |
-| [ツール](./tools.md) | 統合ツール `deskuse` とそのアクション、`--full-tools` で一覧表示される 35 個のツール |
+| [ツール](./tools.md) | 統合ツール `deskuse` とそのアクション、`--full-tools` で一覧表示される 41 個のツール |
 | [コマンドライン](./cli.md) | `deskuse [--config <path>] [--lang <tag>] [command]` とすべてのフラグ |
 | [設定](./config.md) | `config.json` のすべてのキーと、データフォルダーの構成 |
 | [ポリシー](./policy.md) | `policy.yaml`、ポリシーレベル、常に拒否するルール |
@@ -23,7 +23,7 @@ sidebar:
 
 | 項目 | 主な事実 |
 | --- | --- |
-| ツール | 既定では統合ツール `deskuse` の 1 つだけ。`--full-tools` では 35 個：`deskuse` に加えて、デスクトップ 14 個、シェルとプロセス 5 個、ファイル 5 個、文書 6 個、ブラウザー 4 個。 |
+| ツール | 既定では統合ツール `deskuse` の 1 つだけ。`--full-tools` では 41 個：`deskuse` に加えて、デスクトップ 20 個、シェルとプロセス 5 個、ファイル 5 個、文書 6 個、ブラウザー 4 個。 |
 | コマンド | `serve`、`autostart`、`guest-agent`、`doctor`、`benchmark`、`build-skill`、`tools`、`config`。コマンドを指定しない場合は `serve --open-ui` と同じ。 |
 | 設定 | `%LOCALAPPDATA%\DeskUse\config.json`。初回の起動時に作成される。`serve` のフラグは、その回の実行に限ってこれより優先される。 |
 | ポリシー | 同じフォルダーにある `policy.yaml`。編集内容は再起動しなくても反映される。既定の内容はどの言語でも同じ。既存のファイルは、新しいバージョンにしても更新されない。 |

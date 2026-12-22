@@ -81,6 +81,7 @@ Remove-Item -Recurse -Force "$env:LOCALAPPDATA\DeskUse"
 | `config.json` | 平文の設定とシークレット：ローカルベアラートークン、OAuth クライアントシークレット、トンネルのトークン |
 | `policy.yaml` | 使用中のポリシー（自分で編集した内容を含む） |
 | `oauth\store.json` | ペアリング済みのリモートクライアントと、そのアクセストークンとリフレッシュトークン（平文） |
+| `recipes\` | AI が残した[レシピ](../guides/recipes.md)（1 つにつき 1 ファイル） |
 | `tsnet_state\` | 同梱の Tailscale ノードのサインイン情報 |
 | `cf_quick_home\` | Cloudflare のクイックトンネルを使った場合のみ |
 | `exports\`、`logs\`、`sandbox_share\` | スキルの ZIP をここに作成した場合はその ZIP、HTTP リクエストのログ `mcp-http.log`、空のフォルダー |

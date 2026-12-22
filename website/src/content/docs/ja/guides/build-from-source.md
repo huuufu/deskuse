@@ -99,7 +99,12 @@ cargo build --release --locked -p winuse-cli --no-default-features   # English o
    cargo test --workspace --locked
    ```
 
-ワークスペースには、約 130 件のテストがあります。
+実際のデスクトップを必要とするテストは、既定では無視されます。これらはマウスを動かし、ウィンドウを表示し、文字を入力するため、誰も使っていないデスクトップでだけ実行してください。
+
+```powershell
+cargo test -p winuse-win32 --test desktop -- --ignored --test-threads=1 --nocapture
+cargo test -p winuse-mcp --test desktop -- --ignored --test-threads=1 --nocapture
+```
 
 CI と同じように単一ロケールの構成をテストするには、`--workspace` を付けたまま、フィーチャーを `winuse-common` 経由で指定します。`-p <crate>` を付けて実行すると、英語だけのビルドになります。
 
@@ -109,15 +114,11 @@ cargo test --workspace --locked --no-default-features --features winuse-common/l
 cargo test --workspace --locked --no-default-features --features winuse-common/locale-zh-cn
 ```
 
-テストがパソコン上で行うことは次のとおりです。
+そのほかのテストがパソコン上で行うことは次のとおりです。
 
-- ネットワークのソケットは開きません。HTTP と OAuth のテストは、テストプロセスの中でルーターを直接動かします。
+- ほかのマシンへのネットワーク接続は開きません。HTTP と OAuth のテストは、テストプロセスの中でルーターを直接動かします。`127.0.0.1` で小さなサーバーを起動するテストも少数あります。
 - 非表示の PowerShell プロセスを起動し、また終了させます。
-- 5 件のテストは、実際のマウスやキーボードの入力を要求し、サーバーがそれを拒否することで成功します（古い観測、存在しないウィンドウ、ユーザー操作優先のクールダウン、ウィンドウが見つからない）。このうちどれかが失敗し始めた場合は、そのテストが確認しているガードが壊れていて、テストが実際にデスクトップへ入力を送るおそれがあります。繰り返し実行せず、そのテストをスキップして原因を調べてください。
-
-  ```powershell
-  cargo test -p winuse-mcp -- --skip tools::tests::human_yield_cooldown_blocks_gui_actions_between_turns
-  ```
+- 少数のテストは、マウスやキーボードの入力を要求し、サーバーがそれを拒否することで成功します（閲覧のみ、古い観測、存在しないウィンドウ）。このうちどれかが失敗し始めた場合は、そのテストが確認しているガードが壊れていて、テストが実際にデスクトップへ入力を送るおそれがあります。繰り返し実行せず、`-- --skip <test name>` でスキップして原因を調べてください。
 
 ## フォーマットと lint
 

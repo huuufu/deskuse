@@ -40,7 +40,7 @@ AI クライアントにコマンドの実行とファイルの変更だけを�
 | テレメトリ | 仮名化されたテレメトリ。`telemetryEnabled: false` で無効化。README によると、ファイルの内容、パス、コマンドの引数は収集しない | ソースコードには、独自のテレメトリ、クラッシュレポート、更新確認は見つからなかった（2026-12-03 に監査）。同梱の Tailscale ヘルパーは、動作しているときは常に Tailscale 自身のクライアントログを Tailscale に送信する。`--stdio` も `--tunnel none` も付けずに起動すると、このヘルパーが起動されることがある | README「Data Collection & Privacy」 |
 | 手順が書かれているクライアント | Claude Desktop、Claude Code、Cursor、Windsurf、VS Code、Cline、Roo Code、Trae、Kiro、Codex、JetBrains、Gemini CLI、Augment Code、Qwen Code、ChatGPT と Claude web | Claude Code、Claude Desktop と claude.ai、Cursor、VS Code、Codex と ChatGPT デスクトップ、Gemini CLI、Antigravity、Cline、Gemini アプリ。エンドツーエンドで検証済みのものはない | README |
 | 入手先 | npm、Smithery、Docker Hub、MCP Registry | GitHub リリースのみ。`.exe` はコード署名されていない | README、レジストリ |
-| これまでの実績 | リポジトリは 2024-12 から。GitHub リリース 46 件、最新は 2026-11-18 の v0.3.4 | 新しいプロジェクトで、公開された実績はまだない | GitHub |
+| これまでの実績 | リポジトリは 2024-12 から。GitHub リリース 46 件、最新は 2026-11-18 の v0.3.4 | 新しいプロジェクト。最初の GitHub リリースは 2026-12-07 の 2.0.0 | GitHub |
 
 ## Desktop Commander が優れている点
 
