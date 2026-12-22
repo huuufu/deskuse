@@ -245,8 +245,15 @@ impl ToolRegistry {
         if permit.asked {
             // The person took their time. Another window is in front, and the menu, or the whole
             // window, may be another one by now.
-            if !behind {
-                let hwnd = Some(window.hwnd);
+            let hwnd = Some(window.hwnd);
+            if behind {
+                let spot = Spot {
+                    window: None,
+                    hwnd,
+                    ..spot.clone()
+                };
+                self.window_behind(&spot, None).await?;
+            } else {
                 let back = self.ensure_target_window_foreground(None, hwnd, false, true);
                 self.window_to_search(back.await?.0.as_ref())?;
             }
