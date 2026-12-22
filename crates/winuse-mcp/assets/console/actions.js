@@ -344,7 +344,7 @@ function takeStatus(d) {
     const newest = S.log[0];
     if (newest && Date.now() - Date.parse(newest.timestamp) < 4000) { S.touched = Date.now(); S.now = { action: actionName(newest), at: Date.now() }; }
   }
-  if (S.log.some((e) => actionName(e) !== 'signin')) S.clientSeen = true;
+  if (S.log.some((e) => !e.by_person && actionName(e) !== 'signin')) S.clientSeen = true;
   S.approvals = (Array.isArray(d.pending_approvals) ? d.pending_approvals : []).slice().sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
   takeState(String(rt.state || 'ready'), String(rt.user_yield_reason || ''), d.resumes_in_ms, d.resumes_after_ms);
   for (const frame of d.frames || []) takeFrame(frame);
@@ -376,8 +376,9 @@ function receive(name, data) {
       soon(renderAll);
       break;
     case 'started':
-      S.touched = S.askedAt = at;
-      S.clientSeen = true;
+      S.touched = at;
+      // A recipe that the person runs says nothing about a client.
+      if (!data.by_person) { S.askedAt = at; S.clientSeen = true; }
       takeRun(data, at);
       soon(renderNow);
       soon(renderTimeline);

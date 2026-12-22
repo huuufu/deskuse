@@ -882,8 +882,15 @@ async fn the_person_runs_and_deletes_what_the_ai_has_kept() {
     assert!(stream.next().await.is_some(), "the snapshot");
     let answer: Value = run().send().await.unwrap().json().await.unwrap();
     assert_eq!(answer, json!({"ok": true}));
+    // The page must not take it for the work of a client.
+    let begun = stream.wait_for("started").await;
+    assert_eq!(
+        (&begun["action"], &begun["by_person"]),
+        (&json!("batch"), &json!(true))
+    );
     loop {
         let done = stream.wait_for("action").await;
+        assert_eq!(done["by_person"], true, "{done}");
         if done["action"] == "batch" {
             assert_eq!(
                 (&done["status"], &done["target"]),
@@ -893,6 +900,14 @@ async fn the_person_runs_and_deletes_what_the_ai_has_kept() {
         }
     }
     assert_eq!(std::fs::read_to_string(&note).unwrap(), "second");
+    let log = rig.json("/api/local/actions").await["actions"].clone();
+    let whose: Vec<bool> = log
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["by_person"] == true)
+        .collect();
+    assert_eq!(whose, [true, true, false, false], "{log}");
 
     // Neither a program with the token on the disk nor a server that may not act runs it.
     let bearer = rig.st.cfg.auth.local_bearer_token.clone();

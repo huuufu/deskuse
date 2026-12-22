@@ -19,6 +19,11 @@ tokio::task_local! {
     static READ_BY_THE_PERSON: Recipe;
 }
 
+/// Whether the person has started what runs now, and no AI.
+pub(super) fn run_by_the_person() -> bool {
+    READ_BY_THE_PERSON.try_with(|_| ()).is_ok()
+}
+
 /// Longest name of a recipe.
 const NAME_MAX_CHARS: usize = 60;
 /// Most recipes that are listed.

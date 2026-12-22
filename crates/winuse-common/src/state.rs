@@ -1250,6 +1250,26 @@ impl RuntimeState {
     /// Announce an action and give it a number. `log_action` with the same number ends it,
     /// and has to follow whatever happens: until then the action counts as running.
     pub fn begin_action(&self, action: &str, target: Option<String>, batch: Option<u64>) -> u64 {
+        self.begin(action, target, batch, false)
+    }
+
+    /// Like [`Self::begin_action`], for what the person has started in the console.
+    pub fn begin_action_by_person(
+        &self,
+        action: &str,
+        target: Option<String>,
+        batch: Option<u64>,
+    ) -> u64 {
+        self.begin(action, target, batch, true)
+    }
+
+    fn begin(
+        &self,
+        action: &str,
+        target: Option<String>,
+        batch: Option<u64>,
+        by_person: bool,
+    ) -> u64 {
         let id = self.next_action_id();
         let running = RunningAction {
             id,
@@ -1264,6 +1284,7 @@ impl RuntimeState {
             batch,
             action: action.to_string(),
             target,
+            by_person,
         });
         id
     }

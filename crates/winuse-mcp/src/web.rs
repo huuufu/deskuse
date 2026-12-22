@@ -1182,6 +1182,17 @@ mod tests {
         assert!(summary.contains("!failed && batchFailed(g) ? errorText(g.whole)"));
     }
 
+    /// The page goes on waiting for a client when the person has run a recipe.
+    #[test]
+    fn what_the_person_runs_is_no_client() {
+        let actions = console_js("actions.js");
+        let begun = "if (!data.by_person) { S.askedAt = at; S.clientSeen = true; }";
+        assert!(function_of(actions, "receive").contains(begun));
+        let status = function_of(actions, "takeStatus");
+        assert!(status.contains("!e.by_person && actionName(e) !== 'signin'"));
+        assert_eq!(actions.matches("S.clientSeen = true").count(), 3);
+    }
+
     /// The body of a function at the top level of a script.
     fn function_of<'a>(script: &'a str, name: &str) -> &'a str {
         script

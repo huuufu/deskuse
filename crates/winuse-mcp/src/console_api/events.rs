@@ -66,6 +66,8 @@ enum Message {
         action: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         target: Option<String>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        by_person: bool,
     },
     Action(ActionLogEntry),
     Frame(Frame),
@@ -223,11 +225,13 @@ impl Reader {
                 batch,
                 action,
                 target,
+                by_person,
             } => Message::Started {
                 id,
                 batch,
                 action,
                 target,
+                by_person,
             },
             RuntimeEvent::ActionLogged(entry) => Message::Action(entry),
             RuntimeEvent::ObservationUpdated { observation_id, .. } => {

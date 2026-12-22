@@ -237,7 +237,8 @@ const EMPTY_TEXT = {
 };
 // Nothing to show yet: say why, and what to do about it.
 function renderEmptyStage() {
-  const why = shownState === 'offline' ? 'lost' : (!S.clientSeen ? 'alone' : (S.log.length || S.running.size ? 'blind' : 'fresh'));
+  const own = S.running.size || S.log.some((e) => e.by_person); // the person needs no client for that
+  const why = shownState === 'offline' ? 'lost' : (!S.clientSeen && !own ? 'alone' : (S.log.length || own ? 'blind' : 'fresh'));
   const [title, desc] = EMPTY_TEXT[why];
   setText($('emptyTitle'), t(title));
   setText($('emptyDesc'), t(desc));

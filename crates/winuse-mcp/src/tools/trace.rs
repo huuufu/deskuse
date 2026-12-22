@@ -16,6 +16,7 @@ use parking_lot::Mutex;
 use serde_json::Value;
 use winuse_common::{ActionLogEntry, ActionPhase, RiskLevel, RuntimeState, UtcTimestamp};
 
+use super::recipes::run_by_the_person;
 use super::{map_unified_action_name, merge_unified_args, round2, truncate};
 
 tokio::task_local! {
@@ -30,6 +31,7 @@ pub(super) struct Trace {
     action: String,
     target: Option<String>,
     in_window: bool,
+    by_person: bool,
     /// The model said why it wants this.
     has_reason: bool,
     started: Instant,
@@ -48,14 +50,20 @@ impl Trace {
         let merged = is_unified(tool).then(|| merge_unified_args(args));
         let args = merged.as_ref().unwrap_or(args);
         let (target, in_window) = action_target(&action, args).unzip();
+        let by_person = run_by_the_person();
+        let begin = match by_person {
+            true => RuntimeState::begin_action_by_person,
+            false => RuntimeState::begin_action,
+        };
         Arc::new(Self {
-            id: runtime.begin_action(&action, target.clone(), batch),
+            id: begin(runtime, &action, target.clone(), batch),
             runtime: Arc::clone(runtime),
             batch,
             tool: tool.to_string(),
             action,
             target,
             in_window: in_window == Some(true),
+            by_person,
             has_reason: text_arg(args, "reason").is_some(),
             started: Instant::now(),
             phases: Mutex::default(),
@@ -100,6 +108,7 @@ impl Trace {
             action: Some(self.action.clone()),
             target: self.target.clone(),
             in_window: self.in_window,
+            by_person: self.by_person,
             observation_id: self.picture.lock().take(),
             phases: std::mem::take(&mut *self.phases.lock()),
         }
@@ -327,6 +336,7 @@ mod tests {
                 batch,
                 action,
                 target,
+                by_person: false,
             } => (id, batch, action, target),
             other => panic!("{other:?}"),
         };

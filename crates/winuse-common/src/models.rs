@@ -481,6 +481,9 @@ pub struct ActionLogEntry {
     /// The target is only the window in which it was done: the call named nothing in it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub in_window: bool,
+    /// The person has started it in the console, and no AI.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_person: bool,
     /// The picture that was taken at the end of the action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observation_id: Option<String>,
@@ -505,6 +508,7 @@ impl ActionLogEntry {
             action: None,
             target: None,
             in_window: false,
+            by_person: false,
             observation_id: None,
             phases: Vec::new(),
         }
@@ -540,6 +544,9 @@ pub enum RuntimeEvent {
         /// See [`ActionLogEntry::target`].
         #[serde(skip_serializing_if = "Option::is_none")]
         target: Option<String>,
+        /// See [`ActionLogEntry::by_person`].
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        by_person: bool,
     },
     ActionLogged(ActionLogEntry),
     ObservationUpdated {
