@@ -300,9 +300,11 @@ fn forms() -> &'static [Form] {
                 None => w.say("ask.field", &[]),
             },
         );
-        add(r"^stdin\([^)]*\): (.*)$", Some(1), |w, _| {
-            w.say("ask.stdin", &[])
-        });
+        add(
+            r"^stdin\([^)]*\) of '([^']*)': (.*)$",
+            Some(2),
+            |w, m| w.say("ask.stdin", &[("what", &w.quoted(&m[1]))]),
+        );
         add(r"^run: (.*)$", Some(1), |w, _| w.run());
         forms
     })
@@ -462,8 +464,8 @@ mod tests {
         }
         for (summary, english, quoted) in [
             (
-                format!("stdin(sh_1): {long}"),
-                "Send input to a running command",
+                format!("stdin(sh_1) of 'python': {long}"),
+                "Send input to the running command “python”",
                 long.as_str(),
             ),
             (

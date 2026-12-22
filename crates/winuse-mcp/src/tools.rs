@@ -1135,6 +1135,11 @@ impl ToolRegistry {
                 let combined_line = self.shell.preview_stdin_with(sid, input)?;
                 let mut dec = self.policy.evaluate_shell_command(&combined_line);
                 let (shown_line, shown_whole) = approval_text(&combined_line);
+                // Which one it is for: there can be several.
+                let sessions = self.shell.list_sessions();
+                let running = sessions.iter().find(|s| s.session_id == sid);
+                let running = running.map_or("", |s| s.command.as_str());
+                let running = truncate(&self.policy.redact_text(running), 80).replace('\'', "’");
                 if !shown_whole {
                     dec.grant_scope_key = None;
                 }
@@ -1142,7 +1147,7 @@ impl ToolRegistry {
                     .enforce_policy(
                         dec,
                         "shell_input",
-                        &format!("stdin({sid}): {shown_line}"),
+                        &format!("stdin({sid}) of '{running}': {shown_line}"),
                         reason,
                         None,
                     )

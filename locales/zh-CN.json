@@ -671,7 +671,7 @@
   "ask.launch": "启动 {what}",
   "ask.folder": "在文件夹 {what} 中运行命令",
   "ask.run": "在 {folder} 中运行 {shell} 命令",
-  "ask.stdin": "向正在运行的命令输入",
+  "ask.stdin": "向正在运行的命令{what}发送输入",
   "ask.open": "在 Chrome 中打开 {what}",
   "ask.mode": "将桌面模式从 {a} 改为 {b}",
   "ask.js": "在 {site} 中运行 JavaScript",

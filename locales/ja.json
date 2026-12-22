@@ -671,7 +671,7 @@
   "ask.launch": "{what} を起動",
   "ask.folder": "フォルダー {what} でコマンドを実行",
   "ask.run": "{folder} で {shell} のコマンドを実行",
-  "ask.stdin": "実行中のコマンドに入力を送る",
+  "ask.stdin": "実行中のコマンド{what}に入力を送る",
   "ask.open": "Chrome で {what} を開く",
   "ask.mode": "デスクトップのモードを {a} から {b} に変更",
   "ask.js": "{site} で JavaScript を実行",
