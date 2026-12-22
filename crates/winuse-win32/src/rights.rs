@@ -1,0 +1,148 @@
+//! Whether Windows lets the input of this program through.
+//!
+//! While a window of a program with more rights is in front, for example a terminal that runs
+//! as administrator, Windows drops all input from programs with fewer rights, wherever it is
+//! aimed. `SendInput` reports success all the same, so this has to be looked up.
+
+use std::sync::OnceLock;
+
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Security::{
+    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenIntegrityLevel,
+    TokenUIAccess, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
+};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+use winuse_common::{WinUseError, WinUseResult, WindowInfo};
+
+use crate::dpi::get_window_info;
+
+/// The window in front, when it belongs to a program with more rights than this one.
+pub fn window_out_of_reach() -> Option<WindowInfo> {
+    let (own, exempt) = own_rights()?;
+    if exempt {
+        return None;
+    }
+    // SAFETY: plain calls; the process handle is closed again.
+    let (hwnd, theirs) = unsafe {
+        let hwnd = GetForegroundWindow();
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 {
+            return None;
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let level = integrity_level(process);
+        let _ = CloseHandle(process);
+        (hwnd, level)
+    };
+    // A program that does not even let its level be read is a protected one.
+    if theirs.is_some_and(|level| level <= own) {
+        return None;
+    }
+    get_window_info(hwnd.0 as isize)
+}
+
+/// Fails when input could not arrive anywhere, and says what can be done about it.
+pub fn ensure_input_arrives() -> WinUseResult<()> {
+    match window_out_of_reach() {
+        None => Ok(()),
+        Some(front) => Err(WinUseError::InputBlocked(format!(
+            "The window in front belongs to '{}', which runs with administrator rights, and \
+             Windows drops all mouse and keyboard input from programs without them. Nothing was \
+             sent. The person can bring another window to the front, or start DeskUse as \
+             administrator.",
+            front.process_name
+        ))),
+    }
+}
+
+/// The integrity level of this process, and whether it may send input to every window.
+fn own_rights() -> Option<(u32, bool)> {
+    static OWN: OnceLock<Option<(u32, bool)>> = OnceLock::new();
+    *OWN.get_or_init(|| {
+        // SAFETY: the pseudo handle of this process needs no closing.
+        unsafe {
+            let process = GetCurrentProcess();
+            Some((integrity_level(process)?, may_reach_everything(process)))
+        }
+    })
+}
+
+/// # Safety
+/// `process` is a valid handle.
+unsafe fn with_token<T>(process: HANDLE, read: impl FnOnce(HANDLE) -> Option<T>) -> Option<T> {
+    let mut token = HANDLE::default();
+    OpenProcessToken(process, TOKEN_QUERY, &mut token).ok()?;
+    let result = read(token);
+    let _ = CloseHandle(token);
+    result
+}
+
+/// 0x2000 for a normal program, 0x3000 for one that runs as administrator, more for Windows
+/// itself.
+///
+/// # Safety
+/// `process` is a valid handle.
+unsafe fn integrity_level(process: HANDLE) -> Option<u32> {
+    with_token(process, |token| {
+        // Room for the label and the SID behind it, aligned for both.
+        let mut buffer = [0u64; 16];
+        let size = std::mem::size_of_val(&buffer) as u32;
+        let mut used = 0;
+        GetTokenInformation(
+            token,
+            TokenIntegrityLevel,
+            Some(buffer.as_mut_ptr().cast()),
+            size,
+            &mut used,
+        )
+        .ok()?;
+        let label = &*buffer.as_ptr().cast::<TOKEN_MANDATORY_LABEL>();
+        let sid = label.Label.Sid;
+        let count = *GetSidSubAuthorityCount(sid);
+        (count > 0).then(|| *GetSidSubAuthority(sid, u32::from(count) - 1))
+    })
+}
+
+/// Assistive programs that Windows trusts are exempt from the rule.
+///
+/// # Safety
+/// `process` is a valid handle.
+unsafe fn may_reach_everything(process: HANDLE) -> bool {
+    with_token(process, |token| {
+        let (mut access, mut used) = (0u32, 0);
+        GetTokenInformation(
+            token,
+            TokenUIAccess,
+            Some((&raw mut access).cast()),
+            std::mem::size_of::<u32>() as u32,
+            &mut used,
+        )
+        .ok()?;
+        Some(access != 0)
+    })
+    .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn this_process_knows_its_own_rights() {
+        let (level, _) = own_rights().expect("a level");
+        assert!((0x1000..=0x4000).contains(&level), "{level:#x}");
+        // Whatever is in front now: the answer and the error agree.
+        let front = window_out_of_reach().map(|w| w.process_name);
+        match ensure_input_arrives() {
+            Ok(()) => println!("input arrives (front: {front:?})"),
+            Err(e) => {
+                assert_eq!(e.code(), "INPUT_BLOCKED");
+                println!("{e}");
+            }
+        }
+    }
+}

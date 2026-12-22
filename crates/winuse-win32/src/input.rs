@@ -10,6 +10,9 @@ use winuse_common::{
 };
 
 #[cfg(windows)]
+use crate::rights::ensure_input_arrives;
+
+#[cfg(windows)]
 use windows::core::{PCWSTR, PWSTR};
 #[cfg(windows)]
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HGLOBAL, HWND, LPARAM, POINT, WPARAM};
@@ -376,6 +379,7 @@ pub fn send_mouse_click(
     restore_cursor: bool,
 ) -> WinUseResult<()> {
     runtime.ensure_can_act()?;
+    ensure_input_arrives()?;
     let button = PointerButton::from_arg(button);
     if restore_cursor {
         borrow_pointer();
@@ -452,6 +456,7 @@ pub fn send_unicode_text(
     press_enter: bool,
 ) -> WinUseResult<()> {
     runtime.ensure_can_act()?;
+    ensure_input_arrives()?;
     let generation = runtime.stop_generation();
     let unit = |unit: u16, up: bool| INPUT {
         r#type: INPUT_KEYBOARD,
@@ -523,6 +528,7 @@ pub fn send_unicode_text(
 #[cfg(windows)]
 pub fn send_hotkey(runtime: &Arc<RuntimeState>, keys: &[String]) -> WinUseResult<()> {
     runtime.ensure_can_act()?;
+    ensure_input_arrives()?;
     let mut vks: Vec<VIRTUAL_KEY> = Vec::with_capacity(keys.len());
     for k in keys {
         let vk = parse_virtual_key(k)
@@ -549,6 +555,7 @@ pub fn send_mouse_scroll(
     restore_cursor: bool,
 ) -> WinUseResult<()> {
     runtime.ensure_can_act()?;
+    ensure_input_arrives()?;
     let at = x.zip(y);
     let restore = restore_cursor && at.is_some();
     if restore {
@@ -611,6 +618,7 @@ pub fn send_mouse_drag(
         ));
     };
     runtime.ensure_can_act()?;
+    ensure_input_arrives()?;
     let generation = runtime.stop_generation();
     let held = Held::Button(PointerButton::from_arg(button));
     // The pointer stays at the end of a drag.

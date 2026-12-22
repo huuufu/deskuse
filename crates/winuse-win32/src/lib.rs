@@ -9,6 +9,8 @@ pub mod locale;
 pub mod observe;
 pub mod ocr;
 pub mod overlay;
+#[cfg(windows)]
+pub mod rights;
 pub mod single_instance;
 pub mod som;
 mod takeover;
@@ -23,6 +25,8 @@ pub use input::*;
 pub use locale::*;
 pub use observe::*;
 pub use ocr::*;
+#[cfg(windows)]
+pub use rights::*;
 pub use single_instance::*;
 pub use som::*;
 pub use tray::*;
