@@ -874,7 +874,8 @@ async fn the_person_runs_and_deletes_what_the_ai_has_kept() {
     assert_eq!(recipes[0]["steps"][0]["says"], "{{what}}");
 
     let run = || {
-        let what = json!({"name": "Take a note", "values": {"what": "second"}});
+        let text = &recipes[0]["text"];
+        let what = json!({"name": "Take a note", "text": text, "values": {"what": "second"}});
         rig.page(Method::POST, "/api/local/recipes/run").json(&what)
     };
     let mut stream = rig.events().await;
@@ -900,7 +901,7 @@ async fn the_person_runs_and_deletes_what_the_ai_has_kept() {
         .post(format!("{}/api/local/recipes/run", rig.base));
     let foreign = foreign
         .bearer_auth(bearer)
-        .json(&json!({"name": "Take a note"}));
+        .json(&json!({"name": "Take a note", "text": ""}));
     assert_eq!(
         foreign.send().await.unwrap().status(),
         StatusCode::FORBIDDEN
@@ -918,6 +919,53 @@ async fn the_person_runs_and_deletes_what_the_ai_has_kept() {
     let answer: Value = delete.send().await.unwrap().json().await.unwrap();
     assert_eq!(answer, json!({"ok": true}));
     assert_eq!(rig.json("/api/local/recipes").await["recipes"], json!([]));
+}
+
+/// An agent on this PC can keep other steps under the same name while the person reads, and the
+/// AI can write to the file. The person runs what they have read, or nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_what_the_person_has_read_is_run() {
+    let rig = Rig::start().await;
+    let folder = rig.dir.join("recipes");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("recipe-note.json");
+    let note = |name: &str| rig.dir.join(name);
+    let keep = |step: Value| {
+        let recipe = json!({ "name": "Note", "steps": [step] });
+        std::fs::write(&file, recipe.to_string()).unwrap();
+        recipe.to_string()
+    };
+    let write = |to: &str| json!({"action": "fs_write", "path": note(to), "content": "{{what}}"});
+    let run = |text: &str, values: Value| {
+        let body = json!({"name": "Note", "text": text, "values": values});
+        let run = rig.page(Method::POST, "/api/local/recipes/run").json(&body);
+        async { run.send().await.unwrap().json::<Value>().await.unwrap() }
+    };
+    let refused = |why: &str| json!({"ok": false, "refused": why});
+    let what = json!({"what": "x"});
+
+    let read = keep(write("read.txt"));
+    let listed = rig.json("/api/local/recipes").await;
+    assert_eq!(listed["recipes"][0]["text"], read);
+    let another = keep(write("another.txt"));
+    assert_eq!(run(&read, what.clone()).await, refused("RECIPE_CHANGED"));
+    // What cannot begin is said at once.
+    assert_eq!(run(&another, json!({})).await, refused("INVALID_PARAMS"));
+    let nested = keep(json!({"action": "batch", "steps": []}));
+    assert_eq!(run(&nested, json!({})).await, refused("INVALID_PARAMS"));
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(run(&nested, json!({})).await, refused("RECIPE_CHANGED"));
+    assert_eq!(rig.json("/api/local/actions").await["actions"], json!([]));
+
+    // Between the comparison and the first step nothing is read a second time.
+    let read = keep(write("read.txt"));
+    let tools = rig.st.dispatcher.tools();
+    let ready = tools.ready_recipe("note", &read, what).unwrap();
+    keep(write("another.txt"));
+    let done = tools.run_recipe(ready).await;
+    assert_eq!(done["isError"], false, "{done}");
+    assert_eq!(std::fs::read_to_string(note("read.txt")).unwrap(), "x");
+    assert!(!note("another.txt").exists());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

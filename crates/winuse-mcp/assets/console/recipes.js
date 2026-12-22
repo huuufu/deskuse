@@ -28,7 +28,7 @@ function recipeStep(step) {
   li.append(mark, text);
   return li;
 }
-function recipeCard(r) {
+function recipeCard(r, old) {
   const li = el('li', 'recipe');
   const open = openRecipes.has(r.name);
   const id = 'recipe-' + recipes.indexOf(r);
@@ -44,12 +44,15 @@ function recipeCard(r) {
   head.append(icon('i-chev', 'icon recipe-chev'), el('b', '', visible(r.name)), el('span', 'muted', visible(about)));
 
   const run = el('form', 'recipe-run');
-  const inputs = r.values.map((name) => {
+  li.inputs = r.values.map((name) => {
     const label = el('label', 'recipe-value');
     const input = el('input', 'input');
     input.type = 'text';
     input.required = true;
     input.autocomplete = 'off';
+    // The steps may have changed under the hands of the person. What they typed stays.
+    const typed = old && old.inputs.find((known) => known[0] === name);
+    if (typed) input.value = typed[1].value;
     label.append(el('span', '', name), input);
     run.appendChild(label);
     return [name, input];
@@ -62,7 +65,7 @@ function recipeCard(r) {
   drop.title = t('web.recipes.delete');
   drop.appendChild(icon('i-trash'));
   run.append(start, drop);
-  run.addEventListener('submit', (e) => { e.preventDefault(); runRecipe(r, Object.fromEntries(inputs.map(([name, input]) => [name, input.value])), start); });
+  run.addEventListener('submit', (e) => { e.preventDefault(); runRecipe(r, Object.fromEntries(li.inputs.map(([name, input]) => [name, input.value])), start); });
 
   const more = el('div', 'recipe-more');
   more.id = id;
@@ -85,8 +88,9 @@ function renderRecipes(force) {
   show($('recipeList'), recipes.length > 0);
   show($('recipesNone'), !recipes.length);
 }
+// The text goes along: what runs is what the person has read, or nothing.
 async function runRecipe(r, values, btn) {
-  if (await post('/api/local/recipes/run', { name: r.name, values: values }, btn)) { toast('web.recipes.started'); go('live'); }
+  if (await post('/api/local/recipes/run', { name: r.name, text: r.text, values: values }, btn)) { toast('web.recipes.started'); go('live'); } else loadRecipes();
 }
 async function deleteRecipe(r, btn) {
   if (await post('/api/local/recipes/delete', { name: r.name }, btn)) toast('web.recipes.deleted');

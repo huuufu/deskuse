@@ -295,13 +295,16 @@ async fn h_recipes(
 #[derive(Deserialize)]
 struct RunRecipeReq {
     name: String,
+    /// The file as the person has read it.
+    text: String,
     #[serde(default)]
     values: serde_json::Map<String, Value>,
 }
 
 /// Runs a recipe without an AI. It goes the way of any batch: the same checks, the same
-/// questions, the same overlay, and the person can stop it. The answer comes when it has begun;
-/// what becomes of it is in the log and in the event stream.
+/// questions, the same overlay, and the person can stop it. It has to be the one that the page
+/// shows. The answer comes when it is ready to run; what becomes of it is in the log and in the
+/// event stream.
 async fn h_run_recipe(
     State(st): State<Arc<HttpAppState>>,
     OptionalPeer(peer): OptionalPeer,
@@ -317,8 +320,11 @@ async fn h_run_recipe(
         return Ok(Json(json!({ "ok": false, "refused": why.code() })));
     }
     let tools = Arc::clone(st.dispatcher.tools());
-    let call = json!({ "action": "batch", "recipe": req.name, "values": req.values });
-    tokio::spawn(async move { tools.call("deskuse", call).await });
+    let ready = match tools.ready_recipe(&req.name, &req.text, Value::Object(req.values)) {
+        Ok(ready) => ready,
+        Err(why) => return Ok(Json(json!({ "ok": false, "refused": why }))),
+    };
+    tokio::spawn(async move { tools.run_recipe(ready).await });
     Ok(Json(json!({ "ok": true })))
 }
 

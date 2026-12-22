@@ -1107,6 +1107,24 @@ mod tests {
         );
     }
 
+    /// The person runs the steps that they have read, and a refusal says what to do about it.
+    #[test]
+    fn run_sends_what_the_page_shows() {
+        let run = function_of(console_js("recipes.js"), "runRecipe");
+        assert!(run.contains("text: r.text"));
+        assert!(run.contains("else loadRecipes();"));
+        let api = console_js("api.js");
+        for refused in [
+            "own_input",
+            "RECIPE_CHANGED",
+            "USER_CONTROL",
+            "HUMAN_TAKEOVER",
+            "EMERGENCY_STOPPED",
+        ] {
+            assert!(api.contains(&format!("{refused}: 'web.")), "{refused}");
+        }
+    }
+
     /// The body of a function at the top level of a script.
     fn function_of<'a>(script: &'a str, name: &str) -> &'a str {
         script

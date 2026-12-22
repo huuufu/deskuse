@@ -514,7 +514,7 @@ fn steps_to_run(args: &Value) -> WinUseResult<Vec<Value>> {
 }
 
 /// The steps of a batch, checked before the first one runs.
-fn check_steps(args: &Value) -> WinUseResult<&Vec<Value>> {
+pub(super) fn check_steps(args: &Value) -> WinUseResult<&Vec<Value>> {
     let invalid = |why: String| Err(WinUseError::InvalidParams(why));
     let Some(steps) = args.get("steps").and_then(Value::as_array) else {
         return invalid("batch action requires 'steps' array".into());

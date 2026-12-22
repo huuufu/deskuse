@@ -295,6 +295,8 @@
   "web.recipes.steps": "{n} 手順",
   "web.recipes.run": "実行",
   "web.recipes.started": "レシピを実行しています",
+  "web.recipes.paused": "DeskUse は一時停止中です。「再開」を押してから、もう一度実行してください。",
+  "web.recipes.changed": "実行していません。このページに表示したあとで、レシピが変更または削除されました。一覧は最新の内容に更新しました。",
   "web.recipes.file": "ファイルの内容",
   "web.recipes.delete": "削除",
   "web.recipes.delete_title": "「{name}」を削除しますか？",

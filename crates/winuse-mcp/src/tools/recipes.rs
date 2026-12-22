@@ -10,8 +10,14 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use super::aim::arg_hwnd;
-use super::batch::STEPS_MAX;
+use super::batch::{check_steps, STEPS_MAX};
 use super::*;
+
+tokio::task_local! {
+    /// The recipe that the person has read in the console and runs now. Its steps come from
+    /// here: the file may be another one by the time they are needed.
+    static READ_BY_THE_PERSON: Recipe;
+}
 
 /// Longest name of a recipe.
 const NAME_MAX_CHARS: usize = 60;
@@ -29,6 +35,13 @@ pub(crate) struct Recipe {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<bool>,
     pub steps: Vec<Value>,
+}
+
+/// A recipe as the person has read it, with everything it needs to begin.
+#[derive(Debug)]
+pub(crate) struct ReadyRecipe {
+    recipe: Recipe,
+    call: Value,
 }
 
 /// The folder in which they are kept, one file each.
@@ -74,6 +87,9 @@ impl Recipes {
     }
 
     pub fn load(&self, name: &str) -> WinUseResult<Recipe> {
+        if let Ok(read) = READ_BY_THE_PERSON.try_with(Recipe::clone) {
+            return Ok(read);
+        }
         let known = || {
             let all: Vec<String> = self.all().into_iter().map(|r| r.name).collect();
             match all.as_slice() {
@@ -93,20 +109,28 @@ impl Recipes {
         })
     }
 
-    fn all(&self) -> Vec<Recipe> {
+    /// Every recipe with its file and the text in it, by name.
+    fn files(&self) -> Vec<(PathBuf, String, Recipe)> {
         let Ok(files) = std::fs::read_dir(&self.dir) else {
             return Vec::new();
         };
-        let mut all: Vec<Recipe> = files
+        let mut all: Vec<(PathBuf, String, Recipe)> = files
             .flatten()
             .map(|file| file.path())
             .filter(|path| path.extension().is_some_and(|e| e == "json"))
-            .filter_map(|path| std::fs::read_to_string(path).ok())
-            .filter_map(|text| serde_json::from_str(&text).ok())
+            .filter_map(|path| {
+                let text = std::fs::read_to_string(&path).ok()?;
+                let recipe = serde_json::from_str(&text).ok()?;
+                Some((path, text, recipe))
+            })
             .take(LISTED_MAX)
             .collect();
-        all.sort_by(|a, b| a.name.cmp(&b.name));
+        all.sort_by(|(_, _, a), (_, _, b)| a.name.cmp(&b.name));
         all
+    }
+
+    fn all(&self) -> Vec<Recipe> {
+        self.files().into_iter().map(|(_, _, it)| it).collect()
     }
 
     /// What there is, for the model: the names, how many steps, and which values they need.
@@ -184,23 +208,27 @@ impl Recipes {
     /// All of them for the person, the newest first.
     pub fn kept(&self) -> Vec<Kept> {
         let mut all: Vec<Kept> = self
-            .all()
+            .files()
             .into_iter()
-            .filter_map(|r| self.read(r))
+            .filter_map(|(file, text, recipe)| self.read(&file, text, recipe))
             .collect();
         all.sort_by_key(|recipe| recipe.age_sec);
         all
     }
 
-    fn read(&self, recipe: Recipe) -> Option<Kept> {
-        let file = self.file(&recipe.name).ok()?;
-        let changed = std::fs::metadata(&file).and_then(|about| about.modified());
+    /// None for a file that its own name does not lead to: nothing could run or delete it.
+    fn read(&self, file: &Path, text: String, recipe: Recipe) -> Option<Kept> {
+        let name_of = |path: &Path| Some(path.file_name()?.to_string_lossy().to_lowercase());
+        if name_of(&self.file(&recipe.name).ok()?) != name_of(file) {
+            return None;
+        }
+        let changed = std::fs::metadata(file).and_then(|about| about.modified());
         let age = changed.ok().and_then(|at| at.elapsed().ok());
         Some(Kept {
             values: gaps(&recipe.steps).into_iter().collect(),
             steps: recipe.steps.iter().map(KeptStep::of).collect(),
             age_sec: age.unwrap_or_default().as_secs(),
-            text: std::fs::read_to_string(&file).ok()?,
+            text,
             name: recipe.name,
             target_window: recipe.target_window,
         })
@@ -346,6 +374,39 @@ fn ensure_repeatable(steps: &[Value]) -> WinUseResult<()> {
 impl ToolRegistry {
     pub(crate) fn recipes(&self) -> Recipes {
         Recipes::below(&self.cfg.data_dir_path())
+    }
+
+    /// Get a recipe ready that the person has read as `text`. An agent on this PC can keep
+    /// other steps under the same name at any time, and the AI can write to the file, so this
+    /// is compared with what is there now. Whatever would keep it from beginning is said here,
+    /// by a code: the person still has it in front of them.
+    pub(crate) fn ready_recipe(
+        &self,
+        name: &str,
+        text: &str,
+        values: Value,
+    ) -> Result<ReadyRecipe, &'static str> {
+        let now = self.recipes().file(name).map(std::fs::read_to_string);
+        if !matches!(now, Ok(Ok(now)) if now == text) {
+            return Err("RECIPE_CHANGED");
+        }
+        let ready = || {
+            let recipe: Recipe = serde_json::from_str(text)
+                .map_err(|e| WinUseError::InvalidParams(e.to_string()))?;
+            let steps = filled(&recipe.steps, Some(&values))?;
+            check_steps(&json!({ "steps": steps }))?;
+            Ok(recipe)
+        };
+        let recipe = ready().map_err(|why: WinUseError| why.code())?;
+        let call = json!({ "action": "batch", "recipe": name, "values": values });
+        Ok(ReadyRecipe { recipe, call })
+    }
+
+    /// Run it, like any batch of an AI.
+    pub(crate) async fn run_recipe(&self, ready: ReadyRecipe) -> Value {
+        let ReadyRecipe { recipe, call } = ready;
+        let run = self.call("deskuse", call);
+        READ_BY_THE_PERSON.scope(recipe, run).await
     }
 
     /// The arguments of a batch with the steps it is to run: those of a recipe, and with the

@@ -35,6 +35,12 @@ async function getJson(path) {
   if (!r.ok) return null;
   return r.json();
 }
+// Why the server did not do what the person has asked for. ERROR_TEXT says it of an action of
+// the AI that is over.
+const REFUSED_TEXT = {
+  own_input: 'web.toast.own_input', RECIPE_CHANGED: 'web.recipes.changed',
+  USER_CONTROL: 'web.recipes.paused', HUMAN_TAKEOVER: 'web.recipes.paused', EMERGENCY_STOPPED: 'web.recipes.paused'
+};
 // POST to a local control endpoint. Returns the answer, or null when it did not work; the
 // person has been told then. An answer that says what was wrong with each part of the request
 // ("errors") is for the caller to show where it belongs. A button that waits for its answer
@@ -57,8 +63,7 @@ async function post(path, body, busyBtn) {
       try { answer = await r.json(); } catch (_) {}
       // Endpoints answer 200 with { ok: false } when they could not do it (no tunnel, say).
       if (answer && answer.ok === false && !answer.errors) {
-        if (answer.refused === 'own_input') failure = 'web.toast.own_input';
-        else if (ERROR_TEXT[answer.refused]) failure = ERROR_TEXT[answer.refused];
+        failure = REFUSED_TEXT[answer.refused] || ERROR_TEXT[answer.refused] || ERROR_KIND[answer.refused] || failure;
         answer = null;
       }
     }

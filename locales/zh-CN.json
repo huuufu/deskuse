@@ -295,6 +295,8 @@
   "web.recipes.steps": "{n} 步",
   "web.recipes.run": "运行",
   "web.recipes.started": "配方已开始运行",
+  "web.recipes.paused": "DeskUse 已暂停。请先点“恢复”，再运行一次。",
+  "web.recipes.changed": "没有运行：这个配方在本页显示之后被修改或删除了。列表已经更新。",
   "web.recipes.file": "文件里的原文",
   "web.recipes.delete": "删除",
   "web.recipes.delete_title": "删除“{name}”？",
