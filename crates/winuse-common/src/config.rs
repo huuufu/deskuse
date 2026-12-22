@@ -176,6 +176,9 @@ impl Default for IsolationConfig {
 pub struct ControlGuardConfig {
     /// Immediately yield control to user upon detecting real physical mouse/keyboard input.
     pub enable_human_yield: bool,
+    /// Seconds without physical input after which such a pause ends by itself (0 = only when
+    /// the person resumes). A takeover and an emergency stop never end by themselves.
+    pub resume_after_idle_sec: u32,
     /// Light up the edges of the screens while the AI is in control.
     pub enable_amber_border: bool,
     /// What else is drawn on the desktop while the AI works.
@@ -192,6 +195,7 @@ impl Default for ControlGuardConfig {
     fn default() -> Self {
         Self {
             enable_human_yield: true,
+            resume_after_idle_sec: 10,
             enable_amber_border: true,
             overlay: OverlayConfig::default(),
             consent_countdown_sec: 0,

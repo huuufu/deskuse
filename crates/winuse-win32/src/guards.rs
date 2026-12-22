@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use winuse_common::{ControlGuardConfig, RuntimeState};
 
@@ -65,6 +66,7 @@ impl DesktopGuardHandle {
             stop_flag: Arc::new(AtomicBool::new(false)),
             thread_id: Arc::new(AtomicU32::new(0)),
         };
+        runtime.set_resume_after_idle(resume_after_idle(&cfg));
         // The status API and the banner read this; the hotkey result follows from the thread.
         runtime.mark_guards_enabled();
         #[cfg(not(windows))]
@@ -105,6 +107,15 @@ impl Drop for DesktopGuardHandle {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// How long the person has to be idle before a pause caused by their input ends by itself.
+/// Only with the status pill, which counts the seconds down: control must not come back to
+/// the AI unannounced.
+fn resume_after_idle(cfg: &ControlGuardConfig) -> Option<Duration> {
+    let seconds = cfg.resume_after_idle_sec;
+    (cfg.enable_human_yield && cfg.overlay.status && seconds > 0)
+        .then(|| Duration::from_secs(u64::from(seconds)))
 }
 
 /// Optional native Win32 modal approval dialog (zero Qt/WebView dependency, works even headless).
@@ -455,6 +466,18 @@ unsafe extern "system" fn kbd_ll_proc(code: i32, wparam: WPARAM, lparam: LPARAM)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Control comes back to the AI by itself only when the pill announces it.
+    #[test]
+    fn a_pause_ends_by_itself_only_with_a_visible_countdown() {
+        let mut cfg = ControlGuardConfig::default();
+        assert_eq!(resume_after_idle(&cfg), Some(Duration::from_secs(10)));
+        cfg.overlay.status = false;
+        assert_eq!(resume_after_idle(&cfg), None);
+        cfg.overlay.status = true;
+        cfg.resume_after_idle_sec = 0;
+        assert_eq!(resume_after_idle(&cfg), None);
+    }
 
     /// Security review S-01: a Yes on the approval dialog that may be the server's own key
     /// press or click is a denial; a No is never turned into anything else.

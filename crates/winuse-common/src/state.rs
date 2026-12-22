@@ -26,6 +26,9 @@ pub const SOM_OBSERVATION_TTL_SEC: i64 = 60;
 /// a person; see `RuntimeState::own_input_just_sent`. An injected event reaches the window it
 /// is aimed at within milliseconds, so this is a wide margin.
 pub const OWN_INPUT_GUARD_WINDOW: Duration = Duration::from_millis(1500);
+/// A person who interrupts the AI again this soon after control went back to it by itself
+/// wants to keep control: from then on it only returns when they say so.
+pub const SECOND_INTERRUPTION_WINDOW: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PairingCodeInfo {
@@ -110,6 +113,12 @@ pub struct RuntimeState {
     own_input_calls: AtomicU32,
     /// When such a call last started or ended (ms since `start_instant`; 0 = never).
     last_own_input_ms: AtomicU64,
+    /// See `set_resume_after_idle` (ms; 0 = never).
+    resume_after_ms: AtomicU64,
+    /// When control last returned to the AI by itself (ms since `start_instant`; 0 = never).
+    self_resumed_ms: AtomicU64,
+    /// The present pause does not end by itself.
+    yield_held: AtomicBool,
     start_instant: Instant,
     yield_reason: RwLock<Option<String>>,
     public_url: RwLock<Option<String>>,
@@ -150,6 +159,9 @@ impl RuntimeState {
             last_human_input_ms: AtomicU64::new(0),
             own_input_calls: AtomicU32::new(0),
             last_own_input_ms: AtomicU64::new(0),
+            resume_after_ms: AtomicU64::new(0),
+            self_resumed_ms: AtomicU64::new(0),
+            yield_held: AtomicBool::new(false),
             start_instant: Instant::now(),
             yield_reason: RwLock::new(None),
             public_url: RwLock::new(None),
@@ -245,7 +257,7 @@ impl RuntimeState {
         match &event {
             RuntimeEvent::StateChanged { state, .. } => self.live.send(LiveCue::State {
                 state: *state,
-                resumes_after_idle_sec: None,
+                resumes_after_idle_sec: self.resumes_in().map(|(_, whole)| whole.as_secs() as u32),
             }),
             RuntimeEvent::ApprovalRequested(_) => {
                 self.live.send(LiveCue::Approval { waiting: true })
@@ -401,8 +413,8 @@ impl RuntimeState {
 
     /// Record a physical human input timestamp (even between AI actions) for cooldown gating.
     pub fn record_human_input_timestamp(&self) {
-        let now_ms = self.start_instant.elapsed().as_millis().max(1) as u64;
-        self.last_human_input_ms.store(now_ms, Ordering::Release);
+        self.last_human_input_ms
+            .store(self.now_ms(), Ordering::Release);
     }
 
     /// Called from the ultra-low-latency Win32 LL hook when physical human input occurs
@@ -430,6 +442,11 @@ impl RuntimeState {
                 Ordering::Acquire,
             ) {
                 Ok(_) => {
+                    let resumed = self.self_resumed_ms.load(Ordering::Acquire);
+                    let since = self.now_ms().saturating_sub(resumed);
+                    let again =
+                        resumed > 0 && since < SECOND_INTERRUPTION_WINDOW.as_millis() as u64;
+                    self.yield_held.store(again, Ordering::Release);
                     *self.yield_reason.write() = Some(reason.to_string());
                     self.emit(RuntimeEvent::StateChanged {
                         state: EngineState::UserYielded,
@@ -442,8 +459,14 @@ impl RuntimeState {
         }
     }
 
+    /// The person gave control back after their input had paused the AI.
     pub fn clear_user_yield(&self) {
-        if self
+        self.self_resumed_ms.store(0, Ordering::Release);
+        self.end_yield("user yield cleared");
+    }
+
+    fn end_yield(&self, reason: &str) -> bool {
+        let ended = self
             .state
             .compare_exchange(
                 EngineState::UserYielded.to_u8(),
@@ -451,14 +474,55 @@ impl RuntimeState {
                 Ordering::AcqRel,
                 Ordering::Acquire,
             )
-            .is_ok()
-        {
+            .is_ok();
+        if ended {
             *self.yield_reason.write() = None;
             self.emit(RuntimeEvent::StateChanged {
                 state: EngineState::Ready,
-                reason: "user yield cleared".into(),
+                reason: reason.into(),
             });
         }
+        ended
+    }
+
+    /// Let control return to the AI by itself once the person has not touched the mouse or
+    /// the keyboard for `idle` (`None`: only when they say so). This ends only the pause that
+    /// their own input caused. A takeover and an emergency stop always wait for the person.
+    pub fn set_resume_after_idle(&self, idle: Option<Duration>) {
+        let ms = idle.map_or(0, |d| d.as_millis() as u64);
+        self.resume_after_ms.store(ms, Ordering::Release);
+    }
+
+    /// The time left until control returns to the AI by itself, and the whole wait. `None`
+    /// when it does not: the AI is not paused by input, the wait is turned off, or the person
+    /// interrupted a second time.
+    pub fn resumes_in(&self) -> Option<(Duration, Duration)> {
+        let whole = self.resume_after_ms.load(Ordering::Acquire);
+        if whole == 0
+            || self.state() != EngineState::UserYielded
+            || self.yield_held.load(Ordering::Acquire)
+        {
+            return None;
+        }
+        let idle = self.millis_since_human_input().unwrap_or(0);
+        Some((
+            Duration::from_millis(whole.saturating_sub(idle)),
+            Duration::from_millis(whole),
+        ))
+    }
+
+    /// Give control back to the AI if the person has been idle long enough. True when this
+    /// call did it.
+    pub fn resume_if_idle(&self) -> bool {
+        if !self.resumes_in().is_some_and(|(left, _)| left.is_zero()) {
+            return false;
+        }
+        self.self_resumed_ms.store(self.now_ms(), Ordering::Release);
+        self.end_yield("no input from the person for a while")
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.start_instant.elapsed().as_millis().max(1) as u64
     }
 
     pub fn millis_since_human_input(&self) -> Option<u64> {
@@ -466,8 +530,7 @@ impl RuntimeState {
         if last == 0 {
             None
         } else {
-            let now = self.start_instant.elapsed().as_millis().max(1) as u64;
-            Some(now.saturating_sub(last))
+            Some(self.now_ms().saturating_sub(last))
         }
     }
 
@@ -506,8 +569,8 @@ impl RuntimeState {
     }
 
     fn stamp_own_input(&self) {
-        let now_ms = self.start_instant.elapsed().as_millis().max(1) as u64;
-        self.last_own_input_ms.store(now_ms, Ordering::Release);
+        self.last_own_input_ms
+            .store(self.now_ms(), Ordering::Release);
     }
 
     /// True when a click or key press that arrives right now may be the server's own: one of
@@ -526,7 +589,7 @@ impl RuntimeState {
             self.own_input_calls.load(Ordering::Acquire) > 0,
             self.last_own_input_ms.load(Ordering::Acquire),
             self.last_human_input_ms.load(Ordering::Acquire),
-            self.start_instant.elapsed().as_millis().max(1) as u64,
+            self.now_ms(),
             window.as_millis() as u64,
         )
     }
@@ -980,6 +1043,75 @@ mod tests {
 
         rt.clear_user_yield();
         assert!(rt.ensure_can_act().is_ok());
+    }
+
+    /// Control returns by itself after a while without input, but a person who interrupts a
+    /// second time keeps it, and a takeover or an emergency stop never ends by itself.
+    #[test]
+    fn a_pause_by_input_ends_by_itself_unless_the_person_interrupts_again() {
+        let mut rt = RuntimeState::new(IsolationMode::Host);
+        // The clock is set here instead of waiting for it: this program has been running for
+        // a minute, and the last input was as long ago as the test says.
+        Arc::get_mut(&mut rt).unwrap().start_instant -= Duration::from_secs(60);
+        let idle_for = |ms: u64| {
+            rt.last_human_input_ms
+                .store(rt.now_ms() - ms, Ordering::Release);
+        };
+        let interrupt = || {
+            let session = rt.enter_control_session().unwrap();
+            rt.notify_physical_human_input("mouse_move");
+            drop(session);
+            assert_eq!(rt.state(), EngineState::UserYielded);
+        };
+        let wait = Duration::from_secs(10);
+
+        // Turned off: the pause stays until the person ends it.
+        interrupt();
+        assert_eq!(rt.resumes_in(), None);
+        idle_for(20_000);
+        assert!(!rt.resume_if_idle());
+        rt.clear_user_yield();
+
+        rt.set_resume_after_idle(Some(wait));
+        assert_eq!(rt.resumes_in(), None, "nothing to resume from");
+        interrupt();
+        let (left, whole) = rt.resumes_in().unwrap();
+        assert!(left <= whole && whole == wait);
+        assert!(!rt.resume_if_idle(), "too early");
+        idle_for(5_000);
+        assert!(!rt.resume_if_idle());
+        // More input starts the wait again.
+        rt.record_human_input_timestamp();
+        assert!(rt.resumes_in().unwrap().0 > Duration::from_secs(5));
+        idle_for(10_000);
+        assert!(rt.resume_if_idle());
+        assert_eq!(rt.state(), EngineState::Ready);
+
+        // Interrupted again at once: now only the person ends it.
+        interrupt();
+        assert_eq!(rt.resumes_in(), None);
+        idle_for(20_000);
+        assert!(!rt.resume_if_idle());
+        rt.clear_user_yield();
+        assert_eq!(rt.state(), EngineState::Ready);
+
+        // They gave control back themselves, so the next pause ends by itself again.
+        interrupt();
+        assert!(rt.resumes_in().is_some());
+        rt.clear_user_yield();
+
+        for stop in [true, false] {
+            if stop {
+                rt.trigger_emergency_stop("test");
+            } else {
+                rt.set_human_takeover(true);
+            }
+            idle_for(20_000);
+            assert_eq!(rt.resumes_in(), None);
+            assert!(!rt.resume_if_idle());
+            assert!(rt.ensure_can_act().is_err());
+            rt.reset_emergency_stop();
+        }
     }
 
     /// The console showed "Emergency stop from any window: Ctrl+Alt+F12" whatever the guards

@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - While a person is in control, the pill has a Resume and a Stop button. A
   server that an app started in stdio mode has no tray icon and no console;
   until now nothing could end a pause there.
+- A pause that the person's own input caused ends by itself after ten seconds
+  without input; the pill counts them down
+  (`control_guard.resume_after_idle_sec`, 0 turns it off). A person who
+  interrupts again within 30 seconds keeps control until they press Resume, and
+  so they do after a takeover and an emergency stop, which never end by
+  themselves.
 - `control_guard.overlay` in `config.json`: `pointer`, `status`, `linger_sec`,
   `motion` (`auto`, `full`, `reduced`) and `show_in_recordings`. The overlay lets
   every click through, never takes the focus and is left out of screenshots and

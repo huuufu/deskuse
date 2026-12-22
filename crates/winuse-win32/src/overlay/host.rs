@@ -312,8 +312,12 @@ fn run(shared: &Arc<Shared>) {
         if let Some(button) = windows.take_click() {
             press(&runtime, button);
         }
+        runtime.resume_if_idle();
+        let resume_in = runtime
+            .resumes_in()
+            .map(|(left, whole)| (left.as_secs_f64() * 1_000.0, whole.as_secs_f64() * 1_000.0));
 
-        let frame = scene.frame(t, None);
+        let frame = scene.frame(t, resume_in);
         if frame.status.is_some() && !stage.pill_shown() {
             extras.above = windows.other_pills();
         }
