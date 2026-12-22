@@ -48,7 +48,7 @@ DeskUse is an open-source **Windows Computer Use MCP server**: for hosted AI app
 - **It names a control instead of searching a screenshot for it.** The AI says `click` with `find: "Save"`. When several controls fit equally well, it gets a list, not a guess.
 - **The picture comes when the screen is at rest.** An action returns a screenshot once the screen has stopped changing, with what was hit and what changed.
 - **You see what the AI does.** It has its own pointer, with a soft light and the words "Controlling the pointer". A frame marks its target, and a status pill says what is happening.
-- **You take over by touching the mouse.** Your input pauses the AI while it clicks or types, and the pill then has Resume and Stop.
+- **You take over by touching the mouse.** Your input pauses the AI while it clicks or types in the window in front, and the pill then has Resume and Stop.
 - **Fills the Windows gap (Dec 2026):** built-in Claude/ChatGPT desktop computer use takes over the foreground cursor; Claude Code CLI has no GUI computer use; Windows-MCP requires Python 3.14+ and `uv`.
 - **Single native Rust `.exe`:** no Python or Node.js. The bundled `deskuse-tsfunnel.exe` adds a `*.ts.net` HTTPS address with OAuth 2.1 and a 6-digit pairing code.
 - **Multilingual UI:** English, Simplified Chinese and Japanese, the Chrome extension in eight languages. What the model reads is English only.
@@ -133,6 +133,7 @@ Most local clients take this block in their MCP configuration file; [exceptions 
 |---|---|---|
 | **See** | A screenshot with numbered elements (`observe`), a control by what it says (`find`), the text of a window (`read`), a small part enlarged (`zoom`), the window list | A screenshot numbers up to 120 elements of the window in front or the target window; `find` looks beyond them. Windows OCR helps where an app exposes few controls, offline, in your installed languages. Needs an unlocked desktop. |
 | **Act** | Click, type, scroll, drag or rest the pointer on a control named by what it says, by number or by position; hotkeys, windows, clipboard (text and files), launch apps | `role`, `near` ("Delete" near "Invoice 42") and `nth` tell similar controls apart. UI Automation is tried first, so many actions do not move your pointer. |
+| **Work in the background** | Use a window behind yours (`background: true`) while you work in another one and keep the mouse, the keyboard and the focus | Name the window and say "in the background" in your prompt, or make it the default in the settings. Your input does not pause the AI there; the stop hotkey still works. Drags, right clicks and some menus need the window in front, and a browser that other windows cover completely stops drawing. [Guide][docs-background]. |
 | **Wait and repeat** | Wait for a control, a window, a finished download or a screen at rest; run up to 50 steps in one `batch`; keep them as a recipe | What does not happen in time ends with `TIMEOUT`. A recipe takes no element numbers or screenshot coordinates, and no text that looks like a secret. |
 | **Show and ask you** | Point at something (`point`), show a line in the status pill (`notify`), hand over for a password or a CAPTCHA (`request_human`) | `point` clicks nothing. After `request_human` the AI goes on only when you give control back. |
 | **Shell** | PowerShell, `pwsh` and `cmd` sessions | With the rights of your Windows account. |
@@ -141,7 +142,7 @@ Most local clients take this block in their MCP configuration file; [exceptions 
 | **Browser** | List tabs, open an address, read page text in Chrome | Only a Chrome you start with a debugging port, which Chrome 136 and later open only for a separate profile: not your everyday Chrome (for that, see the next row). Untested. [Guide][docs-chrome]. |
 | **Your Chrome** | Open, read, click, type, fill in forms and take screenshots in your everyday, signed-in Chrome, in the background | Needs the DeskUse extension (2.1.0 or later): off until you run `deskuse.exe chrome-install` and load the extension in Chrome (Developer mode, Load unpacked). Works only in tabs of the "DeskUse" tab group; banking, payment and crypto-exchange sites and password fields are refused; running JavaScript stays off unless you turn it on. Tested on one PC with Chrome 158. [Guide][docs-chrome-ext]. |
 
-By default the client sees one tool, `deskuse`, so allowing it once allows every action, shell commands included. With `--full-tools` the server lists 41 tools: `deskuse` plus 40 fine-grained ones ([reference][docs-tools]). A `batch` of steps ends, by default, with a screenshot and the title of the window in front, even when no step touches the screen.
+By default the client sees one tool, `deskuse`, so allowing it once allows every action, shell commands included. With `--full-tools` the server lists 41 tools: `deskuse` plus 40 fine-grained ones ([reference][docs-tools]). A `batch` of steps ends, by default, with a picture of what the last step led to; one with only files and commands returns no picture, but still names the window in front.
 
 ## Safety
 
@@ -175,11 +176,11 @@ These are the defaults ([full table][docs-defaults]).
 - **The Chrome extension acts as you.** Once you install it, every connected AI client, remote ones included, can use the sites your Chrome profile is signed in to, in the DeskUse tabs. By default a click on "Pay" or "Send" there runs without asking, as on the desktop. [What it refuses][docs-chrome-ext].
 - **Prompt injection.** Text on screen, on web pages and in files can try to instruct the model. The server marks screen and web text, but not file contents or shell output, as untrusted content for the client: a mitigation, not a guarantee.
 
-**What you see:** while the AI works on the desktop, DeskUse draws its pointer, a frame around its target, light along the screen edges, and the status pill. Only the buttons of the pill take clicks. The AI's screenshots do not contain the overlay. Shell, file, document and browser actions are not shown.
+**What you see:** while the AI works on the desktop, DeskUse draws its pointer, a frame around its target, light along the screen edges, and the status pill; when it works in the background, only the pill. Only the buttons of the pill take clicks. The AI's screenshots do not contain the overlay. Shell, file, document and browser actions are not shown.
 
-**Take over:** use your mouse or keyboard while the AI is clicking, typing, scrolling or dragging, and it pauses. After ten seconds without your input, counted down in the pill, control returns to it (`control_guard.resume_after_idle_sec` in `config.json`; 0 turns this off). If you interrupt it again within the next 30 seconds, it waits until you press Resume.
+**Take over:** use your mouse or keyboard while the AI is clicking, typing, scrolling or dragging, and it pauses. After ten seconds without your input, counted down in the pill, control returns to it (`control_guard.resume_after_idle_sec` in `config.json`; 0 turns this off). If you interrupt it again within the next 30 seconds, it waits until you press Resume. What it does in the background is not paused: stop it instead.
 
-**Stop it:** press **Ctrl+Alt+F12**, or use Stop in the Console or Emergency stop in the tray. The AI halts in every app that uses DeskUse on this desktop, until you press Resume in the Console, the tray or the pill, which comes back when the AI tries to go on. While another program owns the hotkey, it works only while the AI is at work.
+**Stop it:** press **Ctrl+Alt+F12**, or use Stop in the Console or Emergency stop in the tray. The AI halts in every app that uses DeskUse on this desktop, until you press Resume in the Console, the tray or the pill, which comes back when the AI tries to go on. While another program owns the hotkey, it works only while the AI is at work and for a minute after.
 
 **Look only:** turn on "Look, but do not touch" in the tray menu or the Console (`control_guard.look_only` in `config.json`), and the AI sees the screen and reads files, documents and web pages, but changes nothing: no input, windows, programs, commands or files, and nothing in the browser.
 
@@ -197,7 +198,7 @@ Read before you rely on it: [security model][docs-security] · [known limitation
 1. **Your AI client calls `deskuse`,** over stdio or over HTTPS with an OAuth token.
 2. **The server checks first:** emergency stop, your recent input, the target window, the element, the policy.
 3. **To find a control,** it asks UI Automation for the words, then looks for them in the pixels with Windows OCR. **To see,** it captures the screen, blacks out sensitive windows, reads the controls, adds OCR text if needed and numbers each element.
-4. **To act,** it tries a UI Automation action, then a message to the control, then real mouse and keyboard input.
+4. **To act,** it tries a UI Automation action, then a message to the control, then real mouse and keyboard input. In the background it leaves out the last of these.
 5. **It reports back** when the screen is at rest: the result, what was hit, what changed, and a fresh screenshot. More: [how it works][docs-how].
 
 On the PC it was measured on, an observation takes 35 to 45 ms (115 to 135 in 2.1.1), and the picture after an action 21 to 25 ms once the screen is at rest (63 in 2.1.1).
@@ -230,7 +231,7 @@ Where the others are stronger: Windows-MCP is the established Windows server wit
 Yes, through remote mode: your PC gets a `*.ts.net/mcp` address, protected by OAuth 2.1 and a pairing code, and you add it under **Settings → Connectors → + Custom** in Gemini web (then usable on web and mobile). Google's help page lists US / 18+ / personal account / History on / English; as of Dec 2026 some personal accounts outside the US also see the custom connector UI, so check your own Gemini Settings menu. The way through the Gemini app itself has not been tested end to end yet.
 
 **Can I watch what the AI does, and use my PC meanwhile?**
-You can watch: its pointer and the status pill show what it does on the desktop. You share one mouse and one keyboard with it: your input pauses it while it acts, and between two actions the next one waits until you have been still for 1.5 seconds, or fails after about four. [Staying in control][docs-control].
+Yes. Its pointer and the status pill show what it does on the desktop. Ask it to work [in the background][docs-background], and it uses a window behind yours while the mouse and the keyboard stay with you. Otherwise you share them: your input pauses it while it acts, and between two actions the next one waits until you have been still for 1.5 seconds, or fails after about four. [Staying in control][docs-control].
 
 **Does the AI need a screenshot before every click?**
 No. It can name the control and gets a fresh screenshot back. An icon without a name still needs one first.
@@ -286,6 +287,7 @@ Released under the [MIT License](LICENSE). Third-party components are listed in 
 [docs-smartscreen]: https://huuufu.github.io/deskuse/help/smartscreen/
 [docs-remote]: https://huuufu.github.io/deskuse/guides/remote-access/
 [docs-strict]: https://huuufu.github.io/deskuse/guides/strict-approvals/
+[docs-background]: https://huuufu.github.io/deskuse/guides/work-in-background/
 [docs-chrome]: https://huuufu.github.io/deskuse/guides/chrome-cdp/
 [docs-chrome-ext]: https://huuufu.github.io/deskuse/guides/chrome-extension/
 [docs-vm]: https://huuufu.github.io/deskuse/guides/run-in-a-vm/

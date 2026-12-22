@@ -52,7 +52,7 @@ DeskUse ist ein Open-Source-**MCP-Server für Computer Use unter Windows**: für
 - **Die KI benennt ein Steuerelement, statt es in einem Screenshot zu suchen.** Sie sendet `click` mit `find: "Save"`. Passen mehrere Steuerelemente gleich gut, bekommt sie eine Liste und rät nicht.
 - **Das Bild kommt, wenn der Bildschirm ruht.** Eine Aktion liefert einen Screenshot, sobald sich der Bildschirm nicht mehr ändert, mit der Angabe, was getroffen wurde und was sich geändert hat.
 - **Du siehst, was die KI tut.** Sie hat einen eigenen Zeiger mit sanftem Licht und den Worten „Controlling the pointer“. Ein Rahmen markiert ihr Ziel, und eine Statusanzeige sagt, was gerade passiert.
-- **Du übernimmst, indem du die Maus anfasst.** Deine Eingabe pausiert die KI, während sie klickt oder tippt, und die Statusanzeige bietet dann „Resume“ (fortsetzen) und „Stop“ an.
+- **Du übernimmst, indem du die Maus anfasst.** Deine Eingabe pausiert die KI, während sie im Fenster im Vordergrund klickt oder tippt, und die Statusanzeige bietet dann „Resume“ (fortsetzen) und „Stop“ an.
 - **Schließt die Windows-Lücke (Dez. 2026):** Das in die Desktop-Apps von Claude und ChatGPT eingebaute Computer Use übernimmt den Mauszeiger im Vordergrund; die CLI von Claude Code hat kein GUI-Computer-Use; Windows-MCP verlangt Python 3.14+ und `uv`.
 - **Eine einzelne native Rust-`.exe`:** ohne Python oder Node.js. Die mitgelieferte `deskuse-tsfunnel.exe` fügt eine `*.ts.net`-HTTPS-Adresse mit OAuth 2.1 und 6-stelligem Kopplungscode hinzu.
 - **Mehrsprachige Oberfläche:** Englisch, vereinfachtes Chinesisch und Japanisch, die Chrome-Erweiterung in acht Sprachen. Was das Modell liest, ist nur Englisch.
@@ -137,6 +137,7 @@ Bei den meisten lokalen Clients gehört dieser Block in die MCP-Konfigurationsda
 |---|---|---|
 | **Sehen** | Einen Screenshot mit nummerierten Elementen (`observe`), ein Steuerelement anhand seiner Beschriftung (`find`), den Text eines Fensters (`read`), einen kleinen Ausschnitt vergrößert (`zoom`), die Liste der Fenster | Ein Screenshot nummeriert bis zu 120 Elemente des Fensters im Vordergrund oder des Zielfensters; `find` sucht darüber hinaus. Die Windows-OCR hilft, wenn eine App wenige Steuerelemente bereitstellt, offline, in deinen installierten Sprachen. Setzt einen entsperrten Desktop voraus. |
 | **Handeln** | Klicken, Tippen, Scrollen, Ziehen oder den Zeiger ruhen lassen, auf einem Steuerelement, das per Beschriftung, Nummer oder Position angegeben ist; Tastenkombinationen, Fenster, Zwischenablage (Text und Dateien), Apps starten | `role`, `near` („Delete“ neben „Invoice 42“) und `nth` unterscheiden ähnliche Steuerelemente. UI Automation wird zuerst versucht, daher bewegen viele Aktionen deinen Mauszeiger nicht. |
+| **Im Hintergrund arbeiten** | Ein Fenster hinter deinem benutzen (`background: true`), während du in einem anderen arbeitest und Maus, Tastatur und Fokus behältst | Nenne im Prompt das Fenster und schreibe „im Hintergrund“ dazu, oder mach es in den Einstellungen zum Standard. Deine Eingabe pausiert die KI dort nicht, die Tastenkombination zum Stoppen funktioniert weiterhin. Ziehen, Rechtsklicks und manche Menüs brauchen das Fenster im Vordergrund, und ein Browser, den andere Fenster ganz verdecken, aktualisiert sein Bild nicht mehr. [Anleitung][docs-background]. |
 | **Warten und wiederholen** | Auf ein Steuerelement, ein Fenster, einen fertigen Download oder einen ruhenden Bildschirm warten; bis zu 50 Schritte in einem `batch` ausführen; sie als Rezept behalten | Was nicht rechtzeitig eintritt, endet mit `TIMEOUT`. Ein Rezept nimmt keine Elementnummern oder Screenshot-Koordinaten an und keinen Text, der wie ein Geheimnis aussieht. |
 | **Dir zeigen und dich fragen** | Auf etwas zeigen (`point`), eine Zeile in der Statusanzeige einblenden (`notify`), für ein Passwort oder ein CAPTCHA an dich übergeben (`request_human`) | `point` klickt nichts an. Nach `request_human` macht die KI erst weiter, wenn du die Kontrolle zurückgibst. |
 | **Shell** | Sitzungen in PowerShell, `pwsh` und `cmd` | Mit den Rechten deines Windows-Kontos. |
@@ -145,7 +146,7 @@ Bei den meisten lokalen Clients gehört dieser Block in die MCP-Konfigurationsda
 | **Browser** | In Chrome Tabs auflisten, eine Adresse öffnen, Seitentext lesen | Nur ein Chrome, das du mit einem Debugging-Port startest; Chrome 136 und neuer öffnen diesen Port nur für ein separates Profil – also nicht dein alltägliches Chrome (dafür siehe die nächste Zeile). Ungetestet. [Anleitung][docs-chrome]. |
 | **Dein Chrome** | In deinem alltäglichen, angemeldeten Chrome im Hintergrund öffnen, lesen, klicken, tippen, Formulare ausfüllen und Screenshots machen | Braucht die DeskUse-Erweiterung (ab 2.1.0): aus, bis du `deskuse.exe chrome-install` ausführst und die Erweiterung in Chrome lädst (Entwicklermodus, „Entpackte Erweiterung laden“). Funktioniert nur in Tabs der Tabgruppe „DeskUse“; Banking-, Zahlungs- und Krypto-Börsen-Seiten sowie Passwortfelder werden abgelehnt; JavaScript ausführen bleibt aus, bis du es einschaltest. Auf einem PC mit Chrome 158 getestet. [Anleitung][docs-chrome-ext]. |
 
-Standardmäßig sieht der Client ein einziges Tool, `deskuse`; es einmal zuzulassen heißt also, jede Aktion zuzulassen, Shell-Befehle eingeschlossen. Mit `--full-tools` listet der Server 41 Tools auf: `deskuse` plus 40 feingranulare ([Referenz][docs-tools]). Ein `batch` aus mehreren Schritten endet standardmäßig mit einem Screenshot und dem Titel des Fensters im Vordergrund, auch wenn kein Schritt den Bildschirm betrifft.
+Standardmäßig sieht der Client ein einziges Tool, `deskuse`; es einmal zuzulassen heißt also, jede Aktion zuzulassen, Shell-Befehle eingeschlossen. Mit `--full-tools` listet der Server 41 Tools auf: `deskuse` plus 40 feingranulare ([Referenz][docs-tools]). Ein `batch` aus mehreren Schritten endet standardmäßig mit einem Bild davon, wozu der letzte Schritt geführt hat; geht es nur um Dateien und Befehle, gibt es kein Bild, aber weiterhin den Titel des Fensters im Vordergrund.
 
 ## Sicherheit
 
@@ -179,11 +180,11 @@ Das sind die Standardeinstellungen ([vollständige Tabelle][docs-defaults]).
 - **Die Chrome-Erweiterung handelt als du.** Nach der Installation kann jeder verbundene KI-Client, auch Remote-Clients, in den DeskUse-Tabs die Websites nutzen, bei denen dein Chrome-Profil angemeldet ist. Standardmäßig läuft dort ein Klick auf „Pay“ oder „Send“ ohne Rückfrage, wie auf dem Desktop. [Was abgelehnt wird][docs-chrome-ext].
 - **Prompt Injection.** Text auf dem Bildschirm, auf Webseiten und in Dateien kann versuchen, dem Modell Anweisungen zu geben. Der Server kennzeichnet Bildschirm- und Webtext für den Client als nicht vertrauenswürdigen Inhalt, Dateiinhalte und Shell-Ausgaben dagegen nicht: eine Risikominderung, keine Garantie.
 
-**Was du siehst:** Während die KI auf dem Desktop arbeitet, zeichnet DeskUse ihren Zeiger, einen Rahmen um ihr Ziel, ein Leuchten an den Bildschirmrändern und die Statusanzeige. Nur die Schaltflächen der Statusanzeige nehmen Klicks an. Die Screenshots der KI enthalten diese Einblendung nicht. Shell-, Datei-, Dokument- und Browser-Aktionen werden nicht angezeigt.
+**Was du siehst:** Während die KI auf dem Desktop arbeitet, zeichnet DeskUse ihren Zeiger, einen Rahmen um ihr Ziel, ein Leuchten an den Bildschirmrändern und die Statusanzeige; arbeitet sie im Hintergrund, nur die Statusanzeige. Nur die Schaltflächen der Statusanzeige nehmen Klicks an. Die Screenshots der KI enthalten diese Einblendung nicht. Shell-, Datei-, Dokument- und Browser-Aktionen werden nicht angezeigt.
 
-**Übernehmen:** Benutzt du Maus oder Tastatur, während die KI klickt, tippt, scrollt oder zieht, pausiert sie. Nach zehn Sekunden ohne deine Eingabe, die die Statusanzeige herunterzählt, geht die Kontrolle an sie zurück (`control_guard.resume_after_idle_sec` in `config.json`; 0 schaltet das ab). Unterbrichst du sie innerhalb der nächsten 30 Sekunden erneut, wartet sie, bis du „Resume“ drückst.
+**Übernehmen:** Benutzt du Maus oder Tastatur, während die KI klickt, tippt, scrollt oder zieht, pausiert sie. Nach zehn Sekunden ohne deine Eingabe, die die Statusanzeige herunterzählt, geht die Kontrolle an sie zurück (`control_guard.resume_after_idle_sec` in `config.json`; 0 schaltet das ab). Unterbrichst du sie innerhalb der nächsten 30 Sekunden erneut, wartet sie, bis du „Resume“ drückst. Was sie im Hintergrund tut, wird nicht pausiert: Stoppe sie stattdessen.
 
-**Stoppen:** Drücke **Strg+Alt+F12** oder nutze „Stop“ in der Konsole oder „Emergency stop“ (Not-Stopp) im Tray-Menü. Die KI hält in jeder App an, die DeskUse auf diesem Desktop nutzt, bis du in der Konsole, im Tray-Menü oder in der Statusanzeige „Resume“ drückst; die Statusanzeige erscheint wieder, wenn die KI weitermachen will. Belegt ein anderes Programm die Tastenkombination, funktioniert sie nur, während die KI arbeitet.
+**Stoppen:** Drücke **Strg+Alt+F12** oder nutze „Stop“ in der Konsole oder „Emergency stop“ (Not-Stopp) im Tray-Menü. Die KI hält in jeder App an, die DeskUse auf diesem Desktop nutzt, bis du in der Konsole, im Tray-Menü oder in der Statusanzeige „Resume“ drückst; die Statusanzeige erscheint wieder, wenn die KI weitermachen will. Belegt ein anderes Programm die Tastenkombination, funktioniert sie nur, während die KI arbeitet, und eine Minute danach.
 
 **Nur ansehen:** Schalte „Look, but do not touch“ im Tray-Menü oder in der Konsole ein (`control_guard.look_only` in `config.json`): Die KI sieht dann den Bildschirm und liest Dateien, Dokumente und Webseiten, ändert aber nichts. Eingaben, Fensteränderungen, Programmstarts, Befehle, Schreibzugriffe auf Dateien und Aktionen im Browser werden abgelehnt.
 
@@ -201,7 +202,7 @@ Lies das, bevor du dich darauf verlässt: [Sicherheitsmodell][docs-security] · 
 1. **Dein KI-Client ruft `deskuse` auf**, über stdio oder über HTTPS mit einem OAuth-Token.
 2. **Der Server prüft zuerst:** Not-Stopp, deine letzten Eingaben, das Zielfenster, das Element, die Richtlinie.
 3. **Um ein Steuerelement zu finden,** fragt er UI Automation nach den Wörtern und sucht sie dann mit der Windows-OCR in den Pixeln. **Zum Sehen** nimmt er den Bildschirm auf, schwärzt sensible Fenster, liest die Steuerelemente, ergänzt bei Bedarf OCR-Text und nummeriert jedes Element.
-4. **Zum Handeln** versucht er eine UI-Automation-Aktion, dann eine Nachricht an das Steuerelement, dann echte Maus- und Tastatureingaben.
+4. **Zum Handeln** versucht er eine UI-Automation-Aktion, dann eine Nachricht an das Steuerelement, dann echte Maus- und Tastatureingaben. Im Hintergrund entfällt dieser letzte Weg.
 5. **Er meldet sich zurück,** wenn der Bildschirm ruht: mit dem Ergebnis, was getroffen wurde, was sich geändert hat und einem neuen Screenshot. Mehr: [Funktionsweise][docs-how].
 
 Auf dem PC, auf dem gemessen wurde, dauert eine Beobachtung 35 bis 45 ms (115 bis 135 in 2.1.1) und das Bild nach einer Aktion 21 bis 25 ms, sobald der Bildschirm ruht (63 in 2.1.1).
@@ -234,7 +235,7 @@ Wo die anderen stärker sind: Windows-MCP ist der etablierte Windows-Server mit 
 Ja, über den Remote-Modus: Dein PC bekommt eine `*.ts.net/mcp`-Adresse, geschützt durch OAuth 2.1 und einen Kopplungscode, und du fügst sie in Gemini im Web unter **Settings → Connectors → + Custom** hinzu (danach im Web und mobil nutzbar). Googles Hilfeseite nennt USA / ab 18 / privates Konto / Verlauf („History“) eingeschaltet / Englisch; Stand Dez. 2026 sehen auch einige private Konten außerhalb der USA die Oberfläche für benutzerdefinierte Connectors, prüfe also dein eigenes Gemini-Einstellungsmenü. Der Weg über die Gemini-App selbst wurde noch nicht End-to-End getestet.
 
 **Kann ich zusehen, was die KI tut, und meinen PC währenddessen benutzen?**
-Zusehen kannst du: Ihr Zeiger und die Statusanzeige zeigen, was sie auf dem Desktop tut. Ihr teilt euch eine Maus und eine Tastatur: Deine Eingabe pausiert sie, während sie handelt, und zwischen zwei Aktionen wartet die nächste, bis du 1,5 Sekunden lang nichts angefasst hast, oder schlägt nach etwa vier Sekunden fehl. [Die Kontrolle behalten][docs-control].
+Ja. Ihr Zeiger und die Statusanzeige zeigen, was sie auf dem Desktop tut. Lass sie [im Hintergrund][docs-background] arbeiten, dann benutzt sie ein Fenster hinter deinem, und Maus und Tastatur bleiben bei dir. Sonst teilt ihr sie euch: Deine Eingabe pausiert sie, während sie handelt, und zwischen zwei Aktionen wartet die nächste, bis du 1,5 Sekunden lang nichts angefasst hast, oder schlägt nach etwa vier Sekunden fehl. [Die Kontrolle behalten][docs-control].
 
 **Braucht die KI vor jedem Klick einen Screenshot?**
 Nein. Sie kann das Steuerelement benennen und bekommt einen neuen Screenshot zurück. Ein Symbol ohne Namen braucht weiterhin erst einen.
@@ -290,6 +291,7 @@ Veröffentlicht unter der [MIT-Lizenz](LICENSE). Komponenten von Drittanbietern 
 [docs-smartscreen]: https://huuufu.github.io/deskuse/help/smartscreen/
 [docs-remote]: https://huuufu.github.io/deskuse/guides/remote-access/
 [docs-strict]: https://huuufu.github.io/deskuse/guides/strict-approvals/
+[docs-background]: https://huuufu.github.io/deskuse/guides/work-in-background/
 [docs-chrome]: https://huuufu.github.io/deskuse/guides/chrome-cdp/
 [docs-chrome-ext]: https://huuufu.github.io/deskuse/guides/chrome-extension/
 [docs-vm]: https://huuufu.github.io/deskuse/guides/run-in-a-vm/

@@ -52,7 +52,7 @@ DeskUse es un **servidor MCP de *computer use* para Windows** de código abierto
 - **Nombra el control en lugar de buscarlo en una captura.** La IA dice `click` con `find: "Save"`. Si varios controles encajan igual de bien, recibe una lista y no adivina.
 - **La imagen llega cuando la pantalla está quieta.** Una acción devuelve una captura cuando la pantalla deja de cambiar, e indica qué se ha tocado y qué ha cambiado.
 - **Ves lo que hace la IA.** Tiene su propio puntero, con una luz suave y las palabras «Controlling the pointer». Un marco señala su objetivo y un indicador de estado dice qué está pasando.
-- **Tomas el control al tocar el mouse.** Tu entrada pausa a la IA mientras hace clic o escribe, y el indicador muestra entonces «Resume» (reanudar) y «Stop» (parar).
+- **Tomas el control al tocar el mouse.** Tu entrada pausa a la IA mientras hace clic o escribe en la ventana en primer plano, y el indicador muestra entonces «Resume» (reanudar) y «Stop» (parar).
 - **Cubre el hueco de Windows (diciembre de 2026):** el computer use integrado en las apps de escritorio de Claude y ChatGPT se adueña del cursor en primer plano; la CLI de Claude Code no tiene computer use con interfaz gráfica; Windows-MCP requiere Python 3.14+ y `uv`.
 - **Un solo `.exe` nativo en Rust:** sin Python ni Node.js. El `deskuse-tsfunnel.exe` incluido añade una dirección HTTPS `*.ts.net` con OAuth 2.1 y un código de emparejamiento de 6 dígitos.
 - **Interfaz en varios idiomas:** inglés, chino simplificado y japonés; la extensión de Chrome, en ocho idiomas. Lo que lee el modelo está solo en inglés.
@@ -137,6 +137,7 @@ La mayoría de los clientes locales aceptan este bloque en su archivo de configu
 |---|---|---|
 | **Ver** | Una captura de pantalla con los elementos numerados (`observe`), un control por lo que dice (`find`), el texto de una ventana (`read`), una parte pequeña ampliada (`zoom`), la lista de ventanas | Una captura numera hasta 120 elementos de la ventana en primer plano o de la ventana de destino; `find` busca más allá. El OCR de Windows ayuda cuando una aplicación expone pocos controles, sin conexión, en los idiomas que tengas instalados. Requiere el escritorio desbloqueado. |
 | **Actuar** | Hacer clic, escribir, desplazarse, arrastrar o dejar el puntero sobre un control indicado por lo que dice, por número o por posición; atajos de teclado, ventanas, portapapeles (texto y archivos), abrir aplicaciones | `role`, `near` («Delete» cerca de «Invoice 42») y `nth` distinguen controles parecidos. Se intenta primero UI Automation, así que muchas acciones no mueven tu puntero. |
+| **Trabajar en segundo plano** | Usar una ventana que está detrás de la tuya (`background: true`) mientras trabajas en otra y conservas el mouse, el teclado y el foco | Nombra la ventana y di «en segundo plano» en tu mensaje, o haz que sea lo predeterminado en los ajustes. Ahí tu entrada no pausa a la IA; el atajo de parada sigue funcionando. Arrastrar, hacer clic derecho y algunos menús necesitan la ventana en primer plano, y un navegador que otras ventanas tapan por completo deja de dibujar. [Guía][docs-background]. |
 | **Esperar y repetir** | Esperar un control, una ventana, una descarga terminada o una pantalla quieta; ejecutar hasta 50 pasos en un `batch`; guardarlos como receta | Lo que no ocurre a tiempo termina con `TIMEOUT`. Una receta no admite números de elemento ni coordenadas de captura, ni texto que parezca un secreto. |
 | **Mostrarte y pedirte** | Señalar algo (`point`), mostrar una línea en el indicador de estado (`notify`), cederte el control para una contraseña o un CAPTCHA (`request_human`) | `point` no hace clic en nada. Después de `request_human`, la IA solo sigue cuando le devuelves el control. |
 | **Shell** | Sesiones de PowerShell, `pwsh` y `cmd` | Con los permisos de tu cuenta de Windows. |
@@ -145,7 +146,7 @@ La mayoría de los clientes locales aceptan este bloque en su archivo de configu
 | **Navegador** | Listar pestañas, abrir una dirección, leer el texto de la página en Chrome | Solo en un Chrome que inicies con un puerto de depuración, que Chrome 136 y posteriores solo abren para un perfil aparte: no es tu Chrome de todos los días (para eso, mira la fila siguiente). Sin probar. [Guía][docs-chrome]. |
 | **Tu Chrome** | Abrir, leer, hacer clic, escribir, rellenar formularios y hacer capturas de pantalla en tu Chrome de todos los días, con la sesión iniciada, en segundo plano | Requiere la extensión de DeskUse (2.1.0 o posterior): está desactivada hasta que ejecutes `deskuse.exe chrome-install` y cargues la extensión en Chrome (Modo de desarrollador, «Cargar descomprimida»). Solo funciona en las pestañas del grupo de pestañas «DeskUse»; se rechazan los sitios de banca, de pagos y de casas de cambio de criptomonedas y los campos de contraseña; ejecutar JavaScript sigue desactivado salvo que lo actives. Probado en un solo PC con Chrome 158. [Guía][docs-chrome-ext]. |
 
-De forma predeterminada, el cliente ve una sola herramienta, `deskuse`, así que permitirla una vez permite todas las acciones, incluidos los comandos de shell. Con `--full-tools`, el servidor ofrece 41 herramientas: `deskuse` y otras 40 más específicas ([referencia][docs-tools]). Un `batch` de pasos termina, de forma predeterminada, con una captura de pantalla y el título de la ventana en primer plano, aunque ningún paso toque la pantalla.
+De forma predeterminada, el cliente ve una sola herramienta, `deskuse`, así que permitirla una vez permite todas las acciones, incluidos los comandos de shell. Con `--full-tools`, el servidor ofrece 41 herramientas: `deskuse` y otras 40 más específicas ([referencia][docs-tools]). Un `batch` de pasos termina, de forma predeterminada, con una captura de lo que ha producido el último paso; si solo hay archivos y comandos, no devuelve captura, pero sí el título de la ventana en primer plano.
 
 ## Seguridad
 
@@ -179,11 +180,11 @@ Estos son los valores predeterminados ([tabla completa][docs-defaults]).
 - **La extensión de Chrome actúa como tú.** Una vez instalada, todos los clientes de IA conectados, también los remotos, pueden usar los sitios en los que el perfil de tu Chrome tiene la sesión iniciada, en las pestañas de DeskUse. De forma predeterminada, un clic en «Pay» o «Send» allí se ejecuta sin preguntar, igual que en el escritorio. [Qué rechaza][docs-chrome-ext].
 - **Inyección de prompts.** El texto de la pantalla, de las páginas web y de los archivos puede intentar dar instrucciones al modelo. El servidor marca el texto de la pantalla y de la web como contenido no fiable para el cliente, pero no el contenido de los archivos ni la salida de los comandos de shell: es una mitigación, no una garantía.
 
-**Lo que ves:** mientras la IA trabaja en el escritorio, DeskUse dibuja su puntero, un marco alrededor de su objetivo, una luz en los bordes de la pantalla y el indicador de estado. Solo los botones del indicador reciben clics. Las capturas de la IA no contienen esta superposición. Las acciones de shell, archivos, documentos y navegador no se muestran.
+**Lo que ves:** mientras la IA trabaja en el escritorio, DeskUse dibuja su puntero, un marco alrededor de su objetivo, una luz en los bordes de la pantalla y el indicador de estado; cuando trabaja en segundo plano, solo el indicador. Solo los botones del indicador reciben clics. Las capturas de la IA no contienen esta superposición. Las acciones de shell, archivos, documentos y navegador no se muestran.
 
-**Tomar el control:** usa el mouse o el teclado mientras la IA hace clic, escribe, se desplaza o arrastra, y se pausará. Tras diez segundos sin entrada tuya, que el indicador cuenta hacia atrás, el control vuelve a ella (`control_guard.resume_after_idle_sec` en `config.json`; 0 lo desactiva). Si la interrumpes otra vez en los 30 segundos siguientes, espera hasta que pulses «Resume».
+**Tomar el control:** usa el mouse o el teclado mientras la IA hace clic, escribe, se desplaza o arrastra, y se pausará. Tras diez segundos sin entrada tuya, que el indicador cuenta hacia atrás, el control vuelve a ella (`control_guard.resume_after_idle_sec` en `config.json`; 0 lo desactiva). Si la interrumpes otra vez en los 30 segundos siguientes, espera hasta que pulses «Resume». Lo que hace en segundo plano no se pausa: para interrumpirla, detenla.
 
-**Detenerlo:** pulsa **Ctrl+Alt+F12**, o usa «Stop» en la Consola o «Emergency stop» (parada de emergencia) en la bandeja. La IA se detiene en todas las aplicaciones que usan DeskUse en este escritorio, hasta que pulses «Resume» en la Consola, en la bandeja o en el indicador de estado, que vuelve a aparecer cuando la IA intenta continuar. Si otro programa ocupa el atajo de teclado, este solo funciona mientras la IA está trabajando.
+**Detenerlo:** pulsa **Ctrl+Alt+F12**, o usa «Stop» en la Consola o «Emergency stop» (parada de emergencia) en la bandeja. La IA se detiene en todas las aplicaciones que usan DeskUse en este escritorio, hasta que pulses «Resume» en la Consola, en la bandeja o en el indicador de estado, que vuelve a aparecer cuando la IA intenta continuar. Si otro programa ocupa el atajo de teclado, este solo funciona mientras la IA está trabajando y durante el minuto siguiente.
 
 **Solo mirar:** activa «Look, but do not touch» en el menú de la bandeja o en la Consola (`control_guard.look_only` en `config.json`), y la IA ve la pantalla y lee archivos, documentos y páginas web, pero no cambia nada: no usa el mouse ni el teclado, no modifica ventanas ni archivos, no abre programas, no ejecuta comandos y no actúa en el navegador.
 
@@ -201,7 +202,7 @@ Lee esto antes de confiar en él: [modelo de seguridad][docs-security] · [limit
 1. **Tu cliente de IA llama a `deskuse`,** por stdio o por HTTPS con un token de OAuth.
 2. **El servidor comprueba primero:** la parada de emergencia, tu entrada reciente, la ventana de destino, el elemento y la política.
 3. **Para encontrar un control,** pregunta a UI Automation por las palabras y después las busca en los píxeles con el OCR de Windows. **Para ver,** captura la pantalla, tapa en negro las ventanas sensibles, lee los controles, agrega texto de OCR si hace falta y numera cada elemento.
-4. **Para actuar,** intenta una acción de UI Automation, luego un mensaje al control y, por último, entrada real de mouse y teclado.
+4. **Para actuar,** intenta una acción de UI Automation, luego un mensaje al control y, por último, entrada real de mouse y teclado. En segundo plano prescinde de esto último.
 5. **Devuelve la respuesta** cuando la pantalla está quieta: el resultado, qué se ha tocado, qué ha cambiado y una captura nueva. Más: [cómo funciona][docs-how].
 
 En el PC en el que se midió, una observación tarda de 35 a 45 ms (de 115 a 135 en la 2.1.1), y la imagen posterior a una acción, de 21 a 25 ms una vez que la pantalla está quieta (63 en la 2.1.1).
@@ -234,7 +235,7 @@ En qué destacan los demás: Windows-MCP es el servidor para Windows consolidado
 Sí, mediante el modo remoto: tu PC obtiene una dirección `*.ts.net/mcp`, protegida con OAuth 2.1 y un código de emparejamiento, y la agregas en **Settings → Connectors → + Custom** en Gemini web (después se puede usar en la web y en el móvil). La página de ayuda de Google indica EE. UU. / 18 años o más / cuenta personal / historial activado / inglés; a fecha de diciembre de 2026, algunas cuentas personales de fuera de EE. UU. también ven la interfaz de conectores personalizados, así que revisa el menú de ajustes de tu Gemini. El flujo con la propia app de Gemini todavía no se ha probado de extremo a extremo.
 
 **¿Puedo ver lo que hace la IA y usar mi PC mientras tanto?**
-Puedes verlo: su puntero y el indicador de estado muestran lo que hace en el escritorio. Compartes con ella un mouse y un teclado: tu entrada la pausa mientras actúa y, entre dos acciones, la siguiente espera hasta que lleves 1,5 segundos sin tocar nada, o falla al cabo de unos cuatro. [Mantener el control][docs-control].
+Sí. Su puntero y el indicador de estado muestran lo que hace en el escritorio. Pídele que trabaje [en segundo plano][docs-background] y usará una ventana detrás de la tuya, mientras el mouse y el teclado siguen siendo tuyos. Si no, los compartes con ella: tu entrada la pausa mientras actúa y, entre dos acciones, la siguiente espera hasta que lleves 1,5 segundos sin tocar nada, o falla al cabo de unos cuatro. [Mantener el control][docs-control].
 
 **¿Necesita la IA una captura de pantalla antes de cada clic?**
 No. Puede nombrar el control y recibe una captura nueva. Un icono sin nombre sigue necesitando una antes.
@@ -290,6 +291,7 @@ Se publica con la [licencia MIT](LICENSE). Los componentes de terceros se enumer
 [docs-smartscreen]: https://huuufu.github.io/deskuse/help/smartscreen/
 [docs-remote]: https://huuufu.github.io/deskuse/guides/remote-access/
 [docs-strict]: https://huuufu.github.io/deskuse/guides/strict-approvals/
+[docs-background]: https://huuufu.github.io/deskuse/guides/work-in-background/
 [docs-chrome]: https://huuufu.github.io/deskuse/guides/chrome-cdp/
 [docs-chrome-ext]: https://huuufu.github.io/deskuse/guides/chrome-extension/
 [docs-vm]: https://huuufu.github.io/deskuse/guides/run-in-a-vm/
