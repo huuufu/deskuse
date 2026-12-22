@@ -286,7 +286,12 @@ impl ToolRegistry {
         let settled = tokio::task::spawn_blocking(move || {
             wait_until_at_rest(&before, patience, || runtime.ensure_may_go_on().is_ok())
         });
-        settled.await.ok().flatten()
+        let settled = settled.await.ok().flatten();
+        if settled.is_none() {
+            // It had no picture yet, or has none at all.
+            tokio::time::sleep(desktop::without_looking(patience)).await;
+        }
+        settled
     }
 
     /// Wait until a window that is covered looks different, or stays as it is for `rest` ms.
@@ -695,14 +700,16 @@ impl ToolRegistry {
     }
 
     /// After a program was started in the background: its window goes behind the one the person
-    /// uses, and the focus goes back there when the program has taken it.
+    /// uses, and the focus goes back there when the program has taken it. Nothing is in the
+    /// window yet, so what it looks like now is kept as after an action.
     pub(super) async fn put_behind(&self, window: &WindowInfo, works: WorksBehind) {
         let hwnd = window.hwnd;
-        let _ = tokio::task::spawn_blocking(move || {
+        let look = tokio::task::spawn_blocking(move || {
             works.with(hwnd);
-            put_behind(hwnd)
-        })
-        .await;
+            put_behind(hwnd);
+            Look::at(hwnd)
+        });
+        *self.before.lock() = look.await.ok();
     }
 }
 

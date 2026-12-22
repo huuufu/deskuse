@@ -123,6 +123,14 @@ fn notches_arg(args: &Value) -> i32 {
     amount.unwrap_or(NOTCHES) as i32
 }
 
+/// How long the effect of an action is waited for where nobody can see it.
+pub(super) fn without_looking(patience: Patience) -> Duration {
+    Duration::from_millis(match patience {
+        Patience::BetweenSteps => 80,
+        Patience::AfterClick | Patience::AfterInput => 180,
+    })
+}
+
 /// What the picture after an action shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct View {
@@ -981,11 +989,7 @@ impl ToolRegistry {
             .flatten();
         }
         if settled.is_none() {
-            let ms = match patience {
-                Patience::BetweenSteps => 80,
-                Patience::AfterClick | Patience::AfterInput => 180,
-            };
-            tokio::time::sleep(Duration::from_millis(ms)).await;
+            tokio::time::sleep(without_looking(patience)).await;
         }
         settled
     }
