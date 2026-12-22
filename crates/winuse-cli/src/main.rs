@@ -520,10 +520,15 @@ async fn main() -> Result<()> {
                 },
             ));
             let listening = Arc::clone(&settings);
+            // Not on the thread that asks: the input hooks are there. And one after the other:
+            // "the file has changed" and "look only" often come together, and the second one
+            // must have the last word when the file could not be written.
+            let (say, said) = std::sync::mpsc::channel();
+            std::thread::Builder::new()
+                .name("deskuse-settings".into())
+                .spawn(move || said.into_iter().for_each(|word| listening.heard(word)))?;
             runtime.install_settings_reader(move |word| {
-                let settings = Arc::clone(&listening);
-                // Not on the thread that asks: the input hooks are there.
-                std::thread::spawn(move || settings.heard(word));
+                let _ = say.send(word);
             });
 
             let _guards = if !no_guards {
