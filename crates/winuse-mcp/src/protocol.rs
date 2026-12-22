@@ -36,6 +36,18 @@ pub struct JsonRpcRequest {
 }
 
 impl JsonRpcRequest {
+    /// Read one request, which may be a part of a batch. What is none gets the answer that is
+    /// returned instead.
+    pub fn read(message: Value) -> Result<Self, JsonRpcResponse> {
+        let id = message.get("id").cloned();
+        if id == Some(Value::Null) {
+            let why = "Invalid Request: 'id' must not be null";
+            return Err(JsonRpcResponse::err(id, -32600, why));
+        }
+        serde_json::from_value(message)
+            .map_err(|e| JsonRpcResponse::err(id, -32600, format!("Invalid Request: {e}")))
+    }
+
     pub fn is_tool_call(&self) -> bool {
         self.id.is_some() && self.method == "tools/call"
     }

@@ -184,6 +184,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A password manager that is open behind other windows no longer leaves a black
   hole in every screenshot: a sensitive window is hidden only where it shows.
   Its menus and windows without a title are hidden now too.
+- stdio: several requests in one line (a JSON-RPC batch, part of protocol
+  version 2025-03-26) are answered. They got a single error without an id.
 - The emergency-stop hotkey could fail while an action was running. The keyboard
   hook answered every key press of the person by releasing the modifier keys, and
   so took Ctrl and Alt out of Ctrl+Alt+F12.

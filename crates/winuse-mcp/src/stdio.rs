@@ -1,7 +1,11 @@
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
+use serde::Serialize;
+use serde_json::Value;
 use tokio::io::{self, AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
@@ -9,6 +13,74 @@ use crate::protocol::{JsonRpcRequest, JsonRpcResponse, McpDispatcher};
 
 /// The one client of this transport.
 const CLIENT: &str = "";
+
+/// What goes back for one line.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Answer {
+    One(JsonRpcResponse),
+    /// For several requests in one line, a batch.
+    Several(Vec<JsonRpcResponse>),
+}
+
+/// The answer to one line when it is ready, `None` when nobody expects one.
+type Answering = Pin<Box<dyn Future<Output = Option<Answer>> + Send>>;
+
+/// Take in one line. What is left to do is returned, and whether that is a tool call, which
+/// has to wait for its turn.
+fn take_in(dispatcher: &McpDispatcher, line: &[u8]) -> (Answering, bool) {
+    let refuse = |code: i32, why: String| -> (Answering, bool) {
+        let answer = Answer::One(JsonRpcResponse::err(None, code, why));
+        (Box::pin(std::future::ready(Some(answer))), false)
+    };
+    let requests = match serde_json::from_slice(line) {
+        Ok(Value::Array(requests)) => requests,
+        Ok(request) => {
+            return match JsonRpcRequest::read(request) {
+                Ok(request) => {
+                    let is_call = request.is_tool_call();
+                    let answer = dispatcher.accept(CLIENT, request);
+                    (Box::pin(async { answer.await.map(Answer::One) }), is_call)
+                }
+                Err(answer) => (
+                    Box::pin(std::future::ready(Some(Answer::One(answer)))),
+                    false,
+                ),
+            };
+        }
+        Err(e) => return refuse(-32700, format!("Parse error: {e}")),
+    };
+    let is_start = |r: &Value| r.get("method").and_then(Value::as_str) == Some("initialize");
+    if requests.is_empty() {
+        return refuse(-32600, "Invalid Request: empty JSON-RPC batch".into());
+    }
+    if requests.iter().any(is_start) {
+        let why = "Invalid Request: 'initialize' must not be sent inside a JSON-RPC batch";
+        return refuse(-32600, why.into());
+    }
+    let mut has_call = false;
+    // All of them are taken in now, so that each can be taken back from now on.
+    let parts: Vec<_> = requests
+        .into_iter()
+        .map(|request| {
+            JsonRpcRequest::read(request).map(|request| {
+                has_call |= request.is_tool_call();
+                dispatcher.accept(CLIENT, request)
+            })
+        })
+        .collect();
+    let all = async move {
+        let mut answers = Vec::new();
+        for part in parts {
+            match part {
+                Ok(answer) => answers.extend(answer.await),
+                Err(refused) => answers.push(refused),
+            }
+        }
+        (!answers.is_empty()).then_some(Answer::Several(answers))
+    };
+    (Box::pin(all), has_call)
+}
 
 /// Line-delimited JSON-RPC 2.0 over stdin/stdout for Claude Code, Codex, Cursor and others.
 /// `client_is_gone` is asked once the client has closed its end: what is still running is
@@ -36,7 +108,7 @@ async fn serve(
     mut output: impl AsyncWrite + Unpin + Send + 'static,
     client_is_gone: impl Fn() -> bool,
 ) -> Result<()> {
-    let (answers, mut outbox) = mpsc::unbounded_channel::<JsonRpcResponse>();
+    let (answers, mut outbox) = mpsc::unbounded_channel::<Answer>();
     let writer = tokio::spawn(async move {
         while let Some(answer) = outbox.recv().await {
             let mut line = serde_json::to_string(&answer)?;
@@ -46,12 +118,12 @@ async fn serve(
         }
         Ok::<_, anyhow::Error>(())
     });
-    let (queue, mut calls) = mpsc::unbounded_channel();
+    let (queue, mut calls) = mpsc::unbounded_channel::<Answering>();
     let mut worker = tokio::spawn({
         let answers = answers.clone();
         async move {
             while let Some(call) = calls.recv().await {
-                if let Some(answer) = std::pin::Pin::from(call).await {
+                if let Some(answer) = call.await {
                     let _ = answers.send(answer);
                 }
             }
@@ -67,20 +139,11 @@ async fn serve(
         if line.trim_ascii().is_empty() {
             continue;
         }
-        match serde_json::from_slice::<JsonRpcRequest>(&line) {
-            Ok(request) => {
-                let is_call = request.is_tool_call();
-                let answer = dispatcher.accept(CLIENT, request);
-                if is_call {
-                    let _ = queue.send(Box::new(answer));
-                } else if let Some(answer) = answer.await {
-                    let _ = answers.send(answer);
-                }
-            }
-            Err(e) => {
-                let why = format!("Parse error: {e}");
-                let _ = answers.send(JsonRpcResponse::err(None, -32700, why));
-            }
+        let (answer, is_call) = take_in(&dispatcher, &line);
+        if is_call {
+            let _ = queue.send(answer);
+        } else if let Some(answer) = answer.await {
+            let _ = answers.send(answer);
         }
         if writer.is_finished() {
             // Nobody reads the answers any more.
@@ -109,7 +172,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Instant;
 
-    use serde_json::{json, Value};
+    use serde_json::json;
     use tokio::io::DuplexStream;
     use winuse_common::{AppConfig, IsolationMode, RuntimeState};
     use winuse_isolation::IsolationManager;
@@ -215,6 +278,49 @@ mod tests {
         client.call_wait(4, 300).await;
         client.to = None;
         assert_eq!(client.answer().await["id"], 4);
+        client.server.await.unwrap().unwrap();
+    }
+
+    /// Protocol version 2025-03-26, which is agreed on by default, has batches. One got a
+    /// single error without an id, and the client waited for its answers.
+    #[tokio::test]
+    async fn several_requests_in_one_line_get_their_answers_in_one() {
+        let mut client = Client::new();
+        let call = |id: u64| {
+            json!({
+                "jsonrpc": "2.0", "id": id, "method": "tools/call",
+                "params": {"name": "deskuse", "arguments": {"action": "wait", "ms": 60}}
+            })
+        };
+        let batch = json!([
+            {"jsonrpc": "2.0", "id": 1, "method": "ping"},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            call(2),
+            {"jsonrpc": "2.0", "id": 3},
+            call(4)
+        ]);
+        client.send(batch).await;
+        client.take_back(4).await;
+        let answers = client.answer().await;
+        let ids: Vec<&Value> = answers
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| &a["id"])
+            .collect();
+        assert_eq!(ids, [&json!(1), &json!(2), &json!(3)]);
+        assert_eq!(answers[2]["error"]["code"], -32600);
+        // Nothing to answer, and what is no batch.
+        client
+            .send(json!([{"jsonrpc": "2.0", "method": "notifications/initialized"}]))
+            .await;
+        client.send(json!([])).await;
+        assert_eq!(client.answer().await["error"]["code"], -32600);
+        client
+            .send(json!([{"jsonrpc": "2.0", "id": 9, "method": "initialize"}]))
+            .await;
+        assert_eq!(client.answer().await["error"]["code"], -32600);
+        client.to = None;
         client.server.await.unwrap().unwrap();
     }
 
