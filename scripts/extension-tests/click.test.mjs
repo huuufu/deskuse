@@ -101,6 +101,21 @@ describe('input', needsBrowser, () => {
     assert.deepEqual(names(await browser.call('read_page', pin())), []);
   });
 
+  test('a tab the person brings to the front stays there', async () => {
+    const front = () => browser.inWorker(async (id) => (await chrome.tabs.get(id)).active, tab);
+    await open('/', { front: true });
+    await sleep(700);
+    assert.equal(await front(), true);
+    // One that a page opens in front goes behind the person's tab.
+    await browser.inWorker(async () => {
+      const [own] = (await chrome.tabs.query({})).filter((t) => t.groupId === -1);
+      await chrome.tabs.update(own.id, { active: true });
+    });
+    await click('late');
+    const opened = await until(async () => (await browser.call('find', { ...pin(), query: 'Plain' })).opened_tabs, 'the tab');
+    await until(() => browser.inWorker(async (id) => !(await chrome.tabs.get(id)).active, opened[0].tab_id), 'it to go behind');
+  });
+
   test('a dialog ends the wait, also one that opens a moment later', async () => {
     const answerDialog = () => browser.call('dialog', { ...pin(), accept: true });
     assert.equal((await click('alert')).dialog?.message, 'Now');

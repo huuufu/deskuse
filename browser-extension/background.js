@@ -411,8 +411,13 @@ chrome.tabs.query({ active: true }).then((tabs) => {
   for (const t of tabs) if (!frontTabs.has(t.windowId)) frontTabs.set(t.windowId, { current: t.id, previous: undefined });
 });
 
+// Tabs that DeskUse is opening itself (tab_create): no page opened those, and when the person
+// brings one to the front it stays there.
+let creating = 0;
+
 chrome.tabs.onCreated.addListener((tab) => {
   noteOpenedIn(tab.windowId);
+  if (creating) return;
   // The new tab's onActivated can arrive before or after this event: take the tab that was
   // in front before the new one either way. Read it now, before any await.
   const entry = frontTabs.get(tab.windowId);
@@ -2034,13 +2039,16 @@ const HANDLERS = {
       }
     }
     call.ensureLive();
-    // The tab is DeskUse's own, not one that the page of the latest input opened.
-    lastInput = { tabId: undefined, at: 0 };
-    if (windowId === undefined) {
-      const win = await chrome.windows.create({ url, focused: false, type: 'normal' });
-      tab = win.tabs[0];
-    } else {
-      tab = await chrome.tabs.create({ windowId, url, active: false });
+    creating++;
+    try {
+      if (windowId === undefined) {
+        const win = await chrome.windows.create({ url, focused: false, type: 'normal' });
+        tab = win.tabs[0];
+      } else {
+        tab = await chrome.tabs.create({ windowId, url, active: false });
+      }
+    } finally {
+      creating--;
     }
     const load = await watchLoad(tab.id, params.wait);
     try {

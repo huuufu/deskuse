@@ -440,6 +440,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   behind another one, most of all right after the tab was opened. DeskUse now
   waits until the frame has seen the mouse, and has Chrome draw the tab if it
   does not.
+- Chrome extension: a tab the AI has just opened stays in front when you switch to
+  it. In its first second it was sent back behind your tab.
 - Chrome extension: dragging a tab out of the DeskUse group detaches the debugger
   at once and ends a running call, instead of 20 seconds after the last action.
 
