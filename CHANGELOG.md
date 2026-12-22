@@ -344,6 +344,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   counted it as one more command that it had stopped.
 - `type` with `clear_first: false` replaced the text of a field that UI Automation
   can set. It is added at the end now.
+- A click with the mouse on a control of a page is refused when something else in
+  the page lies over it: a banner, a dialog, a header that does not scroll. That
+  got the click.
 - The screenshot after an action that closes a window shows the monitor on which
   something is in front now, no longer always the first one.
 - The answer to an unknown action lists all actions that there are.

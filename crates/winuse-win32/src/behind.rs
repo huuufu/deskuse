@@ -591,12 +591,6 @@ pub fn put_text(
     Ok(ask(field, EM_REPLACESEL, CAN_BE_UNDONE, text).is_some())
 }
 
-/// Whether a window belongs to a page of a browser, or of a program that is built on one. What
-/// is sent there arrives like the input of a person, also when nobody can see the window.
-pub fn is_page(hwnd: isize) -> bool {
-    class_of(hwnd) == "Chrome_RenderWidgetHostHWND"
-}
-
 /// Whether a window is one of the controls that Windows brings along, or was made from one.
 /// They live on messages: a list tells its program what was chosen only when a message about
 /// the mouse chose it, and to press a button UI Automation brings its window to the front.

@@ -426,7 +426,10 @@ unsafe fn ask(
     let Ok(question) = question else {
         return false;
     };
-    let mut tries = match is_new_browser_window(hwnd) {
+    // What floats above a window, the list of a field for example, comes from a browser that has
+    // been asked before, or its window is asked next.
+    let is_main = !req.popups.contains(&hwnd);
+    let mut tries = match is_main && is_new_browser_window(hwnd) {
         true => BROWSER_TRIES,
         false => 0,
     };

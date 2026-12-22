@@ -22,6 +22,8 @@ pub mod ocr;
 pub mod opens;
 pub mod overlay;
 #[cfg(windows)]
+pub mod page;
+#[cfg(windows)]
 pub mod parent;
 #[cfg(windows)]
 pub mod rights;
@@ -56,6 +58,8 @@ pub use observe::*;
 pub use ocr::*;
 #[cfg(windows)]
 pub use opens::*;
+#[cfg(windows)]
+pub use page::*;
 #[cfg(windows)]
 pub use parent::*;
 #[cfg(windows)]

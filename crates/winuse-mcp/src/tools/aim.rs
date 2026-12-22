@@ -384,6 +384,9 @@ impl ToolRegistry {
         expected: Option<isize>,
         label: &str,
     ) -> WinUseResult<((i32, i32), Seen)> {
+        if let Some(checked) = self.check_in_page(obs, el, expected, label).await {
+            return checked;
+        }
         let mut first_error = None;
         for point in places_on(el.rect) {
             let checked = async {
@@ -409,6 +412,57 @@ impl ToolRegistry {
             }
         }
         Err(first_error.unwrap_or_else(|| WinUseError::StaleElement(label.to_string())))
+    }
+
+    /// The same for a control of a page: the page itself tells where it can be hit. `None` when
+    /// it is not in one, or the page does not say.
+    async fn check_in_page(
+        &self,
+        obs: Option<&ObservationResult>,
+        el: &ElementNode,
+        expected: Option<isize>,
+        label: &str,
+    ) -> Option<WinUseResult<((i32, i32), Seen)>> {
+        if el.source == "ocr" {
+            return None;
+        }
+        // Another window can lie over a part of it.
+        let shows = |&(x, y): &(i32, i32)| {
+            self.validate_host_screen_point((x, y), label).is_ok()
+                && window_from_point(x, y).is_some_and(|w| w.hwnd == el.hwnd)
+        };
+        let places: Vec<(i32, i32)> = places_on(el.rect).into_iter().filter(shows).collect();
+        let page = page_at(el.hwnd, *places.first()?)?;
+        let control = el.clone();
+        let found = tokio::task::spawn_blocking(move || find_in_page(page, &control, places));
+        let (point, is_password) = match found.await.ok()? {
+            InPage::There { at, is_password } => (at, is_password),
+            InPage::SomethingElse => return Some(Err(behind::covered_in_the_page())),
+            // What is told of the place then is a guess. It is there when it was found just now,
+            // or is found there again.
+            InPage::NotTold => {
+                let again = match obs {
+                    Some(_) => self.find_again(el, Some(el.hwnd)).await,
+                    None => Some(el.clone()),
+                };
+                let again = again.filter(|now| behind::stays(el.rect, now.rect))?;
+                (el.rect.center(), again.is_password)
+            }
+        };
+        let live = ElementNode {
+            is_password,
+            source: "uia_point".into(),
+            ..el.clone()
+        };
+        let seen = Seen {
+            window: window_from_point(point.0, point.1),
+            control: Ok(Some(live)),
+        };
+        let window = seen.window.as_ref();
+        let checked = self
+            .verify_point_matches_target_window(point, window, expected, label)
+            .and_then(|()| self.validate_element_freshness(obs, el, window, &seen.control));
+        Some(checked.map(|()| (point, seen)))
     }
 
     /// A control is not where it was observed: the page was scrolled, the window was moved.

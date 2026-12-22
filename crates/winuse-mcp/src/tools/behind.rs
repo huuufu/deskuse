@@ -66,7 +66,7 @@ fn surface_of(hwnd: isize, control: Option<&ElementNode>, point: (i32, i32)) -> 
     told_by.unwrap_or_else(|| surface_at(hwnd, point))
 }
 
-fn stays(before: Rect, now: Rect) -> bool {
+pub(super) fn stays(before: Rect, now: Rect) -> bool {
     let off = [
         before.left - now.left,
         before.top - now.top,
@@ -773,6 +773,13 @@ impl ToolRegistry {
 /// For a program that reacts to a message by moving its own focus.
 fn wait_a_moment() {
     std::thread::sleep(Duration::from_millis(40));
+}
+
+pub(super) fn covered_in_the_page() -> WinUseError {
+    WinUseError::StaleElement(
+        "Something else in the page lies over this control, for example a dialog, a banner or an open list, so nothing was done. Close that first, or scroll. observe shows it."
+            .into(),
+    )
 }
 
 #[cfg(test)]

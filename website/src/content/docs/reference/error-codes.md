@@ -233,6 +233,7 @@ The action `find` does not end with this code. It answers with `"found": 0`, and
 - the observation that `element_id` comes from is more than 60 seconds old;
 - it was taken in another isolation mode;
 - another window covers the target point (`is occluded by window …`), or all places where the control could be hit;
+- something else in the same page lies over the control: a banner, a dialog or an open list (`Something else in the page lies over this control, …`);
 - the control has moved, and looking for it in its window did not lead to exactly one control of the same kind, name and automation ID;
 - no window is at the target point;
 - the element's name changed (`SoM element #<n> no longer matches the control at its position; call observe again.`; the message quotes neither name), or it became a password field (`SoM element #<n> is now a password input; refusing stale action.`);

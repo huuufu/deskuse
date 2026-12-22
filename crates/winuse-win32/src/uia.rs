@@ -94,23 +94,28 @@ use windows::Win32::System::Com::{
 #[cfg(windows)]
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, CUIAutomation8, ExpandCollapseState_Collapsed, ExpandCollapseState_Expanded,
-    ExpandCollapseState_PartiallyExpanded, IUIAutomation, IUIAutomation2, IUIAutomationCondition,
-    IUIAutomationElement, IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
+    ExpandCollapseState_PartiallyExpanded, IUIAutomation, IUIAutomation2,
+    IUIAutomationCacheRequest, IUIAutomationCondition, IUIAutomationElement,
+    IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
     IUIAutomationLegacyIAccessiblePattern, IUIAutomationScrollPattern,
     IUIAutomationSelectionItemPattern, IUIAutomationTextPattern, IUIAutomationTogglePattern,
     IUIAutomationValuePattern, TreeScope_Children, TreeScope_Descendants, TreeScope_Subtree,
-    UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_DataItemControlTypeId,
-    UIA_ExpandCollapsePatternId, UIA_InvokePatternId, UIA_IsOffscreenPropertyId,
-    UIA_IsPasswordPropertyId, UIA_IsTextPatternAvailablePropertyId, UIA_LegacyIAccessiblePatternId,
+    UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId, UIA_CheckBoxControlTypeId,
+    UIA_ControlTypePropertyId, UIA_DataItemControlTypeId, UIA_ExpandCollapsePatternId,
+    UIA_InvokePatternId, UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId,
+    UIA_IsTextPatternAvailablePropertyId, UIA_LegacyIAccessiblePatternId,
     UIA_ListItemControlTypeId, UIA_MenuBarControlTypeId, UIA_MenuControlTypeId,
-    UIA_MenuItemControlTypeId, UIA_ScrollHorizontallyScrollablePropertyId, UIA_ScrollPatternId,
-    UIA_ScrollPatternNoScroll, UIA_ScrollVerticallyScrollablePropertyId,
-    UIA_SelectionItemPatternId, UIA_TextPatternId, UIA_TogglePatternId, UIA_ToolBarControlTypeId,
-    UIA_TreeItemControlTypeId, UIA_ValuePatternId, UIA_CONTROLTYPE_ID, UIA_E_TIMEOUT,
-    UIA_PATTERN_ID,
+    UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId,
+    UIA_ScrollHorizontallyScrollablePropertyId, UIA_ScrollPatternId, UIA_ScrollPatternNoScroll,
+    UIA_ScrollVerticallyScrollablePropertyId, UIA_SelectionItemPatternId, UIA_TabItemControlTypeId,
+    UIA_TextPatternId, UIA_TogglePatternId, UIA_ToolBarControlTypeId, UIA_TreeItemControlTypeId,
+    UIA_ValuePatternId, UIA_CONTROLTYPE_ID, UIA_E_TIMEOUT, UIA_PATTERN_ID,
 };
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
+
+#[cfg(windows)]
+use crate::page::{find_in_page, page_at, InPage, LOOKS_FOR};
 
 /// Which controls are asked for, when not all of them are.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1128,6 +1133,15 @@ unsafe fn find_control(
     control: ControlAt,
 ) -> Result<IUIAutomationElement, String> {
     if let Some(point) = control.at {
+        // What a page tells of a point can lie under the control.
+        let is_in_a_page = control.kind != 0 && page_at(control.hwnd, point).is_some();
+        if let Some(el) = is_in_a_page
+            .then(|| find_in_window(uia, control).ok())
+            .flatten()
+            .flatten()
+        {
+            return Ok(el);
+        }
         if let Ok(el) = control_at(uia, point) {
             return Ok(el);
         }
@@ -1135,6 +1149,55 @@ unsafe fn find_control(
     find_in_window(uia, control)
         .map_err(|e| format!("UI Automation failed (0x{:08X})", e.code().0))?
         .ok_or_else(|| "UIA element could not be re-located".into())
+}
+
+/// What an open list shows at a point where it floats above its window. Chromium asks the page
+/// what is there, and the page knows only what lies under the list.
+#[cfg(windows)]
+unsafe fn option_at(
+    uia: &IUIAutomation,
+    whole: &IUIAutomationElement,
+    (x, y): (i32, i32),
+) -> Option<IUIAutomationElement> {
+    use crate::dpi::{foreground_window, pid_of, top_level_window_at};
+    let (list, front) = (top_level_window_at((x, y)), foreground_window());
+    if list == front || list == 0 || pid_of(list) != pid_of(front) {
+        return None;
+    }
+    let walker = uia.ControlViewWalker().ok()?;
+    let window_of = |el: &IUIAutomationElement| {
+        let mut at = el.clone();
+        for _ in 0..64 {
+            let own = at.CurrentNativeWindowHandle().ok()?.0 as isize;
+            if own != 0 {
+                return Some(crate::dpi::get_root_window_hwnd(own));
+            }
+            at = walker.GetParentElement(&at).ok()?;
+        }
+        None
+    };
+    if window_of(whole) != Some(front) {
+        return None;
+    }
+    let places = uia.CreateCacheRequest().ok()?;
+    places.AddProperty(UIA_BoundingRectanglePropertyId).ok()?;
+    let options = VARIANT::from(UIA_ListItemControlTypeId.0);
+    let options = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &options);
+    let main = uia.ElementFromHandle(HWND(front as *mut std::ffi::c_void));
+    let all = main
+        .ok()?
+        .FindAllBuildCache(TreeScope_Subtree, &options.ok()?, &places);
+    let all = all.ok()?;
+    (0..all.Length().ok()?).find_map(|n| {
+        let option = all.GetElement(n).ok()?;
+        let at = option.CachedBoundingRectangle().ok()?;
+        let is_there = Rect::new(at.left, at.top, at.right, at.bottom).contains(x, y);
+        let field = is_there.then(|| walker.GetParentElement(&option).ok())??;
+        let list =
+            pattern::<IUIAutomationExpandCollapsePattern>(&field, UIA_ExpandCollapsePatternId);
+        let state = list?.CurrentExpandCollapseState();
+        (state == Ok(ExpandCollapseState_Expanded)).then_some(option)
+    })
 }
 
 /// The control at a point of the screen. Windows Forms names a whole tool bar, menu bar or open
@@ -1145,6 +1208,9 @@ unsafe fn control_at(
     (x, y): (i32, i32),
 ) -> windows::core::Result<IUIAutomationElement> {
     let whole = uia.ElementFromPoint(POINT { x, y })?;
+    if let Some(option) = option_at(uia, &whole, (x, y)) {
+        return Ok(option);
+    }
     let kind = whole.CurrentControlType()?;
     if !HAS_PARTS.contains(&kind) {
         return Ok(whole);
@@ -1185,6 +1251,17 @@ unsafe fn control_at(
     let entry = part(&main, TreeScope_Subtree, &entries, width)?;
     Ok(entry.unwrap_or(whole))
 }
+
+/// Controls of a page that never says when it finds the text inside of one, see `page`.
+#[cfg(windows)]
+const KEEPS_ITS_TEXT: [UIA_CONTROLTYPE_ID; 6] = [
+    UIA_ButtonControlTypeId,
+    UIA_CheckBoxControlTypeId,
+    UIA_ListItemControlTypeId,
+    UIA_MenuItemControlTypeId,
+    UIA_RadioButtonControlTypeId,
+    UIA_TabItemControlTypeId,
+];
 
 /// Controls that are asked for their parts, see [`control_at`].
 #[cfg(windows)]
@@ -1287,6 +1364,7 @@ unsafe fn invoke_impl(
         }
         how => how.map_err(|e| classify_uia_com_error(what, e.code().0, e)),
     };
+    let framework = el.CurrentFrameworkId().unwrap_or_default().to_string();
     let kind = el.CurrentControlType().unwrap_or_default();
     let is_entry = [
         UIA_ListItemControlTypeId,
@@ -1310,7 +1388,6 @@ unsafe fn invoke_impl(
             "an entry of a list is clicked with the mouse".into(),
         ));
     }
-    let framework = el.CurrentFrameworkId().unwrap_or_default().to_string();
     if control.at.is_some() && ANSWERS_AFTERWARDS.contains(&framework.as_str()) {
         return Err(UiaActionError::FallbackAllowed(
             "a control of this framework is clicked with the mouse".into(),
@@ -1560,13 +1637,25 @@ unsafe fn element_at_point_impl(
     let Some(questions) = questions else {
         return Err(ProbeError::Failed("UI Automation is not ready".into()));
     };
-    let mut found = uia.ElementFromPointBuildCache(POINT { x, y }, &questions.details);
+    let (point, details) = (POINT { x, y }, &questions.details);
+    let window = crate::dpi::top_level_window_at((x, y));
+    let page = page_at(window, (x, y));
+    if page.is_some() {
+        let _ = uia.ElementFromPoint(point);
+        std::thread::sleep(LOOKS_FOR);
+    }
+    let mut found = uia.ElementFromPointBuildCache(point, details);
     let kind = found.as_ref().map(|el| el.CachedControlType());
-    if kind.is_ok_and(|kind| kind.is_ok_and(|kind| HAS_PARTS.contains(&kind))) {
+    let is_floating = window != crate::dpi::foreground_window();
+    if is_floating || kind.is_ok_and(|kind| kind.is_ok_and(|kind| HAS_PARTS.contains(&kind))) {
         let part = control_at(uia, (x, y));
         found = part
-            .and_then(|part| part.BuildUpdatedCache(&questions.details))
+            .and_then(|part| part.BuildUpdatedCache(details))
             .or(found);
+    }
+    let over = page.and_then(|page| entry_over(uia, details, page, window, (x, y)));
+    if let Some(over) = over {
+        found = Ok(over);
     }
     match found {
         Ok(el) => match collect::describe(&el, None) {
@@ -1585,6 +1674,40 @@ unsafe fn element_at_point_impl(
             e.code().0 as u32
         ))),
     }
+}
+
+/// The entry of a menu, the tab or the box that a page has at a point, when it does not tell of
+/// it itself.
+#[cfg(windows)]
+unsafe fn entry_over(
+    uia: &IUIAutomation,
+    details: &IUIAutomationCacheRequest,
+    page: isize,
+    window: isize,
+    (x, y): (i32, i32),
+) -> Option<IUIAutomationElement> {
+    let mut which: Option<IUIAutomationCondition> = None;
+    for kind in KEEPS_ITS_TEXT {
+        let one = VARIANT::from(kind.0);
+        let one = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &one);
+        which = Some(match which {
+            Some(others) => uia.CreateOrCondition(&others, &one.ok()?).ok()?,
+            None => one.ok()?,
+        });
+    }
+    let root = uia.ElementFromHandle(HWND(window as *mut std::ffi::c_void));
+    let all = root
+        .ok()?
+        .FindAllBuildCache(TreeScope_Subtree, &which?, details);
+    let all = all.ok()?;
+    // Of several that lie over each other, the last one is on top.
+    (0..all.Length().ok()?).rev().find_map(|n| {
+        let entry = all.GetElement(n).ok()?;
+        let node = collect::describe(&entry, None).filter(|node| node.rect.contains(x, y))?;
+        let places = vec![(x, y), node.rect.center()];
+        let is_there = matches!(find_in_page(page, &node, places), InPage::There { .. });
+        is_there.then_some(entry)
+    })
 }
 
 /// Whether a control takes a password, or does not say that it does not.
