@@ -5,11 +5,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use windows::core::VARIANT;
-use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::*;
 use winuse_common::{ElementNode, Rect};
 
 use super::collect::{describe, Questions};
+use super::parts::find_all;
 use super::{pattern, Passage, Quest};
 use crate::page::is_page;
 use crate::seek::{Row, Seek, Step};
@@ -36,7 +36,8 @@ struct View<'a> {
     across: bool,
 }
 
-/// All parts of a window that scroll in this direction, with their places, the smallest first.
+/// All parts of a window that scroll in this direction, with their places, the smallest first. The
+/// lists that know all of their rows are not among them, see `lists`.
 pub(super) unsafe fn views_of(
     uia: &IUIAutomation,
     hwnd: isize,
@@ -46,15 +47,12 @@ pub(super) unsafe fn views_of(
         true => UIA_ScrollHorizontallyScrollablePropertyId,
         false => UIA_ScrollVerticallyScrollablePropertyId,
     };
-    let root = uia.ElementFromHandle(HWND(hwnd as *mut std::ffi::c_void))?;
     let scrolls = uia.CreatePropertyCondition(property, &VARIANT::from(true))?;
     let known = uia.CreateCacheRequest()?;
     known.AddProperty(UIA_BoundingRectanglePropertyId)?;
     known.AddProperty(UIA_FrameworkIdPropertyId)?;
-    let all = root.FindAllBuildCache(TreeScope_Subtree, &scrolls, &known)?;
     let mut views = Vec::new();
-    for n in 0..all.Length()? {
-        let el = all.GetElement(n)?;
+    for el in find_all(uia, hwnd, &scrolls, &known)? {
         let at = el.CachedBoundingRectangle()?;
         let at = Rect::new(at.left, at.top, at.right, at.bottom);
         if at.is_valid() {

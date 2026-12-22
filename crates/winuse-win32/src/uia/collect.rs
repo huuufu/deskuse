@@ -789,7 +789,7 @@ impl<'a> Look<'a> {
     unsafe fn ask_parts(&self, root: &IUIAutomationElement, found: &mut Found) -> Option<bool> {
         self.questions.limit_until(self.deadline, BULK_LIMIT);
         let care = Care::about(self.hwnd);
-        let Ok(parts) = care.parts(self.uia, self.questions, root, self.hwnd) else {
+        let Ok(parts) = care.parts(self.uia, &self.questions.with_controls, root, self.hwnd) else {
             return Some(false);
         };
         // What took too long before comes last, and gets little time when there is more to see.
@@ -1049,7 +1049,7 @@ pub(super) unsafe fn reveal(
     let mut nodes = rows;
     let rows = nodes.len();
     let mut controls = Vec::new();
-    for control in find_all(uia, questions, hwnd, &question, details)? {
+    for control in find_all(uia, hwnd, &question, details)? {
         if let Some(node) = describe(&control, Some(hwnd)) {
             controls.push(control);
             nodes.push(node);

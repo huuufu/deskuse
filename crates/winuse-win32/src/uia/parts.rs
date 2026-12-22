@@ -12,7 +12,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_VSCROLL,
 };
 
-use super::collect::Questions;
 use super::lists::{is_right_inside, windows_inside, List};
 use crate::dpi::read_window_class;
 
@@ -116,19 +115,20 @@ impl Care {
             .any(|inside| is_in(inside, hwnd))
     }
 
-    /// The parts of a window, in the order in which UI Automation would tell of them.
+    /// The parts of a window, in the order in which UI Automation would tell of them. `details`
+    /// is what is told of a control that is one of them; it needs its window among it.
     ///
     /// # Safety
     /// On the thread that made `uia`.
     pub unsafe fn parts(
         &self,
         uia: &IUIAutomation,
-        questions: &Questions,
+        details: &IUIAutomationCacheRequest,
         root: &IUIAutomationElement,
         hwnd: isize,
     ) -> windows::core::Result<Vec<Part>> {
         let mut parts = Vec::new();
-        self.take(uia, questions, root, hwnd, &mut parts)?;
+        self.take(uia, details, root, hwnd, &mut parts)?;
         // One that UI Automation does not tell of can be asked all the same.
         for list in &self.lists {
             let is_known = |part: &Part| matches!(part, Part::List(known) if known == list);
@@ -142,7 +142,7 @@ impl Care {
     unsafe fn take(
         &self,
         uia: &IUIAutomation,
-        questions: &Questions,
+        details: &IUIAutomationCacheRequest,
         control: &IUIAutomationElement,
         hwnd: isize,
         parts: &mut Vec<Part>,
@@ -153,7 +153,7 @@ impl Care {
             for inside in windows_inside(hwnd) {
                 if is_right_inside(inside, hwnd) {
                     let control = uia.ElementFromHandle(window(inside))?;
-                    self.take(uia, questions, &control, inside, parts)?;
+                    self.take(uia, details, &control, inside, parts)?;
                 }
             }
             return Ok(());
@@ -166,11 +166,8 @@ impl Care {
             parts.push(Part::Slow(control.clone()));
             return Ok(());
         }
-        let all = control.FindAllBuildCache(
-            TreeScope_Children,
-            &uia.ControlViewCondition()?,
-            &questions.with_controls,
-        )?;
+        let all =
+            control.FindAllBuildCache(TreeScope_Children, &uia.ControlViewCondition()?, details)?;
         for n in 0..all.Length()? {
             let child = all.GetElement(n)?;
             let own = child.CachedNativeWindowHandle().map_or(0, |h| h.0 as isize);
@@ -180,7 +177,7 @@ impl Care {
                 parts.push(Part::Itself(child));
             } else if self.is_needed_in(own) {
                 parts.push(Part::Itself(child.clone()));
-                self.take(uia, questions, &child, own, parts)?;
+                self.take(uia, details, &child, own, parts)?;
             } else {
                 parts.push(Part::Whole(child, own));
             }
@@ -222,14 +219,15 @@ fn is_all_there_is(hwnd: isize) -> bool {
 /// On the thread that made `uia`.
 pub(super) unsafe fn find_all(
     uia: &IUIAutomation,
-    questions: &Questions,
     hwnd: isize,
     question: &IUIAutomationCondition,
     details: &IUIAutomationCacheRequest,
 ) -> windows::core::Result<Vec<IUIAutomationElement>> {
     let root = uia.ElementFromHandle(window(hwnd))?;
+    let windows = uia.CreateCacheRequest()?;
+    windows.AddProperty(UIA_NativeWindowHandlePropertyId)?;
     let mut found = Vec::new();
-    for part in Care::about(hwnd).parts(uia, questions, &root, hwnd)? {
+    for part in Care::about(hwnd).parts(uia, &windows, &root, hwnd)? {
         let (control, scope) = match part {
             Part::Itself(control) => (control, TreeScope_Element),
             Part::Whole(control, _) => (control, TreeScope_Subtree),

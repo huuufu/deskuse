@@ -116,7 +116,7 @@ use windows::Win32::UI::Accessibility::{
     CUIAutomation, CUIAutomation8, ExpandCollapseState_Collapsed, ExpandCollapseState_Expanded,
     ExpandCollapseState_PartiallyExpanded, IUIAutomation, IUIAutomation2,
     IUIAutomationCacheRequest, IUIAutomationCondition, IUIAutomationElement,
-    IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
+    IUIAutomationElementArray, IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
     IUIAutomationLegacyIAccessiblePattern, IUIAutomationScrollPattern,
     IUIAutomationSelectionItemPattern, IUIAutomationTextPattern, IUIAutomationTogglePattern,
     IUIAutomationValuePattern, TreeScope_Children, TreeScope_Descendants, TreeScope_Subtree,
@@ -1300,7 +1300,7 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                         continue;
                     }
                     limit(READ_LIMIT);
-                    let _ = reply.send(read_text_impl(uia, questions.as_ref(), source, max_chars));
+                    let _ = reply.send(read_text_impl(uia, source, max_chars));
                 }
                 UiaCommand::ReadWindow {
                     hwnd,
@@ -1316,13 +1316,7 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                         true => PROBE_LIMIT,
                         false => READ_LIMIT,
                     });
-                    let _ = reply.send(read_window_impl(
-                        uia,
-                        questions.as_ref(),
-                        hwnd,
-                        max_chars,
-                        &cancel,
-                    ));
+                    let _ = reply.send(read_window_impl(uia, hwnd, max_chars, &cancel));
                 }
                 UiaCommand::Reveal {
                     hwnd,
@@ -1383,7 +1377,7 @@ unsafe fn option_at(
 ) -> Option<IUIAutomationElement> {
     use crate::dpi::{foreground_window, pid_of, top_level_window_at};
     let (list, front) = (top_level_window_at((x, y)), foreground_window());
-    if list == front || list == 0 || pid_of(list) != pid_of(front) {
+    if !is_page(front) || list == front || list == 0 || pid_of(list) != pid_of(front) {
         return None;
     }
     let walker = uia.ControlViewWalker().ok()?;
@@ -1437,12 +1431,10 @@ unsafe fn control_at(
     if !HAS_PARTS.contains(&kind) {
         return Ok(whole);
     }
-    let part = |root: &IUIAutomationElement, scope, which: &IUIAutomationCondition, width: i32| {
-        let places = uia.CreateCacheRequest()?;
-        places.AddProperty(UIA_BoundingRectanglePropertyId)?;
-        let parts = root.FindAllBuildCache(scope, which, &places)?;
-        for n in 0..parts.Length()? {
-            let part = parts.GetElement(n)?;
+    let places = uia.CreateCacheRequest()?;
+    places.AddProperty(UIA_BoundingRectanglePropertyId)?;
+    let there = |parts: Vec<IUIAutomationElement>, width: i32| {
+        for part in parts {
             let at = part.CachedBoundingRectangle()?;
             let at = Rect::new(at.left, at.top, at.right, at.bottom);
             if at.contains(x, y) && at.width() >= width {
@@ -1451,8 +1443,10 @@ unsafe fn control_at(
         }
         windows::core::Result::Ok(None)
     };
-    let any = uia.ControlViewCondition()?;
-    if let Some(part) = part(&whole, TreeScope_Children, &any, 0)? {
+    let parts =
+        whole.FindAllBuildCache(TreeScope_Children, &uia.ControlViewCondition()?, &places)?;
+    let parts = (0..parts.Length()?).map(|n| parts.GetElement(n));
+    if let Some(part) = there(parts.collect::<windows::core::Result<_>>()?, 0)? {
         return Ok(part);
     }
     // Before .NET Framework 4.8 the window of an open menu says nothing of its entries. The main
@@ -1467,11 +1461,10 @@ unsafe fn control_at(
     }
     let entries = VARIANT::from(UIA_MenuItemControlTypeId.0);
     let entries = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &entries)?;
-    let main = uia.ElementFromHandle(HWND(front as *mut std::ffi::c_void))?;
     let at = whole.CurrentBoundingRectangle()?;
     let width = (at.right - at.left) * 3 / 4;
-    let entry = part(&main, TreeScope_Subtree, &entries, width)?;
-    Ok(entry.unwrap_or(whole))
+    let entries = parts::find_all(uia, front, &entries, &places)?;
+    Ok(there(entries, width)?.unwrap_or(whole))
 }
 
 /// Controls of a page that never says when it finds the text inside of one, see `page`.
@@ -1507,33 +1500,59 @@ unsafe fn find_in_window(
     if hwnd == 0 {
         return Ok(None);
     }
-    let root = uia.ElementFromHandle(HWND(hwnd as *mut std::ffi::c_void))?;
     let question = match kind {
         0 => uia.CreateTrueCondition()?,
         kind => uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(kind))?,
     };
     let places = uia.CreateCacheRequest()?;
     places.AddProperty(UIA_BoundingRectanglePropertyId)?;
-    let all = root.FindAllBuildCache(TreeScope_Subtree, &question, &places)?;
-    let mut best = None;
-    for n in 0..all.Length()? {
-        let el = all.GetElement(n)?;
-        let at = el.CachedBoundingRectangle()?;
-        let off = [
-            at.left - rect.left,
-            at.top - rect.top,
-            at.right - rect.right,
-            at.bottom - rect.bottom,
-        ]
-        .map(i32::abs)
-        .into_iter()
-        .max()
-        .unwrap_or(0);
-        if off <= NEAR && best.as_ref().is_none_or(|(so_far, _)| off <= *so_far) {
-            best = Some((off, el));
+    let best_of = |all: Vec<IUIAutomationElement>| {
+        let mut best = None;
+        for el in all {
+            let at = el.CachedBoundingRectangle()?;
+            let off = [
+                at.left - rect.left,
+                at.top - rect.top,
+                at.right - rect.right,
+                at.bottom - rect.bottom,
+            ]
+            .map(i32::abs)
+            .into_iter()
+            .max()
+            .unwrap_or(0);
+            if off <= NEAR && best.as_ref().is_none_or(|(so_far, _)| off <= *so_far) {
+                best = Some((off, el));
+            }
+        }
+        windows::core::Result::Ok(best.map(|(_, el)| el))
+    };
+    let all_of = |found: IUIAutomationElementArray| {
+        (0..found.Length()?)
+            .map(|n| found.GetElement(n))
+            .collect::<windows::core::Result<Vec<_>>>()
+    };
+    // Most controls of Windows are a window, or in a small one. Beside it can be a list, and UI
+    // Automation would go through all of its rows.
+    let (_, y) = rect.center();
+    let inside = crate::behind::child_at(hwnd, rect.center());
+    if inside != hwnd {
+        let list = lists::List::all_in(inside)
+            .into_iter()
+            .find(|list| list.hwnd == inside);
+        let found = match list {
+            Some(table) => table.cells_at(uia, y, &question, &places),
+            None => uia
+                .ElementFromHandle(HWND(inside as *mut std::ffi::c_void))?
+                .FindAllBuildCache(TreeScope_Subtree, &question, &places)
+                .ok(),
+        };
+        if let Some(found) = found {
+            if let Some(control) = best_of(all_of(found)?)? {
+                return Ok(Some(control));
+            }
         }
     }
-    Ok(best.map(|(_, el)| el))
+    best_of(parts::find_all(uia, hwnd, &question, &places)?)
 }
 
 #[cfg(windows)]
@@ -2076,20 +2095,12 @@ unsafe fn is_secret(el: &IUIAutomationElement) -> bool {
 }
 
 #[cfg(windows)]
-unsafe fn read_text_impl(
-    uia: &IUIAutomation,
-    questions: Option<&collect::Questions>,
-    source: TextOf,
-    max_chars: usize,
-) -> TextAnswer {
+unsafe fn read_text_impl(uia: &IUIAutomation, source: TextOf, max_chars: usize) -> TextAnswer {
     let failed = |e: windows::core::Error| format!("UI Automation failed (0x{:08X})", e.code().0);
     let el = match source {
         TextOf::Point(x, y) => control_at(uia, (x, y)),
         TextOf::Selection(_) => uia.GetFocusedElement(),
-        TextOf::Control(control) => {
-            let el = find_control(uia, control)?;
-            return text_in(uia, questions, &el, max_chars);
-        }
+        TextOf::Control(control) => return text_in(uia, &find_control(uia, control)?, max_chars),
     }
     .map_err(failed)?;
     if is_secret(&el) {
@@ -2103,17 +2114,12 @@ unsafe fn read_text_impl(
         }
         return Ok(selected);
     }
-    text_in(uia, questions, &el, max_chars)
+    text_in(uia, &el, max_chars)
 }
 
 /// What a control contains, or the text inside of it that it is only a frame around.
 #[cfg(windows)]
-unsafe fn text_in(
-    uia: &IUIAutomation,
-    questions: Option<&collect::Questions>,
-    el: &IUIAutomationElement,
-    max_chars: usize,
-) -> TextAnswer {
+unsafe fn text_in(uia: &IUIAutomation, el: &IUIAutomationElement, max_chars: usize) -> TextAnswer {
     let failed = |e: windows::core::Error| format!("UI Automation failed (0x{:08X})", e.code().0);
     if is_secret(el) {
         return Err("this is a password field, or it cannot be told whether it is one".into());
@@ -2123,7 +2129,7 @@ unsafe fn text_in(
     }
     let at = el.CurrentBoundingRectangle().map_err(failed)?;
     let whole = Rect::new(at.left, at.top, at.right, at.bottom);
-    let (parts, controls) = texts_in(uia, questions, el, whole).map_err(failed)?;
+    let (parts, controls) = texts_in(uia, el, whole).map_err(failed)?;
     let main = documents(&parts, whole, false);
     Ok(first_text(&main, &controls, max_chars))
 }
@@ -2132,7 +2138,6 @@ unsafe fn text_in(
 #[cfg(windows)]
 unsafe fn read_window_impl(
     uia: &IUIAutomation,
-    questions: Option<&collect::Questions>,
     hwnd: isize,
     max_chars: usize,
     cancel: &AtomicBool,
@@ -2155,7 +2160,7 @@ unsafe fn read_window_impl(
     let at = root.CurrentBoundingRectangle().map_err(failed)?;
     let whole = Rect::new(at.left, at.top, at.right, at.bottom);
     let (parts, controls) = loop {
-        let (parts, controls) = texts_in(uia, questions, &root, whole).map_err(failed)?;
+        let (parts, controls) = texts_in(uia, &root, whole).map_err(failed)?;
         let main = documents(&parts, whole, is_browser);
         if let Some(text) = first_text(&main, &controls, max_chars) {
             collect::has_shown_its_page(hwnd);
@@ -2308,7 +2313,6 @@ unsafe fn first_text(
 #[cfg(windows)]
 unsafe fn texts_in(
     uia: &IUIAutomation,
-    questions: Option<&collect::Questions>,
     el: &IUIAutomationElement,
     whole: Rect,
 ) -> windows::core::Result<(Vec<TextPart>, Vec<IUIAutomationElement>)> {
@@ -2334,9 +2338,9 @@ unsafe fn texts_in(
         known.AddProperty(property)?;
     }
     let own = el.CurrentNativeWindowHandle().map_or(0, |h| h.0 as isize);
-    let all = match questions.filter(|_| own != 0) {
-        Some(questions) => parts::find_all(uia, questions, own, &question, &known)?,
-        None => {
+    let all = match own != 0 {
+        true => parts::find_all(uia, own, &question, &known)?,
+        false => {
             let all = el.FindAllBuildCache(TreeScope_Descendants, &question, &known)?;
             let all = (0..all.Length()?).map(|n| all.GetElement(n));
             all.collect::<windows::core::Result<_>>()?
@@ -2498,7 +2502,7 @@ unsafe fn password_rects_impl(
     // are no fields in them. One that is open for editing is a window of its own.
     let found = match password_fields_around_a_picker(uia, questions, hwnd) {
         Some(fields) => fields,
-        None => parts::find_all(uia, questions, hwnd, &condition, &questions.details).ok()?,
+        None => parts::find_all(uia, hwnd, &condition, &questions.details).ok()?,
     };
     let rects = found.iter().take(MAX_PASSWORD_RECTS).filter_map(|el| {
         let hidden = el.CachedIsOffscreen().is_ok_and(|off| off.as_bool());

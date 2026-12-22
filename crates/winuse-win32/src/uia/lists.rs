@@ -17,7 +17,9 @@ use windows::Win32::System::Com::{
     COINIT_MULTITHREADED,
 };
 use windows::Win32::UI::Accessibility::{
-    AccessibleObjectFromWindow, CUIAutomation8, IAccessible, IUIAutomation, TreeScope_Children,
+    AccessibleObjectFromWindow, CUIAutomation8, IAccessible, IUIAutomation,
+    IUIAutomationCacheRequest, IUIAutomationCondition, IUIAutomationElementArray,
+    TreeScope_Children,
 };
 use windows::Win32::UI::Controls::{
     LVM_ENSUREVISIBLE, LVM_GETCOLUMNWIDTH, LVM_GETEXTENDEDLISTVIEWSTYLE, LVM_GETITEMCOUNT,
@@ -37,7 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use winuse_common::{Checked, ControlState, ElementNode, Rect};
 
 use super::collect::{cut, describe, Questions, IS_CLOSED, IS_OPEN, SMALLEST};
-use crate::dpi::{get_root_window_hwnd, read_window_class};
+use crate::dpi::{get_root_window_hwnd, is_window_answering, read_window_class};
 
 /// How long a list may take to answer one message.
 const ANSWER_LIMIT_MS: u32 = 300;
@@ -234,6 +236,29 @@ impl List {
     pub fn all_of(hwnd: isize, windows: &[isize]) -> Vec<Self> {
         let lists = windows.iter().chain([&hwnd]);
         lists.filter_map(|&hwnd| Self::at(hwnd, windows)).collect()
+    }
+
+    /// What fits `question` in the row of a table at this height of the screen. `None` for every
+    /// other list: nothing in its rows is asked for by its place.
+    ///
+    /// # Safety
+    /// On the thread that made `uia`.
+    pub unsafe fn cells_at(
+        self,
+        uia: &IUIAutomation,
+        y: i32,
+        question: &IUIAutomationCondition,
+        details: &IUIAutomationCacheRequest,
+    ) -> Option<IUIAutomationElementArray> {
+        // The calls of the older interface have no limit of their own.
+        let answers = Duration::from_millis(u64::from(ANSWER_LIMIT_MS));
+        if self.kind != Kind::Table || !is_window_answering(self.hwnd, answers) {
+            return None;
+        }
+        let (row, _) = Open::of(self)?.row_of_table_at(y)?;
+        let row = uia.ElementFromIAccessible(&row, 0).ok()?;
+        row.FindAllBuildCache(TreeScope_Children, question, details)
+            .ok()
     }
 
     /// The rows that can be seen, from the top.
