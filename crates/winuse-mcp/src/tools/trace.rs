@@ -231,7 +231,7 @@ fn target_arguments(action: &str, args: &Value) -> &'static [&'static str] {
 
 /// What a call is about, for the person who watches. Never what is typed or written: that can
 /// be a password. True when that is only the window in which something is done.
-fn action_target(action: &str, args: &Value) -> Option<(String, bool)> {
+pub(super) fn action_target(action: &str, args: &Value) -> Option<(String, bool)> {
     let mut names = target_arguments(action, args).iter();
     let (name, target) = names.find_map(|name| Some((*name, text_arg(args, name)?)))?;
     let about_it = matches!(action, "observe" | "focus_window" | "window_control");

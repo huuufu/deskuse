@@ -1,0 +1,27 @@
+/* Recipes view: steps that the AI has kept, one card each. */
+
+#recipesNone { margin-top: var(--gwu-space-5); }
+.recipe-list { display: grid; gap: var(--gwu-space-3); margin-top: var(--gwu-space-5); list-style: none; }
+.recipe { border: 1px solid var(--gwu-border); border-radius: var(--gwu-radius-lg); background: var(--gwu-bg-raised); }
+.recipe-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gwu-space-2) var(--gwu-space-4); padding: var(--gwu-space-2) var(--gwu-space-3) var(--gwu-space-2) var(--gwu-space-2); }
+.recipe-head { display: flex; flex: 1 1 16rem; flex-wrap: wrap; align-items: baseline; gap: .1rem .6rem; min-width: 0; padding: var(--gwu-space-2); border: 0; border-radius: var(--gwu-radius-sm); background: none; color: var(--gwu-text); font: inherit; text-align: left; cursor: pointer; }
+.recipe-head:hover { background: var(--gwu-hover); }
+.recipe-head b { overflow-wrap: anywhere; font-weight: var(--gwu-weight-strong); }
+.recipe-head .muted { font-size: var(--gwu-text-sm); }
+.recipe-chev { align-self: center; width: 1rem; height: 1rem; color: var(--gwu-text-muted); transition: transform var(--gwu-dur-fast) var(--gwu-ease-out); }
+.recipe-head[aria-expanded="true"] .recipe-chev { transform: rotate(90deg); }
+.recipe-run { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gwu-space-2) var(--gwu-space-3); }
+.recipe-value { display: inline-flex; align-items: center; gap: .45rem; color: var(--gwu-text-muted); font-size: var(--gwu-text-sm); }
+.recipe-value .input { width: 9rem; min-height: 2rem; padding: .2rem .55rem; }
+.recipe-more { padding: var(--gwu-space-3) var(--gwu-space-4) var(--gwu-space-4) 2.35rem; border-top: 1px solid var(--gwu-border); }
+.recipe-steps { display: grid; gap: .5rem; list-style: none; }
+.recipe-steps li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .65rem; font-size: var(--gwu-text-sm); }
+.recipe-words { min-width: 0; overflow-wrap: anywhere; }
+.recipe-says { color: var(--gwu-text-muted); white-space: pre-wrap; }
+.gap { padding: 0 .4em; border: 1px dashed var(--gwu-border-strong); border-radius: 4px; background: var(--gwu-selected); color: var(--gwu-text); }
+.recipe-file { max-height: 40vh; margin-top: var(--gwu-space-2); overflow: auto; padding: var(--gwu-space-3); border-radius: var(--gwu-radius-sm); background: var(--gwu-bg-code); font-size: var(--gwu-text-xs); line-height: 1.6; }
+@media (max-width: 46rem) {
+  .recipe-run { flex: 1 1 100%; }
+  .recipe-value { flex: 1 1 100%; justify-content: space-between; }
+  .recipe-value .input { flex: 0 1 60%; width: auto; min-height: 2.5rem; }
+}

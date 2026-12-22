@@ -302,7 +302,8 @@ function forgetServer() {
   forgetSettings();
   renderApprovals();
   renderPairCode('');
-  for (const id of ['sideList', 'logList', 'grantList']) { $(id).replaceChildren(); $(id).rowsByKey = null; }
+  recipes = null;
+  for (const id of ['sideList', 'logList', 'grantList', 'recipeList']) { $(id).replaceChildren(); $(id).rowsByKey = null; }
 }
 // What makes no event of its own: the address, the pairing code, autostart and the like.
 function takeFacts(d) {
@@ -393,6 +394,7 @@ function receive(name, data) {
       soon(renderNow);
       soon(renderTimeline);
       soon(renderActivity);
+      if (view === 'recipes' && actionName(data) === 'batch') loadRecipes(); // it may have kept one
       break;
     }
     case 'cue':

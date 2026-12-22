@@ -51,6 +51,7 @@ async function post(path, body, busyBtn) {
       // Endpoints answer 200 with { ok: false } when they could not do it (no tunnel, say).
       if (answer && answer.ok === false && !answer.errors) {
         if (answer.refused === 'own_input') failure = 'web.toast.own_input';
+        else if (ERROR_TEXT[answer.refused]) failure = ERROR_TEXT[answer.refused];
         answer = null;
       }
     }

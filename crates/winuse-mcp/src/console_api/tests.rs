@@ -777,6 +777,71 @@ async fn a_picture_is_served_by_its_id_as_long_as_it_is_kept() {
     }
 }
 
+/// What the AI has kept can be run by the person, without an AI, and it goes the way of any
+/// batch: it is in the log, and it is refused while the AI may not act.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_person_runs_and_deletes_what_the_ai_has_kept() {
+    let rig = Rig::start().await;
+    let note = rig.dir.join("note.txt");
+    let keep = json!({
+        "action": "batch", "save_as": "Take a note", "return_screenshot": false,
+        "values": {"what": "first"},
+        "steps": [{"action": "fs_write", "path": note, "content": "{{what}}"}]
+    });
+    let kept = rig.st.dispatcher.tools().call("deskuse", keep).await;
+    assert_eq!(kept["isError"], false, "{kept}");
+    let recipes = rig.json("/api/local/recipes").await["recipes"].clone();
+    assert_eq!(recipes[0]["name"], "Take a note");
+    assert_eq!(recipes[0]["values"], json!(["what"]));
+    assert_eq!(recipes[0]["steps"][0]["says"], "{{what}}");
+
+    let run = || {
+        let what = json!({"name": "Take a note", "values": {"what": "second"}});
+        rig.page(Method::POST, "/api/local/recipes/run").json(&what)
+    };
+    let mut stream = rig.events().await;
+    assert!(stream.next().await.is_some(), "the snapshot");
+    let answer: Value = run().send().await.unwrap().json().await.unwrap();
+    assert_eq!(answer, json!({"ok": true}));
+    loop {
+        let done = stream.wait_for("action").await;
+        if done["action"] == "batch" {
+            assert_eq!(
+                (&done["status"], &done["target"]),
+                (&json!("ok"), &json!("Take a note"))
+            );
+            break;
+        }
+    }
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "second");
+
+    // Neither a program with the token on the disk nor a server that may not act runs it.
+    let bearer = rig.st.cfg.auth.local_bearer_token.clone();
+    let foreign = rig
+        .client
+        .post(format!("{}/api/local/recipes/run", rig.base));
+    let foreign = foreign
+        .bearer_auth(bearer)
+        .json(&json!({"name": "Take a note"}));
+    assert_eq!(
+        foreign.send().await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    rig.runtime.set_look_only(true);
+    let answer: Value = run().send().await.unwrap().json().await.unwrap();
+    assert_eq!(answer, json!({"ok": false, "refused": "LOOK_ONLY"}));
+    rig.runtime.set_look_only(false);
+    rig.runtime.trigger_emergency_stop("test");
+    let answer: Value = run().send().await.unwrap().json().await.unwrap();
+    assert_eq!(answer["refused"], "EMERGENCY_STOPPED");
+
+    let delete = rig.page(Method::POST, "/api/local/recipes/delete");
+    let delete = delete.json(&json!({"name": "take a NOTE"}));
+    let answer: Value = delete.send().await.unwrap().json().await.unwrap();
+    assert_eq!(answer, json!({"ok": true}));
+    assert_eq!(rig.json("/api/local/recipes").await["recipes"], json!([]));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_action_log_is_served_in_pages() {
     let rig = Rig::start().await;

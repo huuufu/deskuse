@@ -20,7 +20,7 @@ const LISTED_MAX: usize = 100;
 
 /// Steps under a name, as they are kept.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(super) struct Recipe {
+pub(crate) struct Recipe {
     pub name: String,
     /// The window all steps are about, unless a step says otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -29,7 +29,7 @@ pub(super) struct Recipe {
 }
 
 /// The folder in which they are kept, one file each.
-pub(super) struct Recipes {
+pub(crate) struct Recipes {
     dir: PathBuf,
 }
 
@@ -119,6 +119,94 @@ impl Recipes {
                 entry
             })
             .collect()
+    }
+}
+
+/// A recipe as the person reads it in the console.
+#[derive(Debug, Serialize)]
+pub(crate) struct Kept {
+    name: String,
+    target_window: Option<String>,
+    /// What has to be filled in for a run.
+    values: Vec<String>,
+    steps: Vec<KeptStep>,
+    /// Seconds since it was kept.
+    age_sec: u64,
+    /// The file, word by word: nothing in it is hidden from the person.
+    text: String,
+}
+
+/// One step of it, like an action in the log.
+#[derive(Debug, Serialize)]
+struct KeptStep {
+    action: String,
+    target: String,
+    /// What is typed, pressed or written.
+    says: String,
+}
+
+impl KeptStep {
+    fn of(step: &Value) -> Self {
+        let step = &merge_unified_args(step);
+        let action = action_name("deskuse", step);
+        let says = match step.get("keys").and_then(Value::as_array) {
+            Some(keys) => {
+                let keys = keys.iter().filter_map(Value::as_str).map(str::to_string);
+                let keys: Vec<String> = keys.collect();
+                let chord = display_chord(&keys).filter(|_| gaps_in(&keys.concat()).is_empty());
+                chord.unwrap_or_else(|| keys.join(" + "))
+            }
+            None => [
+                "text",
+                "value",
+                "content",
+                "input",
+                "window_action",
+                "until",
+            ]
+            .iter()
+            .find_map(|key| text_arg(step, key))
+            .unwrap_or_default()
+            .to_string(),
+        };
+        Self {
+            target: trace::action_target(&action, step).map_or_else(String::new, |(it, _)| it),
+            says: truncate(&says, 300),
+            action,
+        }
+    }
+}
+
+impl Recipes {
+    /// All of them for the person, the newest first.
+    pub fn kept(&self) -> Vec<Kept> {
+        let mut all: Vec<Kept> = self
+            .all()
+            .into_iter()
+            .filter_map(|r| self.read(r))
+            .collect();
+        all.sort_by_key(|recipe| recipe.age_sec);
+        all
+    }
+
+    fn read(&self, recipe: Recipe) -> Option<Kept> {
+        let file = self.file(&recipe.name).ok()?;
+        let changed = std::fs::metadata(&file).and_then(|about| about.modified());
+        let age = changed.ok().and_then(|at| at.elapsed().ok());
+        Some(Kept {
+            values: gaps(&recipe.steps).into_iter().collect(),
+            steps: recipe.steps.iter().map(KeptStep::of).collect(),
+            age_sec: age.unwrap_or_default().as_secs(),
+            text: std::fs::read_to_string(&file).ok()?,
+            name: recipe.name,
+            target_window: recipe.target_window,
+        })
+    }
+
+    /// False when there is none of this name.
+    pub fn delete(&self, name: &str) -> bool {
+        let file = self.file(name);
+        file.is_ok_and(|file| std::fs::remove_file(file).is_ok())
     }
 }
 
@@ -245,7 +333,7 @@ fn ensure_repeatable(steps: &[Value]) -> WinUseResult<()> {
 }
 
 impl ToolRegistry {
-    pub(super) fn recipes(&self) -> Recipes {
+    pub(crate) fn recipes(&self) -> Recipes {
         Recipes::below(&self.cfg.data_dir_path())
     }
 
@@ -339,6 +427,35 @@ mod tests {
                 json!({"action": "hotkey", "keys": ["ctrl", "{{key}}"]}),
             ],
         }
+    }
+
+    #[test]
+    fn the_person_reads_what_is_kept_and_can_delete_it() {
+        let recipes = folder("recipes-kept");
+        recipes.save(&export()).unwrap();
+        let kept = json!(recipes.kept());
+        let recipe = &kept[0];
+        assert_eq!(recipe["name"], "Export report");
+        assert_eq!(recipe["values"], json!(["key", "month", "year"]));
+        assert_eq!(
+            recipe["steps"],
+            json!([
+                {"action": "click", "target": "Export", "says": ""},
+                {"action": "type", "target": "Month", "says": "{{month}} {{ year }}"},
+                {"action": "hotkey", "target": "", "says": "ctrl + {{key}}"},
+            ])
+        );
+        let copy = json!({"action": "hotkey", "keys": ["control", "c"], "target_window": "Ledger"});
+        assert_eq!(
+            json!(KeptStep::of(&copy)),
+            json!({"action": "hotkey", "target": "Ledger", "says": "Ctrl + C"})
+        );
+        assert!(recipe["text"].as_str().unwrap().contains("clear_first"));
+        assert!(recipe["age_sec"].as_u64().unwrap() < 60);
+        assert!(!recipes.delete("Another one") && !recipes.delete("../secret"));
+        assert!(recipes.delete("export REPORT"));
+        assert!(recipes.kept().is_empty() && !recipes.delete("Export report"));
+        std::fs::remove_dir_all(recipes.dir.parent().unwrap()).unwrap();
     }
 
     #[test]

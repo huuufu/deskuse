@@ -11,9 +11,10 @@ function commands() {
   add(goTo, t('web.nav.live'), 'i-live', () => go('live'), '1', 'live');
   add(goTo, t('web.nav.activity'), 'i-steps', () => go('activity'), '2', 'activity log history');
   add(goTo, t('web.nav.approvals'), 'i-shield', () => go('approvals'), '3', 'approvals');
-  add(goTo, t('web.nav.connect'), 'i-plug', () => go('connect'), '4', 'connect address pairing code');
-  add(goTo, t('web.nav.settings'), 'i-sliders', () => go('settings'), '5', 'settings');
-  add(goTo, t('web.nav.diagnostics'), 'i-pulse', () => go('diagnostics'), '6', 'diagnostics health latency');
+  add(goTo, t('web.nav.recipes'), 'i-recipe', () => go('recipes'), '4', 'recipes steps macro');
+  add(goTo, t('web.nav.connect'), 'i-plug', () => go('connect'), '5', 'connect address pairing code');
+  add(goTo, t('web.nav.settings'), 'i-sliders', () => go('settings'), '6', 'settings');
+  add(goTo, t('web.nav.diagnostics'), 'i-pulse', () => go('diagnostics'), '7', 'diagnostics health latency');
   const act = t('web.palette.g_do');
   const running = shownState !== 'takeover' && shownState !== 'yielded' && shownState !== 'estop';
   if (running) add(act, t('web.btn.takeover'), 'i-pause', pauseAi, 'P', 'pause');
@@ -112,7 +113,7 @@ function paletteKeys(e) {
 // "single" keys can be switched off, and "stop" works only when Windows gave it to DeskUse.
 const KEY_LIST = [
   { keys: ['Ctrl', 'K'], text: 'web.palette.open' },
-  { keys: ['1', '–', '6'], text: 'web.keys.views', single: true },
+  { keys: ['1', '–', '7'], text: 'web.keys.views', single: true },
   { keys: ['/'], text: 'web.keys.search', single: true },
   { keys: ['P'], text: 'web.btn.takeover', single: true },
   { keys: ['L'], text: 'web.live.back', single: true },
@@ -162,7 +163,7 @@ function onKey(e) {
     return;
   }
   if (!singleKeys() || e.repeat) return;
-  const n = '123456'.indexOf(e.key);
+  const n = '1234567'.indexOf(e.key);
   if (n >= 0) { go(VIEWS[n]); return; }
   if (e.key === '/') {
     const field = view === 'settings' ? $('setSearch') : $('actSearch');

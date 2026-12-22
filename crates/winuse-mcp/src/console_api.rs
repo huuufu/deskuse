@@ -1,6 +1,6 @@
 //! What the local console is made of on the server's side: the live event stream, the pictures
-//! the AI saw, the action log, the settings, the grants of "allow similar", and a report for
-//! when something does not work.
+//! the AI saw, the action log, the steps it has kept, the settings, the grants of "allow
+//! similar", and a report for when something does not work.
 //!
 //! Every handler here passes the gate of the console first (`ensure_local_console_access`):
 //! nothing under `/api/local/` answers a tunnel, another PC, another website or a program
@@ -104,6 +104,9 @@ pub(crate) fn routes() -> LocalRoutes {
         .route("/api/local/diagnostics", get(h_diagnostics))
         .route("/api/local/grants", get(h_grants))
         .route("/api/local/grants/revoke", post(h_revoke_grants))
+        .route("/api/local/recipes", get(h_recipes))
+        .route("/api/local/recipes/run", post(h_run_recipe))
+        .route("/api/local/recipes/delete", post(h_delete_recipe))
 }
 
 /// A picture the AI saw, without the picture: what the live view needs to place things on it.
@@ -259,4 +262,62 @@ async fn h_revoke_grants(
         _ => return Err(StatusCode::BAD_REQUEST),
     };
     Ok(Json(json!({ "ok": ok, "revoked": revoked })))
+}
+
+/// The steps that the AI has kept under a name.
+async fn h_recipes(
+    State(st): State<Arc<HttpAppState>>,
+    OptionalPeer(peer): OptionalPeer,
+    headers: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
+    ensure_local_console_access(&headers, peer, &st, LocalAccessLevel::AuthenticatedRead)?;
+    Ok(Json(
+        json!({ "recipes": st.dispatcher.tools().recipes().kept() }),
+    ))
+}
+
+#[derive(Deserialize)]
+struct RunRecipeReq {
+    name: String,
+    #[serde(default)]
+    values: serde_json::Map<String, Value>,
+}
+
+/// Runs a recipe without an AI. It goes the way of any batch: the same checks, the same
+/// questions, the same overlay, and the person can stop it. The answer comes when it has begun;
+/// what becomes of it is in the log and in the event stream.
+async fn h_run_recipe(
+    State(st): State<Arc<HttpAppState>>,
+    OptionalPeer(peer): OptionalPeer,
+    headers: HeaderMap,
+    Json(req): Json<RunRecipeReq>,
+) -> Result<Json<Value>, StatusCode> {
+    ensure_local_console_access(&headers, peer, &st, LocalAccessLevel::HumanControlOnly)?;
+    if refused_after_own_input(&st, "to run a recipe") {
+        return Ok(Json(json!({ "ok": false, "refused": "own_input" })));
+    }
+    let may = st.runtime.ensure_can_act();
+    if let Err(why) = may.and_then(|()| st.runtime.ensure_may_touch()) {
+        return Ok(Json(json!({ "ok": false, "refused": why.code() })));
+    }
+    let tools = Arc::clone(st.dispatcher.tools());
+    let call = json!({ "action": "batch", "recipe": req.name, "values": req.values });
+    tokio::spawn(async move { tools.call("deskuse", call).await });
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct DeleteRecipeReq {
+    name: String,
+}
+
+async fn h_delete_recipe(
+    State(st): State<Arc<HttpAppState>>,
+    OptionalPeer(peer): OptionalPeer,
+    headers: HeaderMap,
+    Json(req): Json<DeleteRecipeReq>,
+) -> Result<Json<Value>, StatusCode> {
+    ensure_local_console_access(&headers, peer, &st, LocalAccessLevel::HumanControlOnly)?;
+    let ok = st.dispatcher.tools().recipes().delete(&req.name);
+    Ok(Json(json!({ "ok": ok })))
 }

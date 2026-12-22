@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------- views
-const VIEWS = ['live', 'activity', 'approvals', 'connect', 'settings', 'diagnostics'];
+const VIEWS = ['live', 'activity', 'approvals', 'recipes', 'connect', 'settings', 'diagnostics'];
 let view = '';
 let viewDetail = '';
 let chosenByPerson = false; // the first view is the page's choice until the person makes one

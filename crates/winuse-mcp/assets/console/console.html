@@ -21,6 +21,7 @@ try { if (sessionStorage.getItem('winuse_console_token')) document.documentEleme
 {{include:live.css}}
 {{include:activity.css}}
 {{include:approvals.css}}
+{{include:recipes.css}}
 {{include:connect.css}}
 {{include:settings.css}}
 {{include:diagnostics.css}}
@@ -72,6 +73,7 @@ try { if (sessionStorage.getItem('winuse_console_token')) document.documentEleme
   <a class="rail-item" href="#/live" data-nav="live"><svg class="icon" aria-hidden="true"><use href="#i-live"/></svg><span data-i18n="web.nav.live"></span></a>
   <a class="rail-item" href="#/activity" data-nav="activity"><svg class="icon" aria-hidden="true"><use href="#i-steps"/></svg><span data-i18n="web.nav.activity"></span></a>
   <a class="rail-item" href="#/approvals" data-nav="approvals"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span data-i18n="web.nav.approvals"></span><b id="navCount" class="rail-count" aria-hidden="true" hidden></b></a>
+  <a class="rail-item" href="#/recipes" data-nav="recipes"><svg class="icon" aria-hidden="true"><use href="#i-recipe"/></svg><span data-i18n="web.nav.recipes"></span></a>
   <a class="rail-item" href="#/connect" data-nav="connect"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg><span data-i18n="web.nav.connect"></span></a>
   <a class="rail-item rail-item--low" href="#/settings" data-nav="settings"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg><span data-i18n="web.nav.settings"></span></a>
   <a class="rail-item" href="#/diagnostics" data-nav="diagnostics"><svg class="icon" aria-hidden="true"><use href="#i-pulse"/></svg><span data-i18n="web.nav.diagnostics"></span></a>
@@ -259,6 +261,15 @@ try { if (sessionStorage.getItem('winuse_console_token')) document.documentEleme
       <label class="approval-why"><span data-i18n="web.approval.why"></span><input type="text" class="input a-why" maxlength="300" autocomplete="off" data-i18n-placeholder="web.approval.why_hint" /></label>
     </article>
   </template>
+</section>
+
+<!-- ============ Recipes ============ -->
+<section class="view view--page" data-view-id="recipes" data-view-title="web.nav.recipes" aria-labelledby="viewTitle" hidden>
+  <div class="page">
+    <p class="muted block-intro"><span data-i18n="web.recipes.intro"></span> <a data-doc="guides/recipes/" href="{{docs_url}}guides/recipes/" target="_blank" rel="noopener noreferrer" data-i18n="web.recipes.learn"></a></p>
+    <ul id="recipeList" class="recipe-list" hidden></ul>
+    <div class="empty empty--page" id="recipesNone" hidden><svg class="icon" aria-hidden="true"><use href="#i-recipe"/></svg><h2 data-i18n="web.recipes.none"></h2><p data-i18n="web.recipes.none_desc"></p><div class="prompt"><q id="recipePrompt" data-i18n="web.recipes.sample"></q><button type="button" id="copyRecipePrompt" class="btn btn--sm"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="web.copy"></span></button></div></div>
+  </div>
 </section>
 
 <!-- ============ Connect ============ -->
@@ -465,6 +476,7 @@ try { if (sessionStorage.getItem('winuse_console_token')) document.documentEleme
 {{include:live.js}}
 {{include:activity.js}}
 {{include:approvals.js}}
+{{include:recipes.js}}
 {{include:connect.js}}
 {{include:settings.js}}
 {{include:diagnostics.js}}

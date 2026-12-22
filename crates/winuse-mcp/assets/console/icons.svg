@@ -14,6 +14,8 @@
   <symbol id="i-clipboard" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="16" rx="2.2"/><path d="M9 5a3 3 0 0 1 6 0v1.5H9zM9 12h6M9 16h4"/></symbol>
   <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7.5A2.5 2.5 0 0 0 5 5.5v13A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V8zM14 3v5h5"/></symbol>
   <symbol id="i-sheet" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2.2"/><path d="M4 9.5h16M4 14.7h16M10 9.5V20"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M10 7V4.5h4V7M6.8 7l.8 12.5h8.8L17.2 7M10.4 10.5v5.5M13.6 10.5v5.5"/></symbol>
+  <symbol id="i-recipe" viewBox="0 0 24 24"><path d="M6.5 3.5h11v17L12 16.4l-5.5 4.1z"/><path d="M9.5 8h5M9.5 11.5h3"/></symbol>
   <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3.5l9 4.7-9 4.7-9-4.7zM4 12.4l8 4.2 8-4.2M4 16.4l8 4.2 8-4.2"/></symbol>
   <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4.5"/><path d="M11.3 11.8L20 3M16.5 6.5L19 9M14 9l1.8 1.8"/></symbol>
   <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>

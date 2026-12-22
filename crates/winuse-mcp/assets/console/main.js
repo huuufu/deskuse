@@ -33,6 +33,7 @@ function onView(changed) {
     if (view !== 'live') { liveScene.clear(); pastId = ''; }
     if (view === 'live') { shownFrame = null; renderPicture(); renderStrip(); renderTimeline(); renderAsk(); }
     if (view === 'approvals') { renderApprovalsView(); refreshGrants(); }
+    if (view === 'recipes') { renderRecipes(); loadRecipes(); }
     if (view === 'connect') renderConnect();
     if (view === 'diagnostics') { renderDiagnostics(); loadDiagnostics(); }
     if (view === 'settings') { renderSettings(); renderSetNav(); }
@@ -83,6 +84,8 @@ function wire() {
 
   $('btnRevokeAll').addEventListener('click', (e) => revoke({ all: true }, e.currentTarget));
 
+  $('copyRecipePrompt').addEventListener('click', (e) => copyText($('recipePrompt').textContent, e.currentTarget));
+
   $('copyUrlBtn').addEventListener('click', (e) => copyText(S.status ? String(S.status.mcp_url || '') : '', e.currentTarget));
   $('copyCodeBtn').addEventListener('click', (e) => copyText(S.status && S.status.pairing ? String(S.status.pairing.code || '') : '', e.currentTarget));
   $('copyStdioBtn').addEventListener('click', (e) => copyText($('stdioSnippet').textContent, e.currentTarget));
@@ -125,6 +128,7 @@ I18N.onChange(() => {
     renderSettings(true);
     renderSetNav();
     renderGrants();
+    renderRecipes();
     if (openEntry) renderDrawer();
   } else {
     renderNow();
