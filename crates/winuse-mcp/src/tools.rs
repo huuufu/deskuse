@@ -819,7 +819,14 @@ impl ToolRegistry {
                     .flatten()
                     .filter_map(Value::as_object_mut)
                 {
-                    for field in ["id", "batch", "target", "observation_id", "phases"] {
+                    for field in [
+                        "id",
+                        "batch",
+                        "target",
+                        "in_window",
+                        "observation_id",
+                        "phases",
+                    ] {
                         entry.remove(field);
                     }
                 }
