@@ -43,7 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   key and button. Before, the action was carried out to its end.
 - `control_guard.count_remote_input`: a person who uses the PC through
   remote-control software or an input aid can interrupt the AI with their mouse
-  and keyboard. Off by default, because every other program that sends input
+  and keyboard. It can be changed in the console, too. Off by default, because every other program that sends input
   would interrupt it too. Such input never counts as a sign that a person is at
   the PC when an approval is answered.
 - `status` says whether the desktop can be used at all, and if not why: it is
@@ -111,9 +111,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   interrupts again within 30 seconds keeps control until they press Resume, and
   so they do after a takeover and an emergency stop, which never end by
   themselves.
-- `control_guard.look_only`: the AI may look at the desktop but not touch it.
-  Input, window changes, program starts and clipboard writes fail with
-  `LOOK_ONLY`.
+- `control_guard.look_only`: the AI may look, but not change anything. The mouse,
+  the keyboard, windows, programs, the clipboard, commands, files and the browser
+  are refused with `LOOK_ONLY`; reading any of them still works. It can be
+  switched in the console and in the tray menu, and holds at once.
 - `move` rests the pointer on something, for menus and hints that open by
   themselves. `click`, `scroll` and `drag` take `modifiers` (Ctrl, Shift, Alt,
   Win), `click` and `hotkey` take `hold_ms`, `hotkey` takes `repeat`, and `drag`

@@ -1503,6 +1503,7 @@ pub(crate) fn local_status(st: &HttpAppState) -> Value {
         "session_grant_ttl_sec": st.policy.session_grant_ttl_sec(),
         "require_auth": st.oauth.require_auth(),
         "require_pairing_code": st.oauth.require_pairing_code(),
+        "look_only": st.runtime.is_look_only(),
         "guards_enabled": guards.guards_enabled,
         "hotkey_registered": guards.hotkey_registered,
         // While the person's input has paused the AI: the time until it goes on by itself,

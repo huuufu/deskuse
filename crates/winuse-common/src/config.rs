@@ -174,8 +174,8 @@ impl Default for IsolationConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ControlGuardConfig {
-    /// The AI may look at the desktop but not touch it: no mouse, no keyboard, no windows, no
-    /// programs.
+    /// The AI may look, but not change anything: no mouse, no keyboard, no windows, no
+    /// programs, no commands, no files, nothing in the browser.
     pub look_only: bool,
     /// Immediately yield control to user upon detecting real physical mouse/keyboard input.
     pub enable_human_yield: bool,

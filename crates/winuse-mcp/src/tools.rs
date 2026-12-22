@@ -661,6 +661,9 @@ impl ToolRegistry {
         name: &str,
         args: &Value,
     ) -> WinUseResult<(Vec<Value>, String, RiskLevel)> {
+        if self.runtime.is_look_only() && !only_reads(name, args) {
+            return Err(WinUseError::LookOnly);
+        }
         // The Chrome extension tools check the engine state themselves: they stop on emergency
         // stop and human takeover, but not on a yield to the person's mouse and keyboard,
         // which they do not use.
@@ -1707,6 +1710,32 @@ fn is_readonly_tool_call(name: &str, _args: &Value) -> bool {
     matches!(name, "desktop_status")
 }
 
+/// Whether a tool leaves everything as it is. The others are refused while the AI may only
+/// look, and so is every tool that is not known here.
+fn only_reads(name: &str, args: &Value) -> bool {
+    let action = args.get("action").and_then(Value::as_str);
+    match name {
+        // These say something to the person, or stop something that the AI has started.
+        "desktop_point" | "desktop_notify" | "desktop_request_human" | "shell_kill" => true,
+        "desktop_clipboard" => action == Some("read"),
+        "desktop_window_control" => matches!(action, Some("lock_target" | "unlock_target")),
+        // Bringing the window to the front is refused where that is done.
+        "desktop_status"
+        | "desktop_observe"
+        | "desktop_list_windows"
+        | "desktop_find"
+        | "desktop_read"
+        | "desktop_zoom"
+        | "desktop_wait" => true,
+        "shell_read" | "sys_list_processes" | "fs_list" | "fs_read" | "fs_search" => true,
+        "doc_excel_read" | "doc_word_read" | "doc_pdf_read" | "doc_csv_query" => true,
+        "browser_list_tabs" | "browser_dom_snapshot" | "browser_scrape" => true,
+        "chrome_tabs" | "chrome_screenshot" | "chrome_read_page" | "chrome_find"
+        | "chrome_get_text" | "chrome_console" | "chrome_network" => true,
+        _ => false,
+    }
+}
+
 /// Actions that change nothing: after a pause of the person they can simply be done again.
 fn only_looks(action: &str) -> bool {
     matches!(
@@ -1859,15 +1888,15 @@ mod tests {
         }
     }
 
-    /// A registry that works on the real desktop but may only look at it: whatever a test
-    /// calls, no key and no click reaches the windows of the person who runs the tests.
+    /// A registry that works on the real desktop with its hands off: whatever a test calls, no
+    /// key and no click reaches the windows of the person who runs the tests.
     pub(super) fn make_registry() -> (Arc<ToolRegistry>, Arc<RuntimeState>) {
         make_registry_with(AppConfig::default())
     }
 
     fn make_registry_with(cfg: AppConfig) -> (Arc<ToolRegistry>, Arc<RuntimeState>) {
         let runtime = RuntimeState::new(IsolationMode::Host);
-        runtime.set_look_only(true);
+        runtime.set_hands_off(true);
         let policy = Arc::new(PolicyEngine::from_default());
         let approvals = ApprovalBroker::new(Arc::clone(&runtime));
         let isolation =
@@ -4046,7 +4075,7 @@ mod tests {
             autonomous_mode: false,
             ..Default::default()
         });
-        assert!(rt.is_look_only());
+        rt.set_look_only(true);
         let mut events = rt.subscribe();
         for args in [
             json!({ "action": "launch_app", "target": "C:\\Tools\\setup.exe" }),
@@ -4061,6 +4090,75 @@ mod tests {
         while let Ok(event) = events.try_recv() {
             assert!(!matches!(event, RuntimeEvent::ApprovalRequested(_)));
         }
+    }
+
+    /// "Look, but do not touch" covered the desktop only, and the AI could still run commands
+    /// and write files. Every action has to be on one of the two sides here.
+    #[tokio::test]
+    async fn while_the_ai_may_only_look_nothing_is_changed() {
+        let mut cfg = AppConfig::default();
+        cfg.system_tools.enable_chrome_extension = true;
+        cfg.system_tools.chrome_allow_javascript = true;
+        let (reg, rt) = make_registry_with(cfg.clone());
+        rt.set_look_only(true);
+        let looks = [
+            "observe",
+            "list_windows",
+            "find",
+            "wait",
+            "read",
+            "zoom",
+            "point",
+            "notify",
+            "batch",
+            "status",
+            "request_human",
+            "shell_read",
+            "shell_kill",
+            "sys_list_processes",
+            "fs_list",
+            "fs_read",
+            "fs_search",
+            "doc_excel_read",
+            "doc_word_read",
+            "doc_pdf_read",
+            "doc_csv_query",
+            "browser_list_tabs",
+            "browser_dom_snapshot",
+            "browser_scrape",
+            "chrome_tabs",
+            "chrome_screenshot",
+            "chrome_read_page",
+            "chrome_find",
+            "chrome_get_text",
+            "chrome_console",
+            "chrome_network",
+        ];
+        for action in allowed_actions(&cfg) {
+            let tool = map_unified_action_name(action);
+            let args = json!({ "action": action, "clipboard_action": "write", "text": "x" });
+            if looks.contains(&action) {
+                assert!(only_reads(tool, &args) || action == "batch", "{action}");
+                continue;
+            }
+            let mut args = args;
+            if action == "window_control" {
+                args["window_action"] = json!("minimize");
+                args["hwnd"] = json!(1);
+            }
+            let res = result_json(&reg.call("deskuse", args.clone()).await);
+            assert_eq!(res["error"], "LOOK_ONLY", "{action}");
+            // Not by way of a batch either.
+            let batch = json!({ "action": "batch", "steps": [args], "return_screenshot": false });
+            let res = reg.call("deskuse", batch).await;
+            assert!(res.to_string().contains("LOOK_ONLY") || action.starts_with("chrome_"));
+            assert_eq!(res["isError"], true, "{action}");
+        }
+        let read = json!({ "action": "clipboard", "clipboard_action": "read" });
+        assert!(
+            only_reads("desktop_clipboard", &json!({ "action": "read" })),
+            "{read}"
+        );
     }
 
     #[tokio::test]
@@ -4276,12 +4374,11 @@ mod tests {
     async fn a_call_outlasts_a_short_pause_and_says_that_the_screen_may_have_changed() {
         let (reg, rt) = make_registry();
         let pause = || {
-            let session = rt.enter_control_session();
-            rt.set_look_only(false);
-            let session = session.or_else(|_| rt.enter_control_session()).unwrap();
+            rt.set_hands_off(false);
+            let session = rt.enter_control_session().unwrap();
             rt.notify_physical_human_input("physical mouse movement");
             drop(session);
-            rt.set_look_only(true);
+            rt.set_hands_off(true);
             assert_eq!(rt.state(), EngineState::UserYielded);
         };
         // The overlay ends the pause in a real server; here a task does.
@@ -4805,7 +4902,7 @@ mod tests {
     async fn human_takeover_terminates_tracked_launch_app_script_process() {
         let (reg, rt) = make_registry();
         // A hidden process that only waits: nothing of it shows on the desktop.
-        rt.set_look_only(false);
+        rt.set_hands_off(false);
         // Spawn a harmless sleeping cmd/timeout/ping process directly via `desktop_launch_app`
         // (tracked as an `app_*` Job Object), then trigger HumanTakeover and assert it is reaped.
         let res = reg

@@ -122,6 +122,8 @@ pub struct RuntimeState {
     last_own_input_ms: AtomicU64,
     /// See `set_look_only`.
     look_only: AtomicBool,
+    /// See `set_hands_off`.
+    hands_off: AtomicBool,
     /// See `set_call_on_desktop`.
     on_desktop: RwLock<Option<Arc<CallSwitch>>>,
     /// See `set_resume_after_idle` (ms; 0 = never).
@@ -183,6 +185,7 @@ impl RuntimeState {
             own_input_calls: AtomicU32::new(0),
             last_own_input_ms: AtomicU64::new(0),
             look_only: AtomicBool::new(false),
+            hands_off: AtomicBool::new(false),
             on_desktop: RwLock::new(None),
             resume_after_ms: AtomicU64::new(0),
             self_resumed_ms: AtomicU64::new(0),
@@ -432,19 +435,32 @@ impl RuntimeState {
         sleep
     }
 
-    /// Let the AI look at the desktop but not touch it: input, window changes, program starts
-    /// and clipboard writes are refused until this is turned off again.
+    /// Let the AI look, but not change anything: input, window changes, programs, commands,
+    /// files and the browser are refused until this is turned off again.
     pub fn set_look_only(&self, look_only: bool) {
-        self.look_only.store(look_only, Ordering::Release);
+        if self.look_only.swap(look_only, Ordering::AcqRel) != look_only {
+            // Whoever shows the state shows this with it.
+            let reason = self.yield_reason.read().clone();
+            self.emit(RuntimeEvent::StateChanged {
+                state: self.state(),
+                reason: reason.unwrap_or_default(),
+            });
+        }
     }
 
     pub fn is_look_only(&self) -> bool {
         self.look_only.load(Ordering::Acquire)
     }
 
-    /// Checked before anything that changes the desktop, besides [`Self::ensure_can_act`].
+    /// For tests that run on somebody's desktop: whatever they call, no key and no click
+    /// reaches a window. Everything up to there behaves as usual.
+    pub fn set_hands_off(&self, hands_off: bool) {
+        self.hands_off.store(hands_off, Ordering::Release);
+    }
+
+    /// Checked before anything that changes something, besides [`Self::ensure_can_act`].
     pub fn ensure_may_touch(&self) -> WinUseResult<()> {
-        if self.is_look_only() {
+        if self.is_look_only() || self.hands_off.load(Ordering::Acquire) {
             return Err(WinUseError::LookOnly);
         }
         self.ensure_still_wanted()

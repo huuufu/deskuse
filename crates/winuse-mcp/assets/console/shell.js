@@ -109,7 +109,7 @@ function pillWords(state, now) {
     case 'approval': return [t('overlay.status.approval'), S.approvals.length > 1 ? t('web.approval.count', { n: S.approvals.length }) : ''];
     case 'ready':
       if (!S.clientSeen) return [t('web.state.no_client'), ''];
-      return [t('web.state.ready'), S.log.length ? t('web.state.last_action', { ago: agoText((now - Date.parse(S.log[0].timestamp)) / 1000) }) : ''];
+      return [t(S.status.look_only ? 'web.state.look_only' : 'web.state.ready'), S.log.length ? t('web.state.last_action', { ago: agoText((now - Date.parse(S.log[0].timestamp)) / 1000) }) : ''];
     default:
   }
   const steps = Array.from(S.running.values());

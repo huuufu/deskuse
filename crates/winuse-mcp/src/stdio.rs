@@ -193,7 +193,7 @@ mod tests {
         fn new() -> Self {
             let cfg = AppConfig::default();
             let runtime = RuntimeState::new(IsolationMode::Host);
-            runtime.set_look_only(true);
+            runtime.set_hands_off(true);
             let policy = Arc::new(PolicyEngine::from_default());
             let isolation =
                 IsolationManager::new(cfg.clone(), Arc::clone(&runtime), Arc::clone(&policy));

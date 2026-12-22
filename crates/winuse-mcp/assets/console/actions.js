@@ -366,6 +366,7 @@ function receive(name, data) {
       takeFrame(data);
       break;
     case 'state':
+      if (S.status) S.status.look_only = !!data.look_only;
       takeState(String(data.state), String(data.reason || ''), data.resumes_in_ms, data.resumes_after_ms);
       soon(renderNow);
       break;
