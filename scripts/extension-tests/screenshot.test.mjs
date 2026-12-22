@@ -18,9 +18,10 @@ describe('screenshots', needsBrowser, () => {
     browser = await start((other) => ({
       '/': page(''),
       '/framed': page(`<iframe src="${other}/" style="left:600px;top:100px;width:300px;height:200px"></iframe>`),
+      '/login': page(`<iframe src="${other}/login" style="left:600px;top:100px;width:300px;height:200px"></iframe>`),
     }), {
       deviceScaleFactor: 2,
-      framePages: { '/': '<body style="background:rgb(250,250,0)"><script>onclick = () => { document.body.style.background = "rgb(0, 200, 200)"; }</script>' },
+      framePages: { '/login': '<input type="password" value="x" style="position:absolute;left:20px;top:180px;width:200px;height:40px;border:0;padding:0">', '/': '<body style="background:rgb(250,250,0)"><script>onclick = () => { document.body.style.background = "rgb(0, 200, 200)"; }</script>' },
     });
   });
   after(() => browser?.close());
@@ -53,6 +54,12 @@ describe('screenshots', needsBrowser, () => {
     assert.deepEqual(small.colours, ['200,0,0']);
     // A DeskUse that does not say what it needs gets every pixel, as before.
     assert.equal((await shoot(tab, [], { max_width: undefined })).width, 2 * shot.css);
+  });
+
+  test('the password fields inside a frame of another site are reported too, as far as they are in view', async () => {
+    const tab = await browser.open('/login');
+    const { rects } = await shoot(tab, []);
+    assert.deepEqual(rects, [[100, 300, 200, 40], [620, 280, 200, 20]]);
   });
 
   test('scrolled down, it is the part in view', async () => {

@@ -78,6 +78,37 @@ describe('checks right before the input', needsBrowser, () => {
 
   const twinLog = () => page(() => [location.pathname, ...window.log]);
 
+  test('a tab that has gone to another site gets nothing', async () => {
+    const seen = await resolve({ use: 'click', x: 100, y: 40 });
+    const focus = await resolve({ use: 'focus' });
+    const twinAt = `${browser.other}/twin`;
+    const requests = {
+      click: { x: seen.x, y: seen.y, ...rated(seen) },
+      type: { text: 'x', ...rated(focus) },
+      key: { keys: ['a'], ...rated(focus) },
+      scroll: { x: 100, y: 40, delta_y: 100 },
+      evaluate: { code: 'window.log.push("script")' },
+    };
+    // Before the request came ...
+    await go(twinAt);
+    for (const [method, params] of Object.entries(requests)) {
+      assert.equal(await code(browser.call(method, { ...pin(), ...params })), 'TAB_CHANGED', method);
+    }
+    assert.deepEqual(await twinLog(), ['/twin']);
+    // ... and while it was attaching the debugger. (Without a reference: it would be another page's.)
+    for (const method of ['click', 'type', 'key', 'evaluate']) {
+      const { expect_element: element, ...params } = requests[method];
+      if (element) params.expect_element = { ...element, ref: null };
+      await go(`${browser.origin}/`);
+      assert.equal((await during('attach', twinAt, method, params)).code, 'TAB_CHANGED', method);
+      assert.deepEqual(await twinLog(), ['/twin'], method);
+    }
+    // ... and after the mouse had moved.
+    await go(`${browser.origin}/`);
+    assert.equal((await during('moveTo', twinAt, 'click', { ...requests.click, expect_element: undefined })).code, 'TAB_CHANGED');
+    assert.deepEqual(await twinLog(), ['/twin']);
+  });
+
   test('a script runs in the document that was checked last, or nowhere', async () => {
     const run = (text) => browser.call('evaluate', { ...pin(), code: text });
     assert.equal((await run('const a = await Promise.resolve(2); a * 21')).value, 42);
@@ -112,6 +143,83 @@ describe('checks right before the input', needsBrowser, () => {
       const { result } = await during(step, `${browser.other}/twin`, 'resolve', params);
       assert.deepEqual([result.looked, result.element, result.url], [false, undefined, `${browser.other}/twin`], step);
     }
+  });
+
+  test('a frame that shows another site gets neither clicks nor text', async () => {
+    const inside = () => page(() => window.inside.splice(0));
+    const elsewhere = browser.other.replace('localhost', '127.0.0.1');
+    const seen = await resolve({ use: 'click', x: 400, y: 40 });
+    assert.deepEqual([seen.element.name, seen.element.frames], ['Inside', [`${browser.other}/inside`]]);
+    const click = () => browser.call('click', { ...pin(), x: seen.x, y: seen.y, ...rated(seen) });
+    assert.equal(await code(click()), 'done');
+    await until(async () => (await inside()).includes('mousedown'), 'the click in the frame');
+    // The keyboard focus is in the frame as well now.
+    await browser.call('click', { ...pin(), x: 400, y: 100, expect_frames: rated(seen).expect_frames });
+    const focus = await resolve({ use: 'focus' });
+    assert.equal(focus.element.name, 'Inner');
+    await inside();
+    // The same page from another address: its button and its field look just the same.
+    await page(async (src) => {
+      const frame = document.getElementById('frame');
+      await new Promise((resolve) => { frame.onload = resolve; frame.src = src; });
+    }, `${elsewhere}/inside`);
+    assert.equal(await code(click()), 'FRAME_CHANGED');
+    await browser.call('click', { ...pin(), x: 400, y: 100, expect_frames: { frames: [`${elsewhere}/`] } });
+    await inside();
+    for (const [method, params] of [['type', { text: 'x' }], ['key', { keys: ['a'] }]]) {
+      assert.equal(await code(browser.call(method, { ...pin(), ...params, ...rated(focus) })), 'FRAME_CHANGED', method);
+    }
+    assert.deepEqual(await inside(), []);
+  });
+
+  // `expect_element` is left out: DeskUse 2.1 does not send it, and the rule stands on its own.
+  test('nothing is typed into a password field, whenever it gets the focus', async () => {
+    const secret = () => page(() => document.getElementById('secret').value);
+    const toSecret = () => document.getElementById('secret').focus();
+    const field = await ref('Field');
+    const requests = [
+      ['attach', 'type', { text: 'x' }],
+      ['attach', 'key', { keys: ['a'] }],
+      ['attach', 'key', { keys: ['ctrl', 'v'] }],
+      ['attach', 'key', { keys: ['Enter'] }],
+      // The field was emptied, and the page moves the focus on before the text comes.
+      ['pressKeys', 'type', { ref: field, text: 'x', clear_first: true }],
+    ];
+    for (const [step, method, params] of requests) {
+      await page(() => { document.getElementById('field').focus(); document.getElementById('field').value = 'old'; });
+      const answer = await during(step, toSecret, method, params);
+      assert.equal(answer.code, 'PASSWORD_FIELD', `${method} ${JSON.stringify(params)}`);
+      assert.equal(/the old text was deleted already/.test(answer.message), !!params.clear_first);
+      assert.equal(await secret(), '');
+    }
+    // Moving on is allowed.
+    await page(toSecret);
+    assert.equal(await code(browser.call('key', { ...pin(), keys: ['shift', 'Tab'] })), 'done');
+    // Nor is it filled in.
+    assert.equal(await code(browser.call('form_input', { ...pin(), ref: await ref('Secret'), value: 'x' })), 'PASSWORD_FIELD');
+    assert.equal(await secret(), '');
+  });
+
+  test('nothing is typed into a frame that cannot be looked into', async () => {
+    await browser.call('click', { ...pin(), x: 400, y: 100, expect_frames: { frames: [`${browser.other}/`] } });
+    await page(() => { window.inside.length = 0; });
+    // Stands in for a frame that does not answer in time.
+    await browser.inWorker(() => {
+      globalThis.realEnter = enterKnownFrame;
+      enterKnownFrame = async () => { throw new Error('no answer'); };
+    });
+    try {
+      const { element } = await resolve({ use: 'focus' });
+      assert.equal(element.frame_unresolved, true);
+      const expect = { frames: [], unresolved: true, url: element.frame_url, src: element.frame_src };
+      for (const [method, params] of [['type', { text: 'x' }], ['key', { keys: ['a'] }], ['key', { keys: ['Enter'] }]]) {
+        assert.equal(await code(browser.call(method, { ...pin(), ...params, expect_frames: expect })), 'FRAME_UNRESOLVED', method);
+      }
+      assert.equal(await code(browser.call('key', { ...pin(), keys: ['Escape'], expect_frames: expect })), 'done');
+    } finally {
+      await browser.inWorker(() => { enterKnownFrame = globalThis.realEnter; });
+    }
+    assert.deepEqual(await page(() => window.inside), []);
   });
 
   test('only the dialog that was read is answered', async () => {
