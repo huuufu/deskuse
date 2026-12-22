@@ -1,0 +1,59 @@
+/* Diagnostics view. */
+
+.diag-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gwu-space-4); }
+.verdict { display: flex; align-items: center; gap: var(--gwu-space-4); }
+.verdict h2 { font-size: var(--gwu-text-xl); }
+.verdict-ico { display: grid; place-items: center; flex: none; width: 2.75rem; height: 2.75rem; border-radius: 50%; background: var(--gwu-hover); color: var(--gwu-text-muted); }
+.verdict-ico .icon { width: 1.375rem; height: 1.375rem; stroke-width: 2.2; }
+.verdict[data-tone="ok"] .verdict-ico { background: var(--gwu-success-bg); color: var(--gwu-success-text); }
+.verdict[data-tone="warn"] .verdict-ico { background: var(--gwu-hover); color: var(--gwu-warn-text); }
+.verdict[data-tone="bad"] .verdict-ico { background: var(--gwu-danger-bg); color: var(--gwu-danger-text); }
+.checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1px; margin: var(--gwu-space-6) 0; border: 1px solid var(--gwu-border-strong); border-radius: var(--gwu-radius-lg); background: var(--gwu-border); list-style: none; overflow: hidden; }
+.check { display: flex; gap: var(--gwu-space-3); padding: var(--gwu-space-4); background: var(--gwu-bg-raised); }
+.check h3 { font-size: var(--gwu-text-sm); font-weight: var(--gwu-weight-strong); }
+.check p { margin-top: 1px; color: var(--gwu-text-muted); font-size: var(--gwu-text-sm); line-height: 1.5; }
+.check-ico { flex: none; color: var(--gwu-text-subtle); }
+.check-ico .icon { width: 1.125rem; height: 1.125rem; stroke-width: 2.2; }
+.check[data-tone="ok"] .check-ico { color: var(--gwu-success-text); }
+.check[data-tone="warn"] .check-ico { color: var(--gwu-warn-text); }
+.check[data-tone="bad"] .check-ico { color: var(--gwu-danger-text); }
+
+.lat { width: 100%; border-collapse: collapse; font-size: var(--gwu-text-sm); font-variant-numeric: tabular-nums; }
+.lat th, .lat td { padding: .42rem 0; border-bottom: 1px solid var(--gwu-border); text-align: left; white-space: nowrap; }
+.lat thead th { color: var(--gwu-text-muted); font-size: var(--gwu-text-xs); font-weight: var(--gwu-weight-regular); }
+.lat tbody tr:last-child > * { border-bottom: 0; }
+.lat tbody th { font-weight: var(--gwu-weight-regular); }
+.lat tbody th .icon { width: 1rem; height: 1rem; margin-right: .6rem; color: var(--gwu-text-muted); }
+.lat .num { width: 5.5rem; text-align: right; }
+.lat .lat-plot { width: 46%; padding: 0 var(--gwu-space-6) 0 var(--gwu-space-8); }
+.lat-track { position: relative; display: block; height: 10px; }
+/* One hairline per step of the scale, through all rows. */
+.lat-track::before { content: ''; position: absolute; inset: -.75rem -1px -.75rem 0; background: repeating-linear-gradient(90deg, var(--gwu-border) 0 1px, transparent 1px calc((100% - 1px) / var(--decades))); }
+.lat-scale { position: relative; display: block; height: 1rem; }
+.lat-scale i { position: absolute; color: var(--gwu-text-muted); font-size: var(--gwu-text-2xs); font-style: normal; transform: translateX(-50%); }
+.lat-line { position: absolute; top: 4px; height: 2px; background: color-mix(in srgb, var(--gwu-phase-act) 45%, transparent); }
+.k50, .k95 { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--gwu-phase-act); box-shadow: 0 0 0 2px var(--gwu-bg); }
+.k95 { background: var(--gwu-bg); box-shadow: inset 0 0 0 2px var(--gwu-phase-act), 0 0 0 2px var(--gwu-bg); }
+.lat-track > :is(.k50, .k95) { position: absolute; top: 0; margin-left: -5px; }
+.lat thead .num i { width: 8px; height: 8px; margin-right: .4rem; }
+.diag-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--gwu-space-8); }
+.err-list { list-style: none; }
+.err-list li { display: grid; grid-template-columns: 3.75rem minmax(0, 1fr) auto; align-items: baseline; gap: var(--gwu-space-3); padding: .42rem 0; border-bottom: 1px solid var(--gwu-border); font-size: var(--gwu-text-sm); }
+.err-list li:last-child { border-bottom: 0; }
+.err-words { display: grid; min-width: 0; }
+.err-words b { font-weight: var(--gwu-weight-strong); }
+.err-words .muted { line-height: 1.45; }
+.err-list .tag { font-size: .65625rem; }
+
+@media (forced-colors: active) {
+  .lat-line, .k50 { background: CanvasText; }
+  .k95 { border: 2px solid CanvasText; background: Canvas; }
+}
+@media (max-width: 58rem) {
+  .diag-cols { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 46rem) {
+  .lat .lat-plot { display: none; }
+  .lat .num { width: 4.5rem; }
+  .checks { grid-template-columns: minmax(0, 1fr); }
+}

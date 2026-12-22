@@ -1,0 +1,78 @@
+/* Approvals view. Action blue is the colour of "your decision"; nothing here is amber but the
+   frame on the picture, which marks what the AI wants to use. */
+
+.approvals { margin-bottom: var(--gwu-space-8); }
+.appr-head { display: flex; align-items: baseline; gap: var(--gwu-space-3); margin-bottom: var(--gwu-space-4); }
+.appr-head h2 { font-size: var(--gwu-text-xl); }
+.appr-cols { display: flex; align-items: flex-start; gap: var(--gwu-space-5); }
+.appr-main { flex: 1 1 0; min-width: 0; }
+.appr-queue { flex: none; display: grid; gap: 2px; width: 16rem; list-style: none; }
+.queue-btn { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .6rem; width: 100%; padding: .55rem .6rem; border: 0; border-radius: var(--gwu-radius-md); background: none; color: var(--gwu-text); font: inherit; font-size: var(--gwu-text-sm); text-align: left; cursor: pointer; }
+.queue-btn:hover { background: var(--gwu-hover); }
+.queue-btn[aria-current="true"] { background: var(--gwu-selected); }
+.queue-text { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
+.queue-left { color: var(--gwu-text-muted); font-size: var(--gwu-text-xs); font-variant-numeric: tabular-nums; }
+
+.approval { position: relative; padding: var(--gwu-space-5) var(--gwu-space-6) var(--gwu-space-6); border-radius: var(--gwu-radius-lg); background: var(--gwu-bg-raised); box-shadow: 0 0 0 1px var(--gwu-border-strong), var(--gwu-shadow-md); overflow: hidden; }
+.approval-top { display: flex; align-items: center; justify-content: space-between; gap: var(--gwu-space-3); }
+.approval-left { color: var(--gwu-text-muted); font-size: var(--gwu-text-sm); font-variant-numeric: tabular-nums; }
+.approval-bar { position: absolute; left: 0; right: 0; top: 0; height: 3px; background: var(--gwu-action-bg); }
+.approval-bar span { display: block; width: 100%; height: 100%; background: var(--gwu-action); transform-origin: 0 50%; transition: transform 1s linear; }
+.approval[data-urgent="true"] .approval-bar span { background: var(--gwu-danger); }
+.approval[data-urgent="true"] .approval-left { color: var(--gwu-danger-text); font-weight: var(--gwu-weight-strong); }
+/* The summary is the action itself (a whole shell command, for example): every character of
+   it is shown, wrapped, in a box that scrolls when it is long. */
+.approval-summary { margin-top: var(--gwu-space-4); font-size: var(--gwu-text-xl); line-height: 1.4; max-height: 40vh; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; text-wrap: wrap; }
+.approval-summary:focus { outline: none; }
+.approval-summary[data-code="true"] { padding: var(--gwu-space-4); border-radius: var(--gwu-radius-md); background: var(--gwu-bg-code); font-family: var(--gwu-font-mono); font-size: var(--gwu-text-md); font-weight: var(--gwu-weight-regular); line-height: 1.6; }
+.approval-more { margin-top: var(--gwu-space-2); color: var(--gwu-text-muted); }
+.approval-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--gwu-space-5); margin-top: var(--gwu-space-4); }
+.approval-facts { flex: 1 1 18rem; display: grid; min-width: 0; }
+.approval-facts > div { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: var(--gwu-space-3); padding: .45rem 0; border-top: 1px solid var(--gwu-border); font-size: var(--gwu-text-sm); }
+.approval-facts dt { color: var(--gwu-text-muted); }
+.approval-facts dt .muted { display: block; font-size: var(--gwu-text-xs); }
+.approval-facts dd { overflow-wrap: anywhere; }
+.approval-shot { flex: 0 1 17rem; display: grid; gap: var(--gwu-space-2); margin: 0; }
+.approval-btns { display: flex; flex-wrap: wrap; gap: var(--gwu-space-3); margin-top: var(--gwu-space-5); }
+.approval-btns .a-session { margin-left: auto; }
+.approval-btns [aria-disabled="true"] { opacity: .5; cursor: default; }
+.approval-tech { margin-top: var(--gwu-space-3); color: var(--gwu-text-muted); font-size: var(--gwu-text-sm); }
+.approval-tech summary { width: fit-content; cursor: pointer; }
+.a-raw { max-height: 12rem; margin-top: var(--gwu-space-2); overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+.approval-why { display: grid; gap: var(--gwu-space-1); margin-top: var(--gwu-space-4); color: var(--gwu-text-muted); font-size: var(--gwu-text-sm); }
+.approval[data-expired="true"] :is(.approval-summary, .approval-body) { opacity: .6; }
+/* Just after the cards moved, the approving buttons do not react (approvals.js, APPROVE_SETTLE_MS). */
+.approvals[data-settling="true"] .approval-btns .btn:not([data-decision="deny"]) { opacity: .5; }
+.approvals-note { max-width: 44rem; margin-top: var(--gwu-space-4); color: var(--gwu-text-muted); }
+
+.empty--page { min-height: 15rem; margin-bottom: var(--gwu-space-5); border: 1px dashed var(--gwu-border-strong); border-radius: var(--gwu-radius-lg); }
+.mode { display: flex; align-items: flex-start; gap: var(--gwu-space-4); }
+.mode > .icon { width: 1.5rem; height: 1.5rem; color: var(--gwu-text-muted); }
+[data-mode="on"] .mode > .icon { color: var(--gwu-success-text); }
+[data-mode="off"] .mode > .icon { color: var(--gwu-warn-text); }
+.mode > div { flex: 1 1 0; display: grid; gap: 3px; min-width: 0; max-width: 44rem; }
+.mode .btn { flex: none; margin-left: auto; }
+.grant-list { list-style: none; }
+.grant-list li { display: flex; align-items: center; gap: var(--gwu-space-3); padding: .5rem 0; border-top: 1px solid var(--gwu-border); font-size: var(--gwu-text-sm); }
+.grant-text { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 .6rem; align-items: baseline; }
+.grant-text .mono { color: var(--gwu-text-muted); overflow-wrap: anywhere; }
+.grant-left { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+@media (max-width: 58rem) {
+  .appr-cols { flex-direction: column; align-items: stretch; }
+  .appr-queue { grid-auto-flow: column; grid-auto-columns: minmax(13rem, 1fr); width: 100%; overflow-x: auto; }
+}
+@media (max-width: 46rem) {
+  .approval { padding: var(--gwu-space-5) var(--gwu-space-4); overflow: clip; }
+  /* The answers stay in sight below a long request, both of them. */
+  .approval-btns { position: sticky; z-index: 1; bottom: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gwu-space-2); margin: var(--gwu-space-4) calc(-1 * var(--gwu-space-4)) 0; padding: var(--gwu-space-3) var(--gwu-space-4); border-top: 1px solid var(--gwu-border); background: var(--gwu-bg-raised); }
+  .approval-btns .a-session { grid-column: 1 / -1; margin-left: 0; }
+  .approval-facts > div { grid-template-columns: 5.5rem minmax(0, 1fr); }
+  .approval-shot { flex: 1 1 100%; }
+  .mode { flex-wrap: wrap; }
+  .mode .btn { margin-left: 2.5rem; }
+}
+/* With large letters the answers would cover what they are about. */
+@container (max-width: 19.5rem) {
+  .approval-btns { position: static; }
+}

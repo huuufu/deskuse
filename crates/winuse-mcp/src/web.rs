@@ -1,18 +1,19 @@
 //! Web surfaces (control console + lock screen, auth bridge, OAuth consent / error pages).
 //!
 //! Every page is ONE template for all locales, kept as a normal web file under
-//! `crates/winuse-mcp/assets/` and embedded with `include_str!`. A page is always a single HTTP
+//! `crates/winuse-mcp/assets/` (the console: `assets/console/`, one style sheet and one script
+//! per topic) and embedded with `include_str!`. A page is always a single HTTP
 //! response (CSS and JS are inlined), so no extra routes exist and the CSP header is the same
 //! for every page. Every page, the consent and error pages included, runs inline script
 //! (theme, language switcher), so `script-src 'unsafe-inline'` in that header is what makes
 //! the pages work; the protection against injected markup is the escaping described below,
 //! not the CSP. Hashes or a nonce per response would restore that second line of defense.
 //!
-//! Template syntax (HTML files only; included CSS / JS files are inserted verbatim):
+//! Template syntax (HTML files only; tokens inside included CSS / JS files are not expanded):
 //!
 //! | Token                       | Output                                                       |
 //! |-----------------------------|--------------------------------------------------------------|
-//! | `{{include:file}}`          | an asset registered in `include_asset`, verbatim             |
+//! | `{{include:file}}`          | an asset known to `include_asset`, without its comments      |
 //! | `{{t:key}}`                 | catalog text, HTML-escaped                                   |
 //! | `{{rich:key}}`              | catalog text, HTML-escaped, then bare `<strong>` / `<code>`  |
 //! | `{{name}}`                  | a value supplied by Rust, HTML-escaped                       |
@@ -26,7 +27,7 @@
 //! * `<tag data-i18n-html="key"></tag>`   -> element text with `<strong>` / `<code>`
 //! * `data-i18n-placeholder|alt|title|aria-label="key"` -> that attribute
 //!
-//! Values every page gets: `lang`, `i18n_json` (raw, script-safe), `docs_base` / `docs_locales` /
+//! Values every page gets: `lang`, `i18n_json` (raw, script-safe: the texts its scripts use), `docs_base` / `docs_locales` /
 //! `docs_url` (the documentation site and its address in the page language), `repo_url` and
 //! `favicon_href` (raw, a `data:` URI built here).
 //!
@@ -39,6 +40,7 @@
 //! `{{name}}` value is HTML-escaped, and the only raw values are JSON produced here with
 //! [`script_safe_json`] and the favicon `data:` URI (base64 of a file in this repository).
 
+use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use base64::engine::general_purpose::STANDARD as B64;
@@ -47,9 +49,54 @@ use regex::Regex;
 use winuse_common::{web_catalogs_json, Locale, UiMessage};
 use winuse_security::ConsentPageData;
 
-const CONSOLE_HTML: &str = include_str!("../assets/console.html");
-const CONSOLE_CSS: &str = include_str!("../assets/console.css");
-const CONSOLE_JS: &str = include_str!("../assets/console.js");
+const CONSOLE_HTML: &str = include_str!("../assets/console/console.html");
+const CONSOLE_ICONS_SVG: &str = include_str!("../assets/console/icons.svg");
+/// Style sheets of the console, by topic. `console.html` includes each of them.
+const CONSOLE_CSS: &[(&str, &str)] = &[
+    ("shell.css", include_str!("../assets/console/shell.css")),
+    ("scene.css", include_str!("../assets/console/scene.css")),
+    ("live.css", include_str!("../assets/console/live.css")),
+    (
+        "activity.css",
+        include_str!("../assets/console/activity.css"),
+    ),
+    (
+        "approvals.css",
+        include_str!("../assets/console/approvals.css"),
+    ),
+    ("connect.css", include_str!("../assets/console/connect.css")),
+    (
+        "settings.css",
+        include_str!("../assets/console/settings.css"),
+    ),
+    (
+        "diagnostics.css",
+        include_str!("../assets/console/diagnostics.css"),
+    ),
+    ("palette.css", include_str!("../assets/console/palette.css")),
+];
+/// Scripts of the console, in the order of `console.html`. They share one scope.
+const CONSOLE_JS: &[(&str, &str)] = &[
+    ("core.js", include_str!("../assets/console/core.js")),
+    ("api.js", include_str!("../assets/console/api.js")),
+    ("actions.js", include_str!("../assets/console/actions.js")),
+    ("shell.js", include_str!("../assets/console/shell.js")),
+    ("scene.js", include_str!("../assets/console/scene.js")),
+    ("live.js", include_str!("../assets/console/live.js")),
+    ("activity.js", include_str!("../assets/console/activity.js")),
+    (
+        "approvals.js",
+        include_str!("../assets/console/approvals.js"),
+    ),
+    ("connect.js", include_str!("../assets/console/connect.js")),
+    ("settings.js", include_str!("../assets/console/settings.js")),
+    (
+        "diagnostics.js",
+        include_str!("../assets/console/diagnostics.js"),
+    ),
+    ("palette.js", include_str!("../assets/console/palette.js")),
+    ("main.js", include_str!("../assets/console/main.js")),
+];
 const BASE_CSS: &str = include_str!("../assets/base.css");
 const PAGE_CSS: &str = include_str!("../assets/page.css");
 const ICONS_SVG: &str = include_str!("../assets/icons.svg");
@@ -75,35 +122,76 @@ const DOCS_SITE_LOCALES: &[&str] = &["zh-cn", "ja"];
 /// Source repository (`identity.repo` of `website/site.config.mjs`).
 const REPO_URL: &str = "https://github.com/huuufu/deskuse";
 
-fn include_asset(name: &str) -> Option<&'static str> {
-    match name {
-        "tokens.css" => Some(BRAND_TOKENS_CSS),
-        "base.css" => Some(BASE_CSS),
-        "console.css" => Some(CONSOLE_CSS),
-        "page.css" => Some(PAGE_CSS),
-        "icons.svg" => Some(ICONS_SVG),
-        "logo.svg" => Some(brand_logo()),
-        "theme.js" => Some(THEME_JS),
-        "console.js" => Some(CONSOLE_JS),
-        "i18n.js" => Some(I18N_JS),
-        _ => None,
+fn include_asset(name: &str) -> Option<String> {
+    let source = match name {
+        "tokens.css" => BRAND_TOKENS_CSS,
+        "base.css" => BASE_CSS,
+        "page.css" => PAGE_CSS,
+        "icons.svg" => ICONS_SVG,
+        "console-icons.svg" => CONSOLE_ICONS_SVG,
+        "logo.svg" => brand_logo(),
+        "theme.js" => THEME_JS,
+        "i18n.js" => I18N_JS,
+        _ => CONSOLE_CSS
+            .iter()
+            .chain(CONSOLE_JS)
+            .find(|(file, _)| *file == name)
+            .map(|(_, source)| *source)?,
+    };
+    Some(without_comments(name, source))
+}
+
+/// The assets carry their explanations with them, and the page does not need to: comments and
+/// indentation are a seventh of the console. In a style sheet the space after a semicolon or a
+/// comma goes too. (Tests keep text over several lines and ` // ` out of the strings of the
+/// scripts, and comment marks, semicolons and commas out of those of the style sheets.)
+fn without_comments(name: &str, source: &str) -> String {
+    let is_script = name.ends_with(".js");
+    let source = match name.rsplit('.').next() {
+        Some("css") => without_blocks(source, "/*", "*/")
+            .replace("; }", "}")
+            .replace("; ", ";")
+            .replace(", ", ","),
+        Some("svg" | "html") => without_blocks(source, "<!--", "-->"),
+        _ => source.to_string(),
+    };
+    let mut out = String::with_capacity(source.len());
+    // The spaces at the beginning of a line mean something in a <pre>.
+    let mut in_pre = false;
+    for line in source.lines() {
+        let mut text = if in_pre { line.trim_end() } else { line.trim() };
+        if is_script {
+            text = text.split(" // ").next().unwrap_or(text).trim_end();
+        }
+        if !text.is_empty() && !(is_script && text.starts_with("//")) {
+            out.push_str(text);
+            out.push('\n');
+        }
+        in_pre = (in_pre || line.contains("<pre")) && !line.contains("</pre>");
     }
+    out
+}
+
+/// `source` without everything from an `open` to the next `close`.
+fn without_blocks(source: &str, open: &str, close: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut rest = source;
+    while let Some(start) = rest.find(open) {
+        out.push_str(&rest[..start]);
+        rest = match rest[start..].find(close) {
+            Some(end) => &rest[start + end + close.len()..],
+            None => "",
+        };
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The brand lockup as inline SVG for both themes: the dark-background lockup with its comment
 /// removed and its wordmark drawn in `currentColor` (the page sets the colour per theme).
 fn inline_brand_logo(svg: &str) -> String {
-    let mut out = String::with_capacity(svg.len());
-    let mut rest = svg;
-    while let Some(start) = rest.find("<!--") {
-        out.push_str(&rest[..start]);
-        rest = match rest[start..].find("-->") {
-            Some(end) => &rest[start + end + 3..],
-            None => "",
-        };
-    }
-    out.push_str(rest);
-    out.replace("<g fill=\"#f1f5f9\">", "<g fill=\"currentColor\">")
+    without_blocks(svg, "<!--", "-->")
+        .replace("<g fill=\"#f1f5f9\">", "<g fill=\"currentColor\">")
         .trim()
         .to_string()
 }
@@ -295,7 +383,7 @@ impl Template {
                 let content = include_asset(file).ok_or_else(|| {
                     format!("unknown include '{file}' (register it in include_asset)")
                 })?;
-                push_node(&mut stack, Node::Text(content.to_string()));
+                push_node(&mut stack, Node::Text(content));
             } else if let Some(key) = token.strip_prefix("t:") {
                 if !is_catalog_key(key) {
                     return Err(format!("bad catalog key in token '{token}'"));
@@ -387,11 +475,7 @@ fn translate(locale: Locale, key: &str) -> &str {
         .unwrap_or(key)
 }
 
-fn compiled(
-    slot: &'static OnceLock<Template>,
-    source: &'static str,
-    name: &str,
-) -> &'static Template {
+fn compiled(slot: &'static OnceLock<Template>, source: &str, name: &str) -> &'static Template {
     slot.get_or_init(|| {
         Template::compile(source)
             .unwrap_or_else(|e| panic!("embedded web template {name} is invalid: {e}"))
@@ -400,7 +484,8 @@ fn compiled(
 
 fn console_template() -> &'static Template {
     static SLOT: OnceLock<Template> = OnceLock::new();
-    compiled(&SLOT, CONSOLE_HTML, "console.html")
+    let source = without_comments("console.html", CONSOLE_HTML);
+    compiled(&SLOT, &source, "console.html")
 }
 
 fn auth_bridge_template() -> &'static Template {
@@ -418,12 +503,57 @@ fn oauth_error_template() -> &'static Template {
     compiled(&SLOT, OAUTH_ERROR_HTML, "oauth_error.html")
 }
 
-/// Context shared by every page: the page language, the catalogs for the language switcher,
-/// the documentation and repository links and the favicon.
-fn base_context(locale: Locale) -> RenderContext {
+/// Catalog keys a page can show: those in its template, and every quoted `'web.…'`, `'title.…'`
+/// or `'overlay.…'` literal in its scripts (the console says what happens in the same words as
+/// the overlay on the desktop).
+fn page_keys(html: &str, template: &Template, scripts: &[(&str, &str)]) -> BTreeSet<String> {
+    let title = Regex::new(r#"data-title-key="([a-z0-9_.]+)""#).expect("static regex");
+    let quoted = Regex::new(r#"'((?:web|title|overlay)\.[a-z0-9_.]+)'"#).expect("static regex");
+    let mut keys = BTreeSet::new();
+    collect_keys(&template.nodes, &mut keys);
+    keys.extend(title.captures_iter(html).map(|c| c[1].to_string()));
+    for (_, script) in scripts {
+        keys.extend(quoted.captures_iter(script).map(|c| c[1].to_string()));
+    }
+    keys
+}
+
+fn collect_keys(nodes: &[Node], out: &mut BTreeSet<String>) {
+    for node in nodes {
+        match node {
+            Node::Translate(key) | Node::Rich(key) => {
+                out.insert(key.clone());
+            }
+            Node::Section { body, .. } => collect_keys(body, out),
+            _ => {}
+        }
+    }
+}
+
+/// The texts of the small pages: few enough to carry every language, so that the switcher
+/// works on a page that was opened with a one-time address and cannot be asked for again.
+fn small_page_texts() -> &'static str {
+    static SLOT: OnceLock<String> = OnceLock::new();
+    SLOT.get_or_init(|| {
+        let mut keys = BTreeSet::new();
+        for (html, template) in [
+            (AUTH_BRIDGE_HTML, auth_bridge_template()),
+            (OAUTH_CONSENT_HTML, oauth_consent_template()),
+            (OAUTH_ERROR_HTML, oauth_error_template()),
+        ] {
+            keys.extend(page_keys(html, template, &[]));
+        }
+        let locales: Vec<Locale> = Locale::all().collect();
+        script_safe_json(&web_catalogs_json(&locales, |key| keys.contains(key)))
+    })
+}
+
+/// Context shared by every page: the page language, the texts for the scripts and the language
+/// switcher, the documentation and repository links and the favicon.
+fn base_context(locale: Locale, texts: &str) -> RenderContext {
     RenderContext::default()
         .var("lang", locale.tag())
-        .var("i18n_json", script_safe_json(web_catalogs_json()))
+        .var("i18n_json", texts)
         .var("docs_base", DOCS_BASE_URL)
         .var("docs_locales", DOCS_SITE_LOCALES.join(" "))
         .var("docs_url", docs_url(locale))
@@ -439,11 +569,19 @@ fn message_texts_json(message: &UiMessage) -> String {
 
 /// The static, token-free control console (with its lock screen), pre-rendered in `locale`.
 /// The console token is never part of this page; the script reads it from `sessionStorage`.
+///
+/// It carries the texts of its own language only. The language switcher gets the others from
+/// the same page in the other language (`/ui?lang=<tag>`, see `assets/i18n.js`).
 pub fn console_page(locale: Locale) -> &'static str {
     static PAGES: OnceLock<Vec<(Locale, String)>> = OnceLock::new();
     let pages = PAGES.get_or_init(|| {
+        let keys = page_keys(CONSOLE_HTML, console_template(), CONSOLE_JS);
         Locale::all()
-            .map(|loc| (loc, console_template().render(loc, &base_context(loc))))
+            .map(|loc| {
+                let texts = web_catalogs_json(&[loc], |key| keys.contains(key));
+                let ctx = base_context(loc, &script_safe_json(&texts));
+                (loc, console_template().render(loc, &ctx))
+            })
             .collect()
     });
     pages
@@ -458,7 +596,8 @@ pub fn console_page(locale: Locale) -> &'static str {
 /// `sessionStorage` and replaces itself with `/ui`. Never sets a cookie.
 pub fn auth_bridge_page(locale: Locale, console_token: &str) -> String {
     let token_json = serde_json::to_string(console_token).unwrap_or_else(|_| "\"\"".to_string());
-    let ctx = base_context(locale).var("token_json", script_safe_json(&token_json));
+    let ctx =
+        base_context(locale, small_page_texts()).var("token_json", script_safe_json(&token_json));
     auth_bridge_template().render(locale, &ctx)
 }
 
@@ -469,7 +608,7 @@ pub fn oauth_consent_page(
     data: &ConsentPageData,
     error: Option<&UiMessage>,
 ) -> String {
-    let mut ctx = base_context(locale)
+    let mut ctx = base_context(locale, small_page_texts())
         .var("client_name", data.client_name.as_str())
         .var("client_id", data.client_id.as_str())
         .var("redirect_uri", data.redirect_uri.as_str())
@@ -493,7 +632,7 @@ pub fn oauth_consent_page(
 /// Non-submittable OAuth error page for authorization requests whose parameters
 /// (client_id, redirect_uri, PKCE, response_type) fail validation.
 pub fn oauth_error_page(locale: Locale, error: &UiMessage) -> String {
-    let ctx = base_context(locale)
+    let ctx = base_context(locale, small_page_texts())
         .var("error", error.text.as_str())
         .var("error_texts", message_texts_json(error));
     oauth_error_template().render(locale, &ctx)
@@ -505,6 +644,11 @@ mod tests {
     use winuse_common::{
         is_protected_control_window_title, LocalizedText, PROTECTED_CONTROL_WINDOW_TITLES,
     };
+
+    /// The console is one response with everything in it, for one language. This is the most it
+    /// may weigh; what is added has to fit in or push something out. (Loopback only, so the
+    /// number is about the time the browser needs to read it, not about the network.)
+    const CONSOLE_PAGE_BUDGET: usize = 340 * 1024;
 
     const HTML_ASSETS: [(&str, &str); 4] = [
         ("console.html", CONSOLE_HTML),
@@ -537,31 +681,26 @@ mod tests {
         ))
     }
 
-    fn collect_keys(nodes: &[Node], out: &mut Vec<String>) {
-        for node in nodes {
-            match node {
-                Node::Translate(key) | Node::Rich(key) => out.push(key.clone()),
-                Node::Section { body, .. } => collect_keys(body, out),
-                _ => {}
-            }
-        }
+    /// The source of one script of the console.
+    fn console_js(name: &str) -> &'static str {
+        let (_, source) = CONSOLE_JS
+            .iter()
+            .find(|(file, _)| *file == name)
+            .unwrap_or_else(|| panic!("no {name}"));
+        source
     }
 
-    /// Keys referenced from the web assets: template tokens, `data-title-key`, and every quoted
-    /// `'web.…'` / `'title.…'` literal in the page script.
-    fn referenced_keys() -> Vec<String> {
-        let mut keys = Vec::new();
-        let title_key = Regex::new(r#"data-title-key="([a-z0-9_.]+)""#).unwrap();
+    /// Keys referenced from the web assets, as the pages collect them for their texts.
+    fn referenced_keys() -> BTreeSet<String> {
+        let mut keys = BTreeSet::new();
         for (name, source) in HTML_ASSETS {
             let template = Template::compile(source).unwrap_or_else(|e| panic!("{name}: {e}"));
-            collect_keys(&template.nodes, &mut keys);
-            for cap in title_key.captures_iter(source) {
-                keys.push(cap[1].to_string());
-            }
-        }
-        let js_key = Regex::new(r#"'((?:web|title)\.[a-z0-9_.]+)'"#).unwrap();
-        for cap in js_key.captures_iter(CONSOLE_JS) {
-            keys.push(cap[1].to_string());
+            let scripts = if name == "console.html" {
+                CONSOLE_JS
+            } else {
+                &[]
+            };
+            keys.extend(page_keys(source, &template, scripts));
         }
         keys
     }
@@ -580,7 +719,7 @@ mod tests {
         for (key, _) in Locale::EN.entries() {
             if key.starts_with("web.") {
                 assert!(
-                    keys.iter().any(|k| k == key),
+                    keys.contains(key),
                     "locales/en.json key '{key}' is not used by any web asset"
                 );
             }
@@ -659,18 +798,23 @@ mod tests {
                     .map(|l| l["tag"].as_str().unwrap())
                     .collect();
                 assert_eq!(tags, Locale::all().map(|l| l.tag()).collect::<Vec<_>>());
-                for other in Locale::all() {
+                // The texts of the page's own language are always there. The small pages have
+                // every language; the console gets another one from the page in that language.
+                let catalogs = data["catalogs"].as_object().unwrap();
+                let embedded = if page == "console" { 1 } else { tags.len() };
+                assert_eq!(catalogs.len(), embedded, "{page} / {loc}");
+                assert!(catalogs.contains_key(loc.tag()), "{page} / {loc}");
+                for (tag, texts) in catalogs {
                     // Every protected title the page can switch to is in the guard list.
-                    let switched = data["catalogs"][other.tag()][title_key]
-                        .as_str()
-                        .unwrap_or_else(|| Locale::EN.t(title_key));
+                    let switched = texts[title_key].as_str().unwrap();
+                    assert_eq!(switched, Locale::from_tag(tag).unwrap().t(title_key));
                     assert!(PROTECTED_CONTROL_WINDOW_TITLES.contains(&switched));
                 }
             }
 
             // Localized body text is pre-rendered by the server (works without JavaScript).
             assert!(console.contains(&html_escape(loc.t("web.lock.title"))));
-            assert!(console.contains(&html_escape(loc.t("web.connect.copy_url"))));
+            assert!(console.contains(&html_escape(loc.t("web.connect.title"))));
             assert!(console.contains(&rich_text_html(loc.t("web.guide.gemini.step2"))));
             assert!(console.contains(&format!(
                 "placeholder=\"{}\"",
@@ -691,41 +835,407 @@ mod tests {
     }
 
     /// When the emergency-stop hotkey is not available the console shows a sentence where the
-    /// key combination would be. As a flex container (`.control-hotkey`) that sentence was one
-    /// unbreakable item: above 58rem the actions column took its whole width and the status
-    /// text got none (seen in a browser; a layout cannot be measured here). The two sentence
-    /// elements therefore carry a modifier class that makes them a wrapping block.
+    /// key combination would be. As a bare flex item that sentence was one unbreakable line: it
+    /// took the whole width and the status text got none (seen in a browser; a layout cannot be
+    /// measured here). The two sentences are therefore notices of their own, whose text is a
+    /// block that may shrink and wrap, and the pill only ever holds the key combination.
     #[test]
     fn hotkey_sentences_are_wrapping_blocks_not_flex_rows() {
         let page = console_page(Locale::EN);
-        for id in ["hotkeyFailed", "hotkeyOff"] {
-            let tag = page
-                .split('<')
-                .find(|t| t.contains(&format!("id=\"{id}\"")))
+        for (id, key) in [
+            ("hotkeyFailed", "web.control.hotkey_failed"),
+            ("hotkeyOff", "web.control.hotkey_off"),
+        ] {
+            let at = page
+                .find(&format!("<div id=\"{id}\""))
                 .unwrap_or_else(|| panic!("console page has no #{id}"));
+            let tag = &page[at..at + page[at..].find('>').unwrap()];
             assert!(
-                tag.contains("class=\"control-hotkey control-hotkey--note small\""),
-                "#{id} must carry control-hotkey--note: <{tag}"
+                tag.contains("class=\"notice notice--warn\""),
+                "#{id}: {tag}"
             );
-            assert!(tag.contains(" hidden"), "#{id} starts hidden: <{tag}");
+            assert!(tag.ends_with(" hidden"), "#{id} starts hidden: {tag}");
+            let notice = &page[at..at + page[at..].find("</div>").unwrap()];
+            assert!(
+                notice.contains(&format!("<p class=\"notice-text\" data-i18n=\"{key}\">")),
+                "#{id} must keep its sentence in a .notice-text: {notice}"
+            );
         }
-        // The hint with the key combination keeps the flex row.
-        let on = page
-            .split('<')
-            .find(|t| t.contains("id=\"hotkeyOn\""))
+        // The hint with the key combination is in the pill, hidden until the server says that
+        // the hotkey is registered.
+        assert!(page.contains("<p class=\"control-hotkey\" id=\"hotkeyOn\" hidden>"));
+        assert!(page.contains(".notice-text { flex: 1 1 0;min-width: 0;"));
+        // `hidden` must still hide a `display: flex` element.
+        assert!(page.contains("[hidden] { display: none !important}"));
+    }
+
+    /// The control pill with its buttons is above the views and not inside of one, so it is on
+    /// every view and cannot scroll away. The buttons are never disabled by a script: a stop
+    /// control must not refuse a click, also while the server does not answer.
+    #[test]
+    fn pause_and_stop_are_outside_of_every_view() {
+        let main = CONSOLE_HTML.find("<main id=\"main\"").unwrap();
+        for id in ["control", "btnResume", "btnPause", "btnStop"] {
+            let at = CONSOLE_HTML.find(&format!("id=\"{id}\"")).unwrap();
+            assert!(at < main, "#{id} is inside of a view");
+        }
+        for (name, script) in CONSOLE_JS {
+            for id in ["btnResume", "btnPause", "btnStop"] {
+                assert!(
+                    !script.contains(&format!("$('{id}').disabled")),
+                    "{name} disables #{id}"
+                );
+            }
+        }
+    }
+
+    /// No key press gives the AI more room: the key handler and the command palette know how to
+    /// pause and stop, and nothing in them approves a request, resumes the AI or saves a setting.
+    /// (An AI that gets its key presses into this page must not gain anything by it.)
+    #[test]
+    fn shortcuts_and_the_palette_never_loosen_anything() {
+        let palette = console_js("palette.js");
+        assert!(palette.contains("pauseAi") && palette.contains("stopAi"));
+        for forbidden in [
+            "control/resume",
+            "btnResume",
+            "resolveApproval",
+            "approve_",
+            "/api/local/settings",
+            "save(",
+            "change(",
+        ] {
+            assert!(!palette.contains(forbidden), "palette.js: {forbidden}");
+        }
+        let resumes: Vec<&str> = CONSOLE_JS
+            .iter()
+            .flat_map(|(_, script)| script.lines())
+            .filter(|line| line.contains("control/resume"))
+            .collect();
+        assert_eq!(resumes.len(), 1, "{resumes:?}");
+        assert!(resumes[0].contains("$('btnResume').addEventListener('click'"));
+        // Focus never moves to the button that undoes a pause.
+        for (name, script) in CONSOLE_JS {
+            assert!(!script.contains("$('btnResume').focus"), "{name}");
+        }
+    }
+
+    /// What the server sends holds window titles, file names and commands, which programs, web
+    /// pages and the AI have chosen. It becomes text on the page and never markup. The one place
+    /// that writes markup takes catalog texts, and the runtime escapes them first.
+    #[test]
+    fn the_console_writes_nothing_from_the_server_as_markup() {
+        let mut writes = Vec::new();
+        for (name, script) in CONSOLE_JS.iter().chain(&[("i18n.js", I18N_JS)]) {
+            for line in without_comments(name, script).lines() {
+                if line.contains("innerHTML") {
+                    writes.push((*name, line.to_string()));
+                }
+                for other in [
+                    "outerHTML",
+                    "insertAdjacentHTML",
+                    "document.write",
+                    "createContextualFragment",
+                    "DOMParser",
+                    "setHTMLUnsafe",
+                    "srcdoc",
+                    "eval(",
+                    "new Function",
+                ] {
+                    // The language switcher reads the texts out of the page in the other language.
+                    let parsed = *name == "i18n.js" && other == "DOMParser";
+                    assert!(parsed || !line.contains(other), "{name}: {line}");
+                }
+            }
+        }
+        let (own, runtime): (Vec<_>, Vec<_>) =
+            writes.iter().partition(|(name, _)| *name != "i18n.js");
+        assert_eq!(own.len(), 1, "{own:?}");
+        assert_eq!(own[0].1, "node.innerHTML = I18N.rich(t(key));");
+        for (_, line) in runtime {
+            assert!(line.contains("rich("), "{line}");
+        }
+        assert!(
+            console_js("core.js").contains("if (text != null) node.textContent = String(text);")
+        );
+    }
+
+    /// The question before a change that gives the AI more room is asked by the page alone, so
+    /// every way to save a setting has to pass it.
+    #[test]
+    fn a_change_that_loosens_a_rule_is_asked_about_first() {
+        let settings = console_js("settings.js");
+        let change = settings
+            .split("function change(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("change");
+        let question = change
+            .find("if (loosens(f, value)) {")
+            .expect("the question");
+        let (asked, unasked) = change[question..].split_once("} else {").unwrap();
+        assert!(asked.contains("confirmLoosening(f, words, () => save("));
+        assert_eq!(asked.matches("save(").count(), 1);
+        assert_eq!(unasked.matches("save(").count(), 1);
+        assert!(!change[..question].contains("save("));
+        let calls: usize = CONSOLE_JS
+            .iter()
+            .map(|(_, script)| Regex::new(r"\bsave\(").unwrap().find_iter(script).count())
+            .sum();
+        assert_eq!(calls, 3, "its definition and the two calls in change()");
+        // Every rule the server marks a setting with is one the page knows.
+        for rule in ["'any'", "'on'", "'off'", "'lower_or_from_zero'", "'lower'"] {
+            assert!(settings.contains(rule), "{rule}");
+        }
+    }
+
+    /// Nothing of the last session is left on the page behind the lock screen.
+    #[test]
+    fn signing_out_forgets_what_the_server_said() {
+        let lock = console_js("shell.js")
+            .split("function showLock(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("showLock");
+        assert!(lock.contains("disconnect();"));
+        assert!(lock.contains("\n  forgetServer();\n"));
+        let forget = console_js("actions.js")
+            .split("function forgetServer(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("forgetServer");
+        for part in [
+            "forgetLog();",
+            "forgetPictures();",
+            "S.status = null;",
+            "S.approvals = [];",
+            "S.approvalMarks.clear();",
+            "S.running.clear();",
+            "grants = [];",
+            "diag = null;",
+            "openEntry = null;",
+            "forgetSettings();",
+            "renderPairCode('');",
+        ] {
+            assert!(forget.contains(part), "{part}");
+        }
+    }
+
+    /// A browser opens six connections to one server for all its tabs together. Six tabs with a
+    /// stream each held them all, and a click on Stop waited for ever without a word.
+    #[test]
+    fn open_tabs_leave_a_connection_for_stop() {
+        let api = console_js("api.js");
+        let streams = Regex::new(r"const STREAMS = (\d+);").unwrap();
+        let streams: u32 = streams.captures(api).unwrap()[1].parse().unwrap();
+        assert!(streams <= 4, "{streams}");
+        let connect = function_of(api, "connect");
+        let place = connect.find("await takePlace(stop.signal)").unwrap();
+        let no_place = connect.find("if (!place)").unwrap();
+        assert!(place < no_place && no_place < connect.find("fetch('/api/local/events'").unwrap());
+        assert!(function_of(api, "post").contains("AbortSignal.timeout(ANSWER_MS)"));
+        assert!(function_of(api, "getJson").contains("AbortSignal.timeout(ANSWER_MS)"));
+    }
+
+    /// The body of a function at the top level of a script.
+    fn function_of<'a>(script: &'a str, name: &str) -> &'a str {
+        script
+            .split(&format!("function {name}("))
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .unwrap_or_else(|| panic!("{name}"))
+    }
+
+    /// An address that somebody typed or cut off must not stop the page while it starts.
+    #[test]
+    fn a_broken_address_opens_the_view_without_its_ending() {
+        let route = function_of(console_js("shell.js"), "readRoute");
+        assert!(route.contains("try { detail = decodeURIComponent("));
+        assert_eq!(route.matches("decodeURIComponent").count(), 1);
+    }
+
+    /// The signs are judged again when a picture arrives: a pointer that was outside the last
+    /// one belongs on the next one when that shows the place.
+    #[test]
+    fn a_new_picture_shows_the_action_that_is_inside_it() {
+        let scene = console_js("scene.js");
+        let set_view = scene
+            .split("setView: (rect) => {")
+            .nth(1)
+            .and_then(|rest| rest.split("\n    },").next())
             .unwrap();
-        assert!(!on.contains("control-hotkey--note"));
-        // The rule itself, after the base rule so that it wins, and its narrow-screen alignment.
-        let base = page
-            .find(".control-hotkey { display: flex;")
-            .expect("base rule");
-        let note = page
-            .find(".control-hotkey--note { display: block; max-width: 26rem; text-align: right; }")
-            .expect("block rule for the sentence variant");
-        assert!(note > base);
-        assert!(page.contains(".control-hotkey--note { text-align: left; }"));
-        // `hidden` must still hide a `display: block` element.
-        assert!(page.contains("[hidden] { display: none !important; }"));
+        assert!(set_view.contains("if (!goal || !active) return;"));
+        assert!(set_view.contains("showPointer(inside(goal));"));
+        assert!(set_view.contains("frameTarget();"));
+    }
+
+    /// The list of keys names what works at that moment, not what could.
+    #[test]
+    fn the_list_of_keys_names_only_keys_that_work() {
+        let palette = console_js("palette.js");
+        let open = function_of(palette, "openKeys");
+        assert!(open.contains("d.guards_enabled === true && d.hotkey_registered === true"));
+        assert!(open.contains("(!k.single || singleKeys()) && (!k.stop || stop)"));
+        for script in CONSOLE_JS.iter().map(|(_, script)| script) {
+            assert!(script.matches("$('keysDlg').showModal()").count() <= 1);
+        }
+        for single in ["'1', '–', '6'", "'/'", "'P'", "'L'", "'F'", "'?'"] {
+            let row = palette
+                .lines()
+                .find(|line| line.contains(&format!("keys: [{single}]")))
+                .expect(single);
+            assert!(row.contains("single: true"), "{row}");
+        }
+    }
+
+    /// High contrast colours of Windows take away backgrounds. What is drawn with one needs a
+    /// colour of the system there, or it is gone.
+    #[test]
+    fn charts_are_drawn_in_high_contrast_colours() {
+        let sheet = |name: &str| {
+            let (_, css) = CONSOLE_CSS.iter().find(|(file, _)| *file == name).unwrap();
+            css.split("@media (forced-colors: active) {")
+                .nth(1)
+                .and_then(|rest| rest.split("\n}").next())
+                .unwrap_or_else(|| panic!("{name}"))
+        };
+        assert!(sheet("activity.css").contains(".col b { background: CanvasText; }"));
+        assert!(sheet("diagnostics.css").contains(".lat-line, .k50 { background: CanvasText; }"));
+        assert!(sheet("diagnostics.css").contains(".k95 { border: 2px solid CanvasText;"));
+        assert!(sheet("live.css").contains("i[data-phase] { forced-color-adjust: none; }"));
+    }
+
+    /// An icon that nothing shows is weight only.
+    #[test]
+    fn every_icon_of_the_console_is_used() {
+        let scripts: String = CONSOLE_JS.iter().map(|(_, script)| *script).collect();
+        let id = Regex::new("<symbol[^>]* id=\"([^\"]+)\"").unwrap();
+        let mut seen = 0;
+        for icon in id.captures_iter(&format!("{ICONS_SVG}{CONSOLE_ICONS_SVG}")) {
+            let name = &icon[1];
+            let shown = CONSOLE_HTML.contains(&format!("#{name}\""))
+                || scripts.contains(&format!("#{name}'"))
+                || scripts.contains(&format!("'{name}'"));
+            assert!(shown, "{name}");
+            seen += 1;
+        }
+        assert!(seen > 30, "{seen}");
+    }
+
+    /// One response per language, within the budget that is stated above.
+    #[test]
+    fn the_console_stays_within_its_page_budget() {
+        for loc in Locale::all() {
+            let size = console_page(loc).len();
+            assert!(
+                size <= CONSOLE_PAGE_BUDGET,
+                "the console in {loc} has {size} bytes, more than {CONSOLE_PAGE_BUDGET}"
+            );
+        }
+        // Text that only the server uses is not in it.
+        assert!(!console_page(Locale::EN).contains("tray.menu.exit"));
+        assert!(!console_page(Locale::EN).contains("web.consent."));
+    }
+
+    /// Every file of the console is on the page once, and what is left out on the way there is
+    /// comments and indentation only.
+    #[test]
+    fn assets_lose_their_comments_and_nothing_else() {
+        for (name, _) in CONSOLE_CSS.iter().chain(CONSOLE_JS) {
+            let token = format!("{{{{include:{name}}}}}");
+            assert_eq!(CONSOLE_HTML.matches(&token).count(), 1, "{name}");
+        }
+        let css = "/* one */\na { b: c; } /* gone */\n/* two\n   lines */ d { e: f; }\n\n  /* x */ /* y */ g {}\n";
+        assert_eq!(
+            without_comments("x.css", css),
+            "a { b: c}\nd { e: f}\ng {}\n"
+        );
+        let js = "// one\n  let a = 'http://x'; // gone\n\n    // two\n/* kept */ b();\n";
+        assert_eq!(
+            without_comments("x.js", js),
+            "let a = 'http://x';\n/* kept */ b();\n"
+        );
+        assert_eq!(
+            without_comments("x.svg", "<!-- a\n b -->\n<svg/>\n"),
+            "<svg/>\n"
+        );
+        assert_eq!(
+            without_comments(
+                "x.html",
+                "  <p>\n    a\n  <pre>{\n    b\n  }</pre>\n    c\n"
+            ),
+            "<p>\na\n<pre>{\n    b\n  }</pre>\nc\n"
+        );
+        for (name, sheet) in CONSOLE_CSS.iter().chain(&[
+            ("tokens.css", BRAND_TOKENS_CSS),
+            ("base.css", BASE_CSS),
+            ("page.css", PAGE_CSS),
+        ]) {
+            let left = without_comments(name, sheet);
+            assert!(!left.contains("/*") && !left.contains("*/"), "{name}");
+            for quoted in left.split('"').skip(1).step_by(2) {
+                assert!(
+                    quoted.len() < 80,
+                    "{name}: a string over a comment: {quoted}"
+                );
+            }
+            // A semicolon or a comma in a string would lose its space.
+            for quote in ['"', '\''] {
+                for quoted in left.split(quote).skip(1).step_by(2) {
+                    assert!(!quoted.contains([';', ',']), "{name}: {quoted}");
+                }
+            }
+        }
+        for (name, script) in CONSOLE_JS
+            .iter()
+            .copied()
+            .chain([("theme.js", THEME_JS), ("i18n.js", I18N_JS)])
+        {
+            // A line would end in the middle of a string that has ` // ` in it.
+            for line in script.lines().filter(|line| !line.trim().starts_with("//")) {
+                if let Some((code, _)) = line.split_once(" // ") {
+                    for quote in ['\'', '"', '`'] {
+                        assert!(code.matches(quote).count() % 2 == 0, "{name}: {line}");
+                    }
+                }
+            }
+            // Text over several lines would lose its indentation.
+            for line in without_comments(name, script).lines() {
+                assert!(line.matches('`').count() % 2 == 0, "{name}: {line}");
+            }
+            // The files are in every build, also in one without the Chinese catalog.
+            assert!(
+                !script
+                    .chars()
+                    .any(|c| ('\u{3040}'..='\u{9fff}').contains(&c)),
+                "{name}: texts belong in the catalogs"
+            );
+        }
+    }
+
+    /// `tokens.css` has the light theme twice: for a system that asks for it and for a visitor
+    /// who chose it. The console and the documentation site use both.
+    #[test]
+    fn both_copies_of_the_light_theme_are_the_same() {
+        let values = |start: &str| -> Vec<String> {
+            let block = &BRAND_TOKENS_CSS[BRAND_TOKENS_CSS.find(start).unwrap() + start.len()..];
+            let block = &block[..block.find('}').unwrap()];
+            Regex::new(r"(--gwu-[a-z0-9-]+): ([^;]+);")
+                .unwrap()
+                .captures_iter(block)
+                .map(|c| format!("{}: {}", &c[1], &c[2]))
+                .collect()
+        };
+        let system = values(":root:not([data-theme]) {");
+        assert!(system.len() > 30);
+        assert_eq!(system, values("\n[data-theme=\"light\"] {"));
+        let names = |list: &[String]| -> BTreeSet<String> {
+            list.iter()
+                .map(|v| v.split(':').next().unwrap().to_string())
+                .collect()
+        };
+        let dark = values(":root, [data-theme=\"dark\"] {");
+        assert_eq!(names(&dark), names(&system), "a token is in one theme only");
     }
 
     /// Every page is one self-contained response: the brand tokens, logo and favicon are
@@ -765,9 +1275,9 @@ mod tests {
                 let links: Vec<&str> = link.find_iter(html).map(|m| m.as_str()).collect();
                 assert_eq!(links.len(), 1, "{page} / {loc}: {links:?}");
                 assert!(links[0].contains("rel=\"icon\"") && links[0].contains("href=\"data:"));
-                // One palette: the brand tokens file, embedded as it is.
+                // One palette: the brand tokens file.
                 assert!(
-                    html.contains(BRAND_TOKENS_CSS),
+                    html.contains(&include_asset("tokens.css").unwrap()),
                     "{page} / {loc}: brand tokens"
                 );
                 // The theme script runs in <head>, before the first paint.
@@ -877,11 +1387,18 @@ mod tests {
             .contains("data-decision=\"approve_once\""));
 
         // No script focuses a button of the approval list.
-        assert!(!CONSOLE_JS.contains("$('approvalList').querySelector('button')"));
+        let approvals = console_js("approvals.js");
         let focus_lines: Vec<&str> = CONSOLE_JS
-            .lines()
+            .iter()
+            .flat_map(|(_, script)| script.lines())
             .filter(|line| line.contains(".focus("))
             .collect();
+        for (name, script) in CONSOLE_JS {
+            assert!(
+                !script.contains("$('approvalList').querySelector('button')"),
+                "{name}"
+            );
+        }
         assert!(!focus_lines.is_empty());
         for line in &focus_lines {
             for forbidden in ["data-decision", "approve", "a-session", "btn--primary"] {
@@ -892,7 +1409,7 @@ mod tests {
             }
         }
         // The one focus move of the approval list goes to the heading or to the page.
-        let approvals_code = CONSOLE_JS
+        let approvals_code = approvals
             .split("function renderApprovals(")
             .nth(1)
             .and_then(|rest| rest.split("\nfunction ").next())
@@ -904,14 +1421,98 @@ mod tests {
 
         // Approving clicks are held back while the cards settle; denying never is.
         assert!(approvals_code.contains("if (removed || fresh.length) holdApprovals();"));
-        let build_code = CONSOLE_JS
+        // Bringing another request into focus moves the cards, too.
+        let pick_code = approvals
+            .split("function pickApproval(")
+            .nth(1)
+            .and_then(|rest| rest.split("\nfunction ").next())
+            .expect("pickApproval");
+        assert!(pick_code.contains("holdApprovals();"));
+        let build_code = approvals
             .split("function buildApproval(")
             .nth(1)
             .and_then(|rest| rest.split("\nfunction ").next())
             .expect("buildApproval");
         assert!(build_code
             .contains("if (decision !== 'deny' && Date.now() < approveGuardUntil) return;"));
-        assert!(CONSOLE_JS.contains("const APPROVE_SETTLE_MS = 800;"));
+        assert!(approvals.contains("const APPROVE_SETTLE_MS = 800;"));
+    }
+
+    /// A request is a sentence in the language of the page, and so is the reason why DeskUse
+    /// asks. The rules are listed by the name the policy gives them; the line of the server
+    /// stays readable under the details.
+    #[test]
+    fn every_rule_that_asks_is_explained() {
+        let approvals = console_js("approvals.js");
+        let rule = Regex::new(r#"PolicyDecision::approve\(\s*"([a-z_]+)""#).unwrap();
+        let mut rules = BTreeSet::new();
+        for source in [
+            include_str!("../../winuse-security/src/policy.rs"),
+            include_str!("tools.rs"),
+            include_str!("tools/chrome_ext.rs"),
+        ] {
+            let code = source.split("\nmod tests {").next().unwrap();
+            rules.extend(rule.captures_iter(code).map(|c| c[1].to_string()));
+        }
+        assert!(rules.len() > 15, "{rules:?}");
+        for rule in rules {
+            assert!(approvals.contains(&format!("{rule}: 'web.rule.")), "{rule}");
+        }
+        assert!(approvals.contains("'\\n' + String(a.summary || ''));"));
+        assert!(CONSOLE_HTML.contains("<p class=\"mono a-raw\"></p>"));
+    }
+
+    /// Security review S-04: the person who approves sees the whole command. The summary is
+    /// written as it came, wrapped and never shortened, and the page says so when a long one
+    /// has to be scrolled. Only the word that the log puts before a command is left out.
+    #[test]
+    fn an_approval_shows_the_whole_command() {
+        let approvals = console_js("approvals.js");
+        assert!(approvals.contains("setText(q('.approval-summary'), requestText(a));"));
+        let request_code = approvals
+            .split("function requestText(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}").next())
+            .expect("requestText");
+        assert!(request_code.contains("const text = String(a.summary || '');"));
+        assert!(request_code.contains(
+            "return actionName(a) === 'shell_start' ? text.replace(/^run: /, '') : text;"
+        ));
+        assert!(CONSOLE_HTML.contains("data-i18n=\"web.approval.more\""));
+        let page = console_page(Locale::EN);
+        let rule = page
+            .split("\n.approval-summary { ")
+            .nth(1)
+            .and_then(|rest| rest.split('}').next())
+            .expect(".approval-summary");
+        for part in [
+            "overflow: auto;",
+            "overflow-wrap: anywhere;",
+            "white-space: pre-wrap;",
+        ] {
+            assert!(rule.contains(part), "{part}");
+        }
+        assert!(!rule.contains("text-overflow") && !rule.contains("line-clamp"));
+    }
+
+    /// A command that waits for an answer while another client clicks: the control under the
+    /// pointer has nothing to do with it and must not be drawn as what the AI wants to use.
+    #[test]
+    fn an_approval_is_drawn_with_the_mark_of_its_own_action_only() {
+        let actions = console_js("actions.js");
+        assert_eq!(actions.matches("S.approvalMarks.set(").count(), 1);
+        assert!(actions.contains(
+            "if (S.aim && run && run.action === actionName(data.ticket) && S.aim.at >= run.at) S.approvalMarks.set("
+        ));
+    }
+
+    /// The live view can open while an action runs: at the first start it does, and after a look
+    /// at an earlier picture. The aim of that action has come before and does not come again.
+    #[test]
+    fn the_live_view_opens_with_the_action_that_runs() {
+        let live = console_js("live.js");
+        assert!(live.contains("if (first && mode === 'live') drawRunning();"));
+        assert!(live.contains("renderPicture().then(drawRunning);"));
     }
 
     /// Security review S-03: the pages are recognized (masked in screenshots, refused as an
@@ -952,11 +1553,11 @@ mod tests {
             );
         }
         // The page scripts add classes to <html>; none of them replaces the class list.
-        for (name, script) in [
-            ("theme.js", THEME_JS),
-            ("i18n.js", I18N_JS),
-            ("console.js", CONSOLE_JS),
-        ] {
+        for (name, script) in CONSOLE_JS
+            .iter()
+            .copied()
+            .chain([("theme.js", THEME_JS), ("i18n.js", I18N_JS)])
+        {
             for forbidden in [
                 "root.className",
                 "documentElement.className",
@@ -1020,7 +1621,8 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(&safe).unwrap(),
             serde_json::from_str::<serde_json::Value>(&hostile).unwrap()
         );
-        let catalogs = script_safe_json(web_catalogs_json());
+        let everywhere: Vec<Locale> = Locale::all().collect();
+        let catalogs = script_safe_json(&web_catalogs_json(&everywhere, |_| true));
         assert!(!catalogs.contains("</") && !catalogs.contains('<'));
 
         // A hostile console token cannot break out of the bridge script.
@@ -1037,7 +1639,7 @@ mod tests {
             redirect_host: "https://evil.example".into(),
             scope: "'><svg onload=alert(4)>".into(),
             state: "</form><form action=https://evil.example>".into(),
-            code_challenge: "{{include:console.js}}".into(),
+            code_challenge: "{{include:core.js}}".into(),
             code_challenge_method: "S256".into(),
             resource: "\u{2028}<b>".into(),
             require_pairing_code: true,
@@ -1056,7 +1658,7 @@ mod tests {
         }
         assert!(html
             .contains("&lt;img src=x onerror=alert(1)&gt;{{&amp;token_json}}{{t:title.console}}"));
-        assert!(html.contains("value=\"{{include:console.js}}\""));
+        assert!(html.contains("value=\"{{include:core.js}}\""));
         assert!(html.contains("&lt;script&gt;alert(5)&lt;/script&gt;"));
         // Exactly the page's own script elements exist: the theme bootstrap in <head>, the
         // catalog data, the i18n runtime and the pairing-code field helper.

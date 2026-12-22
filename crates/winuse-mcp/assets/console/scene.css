@@ -1,0 +1,67 @@
+/* The signs that say what the AI does, drawn over a picture of the desktop: the same pointer,
+   light, ring, frame and words as the overlay on the desktop itself (crates/winuse-win32/src/
+   overlay). Every part is a layer that is only moved, scaled and faded, so a stream of cues
+   costs no layout and no painting. --s is the size of the signs; scene.js sets it when the
+   picture changes its size. */
+
+.scene { position: absolute; inset: 0; z-index: 2; overflow: hidden; border-radius: inherit; pointer-events: none; contain: strict; --s: 1; --glow: color-mix(in srgb, var(--gwu-amber) 36%, transparent); }
+.scene > div { position: absolute; left: 0; top: 0; opacity: 0; will-change: transform, opacity; }
+.scene > .sc-edges { right: 0; bottom: 0; border-radius: inherit; box-shadow: inset 0 0 0 2px var(--gwu-amber-light), inset 0 0 28px color-mix(in srgb, var(--gwu-amber) 46%, transparent); transition: opacity 240ms var(--gwu-ease-out); will-change: opacity; }
+
+/* Target: eight pieces of one glowing frame. The corners are placed, the sides stretched. The
+   sides are gradients with the profile of the corners' shadow: a real shadow is blurred again
+   when its layer is stretched, and would be wider than the one next to it. */
+.scene > .sc-target { width: 0; height: 0; transition: opacity 110ms var(--gwu-ease-out); }
+.scene > .sc-target[data-on="false"] { transition-duration: 260ms; }
+.sc-target i { position: absolute; left: 0; top: 0; overflow: hidden; transform-origin: 0 0; will-change: transform; }
+.sc-target .c { width: 26px; height: 26px; }
+.sc-target .c::before { content: ''; position: absolute; width: 90px; height: 90px; border: 2px solid var(--gwu-amber); border-radius: 7px; box-shadow: 0 0 10px color-mix(in srgb, var(--gwu-amber) 55%, transparent), inset 0 0 8px color-mix(in srgb, var(--gwu-amber) 22%, transparent); }
+.sc-target .tl::before { left: 16px; top: 16px; } .sc-target .tr::before { right: 16px; top: 16px; }
+.sc-target .bl::before { left: 16px; bottom: 16px; } .sc-target .br::before { right: 16px; bottom: 16px; }
+.sc-target :is(.h, .v) { --a: var(--gwu-amber); background: linear-gradient(var(--to), transparent 3px, color-mix(in srgb, var(--a) 1.5%, transparent) 6px, color-mix(in srgb, var(--a) 4%, transparent) 8.5px, color-mix(in srgb, var(--a) 9%, transparent) 11px, color-mix(in srgb, var(--a) 17%, transparent) 13.5px, color-mix(in srgb, var(--a) 27%, transparent) 16px, var(--a) 16px, var(--a) 18px, color-mix(in srgb, var(--a) 11%, transparent) 18px, color-mix(in srgb, var(--a) 3%, transparent) 22px, transparent 26px); }
+.sc-target .h { width: 16px; height: 26px; } .sc-target .v { width: 26px; height: 16px; }
+.sc-target .t { --to: to bottom; } .sc-target .b { --to: to top; } .sc-target .l { --to: to right; } .sc-target .r { --to: to left; }
+
+/* Click: a flash, a thick ring that goes, and a thin one that takes over while it grows. */
+.scene > .sc-ring { width: 0; height: 0; opacity: 1; }
+.sc-ring i { position: absolute; left: calc(-34px * var(--s)); top: calc(-34px * var(--s)); width: calc(68px * var(--s)); height: calc(68px * var(--s)); border-radius: 50%; opacity: 0; will-change: transform, opacity; }
+.sc-ring i:nth-child(1) { background: radial-gradient(circle, color-mix(in srgb, var(--gwu-amber-light) 55%, transparent), transparent 65%); }
+.sc-ring i:nth-child(2) { border: calc(5px * var(--s)) solid var(--gwu-amber-light); }
+.sc-ring i:nth-child(3) { border: calc(2px * var(--s)) solid var(--gwu-amber); box-shadow: 0 0 8px var(--glow), inset 0 0 8px var(--glow); }
+
+.scene > .sc-trail { width: 98px; height: calc(20px * var(--s)); margin-top: calc(-10px * var(--s)); border-radius: 50% 0 0 50% / 50% 0 0 50%; background: linear-gradient(90deg, color-mix(in srgb, var(--gwu-amber-light) 75%, transparent), transparent); -webkit-mask-image: radial-gradient(ellipse 100% 50% at 0 50%, currentColor, transparent); mask-image: radial-gradient(ellipse 100% 50% at 0 50%, currentColor, transparent); transform-origin: 0 50%; }
+
+.scene > .sc-pointer { width: 0; height: 0; transition: opacity 90ms linear; }
+.scene > .sc-pointer[data-on="false"], .scene > .sc-label[data-on="false"] { transition-duration: 320ms; }
+.sc-pointer > div { position: absolute; }
+.sc-halo { left: calc(-66px * var(--s)); top: calc(-66px * var(--s)); width: calc(148px * var(--s)); height: calc(148px * var(--s)); border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--gwu-amber) 52%, transparent), color-mix(in srgb, var(--gwu-amber) 20%, transparent) 30%, color-mix(in srgb, var(--gwu-amber) 7%, transparent) 55%, transparent 71%); opacity: .82; will-change: opacity; }
+.sc-tilt { left: calc(-14px * var(--s)); top: calc(-14px * var(--s)); width: calc(52px * var(--s)); height: calc(52px * var(--s)); transform-origin: 26.92% 26.92%; will-change: transform; }
+.sc-arrow { display: block; width: 100%; height: 100%; overflow: visible; transform-origin: 26.92% 26.92%; transition: transform 110ms var(--gwu-ease-out); will-change: transform; }
+.sc-pointer[data-held="true"] .sc-arrow { transform: scale(.84); }
+.sc-arrow path { stroke-linejoin: round; }
+.ar-shadow { fill: var(--gwu-ink); stroke: var(--gwu-ink); stroke-width: 9; opacity: .32; transform: translateY(2.6px); filter: blur(2.4px); }
+.ar-line { fill: var(--gwu-on-fill); stroke: var(--gwu-on-fill); stroke-width: 9; }
+.ar-body { fill: url(#ai-arrow); stroke: url(#ai-arrow); stroke-width: 5.2; }
+.arrow-light { stop-color: var(--gwu-amber-light); } .arrow-mid { stop-color: var(--gwu-amber); } .arrow-deep { stop-color: var(--gwu-amber-deep); }
+.ar-shine { fill: none; stroke: color-mix(in srgb, var(--gwu-on-fill) 55%, transparent); stroke-width: 1.2; stroke-linecap: round; }
+.sc-held { left: calc(-16px * var(--s)); top: calc(-16px * var(--s)); width: calc(32px * var(--s)); height: calc(32px * var(--s)); border: calc(2.2px * var(--s)) solid var(--gwu-amber-light); border-radius: 50%; box-shadow: 0 0 6px var(--glow); opacity: 0; transition: opacity 120ms linear; }
+.sc-pointer[data-held="true"] .sc-held { opacity: 1; }
+.sc-wheel { display: grid; justify-items: center; width: calc(16px * var(--s)); height: calc(28px * var(--s)); left: calc(-28px * var(--s)); top: calc(-4px * var(--s)); }
+.sc-wheel[data-dir="left"], .sc-wheel[data-dir="right"] { left: calc(2px * var(--s)); top: calc(-34px * var(--s)); }
+.sc-wheel[data-dir="up"] { transform: rotate(180deg); } .sc-wheel[data-dir="left"] { transform: rotate(90deg); } .sc-wheel[data-dir="right"] { transform: rotate(-90deg); }
+.sc-wheel i { width: calc(8px * var(--s)); height: calc(8px * var(--s)); border: solid var(--gwu-amber-light); border-width: 0 calc(2.6px * var(--s)) calc(2.6px * var(--s)) 0; border-radius: 1px; box-shadow: 1px 1px 0 color-mix(in srgb, var(--gwu-ink) 45%, transparent); transform: rotate(45deg); opacity: 0; }
+
+.scene > .sc-label { width: 0; height: 0; transition: opacity 140ms linear; }
+.sc-pill { position: absolute; left: 0; top: 0; display: inline-flex; align-items: center; gap: calc(7px * var(--s)); height: calc(29px * var(--s)); padding: 0 calc(13px * var(--s)) 0 calc(11px * var(--s)); border-radius: 99px; background: linear-gradient(var(--gwu-pill-top), var(--gwu-pill) 60%); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gwu-amber) 62%, transparent), 0 0 18px var(--glow), 0 4px 12px color-mix(in srgb, var(--gwu-ink) 34%, transparent); color: var(--gwu-pill-text); font-size: calc(13px * var(--s)); font-weight: var(--gwu-weight-strong); line-height: 1; white-space: nowrap; }
+.sc-label .sc-pill { opacity: 0; will-change: transform, opacity; }
+.sc-label .sc-pill[data-on="true"] { opacity: 1; transition: opacity 100ms linear; }
+.sc-live { width: calc(7px * var(--s)); height: calc(7px * var(--s)); border-radius: 50%; background: var(--gwu-amber); box-shadow: 0 0 6px var(--gwu-amber); }
+.sc-keys { gap: calc(4px * var(--s)); padding: 0 calc(6px * var(--s)); }
+.sc-keys kbd { min-width: calc(20px * var(--s)); padding: calc(3px * var(--s)) calc(6px * var(--s)); border: 1px solid var(--gwu-pill-line); border-bottom-width: 1px; border-radius: calc(5px * var(--s)); background: var(--gwu-pill-fill); color: var(--gwu-pill-text); font-family: var(--gwu-font-sans); font-size: calc(12px * var(--s)); line-height: 1.2; }
+.scene > .sc-status { left: 50%; top: calc(10px * var(--s)); transition: opacity 180ms linear; }
+.sc-status .sc-pill { position: static; transform: translateX(-50%); }
+.sc-status svg { width: calc(17px * var(--s)); height: calc(17px * var(--s)); }
+
+@media (forced-colors: active) {
+  .scene, .scene *, .scene *::before { forced-color-adjust: none; }
+}

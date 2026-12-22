@@ -74,15 +74,10 @@ html:not(.js) .needs-js { display: none !important; }
 .btn--primary:hover { background: var(--gwu-action-hover); border-color: transparent; }
 .btn--danger { background: var(--gwu-danger); border-color: transparent; color: var(--gwu-on-fill); }
 .btn--danger:hover { background: var(--gwu-danger); border-color: transparent; filter: brightness(1.12); }
-.btn--success { background: var(--gwu-success); border-color: transparent; color: var(--gwu-on-fill); }
-.btn--success:hover { background: var(--gwu-success); border-color: transparent; filter: brightness(1.12); }
 .btn--danger-quiet { color: var(--gwu-danger-text); border-color: var(--gwu-danger-text); background: transparent; }
 .btn--danger-quiet:hover { background: var(--gwu-danger-bg); border-color: var(--gwu-danger-text); }
-.btn--ghost { border-color: transparent; background: transparent; color: var(--gwu-action-text); }
-.btn--ghost:hover { background: var(--gwu-action-bg); border-color: transparent; }
 .btn--sm { min-height: 2rem; padding: .25rem .65rem; font-size: var(--gwu-text-sm); }
 .btn--lg { min-height: 2.75rem; padding: .55rem 1.15rem; font-size: var(--gwu-text-lg); }
-.btn--block { display: flex; width: 100%; }
 
 /* ---- Form controls ---- */
 .field-label { display: block; margin-bottom: var(--gwu-space-2); font-weight: var(--gwu-weight-strong); }
@@ -119,8 +114,6 @@ html:not(.js) .needs-js { display: none !important; }
   border: 1px solid var(--gwu-border-strong); background: var(--gwu-bg-sunken); color: var(--gwu-text-muted);
   font-size: var(--gwu-text-xs); font-weight: var(--gwu-weight-strong); line-height: 1.5; white-space: nowrap;
 }
-.tag--ok { border-color: transparent; background: var(--gwu-success-bg); color: var(--gwu-success-text); }
-.tag--warn { border-color: transparent; background: var(--gwu-warn-bg); color: var(--gwu-warn-text); }
 .tag--danger { border-color: transparent; background: var(--gwu-danger-bg); color: var(--gwu-danger-text); }
 .tag--info { border-color: transparent; background: var(--gwu-action-bg); color: var(--gwu-action-text); }
 .note {

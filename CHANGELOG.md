@@ -65,6 +65,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Only the program that is worked with decides when the picture after an action
   is taken. A progress sign that turns in another window, or a clock, no longer
   holds it up.
+- A new console. It was one long status page that asked the server every 1.5
+  seconds; now it has six views (Live, Activity, Approvals, Connect, Settings,
+  Diagnostics) and is told what happens while it happens. The state of control
+  with Pause and Stop is above every view and does not scroll away.
+- Live view: the last picture the AI saw, with the AI's pointer, the click rings,
+  the frame around the target and the keys drawn over it as on the desktop, its
+  age, the pictures before it, and a timeline of the actions with the time that
+  each part took.
+- Activity view: every action, grouped by batch, with filters and a search, the
+  median and the 95th percentile of the times, and a detail page per action with
+  the picture before and after it.
 - The action log says what each action was about: the path, command, address or
   window that the call used, at most 300 characters. Typed and written text is
   never in it, and a character pressed alone is not named. The console names it
@@ -72,6 +83,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   belongs to the action.
 - A call that its client dropped is logged as `CANCELLED` instead of staying
   among the actions that run.
+- Settings can be changed in the console. What gives the AI more room asks
+  first, also a shorter wait after your own input, and what needs a restart says
+  so. Only the changed values are replaced in `config.json`. A small animated
+  desktop shows what the overlay settings do.
+- Approvals show one request at a time, with the queue next to it and the place
+  the AI wants to use marked on the picture. The request and why DeskUse asks
+  are in the language of the page. A denial can carry a reason for the AI.
+  "Allow similar" can be ended early.
+- A first start opens on Connect, waits for the client and moves on to the live
+  view when it arrives.
+- Command palette (Ctrl+K) and keyboard shortcuts (`?` lists them). No key
+  approves a request, gives control back to the AI or loosens a rule.
 - Live overlay: while the AI works, DeskUse draws a pointer of its own that flies
   to where the AI acts, with a soft light around it and the words "Controlling
   the pointer". Clicks, drags, scrolling, typing and shortcuts each have their
@@ -187,12 +210,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to happen, counts down the time for the answer, and closes itself when the
   question was answered in the console or nobody waits for it any more. Enter,
   Esc and closing it still deny.
+- The console works in windows from 320 pixels wide and follows the reduced
+  motion and high contrast settings of Windows. Each page carries the texts of
+  its own language only; the language switcher fetches the others.
 - "Allow once", "Allow similar" and "Resume" in the console are refused while
   DeskUse sends mouse or keyboard input, and for 1.5 seconds after it unless
   physical input came in between; the request goes on waiting. The tray icon and
   the Windows dialog had this rule already. Pause, Stop and Deny always work.
 - An approval says so when the AI gave no reason. It used to show a sentence that
   DeskUse had made up.
+- After Pause or Stop in the console the keyboard focus moves to the status text.
+  It used to move to Resume, so a held Enter key paused and resumed in turns.
 - `control_guard.enable_amber_border` now switches the lit screen edges. The old
   border was on the main screen only, and so late that short actions ended before
   it appeared.

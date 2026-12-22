@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="{{lang}}" translate="no" class="notranslate" data-title-key="title.console" data-docs-base="{{docs_base}}" data-docs-locales="{{docs_locales}}">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="color-scheme" content="dark light" />
+<meta name="google" content="notranslate" />
+<title>{{t:title.console}}</title>
+<link rel="icon" href="{{&favicon_href}}" />
+<script>
+{{include:theme.js}}
+</script>
+<script>
+try { if (sessionStorage.getItem('winuse_console_token')) document.documentElement.classList.add('has-session'); } catch (_) {}
+</script>
+<style>
+{{include:tokens.css}}
+{{include:base.css}}
+{{include:shell.css}}
+{{include:scene.css}}
+{{include:live.css}}
+{{include:activity.css}}
+{{include:approvals.css}}
+{{include:connect.css}}
+{{include:settings.css}}
+{{include:diagnostics.css}}
+{{include:palette.css}}
+</style>
+</head>
+<body>
+{{include:icons.svg}}
+{{include:console-icons.svg}}
+
+<a class="skip-link" href="#main" data-i18n="web.top.skip"></a>
+
+<!-- Lock screen. Shown until this tab holds a console key that the server accepts. -->
+<div id="lockOverlay" class="lock" role="dialog" aria-modal="true" aria-labelledby="lockTitle">
+  <div class="lock-card">
+    <div class="lock-top">
+      <svg class="lock-mark" viewBox="0 0 16 16" role="img" aria-label="DeskUse"><use href="#gwu-mark"/></svg>
+      <div class="util needs-js">
+        <select class="select" data-lang-switch data-i18n-aria-label="web.lang.label"></select>
+        <div class="seg" role="group" data-i18n-aria-label="web.theme.label">
+          <button type="button" data-theme-set="system" data-i18n-title="web.theme.system" data-i18n-aria-label="web.theme.system"><svg class="icon" aria-hidden="true"><use href="#i-pc"/></svg></button>
+          <button type="button" data-theme-set="light" data-i18n-title="web.theme.light" data-i18n-aria-label="web.theme.light"><svg class="icon" aria-hidden="true"><use href="#i-sun"/></svg></button>
+          <button type="button" data-theme-set="dark" data-i18n-title="web.theme.dark" data-i18n-aria-label="web.theme.dark"><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg></button>
+        </div>
+      </div>
+    </div>
+    <h1 id="lockTitle" data-i18n="web.lock.title"></h1>
+    <p id="lockErr" class="lock-err" role="alert"></p>
+    <p class="lock-intro" data-i18n-html="web.lock.hint"></p>
+    <noscript><div class="note note--warn"><p data-i18n="web.lock.noscript"></p></div></noscript>
+    <details class="lock-key needs-js">
+      <summary data-i18n="web.lock.key_label"></summary>
+      <form id="unlockForm">
+        <label class="sr-only" for="unlockToken" data-i18n="web.lock.key_placeholder"></label>
+        <div class="lock-row">
+          <input id="unlockToken" class="input mono" name="token" type="password" autocomplete="off" spellcheck="false" data-i18n-placeholder="web.lock.key_placeholder" aria-describedby="unlockHelp" required />
+          <button type="submit" class="btn btn--primary" data-i18n="web.lock.unlock_btn"></button>
+        </div>
+        <p id="unlockHelp" class="field-help" data-i18n-html="web.lock.key_help"></p>
+      </form>
+    </details>
+    <p class="lock-foot small" data-i18n="web.lock.intro"></p>
+  </div>
+</div>
+
+<div id="app" class="app" data-view="live">
+<nav class="rail" data-i18n-aria-label="web.nav.label">
+  <span class="rail-logo gwu-logo">{{include:logo.svg}}</span>
+  <a class="rail-item" href="#/live" data-nav="live"><svg class="icon" aria-hidden="true"><use href="#i-live"/></svg><span data-i18n="web.nav.live"></span></a>
+  <a class="rail-item" href="#/activity" data-nav="activity"><svg class="icon" aria-hidden="true"><use href="#i-steps"/></svg><span data-i18n="web.nav.activity"></span></a>
+  <a class="rail-item" href="#/approvals" data-nav="approvals"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span data-i18n="web.nav.approvals"></span><b id="navCount" class="rail-count" aria-hidden="true" hidden></b></a>
+  <a class="rail-item" href="#/connect" data-nav="connect"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg><span data-i18n="web.nav.connect"></span></a>
+  <a class="rail-item rail-item--low" href="#/settings" data-nav="settings"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg><span data-i18n="web.nav.settings"></span></a>
+  <a class="rail-item" href="#/diagnostics" data-nav="diagnostics"><svg class="icon" aria-hidden="true"><use href="#i-pulse"/></svg><span data-i18n="web.nav.diagnostics"></span></a>
+</nav>
+
+<div class="shell">
+<!-- Who is in control, with the controls that take it back. The same pill as on the desktop. -->
+<header class="bar">
+  <h1 id="viewTitle" class="bar-title"></h1>
+  <section id="control" class="pill" data-theme="dark" data-state="loading" data-i18n-aria-label="web.control.heading">
+    <span class="sign" aria-hidden="true">
+      <svg class="sign-mark" viewBox="0 0 16 16"><use href="#gwu-mark"/></svg>
+      <svg class="sign-ring" viewBox="0 0 24 24"><circle class="ring-back" cx="12" cy="12" r="9.6"/><circle id="ctlRing" class="ring-left" cx="12" cy="12" r="9.6" pathLength="1"/><path d="M9.2 8.2v7.6M14.8 8.2v7.6"/></svg>
+      <svg class="sign-stop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11"/><rect x="8.2" y="8.2" width="7.6" height="7.6" rx="1.2"/></svg>
+      <svg class="sign-ask" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11"/><path d="M12 6.5v6.2M12 16.6v.1"/></svg>
+      <span class="sign-dot"></span>
+      <svg class="sign-off icon"><use href="#i-offline"/></svg>
+    </span>
+    <p class="pill-text"><strong id="ctlTitle" tabindex="-1" data-i18n="web.state.loading"></strong><span id="ctlDetail" class="pill-detail"></span></p>
+    <p class="control-hotkey" id="hotkeyOn" hidden><span class="keys"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>F12</kbd></span><span data-i18n="web.control.hotkey"></span></p>
+    <span class="pill-btns">
+      <a id="btnReview" class="pbtn pbtn--paper" href="#/approvals" hidden data-i18n="web.btn.review"></a>
+      <button type="button" id="btnResume" class="pbtn pbtn--paper" hidden><svg class="icon icon--fill" aria-hidden="true"><use href="#i-play"/></svg><span data-i18n="web.btn.resume"></span></button>
+      <button type="button" id="btnPause" class="pbtn" data-i18n-aria-label="web.btn.takeover" data-i18n-title="web.btn.takeover"><svg class="icon icon--fill" aria-hidden="true"><use href="#i-pause"/></svg><span data-i18n="web.btn.pause"></span></button>
+      <button type="button" id="btnStop" class="pbtn pbtn--stop" data-i18n-aria-label="web.btn.estop" data-i18n-title="web.btn.estop"><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg><span data-i18n="web.btn.stop"></span></button>
+    </span>
+  </section>
+  <button type="button" id="btnPalette" class="bar-find" data-i18n-aria-label="web.palette.open"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><span data-i18n="web.palette.short"></span><kbd>Ctrl K</kbd></button>
+</header>
+<div id="stateLive" class="sr-only" role="status" aria-live="polite"></div>
+<div id="approvalLive" class="sr-only" role="alert" aria-live="assertive"></div>
+
+<div class="notices" id="notices">
+  <div id="offlineBar" class="notice notice--danger" role="alert" hidden><svg class="icon" aria-hidden="true"><use href="#i-offline"/></svg><p class="notice-text"><strong data-i18n="web.offline.title"></strong> <span data-i18n="web.offline.desc"></span></p><button type="button" id="btnRetry" class="btn btn--sm" data-i18n="web.offline.retry"></button></div>
+  <!-- Shown from the status fields guards_enabled / hotkey_registered: the key combination is
+       named in the pill only when the server confirms that it is registered. -->
+  <div id="hotkeyFailed" class="notice notice--warn" hidden><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><p class="notice-text" data-i18n="web.control.hotkey_failed"></p><button type="button" class="notice-x" data-dismiss="hotkeyFailed" data-i18n-aria-label="web.notice.dismiss"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div id="hotkeyOff" class="notice notice--warn" hidden><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><p class="notice-text" data-i18n="web.control.hotkey_off"></p><button type="button" class="notice-x" data-dismiss="hotkeyOff" data-i18n-aria-label="web.notice.dismiss"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div id="tunnelBar" class="notice notice--danger" hidden><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><p class="notice-text"><strong data-i18n="web.reach.error.title"></strong> <span data-i18n="web.reach.error.desc"></span></p><a class="btn btn--sm" href="#/connect" data-i18n="web.notice.details"></a></div>
+</div>
+
+<main id="main" class="main" tabindex="-1">
+
+<!-- ============ Live ============ -->
+<section class="view view--live" data-view-id="live" data-view-title="web.nav.live" aria-labelledby="viewTitle">
+  <div class="live-main">
+    <div class="stage" id="stage" data-mode="empty">
+      <div class="stage-fit" id="stageFit">
+        <div class="stage-pic">
+          <img id="frameImg" class="frame-img" data-i18n-alt="web.preview.alt" hidden />
+          <img id="frameNext" class="frame-img frame-img--next" alt="" hidden />
+          <div class="scene" id="scene" aria-hidden="true"></div>
+        </div>
+        <p class="stage-tag" id="stagePast" hidden><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span></span></p>
+        <p class="stage-tag stage-tag--off" id="stageElsewhere" hidden data-i18n="web.live.elsewhere"></p>
+      </div>
+      <div class="empty" id="frameEmpty">
+        <svg class="empty-art" viewBox="0 0 160 96" aria-hidden="true"><rect x="22" y="8" width="116" height="70" rx="8"/><path d="M62 88h36"/><path class="empty-line" d="M36 26h40M36 38h64M36 50h28"/><path class="empty-pointer" d="M104 44l24 8.4-11 4.8-4.8 11z"/></svg>
+        <h2 id="emptyTitle" data-i18n="web.live.empty_title"></h2>
+        <p id="emptyDesc" data-i18n="web.live.empty_desc"></p>
+        <div class="prompt" id="emptyPrompt"><q id="samplePrompt" data-i18n="web.live.sample"></q><button type="button" id="copyPromptBtn" class="btn btn--sm"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="web.copy"></span></button></div>
+        <a class="btn btn--primary" id="emptyConnect" href="#/connect" hidden data-i18n="web.live.connect_btn"></a>
+      </div>
+      <div class="stage-ask" id="stageAsk" hidden><span class="ask-sign" aria-hidden="true">!</span><p><strong data-i18n="web.approval.waiting"></strong><span id="stageAskText"></span></p><a class="btn btn--primary btn--sm" href="#/approvals" data-i18n="web.btn.review_long"></a></div>
+    </div>
+    <div class="caption">
+      <p class="caption-text"><span id="frameAge" class="caption-age"></span><span id="obsMeta" class="caption-meta"></span></p>
+      <button type="button" id="btnBackLive" class="btn btn--sm btn--primary" hidden><svg class="icon" aria-hidden="true"><use href="#i-live"/></svg><span data-i18n="web.live.back"></span></button>
+      <details class="info-tip"><summary class="ibtn" data-i18n-aria-label="web.live.about_picture" data-i18n-title="web.live.about_picture"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg></summary><div class="info-pop"><p data-i18n="web.preview.note"></p><a data-doc="concepts/privacy/" href="{{docs_url}}concepts/privacy/" target="_blank" rel="noopener noreferrer" data-i18n="web.preview.learn"></a></div></details>
+      <button type="button" id="frameZoom" class="ibtn" aria-pressed="false" data-i18n-title="web.preview.enlarge" data-i18n-aria-label="web.preview.enlarge"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></button>
+    </div>
+    <div class="strip" id="strip" role="group" data-i18n-aria-label="web.live.strip"></div>
+  </div>
+  <aside class="side" aria-labelledby="sideTitle">
+    <header class="side-head"><h2 id="sideTitle" data-i18n="web.live.timeline"></h2><span id="sideMeta" class="side-meta"></span><a class="side-all" href="#/activity"><span data-i18n="web.live.all"></span><svg class="icon" aria-hidden="true"><use href="#i-chev"/></svg></a></header>
+    <div class="side-scroll" id="sideScroll" tabindex="0" role="region" aria-labelledby="sideTitle">
+      <ol class="steps-list" id="sideList"></ol>
+      <p class="side-empty" id="sideEmpty" data-i18n="web.log.empty_desc"></p>
+    </div>
+  </aside>
+</section>
+
+<!-- ============ Activity ============ -->
+<section class="view view--activity" data-view-id="activity" data-view-title="web.nav.activity" aria-labelledby="viewTitle" hidden>
+  <div class="act-main">
+    <div class="stats">
+      <div class="stat"><span class="stat-label" data-i18n="web.act.stat_total"></span><b id="actCnt" class="stat-value">0</b><span class="stat-note" data-i18n="web.act.since_start"></span></div>
+      <div class="stat"><span class="stat-label" data-i18n="web.act.stat_p50"></span><b id="statP50" class="stat-value">&ndash;</b><span class="stat-note" data-i18n="web.act.p50_note"></span></div>
+      <div class="stat"><span class="stat-label" data-i18n="web.act.stat_p95"></span><b id="statP95" class="stat-value">&ndash;</b><span class="stat-note" data-i18n="web.act.p95_note"></span></div>
+      <button type="button" class="stat stat--btn" id="statFailed"><span class="stat-label" data-i18n="web.act.stat_failed"></span><b id="statFail" class="stat-value">0</b><span class="stat-note" id="statFailNote"></span></button>
+      <figure class="stat stat--chart"><figcaption class="stat-label"><span data-i18n="web.act.chart"></span><span id="chartTip" class="chart-tip"></span></figcaption><div class="cols-chart" id="chart" role="img"></div></figure>
+    </div>
+    <div class="tools">
+      <label class="find"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input type="search" id="actSearch" autocomplete="off" spellcheck="false" data-i18n-placeholder="web.act.search" data-i18n-aria-label="web.act.search" /><kbd aria-hidden="true">/</kbd></label>
+      <div class="chips" role="group" data-i18n-aria-label="web.act.filter" id="actFilter">
+        <button type="button" class="chip" data-filter="all" aria-pressed="true" data-i18n="web.act.f_all"></button>
+        <button type="button" class="chip" data-filter="failed" aria-pressed="false" data-i18n="web.act.f_failed"></button>
+        <button type="button" class="chip" data-filter="risk" aria-pressed="false" data-i18n="web.act.f_risk"></button>
+      </div>
+      <select id="actKind" class="select" data-i18n-aria-label="web.act.kind">
+        <option value="" data-i18n="web.act.k_all"></option>
+        <option value="screen" data-i18n="web.act.k_screen"></option>
+        <option value="shell" data-i18n="web.act.k_shell"></option>
+        <option value="files" data-i18n="web.act.k_files"></option>
+        <option value="web" data-i18n="web.act.k_web"></option>
+      </select>
+      <ul class="legend" id="legend" data-i18n-aria-label="web.part.legend"></ul>
+    </div>
+    <div class="table" id="logBox" role="region" aria-labelledby="viewTitle" tabindex="-1">
+      <ol id="logList" class="log-list"></ol>
+      <div class="empty" id="logEmpty">
+        <svg class="icon" aria-hidden="true"><use href="#i-steps"/></svg>
+        <h2 id="logEmptyTitle" data-i18n="web.log.empty"></h2>
+        <p id="logEmptyDesc" data-i18n="web.log.empty_desc"></p>
+        <button type="button" id="btnClearFilter" class="btn btn--sm" hidden data-i18n="web.act.clear"></button>
+      </div>
+      <div class="log-more"><button type="button" id="btnOlder" class="btn btn--sm" hidden data-i18n="web.act.older"></button><p id="logEnd" class="small muted" hidden data-i18n="web.act.end"></p></div>
+    </div>
+  </div>
+  <aside class="drawer" id="drawer" aria-labelledby="drawerTitle" hidden>
+    <header class="drawer-head"><span class="kind-ico" id="drawerIcon"></span><h2 id="drawerTitle" tabindex="-1"></h2><button type="button" id="drawerClose" class="ibtn" data-i18n-aria-label="web.preview.close" data-i18n-title="web.preview.close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></header>
+    <div class="drawer-body">
+      <p id="drawerSum" class="drawer-sum"></p>
+      <div id="drawerErr" class="note note--danger" hidden><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><div><strong id="drawerErrCode" class="mono"></strong><p id="drawerErrText"></p></div></div>
+      <figure class="drawer-shot" id="drawerShot"><div class="shot-box"><img id="drawerImg" data-i18n-alt="web.act.picture_alt" /><span class="shot-mark" id="drawerMark" hidden></span></div>
+        <div class="seg seg--text" role="group" id="drawerWhich" data-i18n-aria-label="web.act.picture"><button type="button" data-which="before" aria-pressed="false" data-i18n="web.act.before"></button><button type="button" data-which="after" aria-pressed="true" data-i18n="web.act.after"></button></div></figure>
+      <p id="drawerNoShot" class="small muted" data-i18n="web.act.no_picture"></p>
+      <h3 data-i18n="web.act.time"></h3>
+      <div class="phase-bar phase-bar--tall" id="drawerBar" aria-hidden="true"></div>
+      <table class="phase-table"><tbody id="drawerPhases"></tbody></table>
+      <h3 data-i18n="web.act.facts"></h3>
+      <dl class="facts" id="drawerFacts"></dl>
+    </div>
+    <footer class="drawer-foot"><button type="button" id="drawerPrev" class="ibtn" data-i18n-aria-label="web.act.newer" data-i18n-title="web.act.newer"><svg class="icon icon--up" aria-hidden="true"><use href="#i-chev"/></svg></button><button type="button" id="drawerNext" class="ibtn" data-i18n-aria-label="web.act.older_one" data-i18n-title="web.act.older_one"><svg class="icon icon--down" aria-hidden="true"><use href="#i-chev"/></svg></button><span class="grow"></span><button type="button" id="drawerCopy" class="btn btn--sm"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="web.act.copy_json"></span></button></footer>
+  </aside>
+</section>
+
+<!-- ============ Approvals ============ -->
+<section class="view view--page" data-view-id="approvals" data-view-title="web.nav.approvals" aria-labelledby="viewTitle" hidden>
+  <div class="page">
+    <section id="approvals" class="approvals" aria-labelledby="apprHeading" hidden>
+      <div class="appr-head"><h2 id="apprHeading" data-i18n="web.approval.heading"></h2><p id="apprMore" class="muted"></p></div>
+      <div class="appr-cols">
+        <ol id="approvalQueue" class="appr-queue" data-i18n-aria-label="web.approval.queue"></ol>
+        <div class="appr-main"><div id="approvalList" class="approval-list"></div><p class="small approvals-note"></p></div>
+      </div>
+    </section>
+    <div class="empty empty--page" id="approvalsEmpty"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><h2 id="apprEmptyTitle" data-i18n="web.approval.none"></h2><p id="apprEmptyDesc"></p></div>
+    <section class="block" id="tileApprovals" data-mode="unknown" aria-labelledby="modeTitle">
+      <div class="mode"><svg class="icon" aria-hidden="true"><use id="modeIcon" href="#i-shield-off"/></svg><div><h2 id="modeTitle"></h2><p id="modeDesc" class="muted"></p><p class="small"><a data-doc="concepts/security-model/#what-runs-without-asking" href="{{docs_url}}concepts/security-model/#what-runs-without-asking" target="_blank" rel="noopener noreferrer" data-i18n="web.approvals.learn"></a></p></div><a class="btn btn--sm" href="#/settings/autonomous_mode" data-i18n="web.approvals.change"></a></div>
+    </section>
+    <section class="block" id="grants" aria-labelledby="grantsTitle" hidden>
+      <div class="block-head"><h2 id="grantsTitle" data-i18n="web.grants.title"></h2><button type="button" id="btnRevokeAll" class="btn btn--sm" data-i18n="web.grants.revoke_all"></button></div>
+      <p class="muted block-intro" data-i18n="web.grants.desc"></p>
+      <ul class="grant-list" id="grantList"></ul>
+    </section>
+  </div>
+  <template id="tplApproval">
+    <article class="approval">
+      <div class="approval-top">
+        <span class="tag tag--info" data-i18n="web.approval.needed"></span>
+        <span class="approval-count"><span class="sr-only" data-i18n="web.approval.timeout_note"></span><span class="approval-left" aria-hidden="true"></span></span>
+      </div>
+      <div class="approval-bar" aria-hidden="true"><span></span></div>
+      <h3 class="approval-summary" tabindex="-1"></h3>
+      <p class="approval-more small" hidden data-i18n="web.approval.more"></p>
+      <div class="approval-body">
+        <dl class="approval-facts">
+          <div><dt data-i18n="web.approval.program"></dt><dd class="a-program"></dd></div>
+          <div class="a-window-row"><dt data-i18n="web.approval.window"></dt><dd class="a-window"></dd></div>
+          <div class="approval-reason"><dt><span data-i18n="web.approval.reason"></span> <span class="muted a-reason-note" data-i18n="web.approval.reason_note"></span></dt><dd class="a-reason"></dd></div>
+          <div><dt data-i18n="web.approval.rule"></dt><dd class="a-rule"></dd></div>
+        </dl>
+        <figure class="approval-shot" hidden><div class="shot-box"><img data-i18n-alt="web.preview.alt" /><span class="shot-mark" hidden></span></div><figcaption class="small muted" data-i18n="web.approval.sees"></figcaption></figure>
+      </div>
+      <details class="approval-tech"><summary data-i18n="web.act.facts"></summary><p class="mono a-raw"></p></details>
+      <div class="approval-btns">
+        <button type="button" class="btn btn--primary btn--lg" data-decision="approve_once" data-i18n="web.approval.approve_once"></button>
+        <button type="button" class="btn btn--danger-quiet btn--lg" data-decision="deny" data-i18n="web.approval.deny"></button>
+        <button type="button" class="btn btn--lg a-session" data-decision="approve_session"></button>
+      </div>
+      <label class="approval-why"><span data-i18n="web.approval.why"></span><input type="text" class="input a-why" maxlength="300" autocomplete="off" data-i18n-placeholder="web.approval.why_hint" /></label>
+    </article>
+  </template>
+</section>
+
+<!-- ============ Connect ============ -->
+<section class="view view--page" data-view-id="connect" data-view-title="web.nav.connect" aria-labelledby="viewTitle" hidden>
+  <div class="page" id="connect">
+    <div class="hello"><h2 id="connectTitle" data-i18n="web.connect.title"></h2><p class="muted" data-i18n="web.connect.intro"></p></div>
+    <div class="waiting" id="waiting" data-state="waiting" role="status"><span class="waiting-dot" aria-hidden="true"></span><p><strong id="waitTitle"></strong><span id="waitDesc"></span></p><a class="btn btn--sm" id="waitLive" href="#/live" hidden data-i18n="web.wait.open_live"></a></div>
+
+    <div class="tabs" role="tablist" data-i18n-aria-label="web.guide.title">
+      <button type="button" role="tab" id="tabGemini" aria-controls="panelGemini" aria-selected="true"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg><span class="tab-name" data-i18n="web.guide.tab_gemini"></span><span class="tab-sub" data-i18n="web.guide.sub_gemini"></span></button>
+      <button type="button" role="tab" id="tabRemote" aria-controls="panelRemote" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span class="tab-name" data-i18n="web.guide.tab_remote"></span><span class="tab-sub" data-i18n="web.guide.sub_remote"></span></button>
+      <button type="button" role="tab" id="tabLocal" aria-controls="panelLocal" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg><span class="tab-name" data-i18n="web.guide.tab_local"></span><span class="tab-sub" data-i18n="web.guide.sub_local"></span></button>
+    </div>
+
+    <div class="connect-cols">
+      <div class="connect-guide">
+        <div class="panel" role="tabpanel" id="panelGemini" aria-labelledby="tabGemini" tabindex="0">
+          <ol class="guide-steps">
+            <li data-i18n-html="web.guide.gemini.step1"></li>
+            <li data-i18n-html="web.guide.gemini.step2"></li>
+            <li id="guideGemini3" data-i18n-html="web.guide.gemini.step3"></li>
+            <li data-i18n-html="web.guide.gemini.step4"></li>
+          </ol>
+          <p class="small panel-caveat" data-i18n-html="web.guide.gemini.allow_note"></p>
+          <div class="note"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><p class="small" data-i18n-html="web.guide.gemini.limits"></p></div>
+          <p class="panel-links">
+            <a class="btn btn--sm" href="https://gemini.google.com/" target="_blank" rel="noopener noreferrer"><span data-i18n="web.guide.gemini.open"></span><svg class="icon" aria-hidden="true"><use href="#i-ext"/></svg></a>
+            <a class="link-ext" data-doc="clients/gemini-app/" href="{{docs_url}}clients/gemini-app/" target="_blank" rel="noopener noreferrer"><span data-i18n="web.guide.gemini.link"></span><svg class="icon" aria-hidden="true"><use href="#i-ext"/></svg></a>
+          </p>
+        </div>
+        <div class="panel" role="tabpanel" id="panelRemote" aria-labelledby="tabRemote" tabindex="0" hidden>
+          <p class="panel-intro" data-i18n="web.guide.remote.intro"></p>
+          <ol class="guide-steps">
+            <li data-i18n-html="web.guide.remote.step1"></li>
+            <li id="guideRemote2" data-i18n-html="web.guide.remote.step2"></li>
+            <li id="guideRemote3" data-i18n-html="web.guide.remote.step3"></li>
+          </ol>
+          <p class="small panel-caveat" data-i18n="web.guide.remote.access"></p>
+          <p class="panel-links"><a class="link-ext" data-doc="guides/remote-access/" href="{{docs_url}}guides/remote-access/" target="_blank" rel="noopener noreferrer"><span data-i18n="web.guide.remote.link"></span><svg class="icon" aria-hidden="true"><use href="#i-ext"/></svg></a></p>
+        </div>
+        <div class="panel" role="tabpanel" id="panelLocal" aria-labelledby="tabLocal" tabindex="0" hidden>
+          <p class="panel-intro" data-i18n="web.guide.local.intro"></p>
+          <ol class="guide-steps">
+            <li data-i18n-html="web.guide.local.step1"></li>
+            <li data-i18n-html="web.guide.local.step2"></li>
+          </ol>
+          <div class="snippet">
+            <pre id="stdioSnippet" tabindex="0">{
+  "mcpServers": {
+    "deskuse": {
+      "command": "C:\\Tools\\deskuse\\deskuse.exe",
+      "args": ["serve", "--stdio"]
+    }
+  }
+}</pre>
+            <button type="button" id="copyStdioBtn" class="btn btn--sm"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="web.copy"></span></button>
+          </div>
+          <div class="note"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><p class="small" data-i18n="web.guide.local.note"></p></div>
+          <p class="panel-links"><a class="link-ext" data-doc="clients/" href="{{docs_url}}clients/" target="_blank" rel="noopener noreferrer"><span data-i18n="web.guide.local.link"></span><svg class="icon" aria-hidden="true"><use href="#i-ext"/></svg></a></p>
+        </div>
+      </div>
+
+      <div class="connect-side" id="connectSide">
+        <div id="authOff" class="note note--danger" role="alert" hidden><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><p data-i18n="web.connect.auth_off"></p></div>
+        <div id="pairOff" class="note note--warn" hidden><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><p data-i18n="web.connect.pairing_off"></p></div>
+
+        <div id="setup" class="setup" hidden>
+          <h3 id="setupTitle" data-i18n="web.setup.title"></h3>
+          <p id="setupIntro" class="small muted" data-i18n="web.setup.intro"></p>
+          <ol class="steps" id="setupSteps">
+            <li><span class="step-dot" aria-hidden="true"><span>1</span><svg class="icon"><use href="#i-check"/></svg></span><span class="step-name" data-i18n="web.setup.step1"></span></li>
+            <li><span class="step-dot" aria-hidden="true"><span>2</span><svg class="icon"><use href="#i-check"/></svg></span><span class="step-name" data-i18n="web.setup.step2"></span></li>
+            <li><span class="step-dot" aria-hidden="true"><span>3</span><svg class="icon"><use href="#i-check"/></svg></span><span class="step-name" data-i18n="web.setup.step3"></span></li>
+            <li><span class="step-dot" aria-hidden="true"><span>4</span><svg class="icon"><use href="#i-check"/></svg></span><span class="step-name" data-i18n="web.setup.step4"></span></li>
+          </ol>
+          <div class="setup-now" id="setupNow" role="status">
+            <p id="setupDesc" class="setup-desc"></p>
+            <p id="setupMsg" class="small" hidden></p>
+            <div class="btn-row">
+              <a id="setupLink" class="btn btn--primary" target="_blank" rel="noopener noreferrer" hidden><span id="setupLinkText"></span><svg class="icon" aria-hidden="true"><use href="#i-ext"/></svg></a>
+              <button type="button" id="setupRetry" class="btn" hidden><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span data-i18n="web.setup.retry"></span></button>
+              <a class="link-ext small" data-doc="guides/remote-access/" href="{{docs_url}}guides/remote-access/" target="_blank" rel="noopener noreferrer" data-i18n="web.setup.guide"></a>
+            </div>
+          </div>
+        </div>
+
+        <div class="kv">
+          <div class="kv-top"><h3 class="kv-label" id="mcpUrlLabel" data-i18n="web.connect.address_label"></h3><span class="tag" id="tileReach"><svg class="icon" aria-hidden="true"><use id="reachIcon" href="#i-pc"/></svg><span id="reachTitle"></span></span></div>
+          <div class="kv-row"><code id="mcpUrl" class="kv-value" aria-labelledby="mcpUrlLabel" data-i18n="web.connect.loading"></code><button type="button" id="copyUrlBtn" class="btn btn--sm"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="web.copy"></span></button></div>
+          <p id="mcpNote" class="small kv-note"></p>
+        </div>
+        <div id="needPublic" class="note note--warn" hidden><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><p class="small"><span data-i18n="web.guide.remote.need_public"></span> <a data-doc="guides/remote-access/" href="{{docs_url}}guides/remote-access/" target="_blank" rel="noopener noreferrer" data-i18n="web.setup.guide"></a></p></div>
+        <div class="kv" id="pairBox">
+          <div class="kv-top"><h3 class="kv-label" id="pairLabel" data-i18n="web.connect.pair_label"></h3><span id="pairTtl" class="pair-ttl" hidden></span></div>
+          <div class="kv-row"><span id="pairCode" class="pair-code"><span>&ndash;&ndash;&ndash;</span><span>&ndash;&ndash;&ndash;</span></span><span class="grow"></span><button type="button" id="copyCodeBtn" class="btn btn--sm"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="web.copy"></span></button><button type="button" id="rotateBtn" class="btn btn--sm"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span data-i18n="web.connect.rotate"></span></button></div>
+          <p class="small kv-note" data-i18n="web.connect.pair_help"></p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ Settings ============ -->
+<section class="view view--page" data-view-id="settings" data-view-title="web.nav.settings" aria-labelledby="viewTitle" hidden>
+  <div class="settings-grid">
+    <nav class="set-nav" id="setNav" data-i18n-aria-label="web.set.sections"></nav>
+    <div class="page page--settings">
+      <label class="find find--page"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input type="search" id="setSearch" autocomplete="off" spellcheck="false" data-i18n-placeholder="web.set.search" data-i18n-aria-label="web.set.search" /><kbd aria-hidden="true">/</kbd></label>
+      <div id="restartNote" class="note note--info" hidden><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><p data-i18n="web.set.restart_note"></p></div>
+      <div id="setError" class="note note--warn" hidden><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><div><p data-i18n="web.set.unavailable"></p><p id="setErrorWhy" class="small muted"></p></div></div>
+
+      <section class="group" data-group="page"><h2 data-i18n="web.set.g_page"></h2><div class="rows">
+        <div class="row" data-find><div class="row-text"><h3 id="langLabel" data-i18n="web.set.page_lang"></h3><p data-i18n="web.set.page_lang_help"></p></div><div class="row-ctl"><select class="select" data-lang-switch aria-labelledby="langLabel"></select></div></div>
+        <div class="row" data-find><div class="row-text"><h3 id="themeLabel" data-i18n="web.theme.label"></h3><p data-i18n="web.set.theme_help"></p></div><div class="row-ctl"><div class="seg seg--text" role="group" aria-labelledby="themeLabel"><button type="button" data-theme-set="system" data-i18n="web.set.theme_system"></button><button type="button" data-theme-set="light" data-i18n="web.set.theme_light"></button><button type="button" data-theme-set="dark" data-i18n="web.set.theme_dark"></button></div></div></div>
+        <div class="row" data-find><div class="row-text"><h3 id="keysLabel" data-i18n="web.set.keys"></h3><p data-i18n="web.set.keys_help"></p></div><div class="row-ctl"><button type="button" id="keysSwitch" class="switch" role="switch" aria-checked="true" aria-labelledby="keysLabel"><span class="switch-knob" aria-hidden="true"></span></button></div></div>
+      </div></section>
+      <section class="group" data-group="overlay"><h2 data-i18n="web.set.g_overlay"></h2><p class="group-intro" data-i18n="web.set.g_overlay_help"></p>
+        <div class="demo" id="demo"><div class="demo-desk" id="demoDesk" aria-hidden="true"><div class="demo-win"><i></i><i></i><i></i><b></b><b></b><u></u></div><div class="scene" id="demoScene"></div><span class="demo-rec" id="demoRec">REC</span></div><button type="button" id="demoPlay" class="btn btn--sm"><svg class="icon icon--fill" aria-hidden="true"><use href="#i-play"/></svg><span data-i18n="web.set.play"></span></button></div>
+        <div class="rows" data-rows="overlay"></div></section>
+      <section class="group" data-group="control"><h2 data-i18n="web.set.g_control"></h2><p class="group-intro"><span data-i18n="web.control.note"></span> <a data-doc="concepts/human-control/" href="{{docs_url}}concepts/human-control/" target="_blank" rel="noopener noreferrer" data-i18n="web.control.learn"></a></p><div class="rows" data-rows="control"></div></section>
+      <section class="group" data-group="approvals"><h2 data-i18n="web.set.g_approvals"></h2><div class="rows" data-rows="approvals"></div></section>
+      <section class="group" data-group="tools"><h2 data-i18n="web.set.g_tools"></h2><p class="group-intro" data-i18n="web.set.g_tools_help"></p><div class="rows" data-rows="tools"></div></section>
+      <section class="group" data-group="picture"><h2 data-i18n="web.set.g_picture"></h2><div class="rows" data-rows="picture"></div></section>
+      <section class="group" data-group="system"><h2 data-i18n="web.set.g_system"></h2><div class="rows">
+        <div class="row" data-find><div class="row-text"><h3 id="autostartLabel" data-i18n="web.autostart.title"></h3><p data-i18n="web.autostart.note"></p><p id="autostartState" class="row-state" hidden></p><p><a data-doc="guides/autostart-and-tray/" href="{{docs_url}}guides/autostart-and-tray/" target="_blank" rel="noopener noreferrer" data-i18n="web.autostart.learn"></a></p></div><div class="row-ctl"><button type="button" id="autostartBtn" class="switch" role="switch" aria-checked="false" aria-labelledby="autostartLabel" aria-describedby="autostartState" disabled><span class="switch-knob" aria-hidden="true"></span></button></div></div>
+        <div data-rows="system"></div>
+        <div class="row" data-find><div class="row-text"><h3 data-i18n="web.tunnel.title"></h3><p id="tunnelState" class="row-state"></p><p data-i18n="web.tunnel.note"></p></div><div class="row-ctl row-ctl--stack"><button type="button" id="reconnectBtn" class="btn btn--sm" data-i18n="web.tunnel.reconnect"></button><button type="button" id="switchAccountBtn" class="btn btn--sm btn--danger-quiet" data-i18n="web.tunnel.switch_account"></button></div></div>
+      </div></section>
+      <p class="set-none" id="setNone" hidden data-i18n="web.set.none"></p>
+      <footer class="about"><p><span id="aboutVersion"></span> <span id="setPath" class="mono"></span></p><p class="about-links"><a data-doc="" href="{{docs_url}}" target="_blank" rel="noopener noreferrer" data-i18n="web.about.docs"></a><a data-doc="concepts/security-model/" href="{{docs_url}}concepts/security-model/" target="_blank" rel="noopener noreferrer" data-i18n="web.about.security"></a><a href="{{repo_url}}" target="_blank" rel="noopener noreferrer" data-i18n="web.about.source"></a><a href="{{repo_url}}/issues/new/choose" target="_blank" rel="noopener noreferrer" data-i18n="web.about.report"></a></p><p data-i18n="web.foot.notice"></p></footer>
+    </div>
+  </div>
+</section>
+
+<!-- ============ Diagnostics ============ -->
+<section class="view view--page" data-view-id="diagnostics" data-view-title="web.nav.diagnostics" aria-labelledby="viewTitle" hidden>
+  <div class="page">
+    <div class="diag-top"><div class="verdict" id="verdict" data-tone="neutral"><span class="verdict-ico" aria-hidden="true"><svg class="icon"><use id="verdictIcon" href="#i-clock"/></svg></span><div><h2 id="verdictTitle"></h2><p id="verdictDesc" class="muted"></p></div></div><div class="btn-row"><button type="button" id="diagRefresh" class="btn btn--sm"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span data-i18n="web.diag.refresh"></span></button><button type="button" id="diagCopy" class="btn btn--sm btn--primary"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="web.diag.copy"></span></button></div></div>
+    <ul class="checks" id="checks"></ul>
+    <div id="diagMore" hidden>
+    <section class="block" aria-labelledby="latTitle"><div class="block-head"><h2 id="latTitle" data-i18n="web.diag.latency"></h2><span id="latMeta" class="muted small"></span></div>
+      <table class="lat" id="latTable"><thead><tr><th scope="col" data-i18n="web.diag.action"></th><th scope="col" class="num" data-i18n="web.diag.count"></th><td class="lat-plot" aria-hidden="true"><span class="lat-scale" id="latScale"></span></td><th scope="col" class="num"><i class="k50" aria-hidden="true"></i><span data-i18n="web.diag.p50"></span></th><th scope="col" class="num"><i class="k95" aria-hidden="true"></i><span data-i18n="web.diag.p95"></span></th></tr></thead><tbody id="latBody"></tbody></table>
+      <p class="muted" id="latEmpty" data-i18n="web.diag.latency_empty"></p></section>
+    <div class="diag-cols">
+      <section class="block" aria-labelledby="errTitle"><div class="block-head"><h2 id="errTitle" data-i18n="web.diag.errors"></h2></div><ul class="err-list" id="errList"></ul><p class="muted" id="errEmpty" data-i18n="web.diag.no_errors"></p></section>
+      <section class="block" aria-labelledby="envTitle"><div class="block-head"><h2 id="envTitle" data-i18n="web.diag.env"></h2></div><dl class="facts" id="envFacts"></dl></section>
+    </div>
+    <p class="small muted" data-i18n="web.diag.note"></p>
+    </div>
+  </div>
+</section>
+</main>
+</div>
+</div>
+
+<div id="toast" class="toast" role="status" hidden></div>
+
+<dialog id="confirmDlg" class="modal" aria-labelledby="confirmTitle" aria-describedby="confirmText">
+  <h2 id="confirmTitle"></h2>
+  <p id="confirmText"></p>
+  <form method="dialog" class="modal-actions">
+    <button type="submit" class="btn" value="cancel" data-i18n="web.dialog.cancel"></button>
+    <button type="submit" class="btn btn--danger" id="confirmOk" value="ok"></button>
+  </form>
+</dialog>
+
+<dialog id="paletteDlg" class="palette" data-i18n-aria-label="web.palette.title">
+  <div class="palette-find"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input type="text" id="paletteInput" role="combobox" aria-expanded="true" aria-controls="paletteList" aria-autocomplete="list" autocomplete="off" spellcheck="false" data-i18n-placeholder="web.palette.hint" data-i18n-aria-label="web.palette.hint" /><kbd>Esc</kbd></div>
+  <div class="palette-list" id="paletteList" role="listbox" data-i18n-aria-label="web.palette.title"></div>
+  <p class="palette-none" id="paletteNone" hidden data-i18n="web.palette.none"></p>
+</dialog>
+
+<dialog id="keysDlg" class="modal" aria-labelledby="keysTitle">
+  <h2 id="keysTitle" data-i18n="web.keys.title"></h2>
+  <dl class="keys-list" id="keysList"></dl>
+  <p class="small" data-i18n="web.keys.note"></p>
+  <form method="dialog" class="modal-actions"><button type="submit" class="btn" data-i18n="web.preview.close"></button></form>
+</dialog>
+
+<!-- What is drawn over a picture of the desktop: the same signs as the overlay on the desktop. -->
+<template id="tplScene">
+  <div class="sc-edges"></div>
+  <div class="sc-target"><i class="c tl"></i><i class="c tr"></i><i class="c bl"></i><i class="c br"></i><i class="h t"></i><i class="h b"></i><i class="v l"></i><i class="v r"></i></div>
+  <div class="sc-ring"><i></i><i></i><i></i></div><div class="sc-ring"><i></i><i></i><i></i></div><div class="sc-ring"><i></i><i></i><i></i></div>
+  <div class="sc-trail"></div>
+  <div class="sc-pointer"><div class="sc-halo"></div><div class="sc-held"></div>
+    <div class="sc-wheel"><i></i><i></i><i></i></div>
+    <div class="sc-tilt"><svg class="sc-arrow" viewBox="-14 -14 52 52"><path class="ar-shadow" d="M3.18 3.18L16.44 7.67 10.24 10.24 7.67 16.44z"/><path class="ar-line" d="M3.18 3.18L16.44 7.67 10.24 10.24 7.67 16.44z"/><path class="ar-body" d="M3.18 3.18L16.44 7.67 10.24 10.24 7.67 16.44z"/><path class="ar-shine" d="M2.9 1.5L15.7 5.8"/></svg></div></div>
+  <div class="sc-label"><span class="sc-pill sc-words"><i class="sc-live"></i><span></span></span><span class="sc-pill sc-words"><i class="sc-live"></i><span></span></span><span class="sc-pill sc-keys"></span></div>
+  <div class="sc-status"><span class="sc-pill"><svg viewBox="0 0 16 16"><use href="#gwu-mark"/></svg><span></span></span></div>
+</template>
+
+<script type="application/json" id="winuse-i18n">{{&i18n_json}}</script>
+<script>
+{{include:i18n.js}}
+</script>
+<script>
+'use strict';
+{{include:core.js}}
+{{include:api.js}}
+{{include:actions.js}}
+{{include:shell.js}}
+{{include:scene.js}}
+{{include:live.js}}
+{{include:activity.js}}
+{{include:approvals.js}}
+{{include:connect.js}}
+{{include:settings.js}}
+{{include:diagnostics.js}}
+{{include:palette.js}}
+{{include:main.js}}
+</script>
+</body>
+</html>

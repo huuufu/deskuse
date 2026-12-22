@@ -11,7 +11,6 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize, Serializer};
 
@@ -35,9 +34,6 @@ pub const LEGACY_LANG_ENV_VAR: &str = "GEMINI_WINUSE_LANG";
 
 /// Value of the `language` config key / `--lang` flag meaning "detect from Windows".
 pub const LANG_AUTO: &str = "auto";
-
-/// Catalog key prefixes that are exported to the browser (`/ui`, auth bridge, OAuth pages).
-pub const WEB_KEY_PREFIXES: &[&str] = &["web.", "title."];
 
 /// A compiled-in UI locale. Cheap to copy; obtain one from [`resolve_locale`],
 /// [`Locale::negotiate`] or [`Locale::all`].
@@ -418,35 +414,34 @@ impl fmt::Display for UiMessage {
     }
 }
 
-/// JSON handed to the browser: the compiled locales and, per locale, the catalog entries whose
-/// key starts with one of [`WEB_KEY_PREFIXES`]. The page script falls back to `fallback` for keys
-/// a locale does not define. The caller must escape it for its embedding context.
-pub fn web_catalogs_json() -> &'static str {
-    static JSON: OnceLock<String> = OnceLock::new();
-    JSON.get_or_init(|| {
-        let locales: Vec<serde_json::Value> = Locale::all()
-            .map(|loc| serde_json::json!({ "tag": loc.tag(), "name": loc.native_name() }))
+/// Texts for a web page as JSON: `{fallback, locales: [{tag, name}], catalogs: {tag: {key: text}}}`.
+///
+/// `locales` lists every compiled locale, for the language switcher. `catalogs` has the texts
+/// of `embedded` for the keys `wanted` accepts; a text that is not translated is there in
+/// English, so one catalog is always enough to show the page. Escape the result before it goes
+/// into a page.
+pub fn web_catalogs_json(embedded: &[Locale], wanted: impl Fn(&str) -> bool) -> String {
+    let locales: Vec<serde_json::Value> = Locale::all()
+        .map(|loc| serde_json::json!({ "tag": loc.tag(), "name": loc.native_name() }))
+        .collect();
+    let mut catalogs = serde_json::Map::new();
+    for loc in embedded {
+        let texts: serde_json::Map<String, serde_json::Value> = Locale::EN
+            .entries()
+            .filter(|(key, _)| wanted(key))
+            .map(|(key, english)| {
+                let text = loc.lookup(key).unwrap_or(english);
+                (key.to_string(), serde_json::Value::from(text))
+            })
             .collect();
-        let mut catalogs = serde_json::Map::new();
-        for loc in Locale::all() {
-            let entries: serde_json::Map<String, serde_json::Value> = loc
-                .entries()
-                .filter(|(key, _)| {
-                    WEB_KEY_PREFIXES
-                        .iter()
-                        .any(|prefix| key.starts_with(prefix))
-                })
-                .map(|(key, text)| (key.to_string(), serde_json::Value::from(text)))
-                .collect();
-            catalogs.insert(loc.tag().to_string(), serde_json::Value::Object(entries));
-        }
-        serde_json::json!({
-            "fallback": FALLBACK_LOCALE_TAG,
-            "locales": locales,
-            "catalogs": catalogs,
-        })
-        .to_string()
+        catalogs.insert(loc.tag().to_string(), serde_json::Value::Object(texts));
+    }
+    serde_json::json!({
+        "fallback": FALLBACK_LOCALE_TAG,
+        "locales": locales,
+        "catalogs": catalogs,
     })
+    .to_string()
 }
 
 /// Returns true if a browser/desktop window title is one of DeskUse's own
@@ -790,23 +785,24 @@ mod tests {
             Locale::EN.t("tunnel.starting")
         );
 
-        let web: serde_json::Value = serde_json::from_str(web_catalogs_json()).unwrap();
-        assert_eq!(web["fallback"], "en");
-        assert_eq!(
-            web["locales"].as_array().unwrap().len(),
-            Locale::all().count()
-        );
-        for loc in Locale::all() {
-            let cat = web["catalogs"][loc.tag()].as_object().unwrap();
-            assert!(!cat.is_empty());
-            assert!(cat
-                .keys()
-                .all(|k| k.starts_with("web.") || k.starts_with("title.")));
-            if let Some(title) = loc.lookup("title.console") {
-                assert_eq!(cat["title.console"], title);
+        // A page gets the languages and the keys it asks for, and nothing else.
+        let everywhere: Vec<Locale> = Locale::all().collect();
+        for embedded in [&everywhere[..], &[Locale::EN]] {
+            let json = web_catalogs_json(embedded, |key| key.starts_with("title."));
+            let web: serde_json::Value = serde_json::from_str(&json).unwrap();
+            assert_eq!(web["fallback"], "en");
+            assert_eq!(web["locales"].as_array().unwrap().len(), everywhere.len());
+            assert_eq!(web["catalogs"].as_object().unwrap().len(), embedded.len());
+            for loc in embedded {
+                let cat = web["catalogs"][loc.tag()].as_object().unwrap();
+                assert!(!cat.is_empty());
+                assert!(cat.keys().all(|key| key.starts_with("title.")));
+                // Never a hole: what is not translated is there in English.
+                for (key, text) in cat {
+                    let english = Locale::EN.lookup(key).unwrap();
+                    assert_eq!(text, loc.lookup(key).unwrap_or(english), "{loc} {key}");
+                }
             }
         }
-        // Server-only text (tray, CLI, tunnel, dialog) is not shipped to the browser.
-        assert!(!web_catalogs_json().contains("tray.menu.exit"));
     }
 }

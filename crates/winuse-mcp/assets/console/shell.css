@@ -1,0 +1,226 @@
+/* The console around its views: navigation, the control pill, notices, buttons and the lock
+   screen. Inlined into console.html after the brand tokens and base.css (crates/winuse-mcp/
+   src/web.rs). Colours, type, spacing and radii are var(--gwu-*) only.
+   Amber means one thing: the AI is in control. What needs the person is action blue, warnings
+   are a warn-coloured icon on a neutral surface, stop and errors are danger red. */
+
+html, body { height: 100%; }
+body { overflow: hidden; }
+.app { container-type: inline-size; display: grid; grid-template-columns: 5rem minmax(0, 1fr); height: 100vh; height: 100dvh; }
+.shell { display: grid; grid-template-rows: auto auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); min-width: 0; min-height: 0; }
+.main { position: relative; min-height: 0; overflow: hidden; }
+.main:focus { outline: none; box-shadow: none; }
+.view { height: 100%; min-height: 0; }
+.grow { flex: 1 1 0; }
+.muted { color: var(--gwu-text-muted); }
+.small { line-height: 1.5; }
+:lang(zh) .small, :lang(ja) .small { line-height: 1.65; }
+
+/* ---- Navigation ---- */
+.rail { display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: var(--gwu-space-3) 6px; border-right: 1px solid var(--gwu-border); background: var(--gwu-bg-sunken); overflow-y: auto; scrollbar-width: none; }
+.rail-logo { align-self: center; width: 2.125rem; height: 2.125rem; margin-bottom: var(--gwu-space-3); overflow: hidden; }
+.rail-item { position: relative; display: grid; justify-items: center; gap: 4px; padding: .55rem 2px .45rem; border-radius: var(--gwu-radius-md); color: var(--gwu-text-muted); font-size: var(--gwu-text-2xs); font-weight: var(--gwu-weight-strong); line-height: 1.25; text-align: center; text-decoration: none; white-space: nowrap; }
+.rail-item .icon { width: 1.375rem; height: 1.375rem; stroke-width: 1.7; }
+.rail-item:hover { background: var(--gwu-hover); color: var(--gwu-text); }
+.rail-item:active { background: var(--gwu-pressed); }
+.rail-item[aria-current="page"] { background: var(--gwu-selected); color: var(--gwu-action-text); }
+.rail-item--low { margin-top: auto; }
+.rail-count { position: absolute; top: .3rem; left: calc(50% + .35rem); min-width: 1.125rem; padding: 0 .3rem; border-radius: var(--gwu-radius-full); background: var(--gwu-action); box-shadow: 0 0 0 2px var(--gwu-bg-sunken); color: var(--gwu-on-fill); font-size: var(--gwu-text-2xs); font-variant-numeric: tabular-nums; line-height: 1.125rem; }
+
+/* ---- The bar that never leaves: view title, control pill, search ---- */
+.bar { display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, 46rem) minmax(max-content, 1fr); align-items: center; gap: var(--gwu-space-4); min-height: 4rem; padding: var(--gwu-space-2) var(--gwu-space-5); border-bottom: 1px solid var(--gwu-border); }
+.bar-title { font-size: var(--gwu-text-lg); font-weight: var(--gwu-weight-strong); white-space: nowrap; }
+.bar-find { justify-self: end; display: inline-flex; align-items: center; gap: var(--gwu-space-2); min-height: 2.25rem; padding: 0 .5rem 0 .7rem; border: 1px solid var(--gwu-border-strong); border-radius: var(--gwu-radius-md); background: var(--gwu-bg-raised); color: var(--gwu-text-muted); font: inherit; font-size: var(--gwu-text-sm); cursor: pointer; }
+.bar-find:hover { border-color: var(--gwu-border-control); color: var(--gwu-text); }
+.bar-find .icon { width: 1rem; height: 1rem; }
+.bar-find kbd, .find kbd { border: 0; border-radius: 4px; background: var(--gwu-bg-overlay); color: var(--gwu-text-muted); font-family: var(--gwu-font-sans); font-size: var(--gwu-text-2xs); }
+
+.pill { position: relative; display: flex; align-items: center; gap: var(--gwu-space-3); width: 100%; height: 2.875rem; padding: 0 .4rem 0 .75rem; border-radius: var(--gwu-radius-full); background: linear-gradient(var(--gwu-pill-top), var(--gwu-pill) 60%); color: var(--gwu-pill-text); contain: layout; }
+/* The border and the light are layers of their own, so a change of state fades them and
+   nothing around the pill is laid out or painted again. */
+.pill::before, .pill::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; }
+.pill::before { box-shadow: inset 0 0 0 1px var(--gwu-pill-line); }
+.pill::after { opacity: 0; box-shadow: inset 0 0 0 1px var(--pill-accent, var(--gwu-amber)), 0 0 18px color-mix(in srgb, var(--pill-accent, var(--gwu-amber)) 42%, transparent); transition: opacity var(--gwu-dur) var(--gwu-ease-out); }
+.pill:is([data-state="ai"], [data-state="approval"], [data-state="estop"])::after { opacity: 1; }
+.pill[data-state="estop"] { --pill-accent: var(--gwu-danger); }
+.pill-text { display: flex; align-items: baseline; gap: .6rem; flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; contain: strict; height: 1.6rem; line-height: 1.6rem; }
+.pill-text strong { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; border-radius: 4px; }
+.pill-text strong:focus { outline: none; box-shadow: none; }
+/* What is happening stays readable; the detail behind it gives way first. */
+.pill-detail { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--gwu-pill-muted); font-size: var(--gwu-text-sm); font-variant-numeric: tabular-nums; }
+.pill[data-idle="true"] .pill-text strong { color: var(--gwu-pill-muted); font-weight: var(--gwu-weight-regular); }
+.pill-btns { display: flex; align-items: center; gap: .35rem; }
+.pbtn { display: inline-flex; align-items: center; gap: .4rem; height: 2.125rem; padding: 0 .85rem; border: 1px solid var(--gwu-pill-line); border-radius: var(--gwu-radius-full); background: var(--gwu-pill-fill); color: var(--gwu-pill-text); font: inherit; font-size: var(--gwu-text-sm); font-weight: var(--gwu-weight-strong); line-height: 1; text-decoration: none; white-space: nowrap; cursor: pointer; transition: background-color var(--gwu-dur-fast) var(--gwu-ease-out); }
+.pbtn .icon { width: 1rem; height: 1rem; }
+.pbtn:hover { background: var(--gwu-pill-fill-hover); }
+.pbtn--paper { border-color: transparent; background: var(--gwu-pill-text); color: var(--gwu-pill); }
+.pbtn--paper:hover { background: var(--gwu-on-fill); }
+.pbtn--stop { border-color: transparent; background: var(--gwu-danger); color: var(--gwu-on-fill); }
+.pbtn--stop:hover { background: color-mix(in srgb, var(--gwu-danger) 86%, var(--gwu-on-fill)); }
+.pbtn[aria-busy="true"] { opacity: .6; }
+.pill .pbtn:focus-visible { box-shadow: 0 0 0 2px var(--gwu-pill), 0 0 0 4px var(--gwu-pill-text); }
+
+/* The key combination is part of the pill, as on the desktop. The sentences that replace it
+   when it does not work are notices (below): they are long and have to wrap. */
+.control-hotkey { display: flex; align-items: center; gap: .4rem; flex: none; padding-right: .3rem; color: var(--gwu-pill-muted); font-size: var(--gwu-text-sm); white-space: nowrap; }
+.pill:is([data-state="estop"], [data-state="offline"], [data-state="loading"]) .control-hotkey { display: none; }
+.keys { display: inline-flex; gap: .2rem; }
+.pill kbd { min-width: 1.3rem; padding: .1rem .36rem; border: 1px solid var(--gwu-pill-line); border-radius: 5px; background: var(--gwu-pill-fill); color: var(--gwu-pill-text); font-family: var(--gwu-font-sans); font-size: var(--gwu-text-2xs); line-height: 1.35; }
+
+/* The sign at the left end */
+.sign { position: relative; flex: none; width: 1.375rem; height: 1.375rem; }
+.sign > * { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity var(--gwu-dur-fast) linear; }
+.sign-ring { fill: none; stroke: var(--gwu-pill-text); stroke-width: 2.2; stroke-linecap: round; }
+.ring-back { stroke: var(--gwu-pill-line); stroke-width: 2; }
+.ring-left { stroke-width: 2; stroke-dasharray: 1; stroke-linecap: butt; transform: rotate(-90deg); transform-origin: center; }
+.sign-stop circle { fill: var(--gwu-danger); } .sign-stop rect { fill: var(--gwu-on-fill); }
+.sign-ask circle { fill: var(--gwu-amber); } .sign-ask path { fill: none; stroke: var(--gwu-on-amber); stroke-width: 2.6; stroke-linecap: round; }
+.sign-dot::before { content: ''; position: absolute; inset: .375rem; border-radius: 50%; background: var(--gwu-success-text); }
+.pill:is([data-state="loading"], [data-client="none"]) .sign-dot::before { background: var(--gwu-pill-muted); }
+.sign-off { color: var(--gwu-pill-muted); }
+.pill:is([data-state="ready"], [data-state="loading"]) .sign-dot, .pill[data-state="ai"] .sign-mark, .pill:is([data-state="takeover"], [data-state="yielded"]) .sign-ring, .pill[data-state="estop"] .sign-stop, .pill[data-state="approval"] .sign-ask, .pill[data-state="offline"] .sign-off { opacity: 1; }
+
+/* ---- Notices: one line each, over every view ---- */
+.notices { min-width: 0; }
+.notice { display: flex; align-items: center; gap: var(--gwu-space-3); padding: var(--gwu-space-2) var(--gwu-space-5); border-bottom: 1px solid var(--gwu-border); background: var(--gwu-bg-raised); font-size: var(--gwu-text-sm); }
+.notice > .icon { color: var(--gwu-text-muted); }
+/* A block of its own that may shrink: as a bare flex item a long sentence would be one line
+   that pushes everything else out of the page. */
+.notice-text { flex: 1 1 0; min-width: 0; line-height: 1.5; }
+.notice--warn > .icon { color: var(--gwu-warn-text); }
+.notice--danger { background: var(--gwu-danger-bg); }
+.notice--danger > .icon { color: var(--gwu-danger-text); }
+.notice-x { display: grid; place-items: center; flex: none; width: 2rem; height: 2rem; border: 0; border-radius: var(--gwu-radius-sm); background: none; color: var(--gwu-text-muted); cursor: pointer; }
+.notice-x:hover { background: var(--gwu-hover); color: var(--gwu-text); }
+.notice-x .icon { width: 1rem; height: 1rem; }
+
+/* ---- Small things the views share ---- */
+.btn { min-height: 2.25rem; padding: .35rem .85rem; border-color: var(--gwu-border-strong); }
+.btn--sm { min-height: 2rem; padding: .2rem .65rem; border-radius: 8px; }
+.btn--lg { min-height: 2.75rem; padding: .5rem 1.25rem; font-size: var(--gwu-text-md); }
+.btn[aria-busy="true"] { opacity: .6; }
+.btn .icon { width: 1.1em; height: 1.1em; }
+.btn-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gwu-space-2) var(--gwu-space-3); }
+.ibtn { display: grid; place-items: center; flex: none; width: 2rem; height: 2rem; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--gwu-text-muted); cursor: pointer; }
+.ibtn:hover { background: var(--gwu-hover); color: var(--gwu-text); }
+.ibtn:active { background: var(--gwu-pressed); }
+.ibtn .icon { width: 1.125rem; height: 1.125rem; }
+.ibtn[aria-pressed="true"] { background: var(--gwu-selected); color: var(--gwu-action-text); }
+.ibtn[disabled] { opacity: .4; cursor: default; background: none; }
+.icon--up { transform: rotate(-90deg); } .icon--down { transform: rotate(90deg); }
+.chips { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--gwu-border-strong); border-radius: 9px; background: var(--gwu-bg-sunken); }
+.chip, .seg--text button { width: auto; height: auto; min-height: 1.75rem; padding: 0 .7rem; border: 0; border-radius: 7px; background: none; color: var(--gwu-text-muted); font: inherit; font-size: var(--gwu-text-sm); font-weight: var(--gwu-weight-strong); white-space: nowrap; cursor: pointer; }
+.chip:hover, .seg--text button:hover { color: var(--gwu-text); }
+.chip[aria-pressed="true"], .seg--text button[aria-pressed="true"] { background: var(--gwu-bg-raised); box-shadow: 0 0 0 1px var(--gwu-border-strong), var(--gwu-shadow-sm); color: var(--gwu-text); }
+.seg--text { gap: 2px; border-color: var(--gwu-border-strong); border-radius: 9px; background: var(--gwu-bg-sunken); }
+.select { min-height: 2.125rem; border-color: var(--gwu-border-strong); }
+.find { position: relative; display: flex; align-items: center; min-width: 0; }
+.find .icon { position: absolute; left: .65rem; width: 1rem; height: 1rem; color: var(--gwu-text-subtle); pointer-events: none; }
+.find input { width: 100%; height: 2.125rem; padding: 0 2rem 0 2.1rem; border: 1px solid var(--gwu-border-strong); border-radius: 9px; background: var(--gwu-bg-raised); color: var(--gwu-text); font: inherit; font-size: var(--gwu-text-sm); }
+.find input::placeholder { color: var(--gwu-text-subtle); opacity: 1; }
+.find input::-webkit-search-cancel-button { display: none; }
+.find kbd { position: absolute; right: .45rem; min-width: 1.25rem; pointer-events: none; }
+.find:focus-within kbd { opacity: 0; }
+.empty { display: grid; justify-items: center; align-content: center; gap: var(--gwu-space-2); padding: var(--gwu-space-8) var(--gwu-space-5); color: var(--gwu-text-muted); text-align: center; }
+.empty h2 { color: var(--gwu-text); font-size: var(--gwu-text-lg); font-weight: var(--gwu-weight-strong); }
+.empty p { max-width: 30rem; text-wrap: balance; }
+.empty > .icon { width: 1.75rem; height: 1.75rem; margin-bottom: var(--gwu-space-1); color: var(--gwu-text-subtle); stroke-width: 1.5; }
+.empty .btn { margin-top: var(--gwu-space-2); }
+.page { width: 100%; max-width: 64rem; margin: 0 auto; padding: var(--gwu-space-8) var(--gwu-space-8) var(--gwu-space-12); }
+.view--page { overflow-y: auto; scrollbar-gutter: stable; }
+.block { padding: var(--gwu-space-5) 0; border-top: 1px solid var(--gwu-border); }
+.block h2 { font-size: var(--gwu-text-md); font-weight: var(--gwu-weight-strong); }
+.block-head { display: flex; align-items: center; justify-content: space-between; gap: var(--gwu-space-3); min-height: 2rem; margin-bottom: var(--gwu-space-2); }
+.block-intro { max-width: 44rem; margin-bottom: var(--gwu-space-3); }
+.facts { display: grid; }
+.facts > div { display: flex; justify-content: space-between; gap: var(--gwu-space-5); padding: .4rem 0; border-bottom: 1px solid var(--gwu-border); font-size: var(--gwu-text-sm); }
+.facts > div:last-child { border-bottom: 0; }
+.facts dt { flex: none; color: var(--gwu-text-muted); }
+.facts dd { min-width: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.link-ext .icon { width: .95em; height: .95em; }
+.toast { position: fixed; left: 50%; bottom: calc(var(--gwu-space-6) + var(--bottom-bar, 0px)); z-index: 90; max-width: calc(100vw - 2rem); padding: .6rem 1.1rem; border-radius: var(--gwu-radius-full); background: linear-gradient(var(--gwu-pill-top), var(--gwu-pill) 60%); box-shadow: inset 0 0 0 1px var(--gwu-pill-line), var(--gwu-shadow-md); color: var(--gwu-pill-text); font-weight: var(--gwu-weight-strong); transform: translateX(-50%); animation: toast-in var(--gwu-dur) var(--gwu-ease-out); }
+.toast[data-tone="error"] { box-shadow: inset 0 0 0 1px var(--gwu-danger-text), var(--gwu-shadow-md); }
+@keyframes toast-in { from { opacity: 0; transform: translate(-50%, .5rem); } }
+dialog[open] { animation: dialog-in var(--gwu-dur) var(--gwu-ease-out); }
+@keyframes dialog-in { from { opacity: 0; transform: translateY(.4rem) scale(.985); } }
+
+/* What a kind of action looks like in every list */
+.kind-ico { display: grid; place-items: center; flex: none; width: 1.625rem; height: 1.625rem; border-radius: 8px; background: var(--gwu-hover); color: var(--gwu-text-muted); }
+.kind-ico .icon { width: 1rem; height: 1rem; }
+.step[data-status="error"] .kind-ico, .log-item[data-status="error"] .kind-ico, .kind-ico[data-status="error"] { background: var(--gwu-danger-bg); color: var(--gwu-danger-text); }
+
+/* ---- Lock screen ---- */
+.lock { position: fixed; inset: 0; z-index: 100; display: flex; padding: var(--gwu-space-5); background: var(--gwu-bg); overflow: auto; }
+html.has-session .lock { display: none; }
+.lock-card { display: grid; gap: var(--gwu-space-4); width: min(27rem, 100%); margin: auto; }
+.lock-top { display: flex; align-items: center; justify-content: space-between; gap: var(--gwu-space-3); margin-bottom: var(--gwu-space-4); }
+.lock-mark { width: 2.75rem; height: 2.75rem; border-radius: 22%; }
+.lock-card h1 { font-size: var(--gwu-text-2xl); }
+.lock-intro { font-size: var(--gwu-text-lg); line-height: 1.6; }
+.lock-err { padding: var(--gwu-space-3) var(--gwu-space-4); border-radius: var(--gwu-radius-md); background: var(--gwu-danger-bg); color: var(--gwu-text); line-height: 1.5; }
+.lock-err:empty { display: none; }
+.lock-key { border-top: 1px solid var(--gwu-border); padding-top: var(--gwu-space-4); }
+.lock-key summary { width: fit-content; border-radius: var(--gwu-radius-sm); color: var(--gwu-text-muted); font-weight: var(--gwu-weight-strong); cursor: pointer; }
+.lock-key summary:hover { color: var(--gwu-text); }
+.lock-row { display: flex; gap: var(--gwu-space-2); margin-top: var(--gwu-space-3); }
+.lock-row .btn { min-height: 2.5rem; white-space: nowrap; }
+.lock-foot { color: var(--gwu-text-subtle); }
+
+/* ---- Smaller windows ---- */
+@media (max-width: 80rem) {
+  .control-hotkey { display: none; }
+}
+@media (max-width: 68rem) {
+  .bar { grid-template-columns: minmax(0, 1fr) max-content; }
+  .bar-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .bar-find span, .bar-find kbd { display: none; }
+  .bar-find { width: 2.5rem; min-height: 2.5rem; justify-content: center; padding: 0; }
+  .bar-find .icon { width: 1.2rem; height: 1.2rem; }
+}
+@media (max-width: 46rem) {
+  .app { --bottom-bar: 3.75rem; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .shell { grid-row: 1; }
+  .rail { grid-row: 2; flex-direction: row; gap: 0; padding: 4px max(2px, env(safe-area-inset-left)) calc(4px + env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid var(--gwu-border); overflow: visible; }
+  .rail-logo { display: none; }
+  .rail-item { flex: 1 1 auto; align-content: center; gap: 3px; min-height: 3.125rem; padding: 4px 2px; font-size: .65625rem; font-weight: var(--gwu-weight-regular); }
+  .rail-item--low { margin-top: 0; }
+  .rail-count { top: 1px; }
+  .bar { min-height: 0; padding: var(--gwu-space-2); gap: var(--gwu-space-2); }
+  /* With large letters in a narrow window the buttons get a row of their own. They have to
+     stay on the page whatever the size of the text is. */
+  .pill { flex-wrap: wrap; height: auto; min-height: 3.25rem; padding: 0 .3rem 0 .8rem; gap: 0 .6rem; border-radius: 1.625rem; }
+  .pill-btns { flex-wrap: wrap; justify-content: flex-end; margin: .25rem 0 .25rem auto; }
+  /* A long line takes two rows here; what stands behind it goes under it. */
+  .pill-text { flex: 1 1 6.5rem; flex-direction: column; align-items: stretch; gap: 1px; height: 3.125rem; line-height: 1.2; justify-content: center; }
+  .pill-text strong { display: -webkit-box; flex: none; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; font-size: var(--gwu-text-sm); white-space: normal; }
+  .pill-text:has(.pill-detail:not(:empty)) strong { -webkit-line-clamp: 1; line-clamp: 1; }
+  .pill-detail { flex: none; font-size: var(--gwu-text-xs); }
+  .pill-detail:empty { display: none; }
+  .pbtn { height: 2.75rem; }
+  #btnPause, #btnStop { justify-content: center; width: 2.75rem; max-width: 3.5rem; padding: 0; }
+  #btnPause span, #btnStop span { display: none; }
+  #btnPause .icon, #btnStop .icon { width: 1.25rem; height: 1.25rem; }
+  /* No keyboard, no room: the palette offers nothing here that the views do not. */
+  .bar-find { display: none; }
+  .bar { grid-template-columns: minmax(0, 1fr); }
+  .notice { padding: var(--gwu-space-2) var(--gwu-space-3); }
+  .view--page { scrollbar-gutter: auto; }
+  .page { padding: var(--gwu-space-5) var(--gwu-space-4) var(--gwu-space-10); }
+  .btn, .btn--sm, .select, .find input { min-height: 2.5rem; }
+  .ibtn, .notice-x { width: 2.5rem; height: 2.5rem; }
+  .chip, .seg--text button { min-height: 2.25rem; }
+  .seg button { min-width: 2.5rem; height: 2.25rem; }
+  .find kbd { display: none; }
+}
+@media (max-width: 22rem) {
+  .rail-item { font-size: .59375rem; }
+}
+/* No room for the names under the icons: they are there for a screen reader only. */
+@container (max-width: 19.5rem) {
+  .rail-item span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (forced-colors: active) {
+  .pill, .toast { border: 1px solid CanvasText; }
+  .rail-item[aria-current="page"], .chip[aria-pressed="true"], .seg button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .sign-dot::before { forced-color-adjust: none; }
+}

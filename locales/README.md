@@ -23,8 +23,8 @@ message if something is wrong, so a broken translation can never ship.
    move it inside the sentence.
 4. Keep `<strong>...</strong>` and `<code>...</code>` where English has them. No other HTML works:
    everything else is shown literally (text is always escaped).
-5. Some values start or end with a space on purpose (`web.stats.*`, `web.consent.client`, labels
-   that are followed by a value). Keep that spacing if your language needs it.
+5. A console label often stands in a narrow place (a navigation item, a button, a table column).
+   Prefer the short word.
 6. `meta.native_name` is the name of the language in that language. It is the label in the
    language switcher. If it is missing, the switcher shows the tag instead.
 7. The four window titles `title.console`, `title.auth_bridge`, `title.oauth_consent` and
@@ -42,13 +42,14 @@ Keys are grouped by where the text appears:
 | Prefix | Where |
 |---|---|
 | `title.*` | Window / page titles |
-| `web.*` | Browser pages: console and lock screen (`web.lock`, `web.state`, `web.control`, `web.approval`, `web.reach`, `web.connect`, `web.setup`, `web.guide`, `web.preview`, `web.log`, `web.autostart`, `web.tunnel`, `web.about`, ...), sign-in bridge (`web.bridge`), OAuth pages (`web.consent`, `web.oauth_error`) |
+| `web.*` | Browser pages: console and lock screen (`web.nav`, `web.lock`, `web.state`, `web.live`, `web.action`, `web.act` for the activity view, `web.part` and `web.err` for the time and the errors of an action, `web.approval`, `web.grants`, `web.connect`, `web.guide`, `web.set` for the settings, `web.diag`, `web.palette`, `web.keys`, ...), sign-in bridge (`web.bridge`), OAuth pages (`web.consent`, `web.oauth_error`) |
 | `oauth.err.*` | Pairing-code errors shown on the OAuth consent page |
 | `tunnel.*` | Tunnel status lines (console, CLI). The English text is also what the AI model reads in `desktop_status`, so keep it exact. |
 | `cli.*` | Localized lines printed to the terminal |
 | `dialog.*` | Native approval dialog |
+| `settings.err.*` | Why the console did not save a setting |
 | `tray.*` | Tray tooltip and menu |
-| `overlay.*` | What is drawn over the desktop while the AI works: the label at the pointer and the status pill |
+| `overlay.*` | What is drawn over the desktop while the AI works: the label at the pointer and the status pill. The console says the same in the same words |
 
 Text sent to the AI model (tool names, descriptions, results, errors, the skill) is **not** in the
 catalogs. It is English only, on purpose, in every build.
@@ -122,16 +123,20 @@ text of an excluded catalog is in it. (The multilingual risk keywords of
   call `locale.t("some.key")` or `locale.tf("some.key", &[("name", &value)])`. For a message the
   web console must be able to show in its own language, build a
   `UiMessage::key(locale, "some.key")` / `UiMessage::localized(locale, |l| ...)`.
-- Web pages (`crates/winuse-mcp/assets/*.html`): write `<h1 data-i18n="web.some.key"></h1>`
+- Web pages (`crates/winuse-mcp/assets/`, the console in `assets/console/`): write `<h1 data-i18n="web.some.key"></h1>`
   (leave the element empty), `data-i18n-html` for text with `<strong>`/`<code>`,
   `data-i18n-placeholder|alt|title|aria-label` for attributes. The server pre-renders these in
   the resolved locale; `assets/i18n.js` re-applies them when the visitor switches language.
 - Links into the docs site: `<a data-doc="guides/remote-access/" href="{{docs_url}}guides/remote-access/">`.
   A link is its own element, never part of a catalog text; `i18n.js` points it at the docs in
   the visitor's language.
+- A page carries the texts it can show and no others: the console those of its own language (the
+  switcher gets another language from `/ui?lang=<tag>`), the small pages those of every language.
+  The keys are collected from the template and from the quoted literals in the scripts, so a key
+  that is put together at run time would be missing.
 - Page script: `t('web.some.key')`, `t('web.other.key', {name: value})`, always with the key as
-  one quoted literal. Write the result with `textContent`; the console script does not use
-  `innerHTML`. Tests fail if a page references a key that is not in `en.json`, or if a `web.*`
+  one quoted literal. Write the result with `textContent`; the console scripts use
+  `innerHTML` in one place, for escaped catalog text. Tests fail if a page references a key that is not in `en.json`, or if a `web.*`
   key is no longer used.
 - Look: every page embeds the brand tokens (`assets/brand/tokens.css`) and uses `var(--gwu-*)`
   for colour, type, spacing and radii. Shared components are in `assets/base.css`, icons in

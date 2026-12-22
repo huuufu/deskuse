@@ -1,6 +1,8 @@
 // Shared runtime i18n for the DeskUse web pages (console, sign-in bridge, OAuth pages).
 // Inlined at the end of the page body by crates/winuse-mcp/src/web.rs, after the JSON data
-// block with id "winuse-i18n" (type application/json) that carries the compiled catalogs.
+// block with id "winuse-i18n" (type application/json) that carries the texts of the page: in
+// every language on the small pages, in the language of the page on the console. A language
+// that is not there is fetched from the same page in that language ("?lang=<tag>").
 //
 // Markup contract (see locales/README.md):
 //   data-i18n="key"              element text            (textContent)
@@ -35,7 +37,29 @@ window.WinUseI18n = (function () {
     return obj != null && Object.prototype.hasOwnProperty.call(obj, key);
   }
   function supported(tag) {
-    return own(data.catalogs, tag);
+    return data.locales.some(function (loc) {
+      return loc.tag === tag;
+    });
+  }
+  // Calls done(true) when the texts of `tag` are there.
+  function load(tag, done) {
+    if (own(data.catalogs, tag)) {
+      done(true);
+      return;
+    }
+    fetch(location.pathname + '?lang=' + encodeURIComponent(tag))
+      .then(function (r) {
+        return r.text();
+      })
+      .then(function (html) {
+        var page = new DOMParser().parseFromString(html, 'text/html');
+        var got = JSON.parse(page.getElementById('winuse-i18n').textContent);
+        if (own(got.catalogs, tag)) data.catalogs[tag] = got.catalogs[tag];
+      })
+      .catch(function () {})
+      .then(function () {
+        done(own(data.catalogs, tag));
+      });
   }
   function stored() {
     try {
@@ -46,7 +70,7 @@ window.WinUseI18n = (function () {
   }
 
   var serverLang = root.getAttribute('lang') || data.fallback;
-  var lang = supported(stored()) ? stored() : supported(serverLang) ? serverLang : data.fallback;
+  var lang = own(data.catalogs, serverLang) ? serverLang : data.fallback;
 
   // Catalog text for `key` in the current language, then the fallback language, then the key.
   // `params` fills {name} placeholders in a single pass (values are never re-scanned).
@@ -132,21 +156,31 @@ window.WinUseI18n = (function () {
     syncSwitchers();
   }
 
+  // Show the page in `tag`. When its texts cannot be had, everything stays as it is.
+  function change(tag, then) {
+    load(tag, function (ok) {
+      if (ok) {
+        lang = tag;
+        apply();
+        listeners.forEach(function (fn) {
+          try {
+            fn(lang);
+          } catch (_) {}
+        });
+      }
+      syncSwitchers();
+      if (then) then();
+    });
+  }
   function setLang(tag) {
     if (!supported(tag) || tag === lang) {
       syncSwitchers();
       return;
     }
-    lang = tag;
     try {
       localStorage.setItem(STORE_KEY, tag);
     } catch (_) {}
-    apply();
-    listeners.forEach(function (fn) {
-      try {
-        fn(lang);
-      } catch (_) {}
-    });
+    change(tag);
   }
 
   each(document, 'select[data-lang-switch]', function (sel) {
@@ -163,13 +197,13 @@ window.WinUseI18n = (function () {
     });
   });
 
-  if (lang !== serverLang) {
-    apply();
-  } else {
-    syncSwitchers();
-  }
   // theme.js hides the text while a stored language is about to replace the server's.
-  root.classList.remove('i18n-pending');
+  function reveal() {
+    root.classList.remove('i18n-pending');
+  }
+  syncSwitchers();
+  if (supported(stored()) && stored() !== lang) change(stored(), reveal);
+  else reveal();
 
   return {
     t: t,
