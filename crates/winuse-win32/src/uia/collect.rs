@@ -25,10 +25,10 @@ use crate::dpi::read_window_class;
 const BULK_LIMIT: Duration = Duration::from_millis(1_200);
 /// A window that needed longer is not asked again for this long.
 const REMEMBER_SLOW: Duration = Duration::from_secs(60);
-/// Browsers and programs built on them prepare their tree when somebody asks for the first
-/// time. Fewer controls than this in the first answer mean that it was not ready yet.
-const BROWSER_NOT_READY: usize = 12;
-const BROWSER_NEEDS: Duration = Duration::from_millis(220);
+/// Browsers and programs built on them prepare the tree of a page when somebody asks for the
+/// first time. So often, and so long each time, they are asked again until the page is there.
+const BROWSER_TRIES: u32 = 6;
+const BROWSER_NEEDS: Duration = Duration::from_millis(90);
 /// Longest text of a control that is passed on.
 const VALUE_MAX_CHARS: usize = 200;
 /// Controls smaller than this cannot be hit.
@@ -320,12 +320,9 @@ unsafe fn ask(
     let Ok(question) = question else {
         return false;
     };
-    let mut again = is_new_browser_window(hwnd);
-    // One control with the right name is an answer.
-    let enough = if req.only.is_some() {
-        1
-    } else {
-        BROWSER_NOT_READY
+    let mut tries = match is_new_browser_window(hwnd) {
+        true => BROWSER_TRIES,
+        false => 0,
     };
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
@@ -341,23 +338,35 @@ unsafe fn ask(
                 return false;
             }
         };
-        let room = left > BROWSER_NEEDS * 3;
-        if again && room && (count as usize) < enough {
-            again = false;
+        let nodes: Vec<ElementNode> = (0..count)
+            .filter_map(|n| describe(&all.GetElement(n).ok()?, req.hwnd))
+            .collect();
+        // One control with the right name is an answer.
+        let ready = match req.only {
+            Some(_) => !nodes.is_empty(),
+            None => shows_a_page(&nodes),
+        };
+        if !ready && tries > 0 && left > BROWSER_NEEDS * 4 {
+            tries -= 1;
             std::thread::sleep(BROWSER_NEEDS);
             continue;
         }
-        for n in 0..count {
-            if let Some(node) = all
-                .GetElement(n)
-                .ok()
-                .and_then(|el| describe(&el, req.hwnd))
-            {
-                found.add(node, req.capture_rect);
-            }
+        for node in nodes {
+            found.add(node, req.capture_rect);
         }
         return true;
     }
+}
+
+/// Whether an answer of a browser has the page in it, and not only the buttons around it.
+fn shows_a_page(nodes: &[ElementNode]) -> bool {
+    let page = |el: &&ElementNode| el.control_type == "Document";
+    nodes.iter().filter(page).any(|page| {
+        nodes.iter().any(|el| {
+            let (x, y) = el.rect.center();
+            el.control_type != "Document" && page.rect.contains(x, y)
+        })
+    })
 }
 
 /// Bring a control into view that is scrolled out of sight. `pick` chooses one of those whose
