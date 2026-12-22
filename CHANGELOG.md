@@ -100,9 +100,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is taken. A progress sign that turns in another window, or a clock, no longer
   holds it up.
 - A new console. It was one long status page that asked the server every 1.5
-  seconds; now it has six views (Live, Activity, Approvals, Connect, Settings,
-  Diagnostics) and is told what happens while it happens. The state of control
-  with Pause and Stop is above every view and does not scroll away.
+  seconds; now it has seven views (Live, Activity, Approvals, Recipes, Connect,
+  Settings, Diagnostics) and is told what happens while it happens. The state of
+  control with Pause and Stop is above every view and does not scroll away.
 - Live view: the last picture the AI saw, with the AI's pointer, the click rings,
   the frame around the target and the keys drawn over it as on the desktop, its
   age, the pictures before it, and a timeline of the actions with the time that
@@ -144,13 +144,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - While a person is in control, the pill has a Resume and a Stop button. A
   server that an app started in stdio mode has no tray icon and no console;
   until now nothing could end a pause there.
-- A pause that the person's own input caused ends by itself after ten seconds
-  without input; the pill counts them down
-  (`control_guard.resume_after_idle_sec`, 0 turns it off). With the pill turned
-  off the pause ends only when the person resumes. A person who
-  interrupts again within 30 seconds keeps control until they press Resume, and
-  so they do after a takeover and an emergency stop, which never end by
-  themselves.
 - `control_guard.look_only`: the AI may look, but not change anything. The mouse,
   the keyboard, windows, programs, the clipboard, commands, files and the browser
   are refused with `LOOK_ONLY`; reading any of them still works. Commands that are
@@ -208,6 +201,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- When you use the mouse or the keyboard while the AI clicks or types, it no
+  longer stays paused until you resume it. It goes on by itself after ten
+  seconds without your input, and the pill counts them down. When you interrupt
+  it again within 30 seconds, it waits for Resume, as it does after a takeover
+  and an emergency stop, which never end by themselves. Set
+  `control_guard.resume_after_idle_sec` to 0 to be asked every time as before;
+  with the pill turned off it is so as well.
 - An action waits until the screen has come to rest instead of a fixed 180 ms:
   about 150 ms when nothing changes, longer while a menu slides open or a
   program is still working. A blinking text cursor, a video and DeskUse's own
@@ -299,8 +299,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   then takes the picture.
 - A click, text or a key in Chrome takes two round trips to the extension
   instead of three or four, in a tab DeskUse knows already.
-- The extension is version 0.4.0. Run `deskuse chrome-install` once after the
-  update; an older extension is refused with a message that says so.
+- The extension is version 0.4.0. Close Chrome before the update, because it
+  keeps `deskuse.exe` running, and run `deskuse chrome-install` once after it. An
+  older extension is refused with a message that says so.
 - The extension's popup shows whether DeskUse is ready, working, stopped or not
   connected, the tabs of the DeskUse group (a click goes to the tab), which of
   them are in use, and how long ago the last action was. It follows the light or

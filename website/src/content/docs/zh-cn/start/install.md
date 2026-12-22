@@ -124,9 +124,10 @@ DeskUse 把程序和数据放在两个不同的地方。
 
 ## 更新
 
-1. 停止服务器（在托盘菜单中选择**退出 DeskUse**；stdio 方式则关闭 AI 客户端）。
+1. 停止服务器（在托盘菜单中选择**退出 DeskUse**；stdio 方式则关闭 AI 客户端）。如果你使用 [Chrome 扩展](../guides/chrome-extension.md)，请把 Chrome 也关掉：Chrome 开着的时候会一直运行 `deskuse.exe`，而 Windows 无法替换正在运行的程序。
 2. 下载并校验新版本。
 3. 用新文件替换程序目录中的文件。
+4. 如果你使用 Chrome 扩展，运行一次 `deskuse.exe chrome-install`，再打开 Chrome。如果你使用 [Gemini 应用的技能](../guides/gemini-skill.md)，请上传新的技能文件。
 
 你的设置、策略和已配对的客户端都保存在数据目录中，不受影响。
 

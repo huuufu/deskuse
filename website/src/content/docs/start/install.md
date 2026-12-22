@@ -124,9 +124,10 @@ Through a tunnel, `/mcp` requires an OAuth token, and a new client gets one only
 
 ## Update
 
-1. Stop the server (**Exit DeskUse** in the tray menu, or close your AI client for stdio).
+1. Stop the server (**Exit DeskUse** in the tray menu, or close your AI client for stdio). If you use the [Chrome extension](../guides/chrome-extension.md), close Chrome as well: while it is open, it keeps `deskuse.exe` running, and Windows does not replace a running program.
 2. Download and verify the new release.
 3. Replace the files in the program folder with the new ones.
+4. If you use the Chrome extension, run `deskuse.exe chrome-install` once and open Chrome again. If you use the [skill for the Gemini app](../guides/gemini-skill.md), upload the new one.
 
 Your settings, policy and paired clients stay in the data folder.
 
