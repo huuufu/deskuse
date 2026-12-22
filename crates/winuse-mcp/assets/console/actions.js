@@ -144,6 +144,9 @@ function subject(entry) {
   // It may have failed before it had found its target, and what was seen then is of another one.
   if (entry.status !== 'ok') return { text: called.text || entry.seen || '', mono: called.mono, full: called.full || entry.seen || '', why: errorText(entry) };
   if (called.text && (called.mono || name === 'launch_app') && name !== 'fs_search') return called;
+  // In a page: what it was done with. The number of the tab says nothing to a person.
+  const page = /^(?:clicked|typed (\d+) chars|set(?: a form field)?|pressed (.+?))(?: (?:on|into|the field|in the frame) '(.*)')? in Chrome tab \d+$/s.exec(text);
+  if (page) return { text: page[3] || page[2] || (page[1] ? t('web.act.chars', { n: numberText(page[1]) }) : ''), full: text };
   const quoted = /'(.*)'/s.exec(text);
   // What the call names: a control, and only then the window it is in.
   const named = entry.seen || (entry.in_window ? '' : called.text);

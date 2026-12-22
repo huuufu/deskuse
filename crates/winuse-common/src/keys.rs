@@ -7,7 +7,7 @@ pub fn key_name(name: &str) -> String {
     let usual = match name.as_str() {
         "control" | "lctrl" | "rctrl" => "ctrl",
         "menu" | "lalt" | "ralt" => "alt",
-        "super" | "meta" | "cmd" | "lwin" | "rwin" => "win",
+        "super" | "meta" | "cmd" | "command" | "lwin" | "rwin" => "win",
         "lshift" | "rshift" => "shift",
         "return" => "enter",
         "escape" => "esc",

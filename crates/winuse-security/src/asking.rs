@@ -156,7 +156,7 @@ fn forms() -> &'static [Form] {
             });
         };
         add(
-            r"^click (\w+ x\d+)(?: with (\S+))?(?: on '(.*?)'(?: \(was '(.*)'\))?)?(?: at \((-?\d+), (-?\d+)\))?$",
+            r"^click (\w+ x\d+)(?: with (\S+))?(?: on '(.*?)'(?: \(was '(.*)'\))?)?(?: at \((-?\d+), (-?\d+)\))?(?: in the frame '(.*)')?(?: in Chrome)?$",
             None,
             |w, m| {
                 let key = match &m[1] {
@@ -170,7 +170,11 @@ fn forms() -> &'static [Form] {
                 let what = match (m.get(3), m.get(5), m.get(6)) {
                     (Some(name), ..) => w.quoted(name.as_str()),
                     (None, Some(x), Some(y)) => w.point(x.as_str(), y.as_str())?,
-                    _ => return None,
+                    _ => match m.get(7).map(|address| address.as_str()) {
+                        Some("") => w.say("ask.frame_unknown", &[])?,
+                        Some(address) => w.say("ask.frame", &[("address", &address)])?,
+                        None => w.say("ask.nameless", &[])?,
+                    },
                 };
                 let what = match m.get(4) {
                     Some(old) => {
@@ -192,14 +196,11 @@ fn forms() -> &'static [Form] {
         add(r"^click-to-focus \((-?\d+), (-?\d+)\)", None, |w, m| {
             w.say("ask.click", &[("what", &w.point(&m[1], &m[2])?)])
         });
-        add(r"^click '(.+)' in Chrome$", None, |w, m| {
-            w.say("ask.click", &[("what", &w.quoted(&m[1]))])
-        });
         add(r"^tick '(.+)' in Chrome$", None, |w, m| {
             w.say("ask.tick", &[("what", &w.quoted(&m[1]))])
         });
         add(
-            r"^type (\d+) char(?:s \(enter=(\w+)\)|acters in Chrome)(?: into '(.*)')?$",
+            r"^type (\d+) chars \(enter=(\w+)\)(?: into '(.*?)')?(?: in the frame '.*')?(?: in Chrome)?$",
             None,
             |w, m| {
                 let mut said = w.count(&m[1], "ask.type_one", "ask.type")?;
@@ -214,7 +215,7 @@ fn forms() -> &'static [Form] {
             },
         );
         add(
-            r"^(?:hotkey|press) (.+?)(?: x(\d+))?(?: on '(.*)')?(?: in Chrome)?$",
+            r"^(?:hotkey|press) (.+?)(?: x(\d+))?(?: on '(.*)')?(?: in the frame '.*')?(?: in Chrome)?$",
             None,
             |w, m| {
                 let keys = w.keys(&m[1]);
@@ -288,9 +289,17 @@ fn forms() -> &'static [Form] {
         add(r#"^answer OK to "(.*)" in Chrome$"#, None, |w, m| {
             w.say("ask.dialog", &[("what", &w.quoted(&m[1]))])
         });
-        add(r"^set a form field in Chrome$", None, |w, _| {
-            w.say("ask.field", &[])
-        });
+        add(
+            r"^set (?:a form field|the field '(.+)') in Chrome$",
+            None,
+            |w, m| match m.get(1) {
+                Some(name) => {
+                    let what = w.quoted(name.as_str());
+                    w.say("ask.field_named", &[("what", &what)])
+                }
+                None => w.say("ask.field", &[]),
+            },
+        );
         add(r"^stdin\([^)]*\): (.*)$", Some(1), |w, _| {
             w.say("ask.stdin", &[])
         });
@@ -383,10 +392,37 @@ mod tests {
                 "switch isolation mode from 'host' to 'hyperv'",
                 "Change the desktop mode from host to hyperv",
             ),
-            ("click 'Pay' in Chrome", "Click “Pay”"),
-            ("type 5 characters in Chrome", "Type 5 characters"),
-            ("press Enter in Chrome", "Press Enter"),
+            ("click left x1 on 'Pay' in Chrome", "Click “Pay”"),
+            (
+                "click left x2 with ctrl on 'Pay' in Chrome",
+                "Double-click “Pay” with Ctrl held",
+            ),
+            (
+                "click right x1 in Chrome",
+                "Right-click something without a name",
+            ),
+            (
+                "click left x1 in the frame 'https://pay.example/card' in Chrome",
+                "Click something in an embedded page (https://pay.example/card)",
+            ),
+            (
+                "click left x1 in the frame '' in Chrome",
+                "Click something in an embedded page whose address is not known",
+            ),
+            (
+                "type 5 chars (enter=false) into 'Search' in Chrome",
+                "Type 5 characters into “Search”",
+            ),
+            (
+                "type 5 chars (enter=true) in Chrome",
+                "Type 5 characters, then press Enter",
+            ),
+            (
+                "press enter x3 on 'Delete account' in Chrome",
+                "Press Enter on “Delete account”, 3 times",
+            ),
             ("press ctrl+a in Chrome", "Press Ctrl + A"),
+            ("set the field 'Amount' in Chrome", "Fill in “Amount”"),
             ("open 'https://a.b' in Chrome", "Open https://a.b in Chrome"),
             ("tick 'I agree' in Chrome", "Tick “I agree”"),
             (

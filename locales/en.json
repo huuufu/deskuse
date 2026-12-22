@@ -623,6 +623,9 @@
 
   "ask.named": "“{name}”",
   "ask.point": "the point {x}, {y}",
+  "ask.nameless": "something without a name",
+  "ask.frame": "something in an embedded page ({address})",
+  "ask.frame_unknown": "something in an embedded page whose address is not known",
   "ask.click": "Click {what}",
   "ask.click_right": "Right-click {what}",
   "ask.click_double": "Double-click {what}",
@@ -651,6 +654,7 @@
   "ask.upload_one": "Upload a file to {site}",
   "ask.dialog": "Answer OK to {what}",
   "ask.field": "Fill in a field of a web page",
+  "ask.field_named": "Fill in {what}",
   "ask.why.process": "This program can change the PC, as a terminal can.",
   "ask.why.element": "The name has a word that needs care, such as “delete” or “pay”.",
   "ask.why.send": "It sends a message.",

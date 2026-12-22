@@ -623,6 +623,9 @@
 
   "ask.named": "“{name}”",
   "ask.point": "坐标 {x}, {y}",
+  "ask.nameless": "没有名称的项目",
+  "ask.frame": "嵌入页面中的内容（{address}）",
+  "ask.frame_unknown": "嵌入页面中的内容（地址未知）",
   "ask.click": "点击{what}",
   "ask.click_right": "右键点击{what}",
   "ask.click_double": "双击{what}",
@@ -651,6 +654,7 @@
   "ask.upload_one": "把一个文件上传到 {site}",
   "ask.dialog": "对{what}回答“确定”",
   "ask.field": "填写网页中的输入框",
+  "ask.field_named": "填写{what}",
   "ask.why.process": "该程序可以更改电脑，例如终端。",
   "ask.why.element": "名称中有需要留意的词，例如“删除”或“支付”。",
   "ask.why.send": "会发送消息。",

@@ -28,7 +28,7 @@
 use super::*;
 use winuse_browser::ext_bridge::{bridge_error, BridgeErrorBody, ChromeExtClient};
 use winuse_browser::is_protected_control_tab_url;
-use winuse_common::display_chord;
+use winuse_common::{display_chord, key_name};
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const LOAD_TIMEOUT: Duration = Duration::from_secs(45);
@@ -784,20 +784,42 @@ fn upload_file_list(paths: &[String], scrub: impl Fn(&str) -> String) -> String 
     lines.join("\n")
 }
 
+const MODIFIERS: [(&str, u32); 4] = [("ctrl", 2), ("shift", 8), ("alt", 1), ("win", 4)];
+
 fn modifier_bits(args: &Value) -> u32 {
-    let mut bits = 0;
-    if let Some(list) = args.get("modifiers").and_then(|v| v.as_array()) {
-        for m in list.iter().filter_map(|v| v.as_str()) {
-            bits |= match m.trim().to_ascii_lowercase().as_str() {
-                "alt" => 1,
-                "ctrl" | "control" => 2,
-                "meta" | "win" | "cmd" | "command" => 4,
-                "shift" => 8,
-                _ => 0,
-            };
-        }
+    let names = args.get("modifiers").and_then(Value::as_array);
+    let bit = |name: &str| {
+        let name = key_name(name);
+        MODIFIERS
+            .iter()
+            .find(|(m, _)| *m == name)
+            .map(|(_, bit)| bit)
+    };
+    let given = names.into_iter().flatten().filter_map(Value::as_str);
+    given.filter_map(bit).fold(0, |all, bit| all | bit)
+}
+
+/// The same as a question names them, ` with ctrl+shift`.
+fn with_modifiers(args: &Value) -> String {
+    let bits = modifier_bits(args);
+    let held = MODIFIERS.iter().filter(|(_, bit)| bits & bit != 0);
+    match held.map(|(name, _)| *name).collect::<Vec<_>>() {
+        none if none.is_empty() => String::new(),
+        held => format!(" with {}", held.join("+")),
     }
-    bits
+}
+
+/// Which button a click presses, and how often.
+fn click_of(args: &Value) -> (&str, u64) {
+    let button = str_arg(args, "button").unwrap_or("left");
+    let clicks = args.get("clicks").and_then(Value::as_u64).unwrap_or(1);
+    (button, clicks.clamp(1, 3))
+}
+
+/// How often `chrome_key` presses its keys.
+fn presses_of(args: &Value) -> u64 {
+    let amount = args.get("amount").and_then(Value::as_u64).unwrap_or(1);
+    amount.clamp(1, 20)
 }
 
 /// `e12`: a ref as chrome_read_page and chrome_find give them.
@@ -1634,12 +1656,7 @@ impl ToolRegistry {
         }
         let (tab, seen) = self.chrome_point("click", args).await?;
         let mut element = seen["element"].clone();
-        let button = str_arg(args, "button").unwrap_or("left");
-        let clicks = args
-            .get("clicks")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(1)
-            .clamp(1, 3);
+        let (button, clicks) = click_of(args);
         let mut again = false;
         let (risk, res) = loop {
             let risk = self.chrome_rate_click(&tab, &element, args).await?;
@@ -1670,7 +1687,36 @@ impl ToolRegistry {
             done["note"] = json!(COVERED_NOTE);
         }
         let content = self.chrome_after_action(&tab, args, &res, done).await?;
-        Ok((content, format!("clicked in Chrome tab {}", tab.id), risk))
+        let what = self.about_element("on", &element);
+        Ok((
+            content,
+            format!("clicked{what} in Chrome tab {}", tab.id),
+            risk,
+        ))
+    }
+
+    /// What is done something with, for a question or the log: ` on 'Pay'`. An embedded page that
+    /// nobody could look into is told by its address; the page around it chose its name.
+    fn about_element(&self, how: &str, element: &Value) -> String {
+        let path = frame_path(element);
+        if path.unresolved {
+            let address = path.url.as_deref().or(path.src.as_deref()).unwrap_or("");
+            let address = self.policy.redact_text(address);
+            return format!(" in the frame '{}'", truncate(&address, 200));
+        }
+        let name = element_node(element).map(|e| self.policy.redact_text(&e.name));
+        match name.as_deref().map(str::trim) {
+            None | Some("") => String::new(),
+            Some(name) => format!(" {how} '{}'", truncate(name, 80)),
+        }
+    }
+
+    /// The same for a field that is filled in.
+    fn about_field(&self, element: &Value) -> String {
+        match self.about_element("the field", element) {
+            none if none.is_empty() => " a form field".into(),
+            named => named,
+        }
     }
 
     /// Rate a click on `element`, and ask the person if it takes that.
@@ -1686,14 +1732,12 @@ impl ToolRegistry {
             self.policy.evaluate_click(Some(&win), el.as_ref()),
             &frame_path(element),
         );
-        let name = el.map(|e| e.name).unwrap_or_default();
+        let (button, clicks) = click_of(args);
+        let (held, what) = (with_modifiers(args), self.about_element("on", element));
         self.enforce_policy(
             decision,
             "chrome_click",
-            &format!(
-                "click '{}' in Chrome",
-                truncate(&self.policy.redact_text(&name), 80)
-            ),
+            &format!("click {button} x{clicks}{held}{what} in Chrome"),
             str_arg(args, "reason").unwrap_or("click in a Chrome tab"),
             Some(&win),
         )
@@ -1739,7 +1783,10 @@ impl ToolRegistry {
                 json!({ "typed_characters": text.chars().count(), "into": element_for_model(&element) }),
             )
             .await?;
-        Ok((content, format!("typed in Chrome tab {}", tab.id), risk))
+        let count = text.chars().count();
+        let into = self.about_element("into", &element);
+        let done = format!("typed {count} chars{into} in Chrome tab {}", tab.id);
+        Ok((content, done, risk))
     }
 
     /// Rate text for `element`, and Enter after it, and ask the person if it takes that.
@@ -1757,12 +1804,14 @@ impl ToolRegistry {
         let win = tab.as_window();
         let el = element_node(element);
         let reason = str_arg(args, "reason").unwrap_or("type in a Chrome tab");
+        let count = text.chars().count();
+        let into = self.about_element("into", element);
         let risk = self
             .enforce_policy(
                 self.policy
                     .evaluate_type(Some(&win), el.as_ref(), text, press_enter),
                 "chrome_type",
-                &format!("type {} characters in Chrome", text.chars().count()),
+                &format!("type {count} chars (enter={press_enter}){into} in Chrome"),
                 reason,
                 Some(&win),
             )
@@ -1772,8 +1821,9 @@ impl ToolRegistry {
             .and_then(|e| self.policy.evaluate_activation_key(&e));
         match activates {
             Some(decision) => {
-                let summary = "press Enter in Chrome";
-                self.enforce_policy(decision, "chrome_type", summary, reason, Some(&win))
+                let on = self.about_element("on", element);
+                let summary = format!("press enter{on} in Chrome");
+                self.enforce_policy(decision, "chrome_type", &summary, reason, Some(&win))
                     .await
             }
             None => Ok(risk),
@@ -1790,11 +1840,7 @@ impl ToolRegistry {
         let mut focused = seen["element"].clone();
         self.chrome_frame_guard(&focused, Use::Act)?;
         let combo = keys.join("+");
-        let repeat = args
-            .get("amount")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(1)
-            .clamp(1, 20);
+        let repeat = presses_of(args);
         let mut again = false;
         let (risk, res) = loop {
             let risk = self.chrome_rate_key(&tab, &focused, &keys, args).await?;
@@ -1833,7 +1879,12 @@ impl ToolRegistry {
         }
         let win = tab.as_window();
         let reason = str_arg(args, "reason").unwrap_or("press keys in a Chrome tab");
-        let summary = format!("press {} in Chrome", keys.join("+"));
+        let times = match presses_of(args) {
+            1 => String::new(),
+            n => format!(" x{n}"),
+        };
+        let on = self.about_element("on", focused);
+        let summary = format!("press {}{times}{on} in Chrome", keys.join("+"));
         let decision = self.policy.evaluate_hotkey(Some(&win), keys);
         let risk = self
             .enforce_policy(decision, "chrome_key", &summary, reason, Some(&win))
@@ -2079,7 +2130,7 @@ impl ToolRegistry {
         self.push_opened_tabs(&mut content, &res);
         Ok((
             content,
-            format!("set a form field in Chrome tab {}", tab.id),
+            format!("set{} in Chrome tab {}", self.about_field(&element), tab.id),
             risk,
         ))
     }
@@ -2095,12 +2146,13 @@ impl ToolRegistry {
         let win = tab.as_window();
         let el = element_node(element);
         let reason = str_arg(args, "reason").unwrap_or("fill in a form field in Chrome");
+        let what = self.about_field(element);
         let risk = self
             .enforce_policy(
                 self.policy
                     .evaluate_type(Some(&win), el.as_ref(), value, false),
                 "chrome_form_input",
-                "set a form field in Chrome",
+                &format!("set{what} in Chrome"),
                 reason,
                 Some(&win),
             )
@@ -3775,7 +3827,7 @@ mod tests {
             tokio::spawn(async move {
                 loop {
                     for ticket in reg.approvals.list_pending() {
-                        asked.lock().unwrap().push(ticket.reason.clone());
+                        asked.lock().unwrap().push(ticket.summary.clone());
                         reg.approvals.resolve(
                             &ticket.ticket_id,
                             winuse_common::ApprovalDecisionKind::Deny,
@@ -3807,28 +3859,59 @@ mod tests {
         )
         .await;
         let asked = denied(&reg, "chrome_click", json!({ "tab_id": 1, "ref": "e1" })).await;
-        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert_eq!(
+            asked,
+            ["click left x1 on 'Go and delete my account' in Chrome"]
+        );
         assert_eq!(methods(&extension.asked()), ["resolve", "click"]);
 
-        for (keys, asks) in [
-            (json!(["Enter"]), true),
-            (json!(["ctrl", "Enter"]), true),
-            (json!(["shift", "space"]), true),
-            (json!(["ArrowDown"]), false),
-            (json!(["ctrl", "a"]), false),
+        for (keys, question) in [
+            (
+                json!(["Enter"]),
+                Some("press Enter x3 on 'Delete file' in Chrome"),
+            ),
+            (
+                json!(["ctrl", "Return"]),
+                Some("press ctrl+Return x3 on 'Delete file' in Chrome"),
+            ),
+            (
+                json!(["shift", "space"]),
+                Some("press shift+space x3 on 'Delete file' in Chrome"),
+            ),
+            (json!(["ArrowDown"]), None),
+            (json!(["ctrl", "a"]), None),
         ] {
             let reg = strict();
             let mut extension =
                 FakeExtension::start(&reg, renaming_extension(&["Delete file"])).await;
-            let args = json!({ "tab_id": 1, "keys": keys });
-            assert_eq!(
-                denied(&reg, "chrome_key", args).await.len(),
-                usize::from(asks),
-                "{keys}"
-            );
+            let args = json!({ "tab_id": 1, "keys": keys, "amount": 3 });
+            let asked = denied(&reg, "chrome_key", args).await;
+            assert_eq!(asked, Vec::from_iter(question), "{keys}");
             let sent = extension.asked().iter().any(|(method, _)| method == "key");
-            assert_eq!(sent, !asks, "{keys}");
+            assert_eq!(sent, question.is_none(), "{keys}");
         }
+    }
+
+    /// The question about a click into a frame that nobody could look into was "click '' in
+    /// Chrome", and the address stood nowhere.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_question_about_an_embedded_page_has_its_address() {
+        let (reg, _) = chrome_registry(|cfg| cfg.autonomous_mode = false);
+        let frame = json!({
+            "tag": "iframe", "name": "Harmless", "frame_unresolved": true,
+            "frame_src": "https://pay.example/card?token=1"
+        });
+        let page = careful_extension("https://example.com/", frame);
+        let _extension = FakeExtension::start(&reg, page).await;
+        let click = json!({ "tab_id": 1, "x": 5, "y": 5, "clicks": 2, "modifiers": ["shift"] });
+        let asked = denied(&reg, "chrome_click", click).await;
+        assert_eq!(asked.len(), 1);
+        let question = &asked[0];
+        assert!(
+            question.starts_with("click left x2 with shift in the frame 'https://pay.example/card"),
+            "{question}"
+        );
     }
 
     /// The answer says how often a key was pressed: the page may have moved the focus on.

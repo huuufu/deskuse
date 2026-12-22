@@ -623,6 +623,9 @@
 
   "ask.named": "「{name}」",
   "ask.point": "座標 {x}, {y} ",
+  "ask.nameless": "名前のない項目",
+  "ask.frame": "埋め込みページの中（{address}）",
+  "ask.frame_unknown": "埋め込みページの中（アドレス不明）",
   "ask.click": "{what}をクリック",
   "ask.click_right": "{what}を右クリック",
   "ask.click_double": "{what}をダブルクリック",
@@ -651,6 +654,7 @@
   "ask.upload_one": "ファイルを 1 個 {site} にアップロード",
   "ask.dialog": "{what}に「OK」と答える",
   "ask.field": "Web ページの欄に入力",
+  "ask.field_named": "{what}に入力",
   "ask.why.process": "ターミナルのように PC を変更できるプログラムです。",
   "ask.why.element": "「削除」「支払う」など、注意が必要な語が名前に含まれています。",
   "ask.why.send": "メッセージを送信します。",
