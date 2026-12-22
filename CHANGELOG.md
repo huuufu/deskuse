@@ -56,6 +56,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The action `find` lists what fits without touching anything. `scroll` with
   `find` scrolls until it is in view.
 - `type` takes the text of an entry for a drop-down list, and clicks that entry.
+- When a field shows something else than what was typed into it, because it has a
+  limit, changes the text or did not take all of it, the answer says what it
+  shows (`shows`).
 - `wait` waits for what is expected: with `find` until a control or a text is
   there, with `until: "change"` or `until: "rest"` until the screen changes or
   no longer does. `gone: true` waits until something has disappeared, which also

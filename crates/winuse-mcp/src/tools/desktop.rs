@@ -1688,6 +1688,14 @@ impl ToolRegistry {
             self.before_action().await;
             self.isolation.active().type_text(&input).await?
         };
+        let mut outcome = self.outcome(&out, &aimed);
+        if let Some(now) = self.what_it_shows(&aimed, &input).await {
+            outcome["note"] = json!(match now.is_empty() {
+                true => "The field is empty now. It may have refused the text, or its program has taken it. A field for a number can still show a text that is none.",
+                false => "The field shows something else than the text that was typed, see 'shows'. It may have changed it, or not have taken all of it.",
+            });
+            outcome["shows"] = json!(now);
+        }
         // Enter starts something, text alone only shows itself.
         let patience = if text_presses_enter(text, press_enter) {
             Patience::AfterClick
@@ -1697,7 +1705,7 @@ impl ToolRegistry {
         let content = self
             .finalize_gui_result(
                 args,
-                self.outcome(&out, &aimed),
+                outcome,
                 aimed.refocused.clone(),
                 aimed.hwnd(),
                 Some(patience),

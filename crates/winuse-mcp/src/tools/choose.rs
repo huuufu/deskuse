@@ -73,6 +73,33 @@ impl ToolRegistry {
         }
     }
 
+    /// What a field says after something was typed into it, when that is not the text. A mask, a
+    /// limit or a date can have made something else of it.
+    pub(super) async fn what_it_shows(&self, aimed: &Aimed, input: &TypeInput) -> Option<String> {
+        /// So long a program may take to show it.
+        const SHOWS_WITHIN: Duration = Duration::from_millis(300);
+        /// A longer text is not compared.
+        const LONGEST: usize = 500;
+        let field = aimed.known.as_ref().filter(|el| el.source != "ocr")?;
+        let is_sent = input.press_enter || input.text.contains('\n');
+        if is_sent || field.is_password || input.text.len() > LONGEST || !self.is_host_desktop() {
+            return None;
+        }
+        let control = ControlAt::behind(field);
+        let typed = Instant::now();
+        loop {
+            let asked = tokio::task::spawn_blocking(move || uia_value_of(control));
+            let now = asked.await.ok().flatten()?;
+            if says(&now, &input.text, input.clear_first) {
+                return None;
+            }
+            if typed.elapsed() >= SHOWS_WITHIN {
+                return Some(self.policy.redact_text(&truncate(&now, 200)));
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
     /// Open a drop-down list and click the entry that says `text`.
     pub(super) async fn choose_entry(
         &self,
@@ -174,6 +201,31 @@ fn is_a_colour(control: &ElementNode) -> bool {
     control.control_type == "Button" && says.matches('%').count() == 3
 }
 
+/// Whether a field says what was typed: just that when it was cleared before, else among others.
+/// A number can be written in another way, and a mask puts in signs of its own: (555) 123-4567.
+fn says(now: &str, typed: &str, cleared: bool) -> bool {
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (now, typed) = (words(now), words(typed));
+    let number = |text: &str| text.replace(',', "").parse::<f64>().ok();
+    let begins = |now: &str| {
+        let mut rest = typed.chars().peekable();
+        for sign in now.chars() {
+            match rest.peek() {
+                Some(next) if *next == sign => _ = rest.next(),
+                None if !cleared => return true,
+                _ if sign.is_alphanumeric() => return false,
+                _ => {}
+            }
+        }
+        rest.peek().is_none()
+    };
+    let is_said = match cleared {
+        true => begins(&now),
+        false => now.char_indices().any(|(at, _)| begins(&now[at..])) || typed.is_empty(),
+    };
+    is_said || number(&now).is_some_and(|now| Some(now) == number(&typed))
+}
+
 /// The entry that is meant: the one that says just this, or the only one that contains it.
 fn choose<'a>(entries: &'a [ElementNode], text: &str) -> WinUseResult<&'a ElementNode> {
     let text = plain(text);
@@ -261,6 +313,23 @@ mod tests {
         // Two with the same name.
         let twice = entries(&["Berlin", "Berlin"]);
         assert!(choose(&twice, "Berlin").is_err());
+    }
+
+    #[test]
+    fn a_field_can_make_something_else_of_a_text() {
+        assert!(says("New GmbH", "New GmbH", true));
+        assert!(says("one\r\ntwo ", "one\ntwo", true));
+        assert!(says("Dear Anna, thank you", " thank you", false));
+        assert!(says("(555) 123-4567", "5551234567", true));
+        assert!(says("(555) 123-4567", "5551234567", false));
+        assert!(says("1,234.50", "1234.5", true));
+        assert!(says("", "", true) && says("---", "", true) && says("abc", "", false));
+        assert!(!says("(555) 123-456", "5551234567", true));
+        assert!(!says("15", "1.5", true));
+        assert!(!says("abc", "", true));
+        assert!(!says("9:45", "10:45", true));
+        assert!(!says("Old New", "New", true));
+        assert!(!says("12345", "1234567", false));
     }
 
     #[test]

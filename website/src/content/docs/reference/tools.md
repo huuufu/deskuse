@@ -450,6 +450,7 @@ Every `tools/call` that is answered returns a JSON-RPC result, also when the too
 | `ok`, `method`, `detail` | What was done and how: `uia_…` through UI Automation, `bg_…` with a message to the control or its window, `menu_command` for an entry of a menu that was not opened, `send_input…` with the real mouse or keyboard, `guest_…` through a guest agent. |
 | `hit` | The control that was hit: `type`, `name` (at most 80 characters, never for a password field), and `enabled: false` when it is disabled. Missing when nothing is known about it. |
 | `note` | Something to know, for example that the control had moved and was found at its new place, or that a picture from the background can be old. |
+| `shows` | After `type`: what the field says now, when that is not the text that was typed. A field can have a limit, change what it gets, or not take all of it. |
 | `background`, `window` | Only for an action [in the background](#working-in-the-background): `true`, and the window that was used (`hwnd`, `title`, `process_name`), or `closed` when it is gone. |
 | `foreground_window` | The window in front now. Missing for an action in the background. |
 | `refocused_target_window` | The window that had to be brought to the front first. |

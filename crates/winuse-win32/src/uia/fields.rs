@@ -16,7 +16,7 @@ use windows::Win32::UI::Accessibility::{
 use winuse_common::ElementNode;
 
 use super::collect::{describe, describe_live, is_interactive_control_type, Questions};
-use super::{find_control, pattern, worker, ControlAt, UiaCommand, PROBE_LIMIT};
+use super::{find_control, is_secret, pattern, worker, ControlAt, UiaCommand, PROBE_LIMIT};
 
 /// What a control does with text that is typed into it.
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +38,20 @@ pub fn uia_for_text(control: ControlAt) -> ForText {
         for_text(uia, questions, control)
     });
     answer.flatten().unwrap_or(ForText::Takes)
+}
+
+/// What a field says now. `None` for a password, and when it does not tell.
+pub fn uia_value_of(control: ControlAt) -> Option<String> {
+    let answer = ask(move |uia, _| unsafe {
+        // SAFETY: as above.
+        let field = find_control(uia, control).ok()?;
+        if is_secret(&field) {
+            return None;
+        }
+        let value = pattern::<IUIAutomationValuePattern>(&field, UIA_ValuePatternId)?;
+        Some(value.CurrentValue().ok()?.to_string())
+    });
+    answer.flatten()
 }
 
 /// The control that a text or a picture stands on: a button, an entry, a tab. A click on the text
