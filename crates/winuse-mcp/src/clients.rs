@@ -8,8 +8,10 @@
 
 use std::ffi::OsStr;
 use std::fmt;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -491,50 +493,99 @@ impl Client {
         }
     }
 
+    /// Claude Code has a command to add an entry and one to remove it, but none to change it.
+    /// When the new entry does not get in, the old one is put back.
     fn tell_claude(&self, places: &Places, start: &Start, before: &State) -> Result<(), NotMade> {
-        if let State::Unreadable { why } = before {
-            return Err(NotMade::by_hand(&self.file(places), why));
+        let file = self.file(places);
+        let text = read(&file)?;
+        let add_json = |entry: &Value| {
+            let entry = entry.to_string();
+            run_claude(
+                places,
+                &["mcp", "add-json", "--scope", "user", ENTRY, &entry],
+            )
+        };
+        let add = || {
+            const ADD: [&str; 8] = [
+                "mcp",
+                "add",
+                "--transport",
+                "stdio",
+                "--scope",
+                "user",
+                ENTRY,
+                "--",
+            ];
+            let args = start.args.iter().map(String::as_str);
+            let own = std::iter::once(start.command.as_str()).chain(args);
+            run_claude(places, &ADD.into_iter().chain(own).collect::<Vec<_>>())
+        };
+        let all = self.kind.parse(without_mark(&text));
+        let all = all.map_err(|why| NotMade::by_hand(&file, format!("{why:#}")))?;
+        let old = &all[self.kind.servers()][ENTRY];
+        if *before == State::NotAdded {
+            return add();
         }
-        if *before != State::NotAdded {
-            run_claude(places, &["mcp", "remove", "--scope", "user", ENTRY])?;
+        run_claude(places, &["mcp", "remove", "--scope", "user", ENTRY])?;
+        let added = match before {
+            State::Moved { .. } => {
+                let mut entry = old.clone();
+                entry["command"] = json!(start.command);
+                let args = args_of(old);
+                if !serves(&args) {
+                    entry["args"] = json!(serving(&args));
+                }
+                add_json(&entry)
+            }
+            _ => add(),
+        };
+        let Err(mut why) = added else {
+            return Ok(());
+        };
+        // One that took too long may have done it all the same.
+        if self.state(places, start) == State::Added {
+            return Ok(());
         }
-        let mut args = vec![
-            "mcp",
-            "add",
-            "--transport",
-            "stdio",
-            "--scope",
-            "user",
-            ENTRY,
-            "--",
-        ];
-        args.push(&start.command);
-        args.extend(start.args.iter().map(String::as_str));
-        run_claude(places, &args)
+        if add_json(old).is_err() {
+            let copy = keep(&file, &text)?;
+            why.detail += &format!("; the entry from before is in {}", copy.display());
+        }
+        Err(why)
     }
 }
 
+/// Run the command of Claude Code for the person whose places these are.
 fn run_claude(places: &Places, args: &[&str]) -> Result<(), NotMade> {
     const LONGEST: Duration = Duration::from_secs(30);
     let refused = |detail: String| Err(NotMade::new(Problem::ClientRefused, detail));
+    let what = format!("claude {}", args[..2].join(" "));
     let program = places
         .program("claude")
         .context("the command 'claude' was not found")?;
+    let (mut said, says) = std::io::pipe().context("a pipe for its words")?;
     let mut command = Command::new(&program);
     command
         .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .env("USERPROFILE", &places.home)
+        .stdin(std::process::Stdio::null())
+        .stdout(says.try_clone().context("a pipe for its words")?)
+        .stderr(says);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    let mut child = command
-        .spawn()
-        .with_context(|| format!("starting {}", program.display()))?;
+    let child = command.spawn();
+    // It holds the other end of the pipe, which would never come to its end.
+    drop(command);
+    let mut child = child.with_context(|| format!("starting {}", program.display()))?;
+    let (tell, told) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut words = Vec::new();
+        let _ = said.read_to_end(&mut words);
+        let _ = tell.send(words);
+    });
     let until = Instant::now() + LONGEST;
     let status = loop {
         match child.try_wait().context("waiting for claude")? {
@@ -542,17 +593,23 @@ fn run_claude(places: &Places, args: &[&str]) -> Result<(), NotMade> {
             None if Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
             None => {
                 let _ = child.kill();
-                return refused(format!(
-                    "'claude {}' did not finish in time",
-                    args.join(" ")
-                ));
+                return refused(format!("'{what}' did not finish in {LONGEST:?}"));
             }
         }
     };
-    match status.success() {
-        true => Ok(()),
-        false => refused(format!("'claude {}' failed ({status})", args.join(" "))),
+    if status.success() {
+        return Ok(());
     }
+    // A program that it has started may still hold the pipe.
+    let words = told
+        .recv_timeout(Duration::from_secs(1))
+        .unwrap_or_default();
+    let words = String::from_utf8_lossy(&words);
+    let last = words.lines().map(str::trim).rfind(|line| !line.is_empty());
+    refused(match last {
+        Some(line) => line.chars().take(300).collect(),
+        None => format!("'{what}' failed ({status})"),
+    })
 }
 
 /// The clients on this PC, and whether they know DeskUse.
@@ -614,9 +671,10 @@ fn beside(file: &Path, end: &str) -> PathBuf {
 }
 
 /// Keep what is in a file next to it.
-fn keep(file: &Path, text: &str) -> Result<()> {
+fn keep(file: &Path, text: &str) -> Result<PathBuf> {
     let copy = beside(file, "before-deskuse");
-    std::fs::write(&copy, text).with_context(|| format!("writing {}", copy.display()))
+    std::fs::write(&copy, text).with_context(|| format!("writing {}", copy.display()))?;
+    Ok(copy)
 }
 
 /// Nobody ever reads half of the new text.
@@ -1267,5 +1325,49 @@ mod tests {
         assert_eq!(home.disconnect("claude-code").unwrap(), State::Added);
         assert_eq!(home.disconnect("claude-code").unwrap(), State::NotAdded);
         assert_eq!(asked(&home), [ADD, REMOVE]);
+
+        // An old place is changed in the entry as it is, with what the person has added.
+        home.file("add-json.json", &entry);
+        let old = entry.replace(r"C:\\Tools\\deskuse", r"D:\\old");
+        home.file(".claude.json", &old);
+        assert_eq!(home.connect("claude-code").unwrap(), moved(OLD));
+        let asked = asked(&home);
+        assert_eq!(asked[0], REMOVE);
+        let add = asked[1].strip_prefix("mcp add-json --scope user deskuse ");
+        let add = add.unwrap_or_else(|| panic!("{asked:?}"));
+        assert!(add.contains("KEY1") && add.contains(r"C:\\Tools"), "{add}");
+        assert!(!add.contains("old"), "{add}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn what_claude_code_had_is_put_back_when_it_does_not_take_the_new() {
+        let home = Home::new("refused");
+        claude(&home);
+        let entry =
+            json!({"type": "http", "url": "https://pc.example/mcp", "headers": {"KEY1": "b"}});
+        let theirs = json!({"mcpServers": {"deskuse": entry}, "theme": "dark"}).to_string();
+        home.file(".claude.json", &theirs);
+        home.file("add-json.json", &theirs);
+        let why = home.connect("claude-code").unwrap_err();
+        assert_eq!(why.problem, Problem::ClientRefused);
+        assert_eq!(why.detail, "Not allowed by your organization");
+        let asked = asked(&home);
+        assert_eq!(asked[..2], [REMOVE, ADD]);
+        assert!(asked[2].starts_with("mcp add-json --scope user deskuse "));
+        assert!(asked[2].contains("KEY1"), "{}", asked[2]);
+        assert_eq!(home.text(".claude.json"), theirs);
+
+        // When even that does not work, the person has a copy.
+        std::fs::remove_file(home.0.home.join("add-json.json")).unwrap();
+        let why = home.connect("claude-code").unwrap_err();
+        assert!(why.detail.contains(".before-deskuse"), "{}", why.detail);
+        assert_eq!(home.text(".claude.json.before-deskuse"), theirs);
+
+        // What cannot be read is not given to the command at all.
+        home.file(".claude.json", "{ // mine\n}");
+        for done in [home.connect("claude-code"), home.disconnect("claude-code")] {
+            assert_eq!(done.unwrap_err().problem, Problem::ByHand);
+        }
     }
 }
