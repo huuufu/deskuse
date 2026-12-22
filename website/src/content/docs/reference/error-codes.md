@@ -33,7 +33,7 @@ A failed `tools/call` is still a normal JSON-RPC result. Its first `text` item h
 
 When several controls fit a name, the result has a second `text` item: the list of these controls, inside the untrusted-content marker; see [`AMBIGUOUS`](#ambiguous). A client should pass all text items on to the model, not only the first.
 
-A failed [`batch`](./tools.md#batch) uses a different shape; see [Batch failures](#batch-failures). The server's MCP instructions tell the model to stop when it receives `USER_CONTROL`, `EMERGENCY_STOPPED`, `POLICY_DENIED` or `FOCUS_FAILED`, to observe and go on after `CONTROL_RETURNED`, and to choose between the candidates on `AMBIGUOUS`.
+A failed [`batch`](./tools.md#batch) uses a different shape; see [Batch failures](#batch-failures). The server's MCP instructions tell the model to stop when it receives `USER_CONTROL`, `HUMAN_TAKEOVER`, `EMERGENCY_STOPPED` or `POLICY_DENIED`, to observe and go on after `CONTROL_RETURNED`, to send no input after `FOCUS_FAILED` but to call `list_windows` and name the window again, and to choose between the candidates on `AMBIGUOUS`.
 
 ## Tool error codes
 
@@ -43,7 +43,7 @@ A failed [`batch`](./tools.md#batch) uses a different shape; see [Batch failures
 | [`HUMAN_TAKEOVER`](#human_takeover) | You (or the model) handed control to a person | you |
 | [`USER_CONTROL`](#user_control) | You are using the mouse or keyboard | you |
 | [`CONTROL_RETURNED`](#control_returned) | You used the PC and have stopped; the action was not finished | model |
-| [`LOOK_ONLY`](#look_only) | The AI may look at the desktop, not touch it | you |
+| [`LOOK_ONLY`](#look_only) | The AI may look, but not change anything | you |
 | [`CANCELLED`](#cancelled) | The client took the call back | nobody |
 | [`POLICY_DENIED`](#policy_denied) | The policy or a built-in guard refused the action | you |
 | [`APPROVAL_DENIED`](#approval_denied) | You answered "deny" to an approval prompt | model |
@@ -56,7 +56,7 @@ A failed [`batch`](./tools.md#batch) uses a different shape; see [Batch failures
 | [`INPUT_BLOCKED`](#input_blocked) | Windows does not let mouse and keyboard input through | you |
 | [`AMBIGUOUS`](#ambiguous) | Several windows or controls fit | model |
 | [`INVALID_PARAMS`](#invalid_params) | Missing or wrong arguments | model |
-| [`TIMEOUT`](#timeout) | Something did not happen, or did not finish, in time | model |
+| [`TIMEOUT`](#timeout) | Something did not happen, or did not finish, in time, or another AI app keeps the desktop busy | model |
 | [`NOT_SUPPORTED`](#not_supported) | This cannot be done here: the mode, the program or the Chrome extension does not allow it | model or you |
 | [`IO_ERROR`](#io_error) | A file operation failed in Windows | model |
 | [`INTERNAL`](#internal) | Anything else, for example Windows gave no picture of the screen | depends |
@@ -65,11 +65,14 @@ A failed [`batch`](./tools.md#batch) uses a different shape; see [Batch failures
 
 **Message:** `EMERGENCY_STOPPED: Global kill switch is active. Reset emergency stop before resuming.`
 
-**Meaning:** the emergency stop is on. It was triggered with Ctrl+Alt+F12 or Ctrl+Alt+Pause, the **Stop** button of the status pill, the console button, or the tray menu. Every tool except `desktop_status` (action `status`) returns this code. Running shell sessions and tracked processes started by the AI were ended; a batch stops before its next step. With strict approvals, every "allow similar" grant given before the stop has ended; resuming does not bring it back.
+**Meaning:** the emergency stop is on. It was triggered with Ctrl+Alt+F12 or Ctrl+Alt+Pause, the **Stop** button of the status pill or of the console, or the tray menu. The pill stops only the server it belongs to. The others stop every DeskUse server on this Windows desktop, and a server that starts while such a stop is in force is stopped too. (A server with `--no-guards` stands alone: it neither hears the others nor passes a stop on.) Every tool except `desktop_status` (action `status`) returns this code. Running shell sessions and tracked processes started by the AI were ended; a batch stops before its next step. With strict approvals, every "allow similar" grant given before the stop has ended; resuming does not bring it back.
 
 **Model:** stop and tell the person. Do not retry.
 
-**You:** when you want the AI to continue, press resume in the status pill, the console or the tray menu. There is no hotkey to resume, and an emergency stop never ends by itself. The pill fades after a while; the next refused call shows it again. In stdio mode there is no console and no tray. If the pill is off there too (`control_guard.overlay.status` or `--no-guards`), restart the server, for example by reconnecting it in your AI client. See [human control](../concepts/human-control.md).
+**You:** when you want the AI to continue, press resume in the status pill, the console or the tray menu. There is no hotkey to resume, and an emergency stop never ends by itself. The pill fades after a while; the next refused call shows it again. See [human control](../concepts/human-control.md).
+
+- **Several servers:** one resume, at any of them, lets all go on that were stopped together. It reaches only servers that run from the same `deskuse.exe` file, and not one with administrator rights if the server you resume has none. A server that you had taken over before the stop goes back to `HUMAN_TAKEOVER`, unless you press resume at that very server. One that was stopped with its own pill stays stopped until you resume it there.
+- **stdio mode** has no console and no tray. If the pill is off there too (`control_guard.overlay.status` or `--no-guards`), and no other server can resume it, restart the server, for example by reconnecting it in your AI client.
 
 ### `HUMAN_TAKEOVER`
 
@@ -79,7 +82,7 @@ A failed [`batch`](./tools.md#batch) uses a different shape; see [Batch failures
 
 **Model:** wait for the person to say they are done. Do not retry in a loop. To wait inside the call, use `request_human` with `timeout_ms`.
 
-**You:** finish the manual step, then press resume in the status pill, the console or the tray menu. A takeover never ends by itself. In stdio mode the pill is the only place to resume; without it, restart the server.
+**You:** finish the manual step, then press resume in the status pill, the console or the tray menu. A takeover never ends by itself. A stop and resume at another DeskUse server does not end it either. In stdio mode the pill is the only place to resume; without it, restart the server.
 
 ### `USER_CONTROL`
 
@@ -99,7 +102,7 @@ A call that meets a pause waits up to 45 seconds for control to come back. It en
 
 If control does come back in time, looking is simply repeated and any other call ends with [`CONTROL_RETURNED`](#control_returned).
 
-When a long text was interrupted, the reason also says how much of it was typed: `…; 128 of 600 characters were typed`. In a batch the reason can be `the person stopped the AI during this batch`.
+When a long text was interrupted, the reason also says how much of it was typed: `…; 128 of 600 characters were typed`. In a batch the reason can be `the person stopped the AI during this batch`; that is also what a step after `request_human` ends with once control is back.
 
 **Model:** stop, tell the person, and wait for them. Do not retry in a loop.
 
@@ -121,15 +124,23 @@ A batch keeps the code `USER_CONTROL` for the step that was interrupted, and say
 
 ### `LOOK_ONLY`
 
-**Message:** `LOOK_ONLY: The person lets the AI look at the desktop but not touch it: no mouse, no keyboard, no windows, no programs. Nothing was done. …`
+**Message:** `LOOK_ONLY: The person lets the AI look, but not change anything: no mouse, no keyboard, no windows, no programs, no commands, no files, nothing in the browser. Nothing was done. …`
 
-**Meaning:** `control_guard.look_only` is `true` in `config.json`. Refused are `click`, `move`, `type`, `hotkey`, `scroll`, `drag`, `window_control` (except `lock_target` and `unlock_target`), `focus_window`, `launch_app` and clipboard writes, and any call that would have to bring a window to the front. `observe`, `find`, `read`, `zoom`, `point`, `notify`, `wait`, `status` and clipboard reads work.
+**Meaning:** "Look, but do not touch" is on: the setting `control_guard.look_only`. Every action that changes something is refused:
 
-The setting covers the desktop. It does not cover the shell, file, document and browser tools; turn those off with their own [switches](./config.md#system_tools).
+| Area | Refused | Still works |
+| --- | --- | --- |
+| Desktop | `click`, `move`, `type`, `hotkey`, `scroll`, `drag`, `focus_window`, `window_control`, `launch_app`, `switch_mode`, clipboard writes, and any call that would have to bring a window to the front | `observe`, `list_windows`, `find`, `read`, `zoom`, `wait`, `status`, clipboard reads, `lock_target` and `unlock_target` of `window_control` |
+| Commands | `shell_start`, `shell_input` | `shell_read`, `shell_kill`, `sys_list_processes` |
+| Files and documents | `fs_write`, `fs_edit`, `doc_excel_write`, `doc_word_write` | `fs_list`, `fs_read`, `fs_search`, `doc_excel_read`, `doc_word_read`, `doc_pdf_read`, `doc_csv_query` |
+| Browser | `browser_navigate`, and the `chrome_*` actions that act | `browser_list_tabs`, `browser_dom_snapshot`, `browser_scrape`, and the `chrome_*` actions that only read |
+| The person | | `point`, `notify`, `request_human` |
+
+The steps of a batch are checked one by one. `save_as` is refused, because it would replace a recipe.
 
 **Model:** do not try another way to do the same. Tell the person what you would do, or show them where with [`point`](./tools.md#desktop_point).
 
-**You:** to let the AI act again, set `control_guard.look_only` to `false` and restart the server.
+**You:** to let the AI act again, turn off "Look, but do not touch" in the tray menu or in the console under **Settings**. It holds at once, without a restart. In `config.json` it is [`control_guard.look_only`](./config.md#control_guard); an edit of the file by hand counts from the next start.
 
 ### `CANCELLED`
 
@@ -137,7 +148,7 @@ The setting covers the desktop. It does not cover the shell, file, document and 
 
 **Meaning:** the client sent `notifications/cancelled` for this call, ended its session, or the app that started a stdio server was closed. Input that was under way stops, and every key and button that the server held is let go. A waiting approval prompt goes away. A `shell_start` that was not answered yet ends its command. What was done before that stays done.
 
-The client gets no answer to a call that it took back, so a model normally never sees this code. It can appear in the action log, where a call that was taken back is also written as `taken back by the client`.
+The client gets no answer to a call that it took back, so a model normally never sees this code. It can appear in the action log, in the words `the client took it back or went away before it had ended`.
 
 **Model:** nothing to do for the call itself. Call `observe` before the next action, because the action may have been carried out in part.
 
@@ -170,7 +181,7 @@ The client gets no answer to a call that it took back, so a model normally never
 
 **Message:** `APPROVAL_DENIED: <feedback>`, or `APPROVAL_DENIED: User explicitly denied the action.`
 
-**Meaning:** strict approvals are on (`--strict-approvals` or `"autonomous_mode": false`), the action needed approval (L3), and it was denied: you chose "No", Esc or closed the Windows dialog, or chose "deny" in the console; a "Yes" in the Windows dialog that came while the server was sending mouse or keyboard input, or within 1.5 seconds after it with no physical input in between, also counts as "No"; or you stopped the AI while the prompt was open. An emergency stop or a human takeover denies every prompt that is waiting at that moment, with the feedback `The person stopped the AI (emergency stop or human takeover) while this action was waiting for approval, so it was not approved. Do not repeat it unless the person asks.` Such a prompt stays denied after you resume. Approvals are off by default, so this code appears only in strict mode.
+**Meaning:** strict approvals are on (`--strict-approvals` or `"autonomous_mode": false`), the action needed approval (L3), and it was denied: you chose **Deny** in the Windows dialog or in the console, or closed the dialog; an **Allow once** in the Windows dialog that came while the server was sending mouse or keyboard input, or within 1.5 seconds after it with no physical input in between, also counts as **Deny**; or you stopped the AI while the prompt was open. An emergency stop or a human takeover denies every prompt that is waiting at that moment, with the feedback `The person stopped the AI (emergency stop or human takeover) while this action was waiting for approval, so it was not approved. Do not repeat it unless the person asks.` Such a prompt stays denied after you resume. Approvals are off by default, so this code appears only in strict mode.
 
 **Model:** do not repeat the action. Ask the person how to proceed; the feedback text, if any, says why.
 
@@ -182,11 +193,11 @@ The client gets no answer to a call that it took back, so a model normally never
 
 **Meaning:** strict approvals are on and nobody answered the prompt within `default_approval_timeout_sec` from `policy.yaml` (60 seconds by default). The action was not executed.
 
-In stdio mode there is no dialog and no console, so with strict approvals every L3 action ends with this code.
+A server that an app started over stdio asks with the Windows dialog. With `--no-native-dialog` it has no place to ask, so every L3 action ends with this code.
 
 **Model:** tell the person an approval is waiting or was missed; retry only after they say they are ready.
 
-**You:** answer the dialog or the console card in time. In stdio mode, either run without strict approvals or use HTTP mode, where the prompts can be answered. See [strict approvals](../guides/strict-approvals.md).
+**You:** answer the dialog or the console card in time. In stdio mode, start the server without `--no-native-dialog`. See [strict approvals](../guides/strict-approvals.md).
 
 ### `ELEMENT_NOT_FOUND`
 
@@ -236,7 +247,7 @@ The action `find` does not end with this code. It answers with `"found": 0`.
 
 **Message:** `WINDOW_NOT_FOUND: Window handle hwnd=<n> is invalid or no longer exists.`
 
-**Meaning:** the `hwnd` given does not exist any more, or the window locked with `window_control` `lock_target` was closed (the lock is then cleared). `window_control` also returns it when the window, its top-level window or the window that owns it cannot be described; nothing is done then. The same code comes when Windows does not carry out the operation, for example because the window hangs, and for an operation that does not exist.
+**Meaning:** the `hwnd` given does not exist any more, or the window locked with `window_control` `lock_target` was closed (the lock is then cleared). `window_control` also returns it when the window, its top-level window or the window that owns it cannot be described; nothing is done then. The same code comes when Windows does not carry out the operation, for example because the window hangs.
 
 **Model:** call `list_windows` to find the window again, or use `target_window`.
 
@@ -246,14 +257,14 @@ The action `find` does not end with this code. It answers with `"found": 0`.
 
 **Meaning:** the server could not make sure that input goes to the intended window, so it sent nothing. Causes:
 
-- `No visible window matched target_window='<text>'`;
+- `No visible window matched target_window='<text>'`. If an action was carried out in the last 2.5 seconds, the window was waited for until then;
 - the window could not be brought to the foreground after two attempts (`refusing to send blind input`), for example because it hangs or another program holds the foreground;
 - a window lookup or foreground check took longer than 3 seconds;
 - an action without a target found no foreground window, or `find` had no window to look in;
 - `read` with `selection` was asked for a window that is not in front (`'<title>' is not in front, so its selection cannot be read. …`);
 - typing or a hotkey without `target_window` or `hwnd` while a browser window showing an AI chat (Gemini, AI Studio, Claude, ChatGPT) is in front (`Refusing keyboard input into AI host browser …`).
 
-**Model:** call `list_windows`, then retry with an exact `target_window` or `hwnd`. If it keeps failing, stop and ask the person.
+**Model:** send no input. Call `list_windows`, then retry with an exact `target_window` or `hwnd`. If it keeps failing, stop and ask the person.
 
 **You:** restore or click the target window once, close dialogs that keep the focus, then let the AI retry.
 
@@ -304,11 +315,12 @@ A control that the last picture does not show is listed without a place. In a ba
 - a required argument is missing (`missing 'text'`, `click requires 'find', 'element_id' or both '(x, y)' coordinates`, `window_control requires 'window_action' …`);
 - `desktop_clipboard` called directly without a valid `action` (`missing 'action' for clipboard (expected "read" or "write")`, `unknown clipboard action '…' (expected "read" or "write")`);
 - a `filter` on `list_windows` or `browser_list_tabs` that is not a string (`'filter' must be a string`) or longer than 256 characters (`'filter' is too long (at most 256 characters)`);
-- an unknown tool or action (`unknown tool or action '<name>'`);
+- an unknown tool or action (`unknown tool or action '<name>'. The actions are: …`), or an unknown operation of `window_control` (`unknown window action '<name>' (one of: …)`);
 - `find` without a text or with more than 200 characters, an empty `near`, or an unknown `role`;
 - `batch` problems: no steps, more than 50, a nested `batch`, or an unknown `on_fail`;
 - recipes: there is none with this name (the message lists the names), a gap has no value (`'values' lacks: …`), or steps that cannot be kept (`this cannot be kept as a recipe: …`);
-- a key that does not exist (`unknown key: '…'`), or one that cannot be held during a mouse action;
+- a key that does not exist (`key 2 of 2 is not one that can be pressed; …`; the message does not repeat the key), or one that cannot be held during a mouse action;
+- `repeat` with a high-risk shortcut (`'alt+f4' can close or start something, so it is pressed only once per call`);
 - an unknown `until`, `level` or `clipboard_action`, a `region` that is not `[left, top, right, bottom]`, more than 200 points in `via`;
 - a `path` for `wait` or `paths` for the clipboard that are not absolute, more than 50 paths, or a folder with more than 5,000 files;
 - a point that is not on any monitor (`does not lie on any active monitor`);
@@ -325,12 +337,13 @@ A control that the last picture does not show is listed without a place. In a ba
 
 **Meaning:** something did not happen, or did not finish, in time:
 
-- **`wait`:** what the call waited for did not come: `Waited 8.0 s: nothing says 'Done'. Call observe to see what is there instead.` The message says what was missing: a control, a window, a complete file, a change, or a still screen. With `gone`, it can also mean that DeskUse could not tell: `The program did not answer, or its window is behind others and shows its text only in the picture: bring it to the front with focus_window.` Versions up to 2.1.1 answered `matched: false` instead, which counted as a success.
+- **`wait`:** what the call waited for did not come: `Waited 8.0 s: nothing says 'Done'. Call observe to see what is there instead.` The message says what was missing: a control, a window, a complete file, a change, or a still screen. With `gone`, it can also mean that DeskUse could not tell: `The program did not answer, or its window is behind others and shows its text only in the picture: bring it to the front with focus_window.` If no window had the name in `target_window`, the message says that. Versions up to 2.1.1 answered `matched: false` instead, which counted as a success.
+- **Another AI app:** several DeskUse servers share this desktop, and another one kept using it: `Another AI app has been using this desktop for 45 s, so nothing was done. Try again later, or ask the person which of the two should go on.` The other server may also be waiting for an approval.
 - **UI Automation:** an action (Invoke or SetValue) started but did not confirm in time. The server then sends no mouse or keyboard input as a fallback, because the first action may already have taken effect (for example a dialog opened).
 - **Chrome DevTools:** a command took more than 10 seconds.
 - **Shell:** writing to a shell session's stdin timed out because the process does not read it.
 
-**Model:** after a `wait`, call `observe` to see what is there instead. If the program is still working, wait again, with a larger `timeout_ms` (at most 30000). In the UI Automation case, call `observe` to see what happened before you retry; do not repeat the action blind.
+**Model:** after a `wait`, call `observe` to see what is there instead. If the program is still working, wait again, with a larger `timeout_ms` (at most 30000). When another AI app uses the desktop, try again later or ask the person. In the UI Automation case, call `observe` to see what happened before you retry; do not repeat the action blind.
 
 ### `NOT_SUPPORTED`
 
@@ -343,7 +356,7 @@ A control that the last picture does not show is listed without a place. In a ba
 | `'<action>' works on the desktop of this PC only; use observe in a guest mode.` | `read`, `zoom` or `point` in a guest mode. | Use `observe`. |
 | `files can only be put on the clipboard of this PC` | `clipboard` with `paths` in a guest mode. | Copy the file in the guest. |
 | `The guest agent is an older version that cannot do this (…).` | `move`, `modifiers`, `hold_ms`, `repeat` or `via`, and the guest runs DeskUse 2.1.1 or older. | Update DeskUse in the guest. |
-| `The live overlay is off, so nothing can be shown.` | `point` with `--no-guards` or with every part of the overlay turned off. | Describe the place in words. |
+| `The drawn pointer is turned off on this PC, so nothing can be pointed out.` | `point` while `control_guard.overlay.pointer` is off, or with `--no-guards`. | Describe the place in words. |
 | `The text cannot be read: …` | `read` of a password field, or of a program that does not answer. | Do not try another way for a password field. |
 | `This program does not tell its text, and it is behind other windows.` | `read` could only use the pixels, and they are covered. | Call `focus_window`, then `read` again. |
 | `No text was found in this window, …` | `read` found nothing in any way. | Use `observe` or `zoom`. |
@@ -380,6 +393,7 @@ A minimized Chrome window (for screenshots) and a page the extension cannot reac
 | --- | --- | --- |
 | `Windows gave no picture of the screen` | The screen cannot be captured: it is locked, the window of the Remote Desktop client is minimized, or the server runs in a session without a desktop. | Unlock the PC, open the Remote Desktop window again, or run the server in your signed-in desktop session. |
 | `another program keeps the clipboard busy` | Another program did not let go of the clipboard. | Try again. |
+| `The pointer was pulled away again and again` | Another program or the Remote Desktop client keeps moving the mouse pointer, so the mouse input did not happen, or not all of it. | Look at the screen before going on. |
 | `the program stopped taking text after <n> characters` | A field took only a part of the text. | Look at the field before going on. |
 | `Chrome CDP unreachable at … (launch Chrome with --remote-debugging-port=9222)` | No Chrome with a debugging port at `system_tools.chrome_cdp_url`. | Start Chrome yourself with that port. See [Chrome through the debugging port](../guides/chrome-cdp.md). |
 | `failed spawning shell` | PowerShell, `pwsh` or cmd could not be started. | Check that the chosen shell is installed. |

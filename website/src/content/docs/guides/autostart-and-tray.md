@@ -65,26 +65,34 @@ Things to know:
 
 ## The tray icon
 
-In HTTP mode the server shows an icon in the notification area, unless you start it with `--no-tray`. It uses the standard Windows application icon (there is no custom icon yet).
+In HTTP mode the server shows an icon in the notification area, unless you start it with `--no-tray`. The icon says who is in control:
+
+- **Grey frame:** ready.
+- **Amber frame:** the AI is in control. The frame turns amber when the AI uses the mouse or the keyboard, and stays so until 12 seconds after the last such action.
+- **Pause badge:** you are in control.
+- **Red badge:** emergency stop.
+
+When Windows Explorer has crashed or was restarted, the icon comes back by itself.
 
 The tray, the console and the approval dialog use the UI language the server chose at start (English, Simplified Chinese or Japanese: `--lang`, then `DESKUSE_LANG`, then `"language"` in `config.json`, which `config --language` sets, then the Windows display language). The labels below are the English ones.
 
-- **Hover:** the tooltip shows `DeskUse ·`, the engine state (**Ready**, **AI in control**, **Paused, you are in control**, **Paused by your input**, **Emergency stop**) and, in brackets, the tunnel state, for example **public address ready**, **temporary public address**, **waiting for Tailscale sign-in** or **this PC only**.
+- **Hover:** the tooltip shows `DeskUse ·`, the engine state (**Ready**, **Ready, the AI may only look**, **AI in control**, **Paused, you are in control**, **Paused by your input**, **Emergency stop**) and, in brackets, the tunnel state, for example **public address ready**, **temporary public address**, **waiting for Tailscale sign-in** or **this PC only**.
 - **Double-click:** opens the local console in your default browser, already signed in.
-- **Right-click** opens the menu, in this order:
+- **Right-click** opens the menu. Its first line has the version and the state. What cannot be done at the moment is greyed out. The items, in this order:
 
 | Menu item | What it does |
 | --- | --- |
 | **Open console** | Opens `/ui` in your browser, signed in |
 | **Copy MCP address** | Copies the public MCP URL (`https://<name>.<tailnet>.ts.net/mcp` with a tunnel) or the local one (`http://127.0.0.1:18765/mcp`) |
 | **Copy pairing code** | Copies the current 6-digit pairing code |
-| **Pause AI** | Human takeover: the AI's actions are refused until you resume; its shell sessions and tracked programs are ended |
-| **Resume AI control** | Ends an emergency stop, a takeover or a pause caused by your mouse or keyboard. Such a pause also ends by itself after 10 seconds without input. |
-| **Emergency stop (Ctrl+Alt+F12)** | Refuses every tool call except a status check and ends the AI's shell sessions and tracked programs (scripts and apps outside the allow-list that it started) |
+| **Pause AI** | Human takeover: the AI's actions are refused until you resume; its shell sessions and tracked programs are ended. It pauses only the clients of this server, not those that started a DeskUse of their own over stdio. |
+| **Resume AI control** | Ends an emergency stop, a takeover or a pause caused by your mouse or keyboard. Such a pause also ends by itself after 10 seconds without input. After an emergency stop, every DeskUse that was stopped together goes on. |
+| **Emergency stop (Ctrl+Alt+F12)** | Stops every DeskUse on this desktop, whichever app started it: refuses every tool call except a status check and ends the AI's shell sessions and tracked programs (scripts and apps outside the allow-list that it started) |
+| **Look, but do not touch** (checkbox) | The AI sees the screen and reads files, but changes nothing. Holds at once for every DeskUse on this desktop, and after a restart ([look only](../concepts/human-control.md#look-only)) |
 | **Start at Windows sign-in** (checkbox) | Turns autostart on or off for this copy |
 | **Exit DeskUse** | Shuts the server down: stops the tunnel and ends shell sessions |
 
-The tray shows no notifications. While the AI works, and while you are in control, the [live overlay](../concepts/human-control.md#the-live-overlay) shows the state on the screen itself, with **Resume** and **Stop** when you need them. While the server is sending mouse or keyboard input, and for 1.5 seconds after, a double-click, **Open console** and **Resume AI control** are ignored unless your own physical click or key press came in between; try again if one of them does nothing. The other menu items always work. What stop, takeover and resume do is explained in [staying in control](../concepts/human-control.md).
+The tray shows a notification only when **Look, but do not touch** could not be saved in `config.json`; it then holds until the server ends. While the AI works, and while you are in control, the [live overlay](../concepts/human-control.md#the-live-overlay) shows the state on the screen itself, with **Resume** and **Stop** when you need them. While the server is sending mouse or keyboard input, and for 1.5 seconds after, a double-click, **Open console**, **Resume AI control** and turning off **Look, but do not touch** are ignored unless your own physical click or key press came in between; try again if one of them does nothing. The other menu items always work. What stop, takeover and resume do is explained in [staying in control](../concepts/human-control.md).
 
 ## The local console
 
@@ -98,12 +106,12 @@ The title of the page starts with `DeskUse · `. The state of control stays at t
 | **Activity** | The last 300 actions, grouped by batch: what each one was about, its result, its duration and the picture that belongs to it, with filters and a search. Nothing is saved to disk. |
 | **Approvals** | Only with approval prompts, which are off by default: one waiting request at a time, the others next to it, with a countdown and **Allow once**, **Allow similar for 10 min** or **Deny**. **Allowed for now** lists what you allowed for a while, and **Ask again** ends it. See [turn on approval prompts](./strict-approvals.md). |
 | **Connect** | What your client needs, for **Gemini app**, **Another online app** or **Agent on this PC**: the **MCP address**, the 6-digit **Pairing code** with its remaining validity and **New code**, or a stdio configuration snippet. While a Tailscale tunnel is being set up, it also guides you through **Sign in to Tailscale**, **Enable Funnel**, **HTTPS certificate** and **Address ready**. |
-| **Settings** | The settings of [`config.json`](../reference/config.md) that the console can change, and the **Start at Windows sign-in** switch. **Public address** has **Reconnect** and **Switch Tailscale account…**. A change that gives the AI more room asks you first, and one that needs a restart says so. |
+| **Settings** | The settings of [`config.json`](../reference/config.md) that the console can change, and the **Start at Windows sign-in** switch. **Public address** has **Reconnect** and **Switch Tailscale account…**. A change that gives the AI more room asks you first, and one that needs a restart says so. The others count at once, also for the servers that apps started over stdio with the same `config.json`. |
 | **Diagnostics** | Whether the hotkey, your mouse and keyboard, the approvals, the public address and the client work, how long actions take, and the last errors. **Copy report** copies them without window titles, file paths and keys. |
 
 Before the first client has connected, the console opens on **Connect**, and it moves on to **Live** when the client arrives. <kbd>Ctrl</kbd>+<kbd>K</kbd> opens a list of commands, and <kbd>?</kbd> lists the keyboard shortcuts. No key approves a request or gives control back to the AI; that takes a button.
 
-While the server is sending mouse or keyboard input, and for 1.5 seconds after, the console takes no **Resume**, no approval and no changed setting unless your own physical click or key press came in between; press again if it refuses one. **Pause**, **Stop** and **Deny** always work.
+While the server is sending mouse or keyboard input, and for 1.5 seconds after, the console takes no **Resume**, no approval and no changed setting unless your own physical click or key press came in between; press again if it refuses one. **Pause**, **Stop**, **Deny** and turning on **Look, but do not touch** always work.
 
 **Switch Tailscale account…** asks for confirmation, then deletes the bundled sidecar's Tailscale sign-in and starts a new one, whatever tunnel mode is set. Use it only when you mean to.
 
@@ -121,7 +129,7 @@ The sign-in lasts as long as that browser tab. After a server restart the old ta
 
 ## One instance at a time
 
-Only one server runs per configuration file. If you start a second one with the same configuration (for example by double-clicking again), it prints a notice, opens the console address in your browser and exits. That page shows the lock screen; open the console from the tray instead. With `--silent` the second start exits without opening anything.
+Only one server in HTTP mode runs per configuration file. If you start a second one with the same configuration (for example by double-clicking again), it prints a notice, opens the console of the running server in your browser, also when that one listens on another port, and exits. That page shows the lock screen; open the console from the tray instead. With `--silent` the second start exits without opening anything.
 
 A copy started with its own `--config` file is a separate instance; see [run a second instance for development](./dev-instance.md).
 

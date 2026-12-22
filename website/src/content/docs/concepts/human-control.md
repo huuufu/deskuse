@@ -8,16 +8,18 @@ sidebar:
 
 While the AI works on your desktop, DeskUse shows what it is doing; touch the mouse or the keyboard during an action and the AI lets go, and press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> to stop it at once.
 
-These mechanisms are on by default in both HTTP and stdio mode. They do not ask before risky actions: approval prompts are off by default (see [strict approvals](../guides/strict-approvals.md)).
+The mechanisms below are on by default in both HTTP and stdio mode, except look only. They do not ask before risky actions: approval prompts are off by default (see [strict approvals](../guides/strict-approvals.md)).
 
 | Mechanism | How it starts | What it does | How it ends |
 | --- | --- | --- | --- |
 | [Pause by your input](#human-yield) | You use the mouse or keyboard while the AI is clicking, typing, pressing keys, scrolling, dragging or moving the pointer | The action ends where it is; the next calls wait | By itself after 10 seconds without input, or with **Resume** |
-| [Takeover](#human-takeover) | **Pause AI** in the console or tray, or the AI calls `request_human` | Refuses every tool except `desktop_status`; ends the AI's shell sessions and tracked programs | Only with **Resume** |
-| [Emergency stop](#emergency-stop) | Hotkey, **Stop** in the status pill, console, tray | Refuses every tool except `desktop_status`; ends the AI's shell sessions and tracked programs | Only with **Resume** |
-| [Look only](#look-only) | A setting in `config.json` | The AI may look at the desktop but not touch it | When you change the setting |
+| [Takeover](#human-takeover) | **Pause** in the console, **Pause AI** in the tray, or the AI calls `request_human` | Refuses every tool except `desktop_status`; ends the AI's shell sessions and tracked programs | Only with **Resume** |
+| [Emergency stop](#emergency-stop) | Hotkey, **Stop** in the status pill or the console, **Emergency stop** in the tray | Refuses every tool except `desktop_status`; ends the AI's shell sessions and tracked programs | Only with **Resume** |
+| [Look only](#look-only) | **Look, but do not touch** in the console or tray, or `look_only` in `config.json` | The AI may look, read and show you something, but it changes nothing | When you turn it off |
 
 **Resume** is in three places: the status pill on the screen, the local console, and the tray menu (**Resume AI control**). A server that an app started over stdio has no console and no tray, but it has the pill.
+
+Every app that uses DeskUse over stdio starts a server of its own, so you may have several at once. Some of these mechanisms reach all of them and some only one: see [which one reaches what](#in-stdio-mode-and-with-several-ai-apps).
 
 ## The live overlay
 
@@ -33,22 +35,24 @@ The overlay is drawn on your screen while the AI works with the desktop. It only
 
 Everything goes away 12 seconds after the last action. The overlay belongs to actions on the desktop. Shell, file and document actions and the `browser_*` actions do not show it, so a task can be running while nothing is drawn.
 
+In HTTP mode, the icon in the notification area says who is in control, too. Its frame is grey when the server is ready and amber while the AI is in control. A badge is added while the AI is paused (two bars) or stopped (red). The icon knows only its own server, not those that other apps have started.
+
 ### What the pill says
 
 | Text | Meaning | Buttons |
 | --- | --- | --- |
-| "Looking at the screen", "Clicking “Save”", "Typing in “Name”", "Opening notepad", … | The AI is doing this now | None. The pill names <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> when that hotkey works. |
+| "Looking at the screen", "Clicking “Save”", "Typing in “Name”", "Opening notepad", … | The AI is doing this now | None. The pill names <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> when the hotkey can stop the AI. |
 | "Waiting for the next step" | The last action is done, and the model is thinking | None |
 | "AI: …" | A message from the model, at most 90 characters | None. The words are the model's, not DeskUse's. |
 | "Showing you where it is" | The AI points something out to you with the `point` action. Nothing is clicked. | None |
-| "Waiting for your approval" | Strict approvals are on and a question is open. Answer it in the Windows dialog or the console. In stdio mode there is no place to answer; the action is denied after 60 seconds. | None |
+| "Waiting for your approval" | Strict approvals are on and a question is open. Answer it in the Windows dialog, or in the console if the server has one. Without an answer the action is denied after 60 seconds. | None |
 | "Paused, you are in control" | Your input paused the AI, or you took over. "resumes in 8 s" counts down when control returns by itself. | **Resume**, **Stop** |
 | "AI: …" with buttons | The AI handed control to you and says what it needs | **Resume**, **Stop** |
 | "Emergency stop" | The AI is stopped | **Resume** |
 
-**Stop** is the emergency stop. **Resume** gives control back to the AI. While the server is sending input, and for 1.5 seconds after, a click on **Resume** is ignored unless you moved the real mouse or pressed a real key in between, so that no click of the AI can press it. **Stop** always works.
+**Stop** is the emergency stop, but only for the server that this pill belongs to. **Resume** gives control back to the AI. While the server is sending input, and for 1.5 seconds after, a click on **Resume** is ignored unless you moved the real mouse or pressed a real key in between, so that no click of the AI can press it. **Stop** always works.
 
-While you are in control, the pill does not stay forever: one minute after your input paused the AI, 12 seconds after you took over, 30 seconds after an emergency stop, and up to 10 minutes when the AI asked you to do something. It comes back whenever the AI tries to act.
+While you are in control, the pill does not stay forever: one minute after your input paused the AI, 12 seconds after you took over, 30 seconds after an emergency stop, and up to 10 minutes when the AI asked you to do something. It comes back whenever the AI tries to act. After a stop of all servers you see only the pills of those that used the mouse or keyboard in the last minute or were waiting for you.
 
 ### What the overlay does not do
 
@@ -64,9 +68,11 @@ It uses the language of the interface and follows the animation setting of Windo
 **Start it** with any of:
 
 - <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>, from any window;
-- **Stop** in the status pill, while you are in control;
-- the **Emergency stop** button in the local console;
-- the **Emergency stop (Ctrl+Alt+F12)** item in the tray menu.
+- the **Stop** button in the local console;
+- the **Emergency stop (Ctrl+Alt+F12)** item in the tray menu;
+- **Stop** in the status pill, while you are in control.
+
+The first three stop every DeskUse server on this Windows desktop, whichever app started it. **Stop** in the pill stops only the server that the pill belongs to.
 
 **What happens:**
 
@@ -75,18 +81,19 @@ It uses the language of the interface and follows the animation setting of Windo
 3. Every shell session and every tracked program started by the AI is killed. Tracked programs are script interpreters, script files, apps that are not on the allow-list and allow-listed apps started with risky arguments.
 4. Every tool call except `desktop_status` returns `EMERGENCY_STOPPED`, including screenshots, clipboard reads, file reads and shell output. A batch stops and does not go on after you resume.
 
-**Resume** in the status pill, in the console or in the tray menu. There is no hotkey to resume, and an emergency stop never ends by itself. While the server is sending mouse or keyboard input, and for 1.5 seconds after, the pill and the tray ignore a click on resume, and the tray ignores **Open console** and a double-click on its icon, unless your own physical click or key press came in between (with `--no-guards` or `control_guard.enable_human_yield: false` the input hooks that notice it are off, so the full 1.5 seconds always apply); if one of them does nothing, try again. Stopping and pausing are never held back.
+**Resume** in the status pill, in the console or in the tray menu. One **Resume** lets all servers go on that were stopped together, with [two exceptions](#in-stdio-mode-and-with-several-ai-apps). There is no hotkey to resume, and an emergency stop never ends by itself. While the server is sending mouse or keyboard input, and for 1.5 seconds after, the pill and the tray ignore a click on resume, and the tray ignores **Open console** and a double-click on its icon, unless your own physical click or key press came in between (with `--no-guards` or `control_guard.enable_human_yield: false` the input hooks that notice it are off, so the full 1.5 seconds always apply); if one of them does nothing, try again. Stopping and pausing are never held back.
 
 **Limits:**
 
-- The hotkeys are registered with Windows when the server starts. If another program, or another copy of DeskUse, already owns the combination, registration fails. The log says `Global emergency stop hotkeys registered: F12=false, Pause=false`, the pill does not name the hotkey, and the console replaces its hotkey hint with a note that the hotkey is not active. Test the hotkey once after you install.
-- With two copies running (for example an HTTP instance and a stdio instance started by your client), the hotkey belongs to whichever started first. Pressing it stops that one only.
+- Windows gives a hotkey to one program only. One DeskUse server has it and passes the stop on to the others; when that server ends, another one takes the hotkey over.
+- If another program has <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd>, the keys stop the AI only while it is at work and for a minute after, and not while a window of a program that runs as administrator is in front. The console and the start-up banner say so. DeskUse asks Windows for the hotkey again every 5 seconds. An older DeskUse (2.1.1 or earlier) counts as another program.
+- The hotkey does nothing when it is turned off, or for a server that was started with `--no-guards`. Test it once after you install.
 - The pill has no **Stop** button while the AI works. If the hotkey does not work, touch the mouse during an action: the AI lets go, and the pill then has **Stop**.
 - A Windows call that is already running is not interrupted; the stop takes effect at the next check.
 - Allow-listed apps (Notepad, Excel and others) and web pages the AI opened are not tracked and stay open. A program that keeps running, for example one started through another program, is not held back by the rule for the tray above: it can still click **Resume AI control**, and a window message posted directly to the tray window can still open a signed-in console.
-- "Allow similar for 10 minutes" grants from strict mode end with the stop and do not come back when you resume. An approval prompt that is open at the time of the stop is denied at once (`APPROVAL_DENIED`) and stays denied after you resume. A native approval dialog stays on screen, but its answer is ignored.
+- "Allow similar for 10 minutes" grants from strict mode end with the stop and do not come back when you resume. An approval prompt that is open at the time of the stop is denied at once (`APPROVAL_DENIED`), stays denied after you resume, and its Windows dialog closes.
 
-Code: hotkeys and hooks in `crates/winuse-win32/src/guards.rs`, the states in `crates/winuse-common/src/state.rs`, the overlay in `crates/winuse-win32/src/overlay/`.
+Code: hotkeys in `crates/winuse-win32/src/stop_keys.rs`, hooks in `guards.rs` and what the servers tell each other in `neighbours.rs` next to it, the states in `crates/winuse-common/src/state.rs`, the overlay in `crates/winuse-win32/src/overlay/`.
 
 ## Human yield
 
@@ -112,6 +119,7 @@ The server notices a person at the physical mouse and keyboard and lets go of th
 **Limits:**
 
 - Only an action with the mouse or keyboard can be interrupted this way. Touching the mouse while the AI looks at the screen or runs a shell command does not stop it; use the emergency stop.
+- Your input pauses only the server whose action it interrupts. The AI of another app that waits for its turn can begin as soon as you have not touched the mouse or the keyboard for 1.5 seconds.
 - The `chrome_*` actions of the [Chrome extension](../guides/chrome-extension.md) use neither your mouse nor your keyboard and are not paused by your input. A takeover and an emergency stop end them too.
 - The pause ends by itself only while the status pill is turned on. With `control_guard.overlay.status: false`, or `control_guard.resume_after_idle_sec: 0`, it ends only when you resume.
 - Windows does not show the server what you do in a window of a program that runs as administrator. A pause does not end while such a window is in front and you use it.
@@ -120,13 +128,13 @@ The server notices a person at the physical mouse and keyboard and lets go of th
 
 ### When the server listens to the mouse
 
-To notice you, the server installs two low-level Windows hooks that see every mouse movement and key press on the PC. They look at the kind and the time of an event and pass it on; keys are not recorded. The hooks are installed when the AI begins to work with the desktop and removed after a minute without such an action. A server that no app uses does not listen.
+To notice you, the server installs two low-level Windows hooks that see every mouse movement and key press on the PC. They look at the kind and the time of an event and pass it on, except for a small step of the mouse that would divert a click of the AI at that moment. A key is only compared with those of the emergency stop; none is recorded. The hooks are installed when the AI begins to use the mouse or the keyboard and removed after a minute without such an action. While another program has the emergency-stop hotkey, they are there for everything the AI does, so that they can look for the keys. A server that no app uses does not listen.
 
 ### Remote-control software and input aids
 
 Input that another program sends does not count as yours by default. If you use this PC through remote-control software, or with an input aid that sends its own events, the AI does not notice you.
 
-Set `control_guard.count_remote_input` to `true` to let such input interrupt the AI. Every other program that sends input, for example a macro tool, then interrupts it too. This input never counts as a sign that a person is at the PC when an approval question or **Resume** is answered. Input of another DeskUse on the same desktop never counts.
+Turn on **Remote input counts as mine** in the console's **Settings** view (`control_guard.count_remote_input`) to let such input interrupt the AI. It holds at once. Every other program that sends input, for example a macro tool, then interrupts it too. This input never counts as a sign that a person is at the PC when an approval question or **Resume** is answered. Input of another DeskUse on the same desktop never counts.
 
 In a session of Windows Remote Desktop your input counts without this setting.
 
@@ -134,22 +142,31 @@ In a session of Windows Remote Desktop your input counts without this setting.
 
 Use takeover when you want to do something yourself, such as typing a password, without the AI acting or watching.
 
-- **You start it:** **Pause AI** in the console or the tray menu.
+- **You start it:** **Pause** in the console or **Pause AI** in the tray menu.
 - **The AI starts it:** the `request_human` action. It is meant for passwords, CAPTCHAs, two-factor codes and payments. The status pill shows what the AI asks you to do, next to **Resume**. The AI can wait for you in the same call (`timeout_ms`, at most 10 minutes) and then goes on as soon as you press **Resume**.
 
-In takeover every tool except `desktop_status` returns `HUMAN_TAKEOVER`, so the AI cannot take screenshots or read the clipboard while you work. The AI's shell sessions and tracked programs are killed when takeover starts, "allow similar for 10 minutes" grants end, and open approval prompts are denied, as with an emergency stop. A takeover never ends by itself: press **Resume** in the pill or **Resume AI control** in the console or tray.
+In takeover every tool except `desktop_status` returns `HUMAN_TAKEOVER`, so the AI cannot take screenshots or read the clipboard while you work. The AI's shell sessions and tracked programs are killed when takeover starts, "allow similar for 10 minutes" grants end, and open approval prompts are denied, as with an emergency stop. A takeover never ends by itself: press **Resume** in the pill or the console, or **Resume AI control** in the tray.
+
+**A takeover holds one server only:** the one whose console or tray you used, or whose AI asked you. The AI of another app can go on, and it can see the screen. When several AI apps are at work and none of them may look, use the emergency stop.
 
 ## Look only
 
-With `"look_only": true` in the `control_guard` section of `config.json`, the AI may look at your desktop but not touch it. The setting is read when the server starts.
+With look only, the AI may look and read, but it changes nothing: not on the desktop, not in files, not in the browser, and it runs no commands. Turn it on with **Look, but do not touch**, in the console's **Settings** view or in the tray menu, or with `"look_only": true` in the `control_guard` section of `config.json`.
 
-| Still works | Fails with `LOOK_ONLY` |
-| --- | --- |
-| `observe`, `list_windows`, `find`, `read`, `zoom`, `wait`, reading the clipboard | `click`, `move`, `type`, `hotkey`, `scroll`, `drag` |
-| `point`, which shows you a place on the screen, and `notify` | Bringing a window to the front, moving, resizing or closing it |
-| `status`, `request_human` | `launch_app`, writing the clipboard |
+| | Still works | Fails with `LOOK_ONLY` |
+| --- | --- | --- |
+| Desktop | `observe`, `list_windows`, `find`, `read`, `zoom`, `wait`, reading the clipboard | `click`, `move`, `type`, `hotkey`, `scroll`, `drag`, `launch_app`, writing the clipboard, bringing a window to the front, moving, resizing or closing it |
+| Commands | `shell_read`, `shell_kill`, `sys_list_processes` | `shell_start`, `shell_input` |
+| Files and documents | Listing, reading, searching | `fs_write`, `fs_edit`, `doc_excel_write`, `doc_word_write`, keeping a [recipe](../guides/recipes.md) |
+| Browser | `browser_list_tabs`, `browser_dom_snapshot`, `browser_scrape`, and the `chrome_*` actions that only read | `browser_navigate`, and the `chrome_*` actions that open, click, type or change something |
+| You | `point`, which shows you a place on the screen, `notify`, `request_human`, `status` | |
 
-Naming a window that is not in front (`target_window`) also fails, because it would have to be brought to the front. Look only is about the desktop. Shell, file, document and browser actions still run, and so do the `chrome_*` actions; turn those groups off with the `system_tools` keys if you want none of them ([configuration reference](../reference/config.md)).
+- **It holds at once** when you turn it on in the console or the tray, for every DeskUse server on the desktop, also for those that other apps have started. A server that starts later goes by its own `config.json`. It works with `--no-guards` too, but such a server only follows its own switch.
+- **Turning it on always works.** If `config.json` cannot be written, it holds until the server ends, and the console or a notification of the tray icon says so.
+- **Turning it off takes a person.** While the server is sending mouse or keyboard input, and for 1.5 seconds after, it is refused unless your own input came in between.
+- A command or a program that is already running goes on. The emergency stop ends the commands and the [tracked programs](#emergency-stop).
+- An `observe` that names a window which is not in front (`target_window`) also fails, because the window would have to be brought to the front.
+- It does not make anything private: what the AI sees and reads still goes to your AI client.
 
 ## Taking a call back
 
@@ -157,7 +174,7 @@ An AI client can take a call back that is still running (`notifications/cancelle
 
 - ends input that is under way and lets go of every key and button;
 - skips a call that was still waiting for its turn;
-- withdraws an approval question that belongs to the call (a native dialog stays on screen, but its answer has no effect);
+- withdraws an approval question that belongs to the call, and closes its dialog;
 - ends the command of a `shell_start` that has not been answered yet.
 
 Closing the app that started a stdio server has the same effect on its running calls, and so has ending an HTTP session. What was already clicked, typed or written is not undone. Whether a client sends this message is up to the client.
@@ -166,13 +183,13 @@ Closing the app that started a stdio server has the same effect on its running c
 
 | Setting | Effect |
 | --- | --- |
-| `serve --no-guards` | No hotkeys, no pause by your input, no overlay for that run |
-| `control_guard.enable_global_hotkey: false` | No hotkeys |
-| `control_guard.enable_human_yield: false` | No pause and no wait after your input |
+| `serve --no-guards` | For that run: no hotkeys, no pause by your input, no overlay, and no word from other servers (a stop, look only) |
+| `control_guard.enable_global_hotkey: false` | This server does not ask for the hotkeys. A stop at another server still reaches it. |
+| `control_guard.enable_human_yield: false` | No pause and no wait after your input. The hotkey then does not work at all while another program has it. |
 | `control_guard.resume_after_idle_sec` | Seconds without input until a pause ends by itself (default 10; 0 = only with **Resume**) |
 | `control_guard.human_yield_cooldown_ms` | How long you must have been idle before an action starts (default 1500) |
 | `control_guard.count_remote_input: true` | Input of other programs interrupts the AI too |
-| `control_guard.look_only: true` | The AI may look but not touch |
+| `control_guard.look_only: true` | The AI may look but change nothing |
 | `control_guard.enable_amber_border: false` | No lit edges |
 | `control_guard.overlay.pointer: false` | No drawn pointer, click rings or frames |
 | `control_guard.overlay.status: false` | No status pill, and a pause no longer ends by itself |
@@ -180,11 +197,33 @@ Closing the app that started a stdio server has the same effect on its running c
 | `control_guard.overlay.motion` | `auto` follows Windows, `full` always moves, `reduced` never does |
 | `control_guard.overlay.show_in_recordings: true` | The overlay is visible in screen recordings and screen sharing |
 
-These keys live in `config.json`, which is read at start. The keys `enable_human_yield` and `enable_amber_border` in `policy.yaml` are not used. See the [configuration reference](../reference/config.md).
+These keys live in `config.json`, which is read at start, and most of them are in the console's **Settings** view. Look only, everything about the overlay, `count_remote_input` and `resume_after_idle_sec` hold at once when you change them there, also for the other running servers with the same `config.json`. The rest needs a restart. The keys `enable_human_yield` and `enable_amber_border` in `policy.yaml` are not used. See the [configuration reference](../reference/config.md).
 
-## In stdio mode
+## In stdio mode, and with several AI apps
 
-A client that starts the server with `serve --stdio` gets the hotkeys, the pause and the overlay, but no console and no tray. The status pill is the place to resume and to stop. If you turned the pill off (`control_guard.overlay.status: false`) or start the server with `--no-guards`, nothing can press resume: after an emergency stop, a pause or a `request_human` call, restart the server from your client. See the [stdio limits](../clients/index.md#limits-of-stdio-mode).
+A client that starts the server with `serve --stdio` gets the hotkeys, the pause, the overlay and, with strict approvals, the Windows dialog, but no console and no tray. The status pill is the place to resume and to stop. If you turned the pill off (`control_guard.overlay.status: false`) or start the server with `--no-guards`, it has no place to resume: after a pause or a `request_human` call, restart the server from your client. See the [stdio limits](../clients/index.md#limits-of-stdio-mode).
+
+Each app has a server of its own, so several can share one desktop: one that you started yourself, with its console and tray, and one for each app that uses stdio.
+
+| What you do | Which servers it reaches |
+| --- | --- |
+| Press the hotkey, **Stop** in the console, **Emergency stop** in the tray | All, except those named under "Not reached" below |
+| **Stop** in a status pill | Only the one that the pill belongs to |
+| **Resume**, at any of them | All that were stopped together |
+| Use the mouse or keyboard | Only the one whose action you interrupt |
+| **Pause** in the console, **Pause AI** in the tray, or the AI asks you (`request_human`) | Only this one |
+| Turn **Look, but do not touch** on | All, with the same exceptions |
+| Turn it off, or change what the overlay shows, whose input counts, or the wait before control returns | Those that run from the same `deskuse.exe` file and use the same `config.json`. When look only is turned off, one of the same file with another `config.json` goes back to what its own `config.json` says |
+
+**After a stop of all servers:**
+
+- One **Resume** ends it for all of them, with two exceptions. A server that you had taken over before, or whose pause only you could end, goes back to that state. A server that you had stopped with its own pill stays stopped.
+- A server that starts while the stop is in force is stopped, too. It is in force as long as one of the stopped servers is running and you have not resumed.
+- A **Resume** reaches only servers that run from the same `deskuse.exe` file. It does not reach a server that runs as administrator from one that does not. For any other server, resume in its own pill. The console and the tray offer **Resume** only while their own server is paused or stopped.
+
+**One at a time:** only one server at a time uses the mouse, the keyboard, windows or the clipboard. The others wait for their turn, 45 seconds at most. Then the call fails with `TIMEOUT` ("Another AI app has been using this desktop for 45 s ..."), and nothing was done. A batch that uses one of these keeps its turn to its end, except while it waits for you in a `request_human` step. Looking does not wait, except an `observe` with `target_window`, which brings the window to the front. Commands, files and the browser do not wait either. A server with `--no-guards` takes turns too; one of version 2.1.1 or earlier does not.
+
+**Not reached:** a server with `--no-guards` (it hears nothing from the others and tells them nothing), a server of version 2.1.1 or earlier, and a server in the Windows session of another user. They have to be stopped on their own. A server that an app started over stdio with `--no-guards` has no key and no button for that: close the app.
 
 ## Related
 

@@ -8,7 +8,7 @@ sidebar:
 
 In HTTP mode the server listens on `127.0.0.1:18765` by default and serves the MCP endpoint `/mcp`, OAuth 2.1 endpoints, `/health`, and a console API that answers only direct loopback requests.
 
-This page documents version 2.1.1 and the console API of the next release, and was checked against the source code (`crates/winuse-mcp/src/http_server.rs`, `console_api.rs`, `guest_server.rs`, `crates/winuse-security/src/oauth.rs`). In stdio mode (`serve --stdio`) none of these routes exist. How a remote client signs in, step by step: [remote authentication](../concepts/remote-auth.md).
+This page documents version 2.2.0 and was checked against its source code (`crates/winuse-mcp/src/http_server.rs`, `console_api.rs`, `guest_server.rs`, `crates/winuse-security/src/oauth.rs`). In stdio mode (`serve --stdio`) none of these routes exist. How a remote client signs in, step by step: [remote authentication](../concepts/remote-auth.md).
 
 ## All routes
 
@@ -60,7 +60,7 @@ The address is `server.host`:`server.port` (see [configuration](./config.md#serv
 | POST | `/api/local/grants/revoke` | console write | End one grant, or all. |
 | POST | `/api/local/pairing/rotate` | console write | New pairing code. |
 | POST | `/api/local/control/takeover` | human only | Start or end human takeover. |
-| POST | `/api/local/control/emergency-stop` | console write | Emergency stop. |
+| POST | `/api/local/control/emergency-stop` | console write | Emergency stop, for every DeskUse server on this desktop. |
 | POST | `/api/local/control/resume` | human only | Resume after a stop, takeover or yield. |
 | POST | `/api/local/tunnel/reset-tsnet` | console write | Sign the bundled Tailscale node out and start a new sign-in. |
 | POST | `/api/local/tunnel/restart` | console write | Restart the configured tunnel. |
@@ -117,7 +117,7 @@ Failing any check gives `403`. Then, per level:
 | console write | `X-WinUse-Console-Token: <console key>` and `X-WinUse-Local: 1`, or the local bearer token (step 3) | `POST /api/local/autostart`, `/api/local/pairing/rotate`, `/api/local/control/emergency-stop`, `/api/local/tunnel/reset-tsnet`, `/api/local/tunnel/restart`, `/api/local/grants/revoke` |
 | human only | `X-WinUse-Console-Token: <console key>` and `X-WinUse-Local: 1`; the local bearer token is not accepted | `POST /api/local/control/takeover`, `/api/local/control/resume`, `/api/local/approvals/<ticket_id>`, `/api/local/settings` |
 
-Requests that give the AI more room are also refused while the server is sending mouse or keyboard input, and for 1.5 seconds after it, unless physical input came in between: resume, the end of a takeover, an approval and a change of settings. The first three answer `200` with `{"ok": false, "refused": "own_input", …}`, and an approval request goes on waiting; settings answer with a text in `errors` for each key. Stopping, taking over and denying are always possible.
+Requests that give the AI more room are also refused while the server is sending mouse or keyboard input, and for 1.5 seconds after it, unless physical input came in between: resume, the end of a takeover, an approval and a change of settings. The first three answer `200` with `{"ok": false, "refused": "own_input", …}`, and an approval request goes on waiting; settings answer with a text in `errors` for each key. Stopping, taking over, denying, and a change that does nothing but turn `control_guard.look_only` on are always possible.
 
 The console key is 32 random characters generated at each start and kept only in memory. It is printed only when `DESKUSE_PRINT_CONSOLE_KEY=1`. When the server opens the console itself (at start with `--open-ui`, or from the tray) it uses a one-time ticket valid for 60 seconds; `/ui/auth` stores the key in the browser tab's `sessionStorage` (no cookies). Anyone who can read `config.json` has the local bearer token and so the "console read" and "console write" levels. More: [security model](../concepts/security-model.md).
 
@@ -150,7 +150,7 @@ Returns `200` with `Mcp-Protocol-Version: 2025-03-26` (after the token check).
 
 ### `DELETE /mcp`
 
-Ends the session named in `Mcp-Session-Id`: `204`, or `404` if the ID is unknown. Without the header: `204`.
+Ends the session named in `Mcp-Session-Id` and takes back its calls that still run: `204`, or `404` if the ID is unknown or the session has ended already. Without the header: `204`.
 
 ## OAuth endpoints
 
@@ -237,13 +237,13 @@ Form-encoded body: `token`, optional `client_id`, `client_secret` (or HTTP Basic
 | Field | Meaning |
 | --- | --- |
 | `ok` | Always `true`. |
-| `service` | `deskuse-rs` |
+| `service` | `deskuse` |
 | `version` | Program version. |
 | `state` | Engine state, for example `ready` or `emergency_stopped`. |
 | `isolation_mode` | `host`, `vdesktop`, `sandbox` or `hyperv`. |
 | `public_url` | The public address, or `null`. |
 | `tunnel_provider` | Which tunnel is in use, or `null`. |
-| `tools_count` | Number of tools in `tools/list` (1 or 35 with all groups on). |
+| `tools_count` | Number of tools in `tools/list` (1, or 41 in the full list with all groups on). |
 
 ## Console API
 
@@ -253,27 +253,27 @@ The console page uses these routes. They are listed for completeness; they are n
 | --- | --- | --- |
 | `GET /ui/auth?ticket=<ticket>` | | Page that stores the console key and redirects to `/ui`. Missing, used or expired ticket: `403`. |
 | `POST /ui/auth` | `{"token": "<console key>"}` (JSON or form) | JSON: `{"ok": true}`; form: the sign-in page. Wrong key: `403`. |
-| `GET /api/local/status` | | `runtime` (state, isolation mode, locked window, public URL, tunnel provider and phase, latest observation, action count, yield reason, last 30 actions; `runtime.tunnel` has the status `message` in the server's UI language and, when the message comes from the translated texts, `message_i18n` with the same message in every compiled language), `pairing` (code and expiry), `mcp_url`, `pending_approvals`, `tools_count`, `autonomous_mode`, `compact_tool_mode`, `uptime_sec`, `autostart`, `ui_lang`, `version`, `last_mcp_request_sec`, `session_grant_ttl_sec`, `require_auth`, `require_pairing_code`, `guards_enabled`, `hotkey_registered`, `resumes_in_ms`, `resumes_after_ms`, `running`, `frames`. The fields are described below the table. |
+| `GET /api/local/status` | | `runtime` (state, isolation mode, locked window, public URL, tunnel provider and phase, latest observation, action count, yield reason, last 30 actions; `runtime.tunnel` has the status `message` in the server's UI language and, when the message comes from the translated texts, `message_i18n` with the same message in every compiled language), `pairing` (code and expiry), `mcp_url`, `pending_approvals`, `tools_count`, `autonomous_mode`, `compact_tool_mode`, `uptime_sec`, `autostart`, `ui_lang`, `version`, `last_mcp_request_sec`, `session_grant_ttl_sec`, `require_auth`, `require_pairing_code`, `look_only`, `guards_enabled`, `hotkey_registered`, `hotkey_at_work`, `asked_for`, `resumes_in_ms`, `resumes_after_ms`, `running`, `frames`. The fields are described below the table. |
 | `GET /api/local/autostart` | | Autostart status object (as printed by [`autostart`](./cli.md#autostart)). |
 | `POST /api/local/autostart` | `{"enabled": true}` | `{"ok": true, "autostart": {…}}`; `500` with `ok: false` if the registry write fails. |
 | `GET /api/local/latest-frame` | | The latest screenshot as JPEG or PNG bytes; `404` if there is none yet. |
 | `GET /api/local/events` | | `text/event-stream`, described [below](#events). |
 | `GET /api/local/frames/<observation_id>` | | That screenshot as the AI got it, masked, as JPEG or PNG bytes; `404` if it is not one of the last 24. |
 | `GET /api/local/actions?before=<id>&limit=<n>` | | `{"actions": […], "more": true}`: the newest first, at most `limit` of them (1 to 200, 50 by default), and only what was logged before the entry `before` when it is given. The server keeps 300. |
-| `GET /api/local/settings` | | `path` of the file, `fields` and, when the file is gone or cannot be read, `file_error` (the values are then those in force, and nothing can be changed). Each field has `key`, `group`, `kind`, `value`, `default`, where it applies `min`, `max` and `choices`, `live` (in force at once, not at the next start), `loosens` (the change that gives the AI more room: `on`, `off`, `any`, `lower`, or `lower_or_from_zero` for a wait where 0 means that it does not end), `locked_by` (`command_line` or `environment`) and `restart_pending`. |
-| `POST /api/local/settings` | `{"changes": {"<key>": <value>}}` | `{"ok": true, "applied": […], "restart_needed": […], "errors": {}}`. If one value is not valid, `ok` is `false`, `errors` says what is wrong with it, and nothing is written. A list can also be changed with `{"add": […], "remove": […]}` as its value, which leaves the other entries in the file alone. |
+| `GET /api/local/settings` | | `path` of the file, `fields` (24 of them) and, when the file is gone or cannot be read, `file_error` (the values are then those in force, and nothing can be changed but `control_guard.look_only`). Each field has `key`, `group`, `kind`, `value`, `default`, where it applies `min`, `max` and `choices`, `live` (in force at once, not at the next start), `loosens` (the change that gives the AI more room: `on`, `off`, `any`, `lower`, or `lower_or_from_zero` for a wait where 0 means that it does not end), `locked_by` (`command_line` or `environment`) and `restart_pending`. |
+| `POST /api/local/settings` | `{"changes": {"<key>": <value>}}` | `{"ok": true, "applied": […], "restart_needed": […], "errors": {}}`. If one value is not valid, `ok` is `false`, `errors` says what is wrong with it, and nothing is written. If the file cannot be written, `ok` is `false` too, and only `control_guard.look_only` holds, until the server ends; its text in `errors` says so. A list can also be changed with `{"add": […], "remove": […]}` as its value, which leaves the other entries in the file alone. Other DeskUse servers on this desktop are told as well; which settings reach them is described under [Configuration](./config.md#where-configuration-comes-from). |
 | `GET /api/local/diagnostics` | | Windows build, screens, guards, hotkeys, engine state, overlay settings, tunnel, times of the logged actions (median and 95th percentile) and the codes of the last errors. No window titles, paths, addresses or error texts. |
 | `GET /api/local/grants` | | `{"grants": [{"id", "scope", "tool", "granted_at", "expires_at"}]}` |
 | `POST /api/local/grants/revoke` | `{"id": "…"}` or `{"all": true}` | `{"ok": true, "revoked": 1}`; `ok` is `false` when there is no such grant. Any other body: `400`. |
 | `POST /api/local/pairing/rotate` | | The new pairing code and expiry. Also clears pairing lockouts. |
 | `POST /api/local/control/takeover` | `{"active": true}` | `{"ok": true, "state": "…"}`. Has no effect during an emergency stop. |
-| `POST /api/local/control/emergency-stop` | | `{"ok": true, "state": "…"}`. |
-| `POST /api/local/control/resume` | | `{"ok": true, "state": "…"}`. Clears an emergency stop, a human takeover and a human-yield pause. |
+| `POST /api/local/control/emergency-stop` | | `{"ok": true, "state": "…"}`. Stops every DeskUse server on this Windows desktop. |
+| `POST /api/local/control/resume` | | `{"ok": true, "state": "…"}`. Clears an emergency stop, a human takeover and a human-yield pause of this server. When the stop was one for all servers, the others that were stopped by it go on too. |
 | `POST /api/local/tunnel/reset-tsnet` | | Stops the tunnel, deletes `tsnet_state\`, and starts the bundled Tailscale sidecar with a new sign-in, whatever the configured tunnel mode. Returns `provider`, `phase`, `public_url`, `action_url`, `detail`. |
 | `POST /api/local/tunnel/restart` | | Restarts the configured tunnel. Same fields. |
 | `POST /api/local/approvals/<ticket_id>` | `{"decision": "approve_once" \| "approve_session" \| "deny", "feedback": "…"}` (`feedback` optional) | `{"ok": <ticket found>, "ticket_id": "…"}`. `feedback` of a denial is given to the AI. `approve_session` allows similar actions for `session_grant_ttl_sec` (600 s by default). Approvals exist only with strict approvals, which are off by default. |
 
-Fields of `GET /api/local/status` added for the redesigned console page. They are read-only; no route changes them.
+Some fields of `GET /api/local/status`:
 
 | Field | Meaning |
 | --- | --- |
@@ -283,13 +283,46 @@ Fields of `GET /api/local/status` added for the redesigned console page. They ar
 | `session_grant_ttl_sec` | `session_grant_ttl_sec` from `policy.yaml` (600 by default): how long an "allow similar" answer lasts. |
 | `require_auth` | `auth.require_auth` from `config.json`. |
 | `require_pairing_code` | `auth.require_pairing_code` from `config.json`. |
+| `look_only` | The AI may look, but not change anything (`control_guard.look_only`), as it holds now. |
 | `guards_enabled` | The guard thread runs (emergency-stop hotkeys, human-yield hooks, amber border); `false` with `serve --no-guards`. |
-| `hotkey_registered` | Whether Windows registered Ctrl+Alt+F12 for this process: `null` until the guard thread has tried, `false` when the guards are off, `control_guard.enable_global_hotkey` is `false`, or another program owns the key. |
+| `hotkey_registered` | `true` when Ctrl+Alt+F12 stops the AI at any time: Windows gave the hotkey to this server or to another DeskUse server on the desktop, which passes the stop on. `null` until the guard thread has tried. `false` when the guards are off, or when no DeskUse server has the key, because another program owns it or `control_guard.enable_global_hotkey` is `false`. |
+| `hotkey_at_work` | `true` when the input hooks look for Ctrl+Alt+F12 and Ctrl+Alt+Pause, so that the keys stop the AI while it works, whoever owns the hotkey. It needs the guards, `enable_global_hotkey` and `enable_human_yield`. |
+| `asked_for` | During a takeover that the AI asked for with `request_human`: what it needs the person to do. Otherwise `null`. |
 | `resumes_in_ms`, `resumes_after_ms` | While your own input has paused the AI: the time until it goes on by itself, and the whole wait. Otherwise `null`. |
 | `running` | The actions that run now, the oldest first: `id`, `action`, `elapsed_ms`, and when there is one `batch` (the ID of the batch it is a step of) and `target`. |
 | `frames` | The screenshots that can be read, the oldest first: `observation_id`, `image_size`, `capture_rect` (left, top, right, bottom in physical pixels), `elements`, `total_ms`, `mode`, `at`. |
 
-An entry of the action log has `target` when the call named one: the path, command, address or window as the action used it, at most 300 characters. Typed and written text is never in it, and a character that is pressed alone, without Ctrl, Alt or Win, is not named. `observation_id` names the screenshot the action returned.
+An entry of the action log (`runtime.recent_actions`, `GET /api/local/actions`, the event `action`) has these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Number of the entry in this run of the server. |
+| `timestamp`, `elapsed_ms` | When the action ended (RFC 3339), and how long the call took. |
+| `tool`, `action` | The tool that was called, and the short name of what it did, for example `click`. An entry that is not a tool call, such as a sign-in, has no `action`. |
+| `status`, `summary`, `detail` | `ok` or `error`; one line about it; the error message, or `null`. For a `hotkey` that presses a character alone, without Ctrl, Alt or Win, the line does not say which. |
+| `risk_level` | The policy level, for example `L1_LOW`, or `null` for an error. |
+| `batch` | The `id` of the batch it was a step of. Missing otherwise. |
+| `target` | What the call was about, as it named it: a path, command, address, control or window, at most 300 characters. For `launch_app` with its arguments. Typed and written text is never in it. Missing when the call named nothing. |
+| `in_window` | `true` when `target` is only the window in which it was done, and the call named nothing in it. Missing otherwise. |
+| `observation_id` | The screenshot the action returned. Missing when there was none. |
+| `phases` | Where the time went: a list of `name` and `ms`. The names are `check`, `approval` (waiting for an answer), `person` (waiting for the person), `turn` (waiting for another DeskUse server on the desktop), `focus`, `find`, `read`, `settle` (waiting for the screen to come to rest), `open` (waiting for the window of a program) and `screenshot`. Missing when there is none. |
+
+A request for approval, in `pending_approvals` and in the event `approval`, has these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `ticket_id` | For `POST /api/local/approvals/<ticket_id>`. |
+| `created_at`, `timeout_sec` | When it was asked (RFC 3339), and how long it waits for an answer. |
+| `tool_name`, `summary` | The tool, and the action in the words of the log. |
+| `said` | The action as a sentence for the person, in every compiled language: `{"en": "…", "ja": "…"}`. |
+| `quote` | The command, the script or the list of files, word by word. Missing when the action has none. |
+| `folder` | The folder in which a command runs. Missing otherwise. |
+| `reason` | Why the model wants it, in its own words. Empty when it gave no reason. |
+| `risk_rule`, `why` | The policy rule that asks, and its reason in every compiled language. `why` is missing for a rule without such a text. |
+| `target_process`, `target_window_title` | The program and the title of the window the action goes to. For a command, the program is the shell. `system` and an empty title when there is no window. |
+| `grant_scope_key` | What "allow similar" would cover, or `null` when it is not offered. |
+
+Characters that cannot be seen are made visible in these texts: control characters as a sign, others as `<U+202E>`.
 
 The console pages (`/ui`, `/ui/auth`, the consent page and the error page) are rendered in the server's UI language; their page titles start with `DeskUse · `. `/ui?lang=<tag>` gives the console page in another compiled language.
 
@@ -302,9 +335,9 @@ The console pages (`/ui`, `/ui/auth`, the consent page and the error page) are r
 | `snapshot` | `status`: the same object as `GET /api/local/status`. |
 | `started` | An action begins: `id`, `batch`, `action`, `target`. |
 | `action` | An action has ended: its entry in the action log. |
-| `cue` | What is drawn on the desktop now: the aim, a click, a drag, scrolling, a key chord, the number of typed characters. Never the typed text. |
+| `cue` | What is drawn on the desktop now: the aim, a click, a drag, scrolling, a key chord, the number of typed characters, a line of `notify`, a place that `point` shows. Never the typed text; a character that is pressed alone, without Ctrl, Alt or Win, counts as typed. |
 | `frame` | A new screenshot: an object as in `frames`. |
-| `state` | The control state: `state`, `reason`, `resumes_in_ms`, `resumes_after_ms`. |
+| `state` | The control state: `state` and `reason`, `look_only` when it is on, and, when they apply, `resumes_in_ms`, `resumes_after_ms` and `asked_for`. They mean the same as in the status. Sent again when the end of a pause has moved. |
 | `approval` | A request (`ticket`), or its answer (`ticket_id`, `decision`). |
 | `tunnel`, `pairing` | Empty: the tunnel or the pairing code has changed. Read the status again. |
 
@@ -319,10 +352,11 @@ A separate server started with [`deskuse guest-agent`](./cli.md#guest-agent) ins
 
 | Method | Path | Authentication | Purpose |
 | --- | --- | --- | --- |
-| GET | `/health` | none | `{"ok": true, "role": "guest_agent"}` |
+| GET | `/health` | none | `{"ok": true, "role": "guest_agent", "input": <n>}`. `input` tells the host which kinds of input the agent knows; agents up to 2.1.1 do not send it. |
 | POST | `/api/list_windows` | Bearer token | List windows in the guest. |
 | POST | `/api/observe` | Bearer token | Observe the guest screen. |
 | POST | `/api/click` | Bearer token | Click. |
+| POST | `/api/move` | Bearer token | Move the pointer. |
 | POST | `/api/type` | Bearer token | Type text. |
 | POST | `/api/hotkey` | Bearer token | Press keys. |
 | POST | `/api/scroll` | Bearer token | Scroll. |
@@ -332,7 +366,7 @@ A separate server started with [`deskuse guest-agent`](./cli.md#guest-agent) ins
 | POST | `/api/clipboard_read` | Bearer token | Read the clipboard. |
 | POST | `/api/clipboard_write` | Bearer token | Write the clipboard. |
 
-The token is `--token` or `isolation.guest_agent_token`. The agent does not start without one: an empty or blank `--token` stops it with an error before it listens, and an empty `guest_agent_token` in `config.json` is replaced with a new random value when the agent starts. A request is accepted only with `Authorization: Bearer <token>`. A wrong token gets `401` `{"error": "unauthorized"}`; a failed action gets `500` with `error`. The request and response bodies are internal to the host and guest and are not documented here.
+The token is `--token` or `isolation.guest_agent_token`. The agent does not start without one: an empty or blank `--token` stops it with an error before it listens, and an empty `guest_agent_token` in `config.json` is replaced with a new random value when the agent starts. A request is accepted only with `Authorization: Bearer <token>`. A wrong token gets `401` `{"error": "unauthorized"}`; an input request that cannot be read gets `400`, and a failed action gets `500`, both with `error`. The request and response bodies are internal to the host and guest and are not documented here.
 
 ## Related pages
 

@@ -157,6 +157,7 @@ The server looks into the named window, or into the one in front, and clicks the
 - **How names are compared.** Capitals, "..." at the end, the letter for the Alt key ("(S)", "&") and a shortcut behind the name do not matter. The exact name comes first, then the automation ID, then a whole word, then a part of a word, then what a field contains. Controls that can be used go before plain text, enabled ones before disabled ones, and for typing, fields before their labels. `exact: true` accepts only the whole name.
 - **Twins.** `role` limits the search to one kind of control (`button`, `link`, `field`, `checkbox`, `radio`, `combobox`, `tab`, `menuitem`, `item`, `slider`, `text`). `near` picks the one closest to another text, for example "Delete" near "Invoice 42". `nth` picks by number.
 - **Several fit equally well.** The call ends with `AMBIGUOUS` and lists them with their numbers. Nothing is clicked. When nothing fits, the error is `ELEMENT_NOT_FOUND`.
+- **Not there yet.** What the last action may still bring is waited for: a menu that opens, a dialog, the next page, a button that is still grey. That lasts until 2.5 seconds after the last action; without a recent action the answer comes at once.
 - **Out of sight.** A control that its program knows but does not show, for example further down in a list, is scrolled into view first. `scroll` with `find` turns the wheel until it comes up.
 - **Only in the pixels.** When no control says the words, the window is read with OCR and the words themselves are hit.
 
@@ -169,13 +170,13 @@ The checks for sensitive windows, password fields and the policy are the same as
 | `read` | The text of a window, of one control, or with `selection` of what is selected, also what is scrolled out of sight | 8,000 characters per call by default, at most 40,000. `offset` goes on from there, and a negative one counts from the end. A terminal is read from its end. |
 | `zoom` | A part of the screen in full resolution, enlarged up to three times | The image stays within `max_image_edge`. Coordinates in it can be used in the next call. |
 
-`read` asks the program in several ways and says in `method` which one worked: the document that UI Automation offers (`ui_automation`), the text that the main control tells Windows (`window_text`), what all controls say, row by row (`controls`), or the pixels (`ocr`). Only the last one needs the window in front, and it returns only what is visible.
+`read` asks the program in several ways and says in `method` which one worked: the document that UI Automation offers (`ui_automation`), the text that the main control tells Windows (`window_text`), what all controls say, row by row (`controls`; for one control, such as a label, what it says itself), or the pixels (`ocr`). Only the last one needs the window in front, and it returns only what is visible.
 
 Both hide what an observation hides. A sensitive window is refused, and while a sensitive dialog of a window is open, the text of that window as a whole is refused too. Both work on the desktop of this PC only, not in a guest.
 
 ## The screenshot after each action
 
-An action with the mouse, the keyboard or a window waits until the screen has come to rest, and then attaches a new screenshot with its own `observation_id`. The actions are `click`, `move`, `type`, `hotkey`, `scroll`, `drag`, `focus_window`, `launch_app`, `batch`, and the `window_control` actions `focus`, `maximize`, `restore` and `move_resize`. A `wait` for a control, a window or a change also returns one. The other `window_control` actions and a `wait` of a fixed time attach one only with `return_screenshot: true`; `return_screenshot: false` turns it off everywhere.
+An action with the mouse, the keyboard or a window waits until the screen has come to rest, and then attaches a new screenshot with its own `observation_id`. The actions are `click`, `move`, `type`, `hotkey`, `scroll`, `drag`, `focus_window`, `launch_app`, `batch`, and all `window_control` actions except `lock_target` and `unlock_target`. After `close`, it shows whether the program asks to save something. A `wait` for a control, a window or a change also returns one. A `wait` of a fixed time or for a file attaches one only with `return_screenshot: true`; `return_screenshot: false` turns it off everywhere.
 
 **When the screen is at rest.** The server watches the changes that Windows reports:
 
@@ -186,7 +187,7 @@ An action with the mouse, the keyboard or a window waits until the screen has co
 
 `wait_after_ms` waits for exactly that time instead (at most 3,000). Where changes cannot be watched, for example in a guest, the wait is a fixed 0.18 seconds.
 
-**What the answer says.** `screen` tells whether anything changed (`changed`), where (`area`, in pixels of the picture), and how long the server waited. `hit` names the type and the name of the control that was used, and says when it is disabled.
+**What the answer says.** `screen` tells whether anything changed (`changed`), where (`area`, in pixels of the picture), and how long the server waited. When the change was on another monitor than the picture, `area` is left out and `note` says so. `hit` names the type and the name of the control that was used, and says when it is disabled.
 
 **What it shows.** This screenshot is lighter than `observe`:
 

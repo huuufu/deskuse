@@ -45,7 +45,7 @@ Anthropic's [computer use tool](https://platform.claude.com/docs/en/agents-and-t
 
 ## What an MCP server adds
 
-- **One server for several clients.** The same DeskUse install works with Claude Code, Cursor, Codex, VS Code, Gemini CLI, Antigravity, Cline and other MCP clients. You can change AI clients without changing how the PC is controlled. None of these setups has been tested end to end yet; each follows the vendor's documentation.
+- **One program for several clients.** The same DeskUse install works with Claude Code, Cursor, Codex, VS Code, Gemini CLI, Antigravity, Cline and other MCP clients. You can change AI clients without changing how the PC is controlled. None of these setups has been tested end to end yet; each follows the vendor's documentation.
 - **A remote endpoint.** Hosted apps that accept custom MCP servers (the Gemini app's custom apps, claude.ai's custom connectors) can reach your PC over HTTPS. DeskUse bundles a way to get a public address through Tailscale Funnel (a Tailscale account is needed) and protects new clients with OAuth and a pairing code. Neither hosted flow has been tested end to end yet, and the Gemini app limits who can add custom apps.
 - **More than the GUI in one tool.** Shell sessions, file tools, Excel, Word, PDF and CSV reading, and creating new `.xlsx` and `.docx` files sit next to the mouse and keyboard, so the model does not have to click through a GUI for every step.
 - **Rules you can read and change.** The policy is a file on your PC. You can see which actions are rated high risk, add your own words and apps, and see which rules are always on. The rules are text patterns, not a sandbox.

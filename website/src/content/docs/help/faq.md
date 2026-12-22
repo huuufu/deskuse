@@ -35,7 +35,7 @@ Yes, through the Gemini app's custom MCP apps — Google's own built-in Gemini C
 
 ### Can Claude, Cursor or Codex control my Windows PC?
 
-Yes: add DeskUse to the client's MCP configuration, and the client starts it on your PC over stdio. No account, tunnel or open port is needed for this. The server's stdio JSON-RPC 2.0 handshake and tool listing were verified locally on Windows 11 (2026-12-07), while each third-party client's config snippet follows the vendor's documented format and is marked untested until someone records a run. See the [Quick start](../start/quickstart.md) and [Connect your AI client](../clients/index.md).
+Yes: add DeskUse to the client's MCP configuration, and the client starts it on your PC over stdio. No account, tunnel or open port is needed for this. Several clients can use DeskUse side by side; only one of them at a time uses the mouse and the keyboard. The server's stdio JSON-RPC 2.0 handshake and tool listing were verified locally on Windows 11 (2026-12-07), while each third-party client's config snippet follows the vendor's documented format and is marked untested until someone records a run. See the [Quick start](../start/quickstart.md) and [Connect your AI client](../clients/index.md).
 
 ### Why does my AI client see only one tool?
 
@@ -57,15 +57,15 @@ Built-in computer use works only inside its own app, while DeskUse is one separa
 
 ### Is it safe to let an AI control my PC?
 
-It runs real actions on your real PC with the rights of your Windows account, and approval prompts are off by default, so the risk depends on the setup you choose. A short list of destructive actions is always denied, but those rules match text patterns and are not a sandbox. Turn on strict approvals in HTTP mode while you learn the tool, close sensitive windows, and for a real boundary run it in a VM or a separate Windows account. See the [Security model](../concepts/security-model.md).
+It runs real actions on your real PC with the rights of your Windows account, and approval prompts are off by default, so the risk depends on the setup you choose. A short list of destructive actions is always denied, but those rules match text patterns and are not a sandbox. Turn on strict approvals while you learn the tool, close sensitive windows, and for a real boundary run it in a VM or a separate Windows account. See the [Security model](../concepts/security-model.md).
 
 ### What does it do without asking me?
 
-By default it runs everything except a short always-denied list without asking you, including high-risk actions such as clicking "Delete", typing into a terminal or running `Remove-Item`. Start the server with `--strict-approvals` to be asked before high-risk actions; file writes and ordinary shell commands still never ask. Formatting a disk, writing under `C:\Windows` with the file tools and touching password managers are always denied. See [What runs without asking](../concepts/security-model.md#what-runs-without-asking).
+By default it runs everything except a short always-denied list without asking you, including high-risk actions such as clicking "Delete", typing into a terminal or running `Remove-Item`. Start the server with `--strict-approvals` to be asked before high-risk actions, in a Windows dialog or in the console; file writes and ordinary shell commands still never ask. Formatting a disk, writing under `C:\Windows` with the file tools and touching password managers are always denied. See [What runs without asking](../concepts/security-model.md#what-runs-without-asking).
 
 ### How do I stop it?
 
-Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>, or use **Emergency stop** in the local console or tray menu, and every action except a status check is refused until you press **Resume**. To interrupt it for a moment, move the mouse while it clicks or types: it lets go at once, and a pill at the top of the screen offers **Resume** and **Stop**. The hotkey can fail if another program already owns it, so test it once. See [Staying in control](../concepts/human-control.md).
+Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>, or choose **Stop** in the local console or **Emergency stop** in the tray menu. Every app that uses DeskUse on this desktop is stopped, and every action except a status check is refused until you press **Resume**. To interrupt it for a moment, move the mouse while it clicks or types: it lets go at once, and a pill at the top of the screen offers **Resume** and **Stop**. While another program owns the hotkey, it stops the AI only while the AI is at work, so test it once. See [Staying in control](../concepts/human-control.md).
 
 ### What happens when I touch the mouse while the AI works?
 
@@ -77,7 +77,7 @@ It is a drawing that shows where the AI acts. It belongs to the live overlay, to
 
 ### Can the AI look at my screen without touching anything?
 
-Yes: set `look_only` to `true` in the `control_guard` section of `config.json` and restart the server. The AI can then look, read and point something out to you, and every click, key press, window change and program start is refused. Shell, file and browser actions are not covered; turn them off separately if you want none of them. See [Look only](../concepts/human-control.md#look-only).
+Yes: turn on **Look, but do not touch** in the tray menu or in the **Settings** view of the console. The AI can then look at the screen, read files, documents and web pages, and point something out to you, but it changes nothing: no mouse, no keyboard, no windows, no programs, no commands, no files, nothing in the browser. It holds at once, for every app that uses DeskUse on this desktop. Without a tray icon, set `look_only` to `true` in the `control_guard` section of `config.json` and restart the apps that use DeskUse. See [Look only](../concepts/human-control.md#look-only).
 
 ### What is sent to the AI provider?
 

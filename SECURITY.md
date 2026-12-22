@@ -142,8 +142,9 @@ set `"autonomous_mode": false` in `config.json`, to get an approval prompt (a
 native Windows dialog and a card with a countdown in the Console) for every L3
 action. Further limits of the approval flow:
 
-- In stdio mode (`serve --stdio`) there is no dialog and no Console, so with
-  strict approvals every L3 action times out and is denied.
+- A server that an app started in stdio mode (`serve --stdio`) has no Console;
+  it asks in the Windows dialog. With `--no-native-dialog` it has no place to
+  answer, so every L3 action times out and is denied.
 - The native dialog can only allow once or deny. "Allow similar for 10 minutes"
   is available in the Console only. Such a grant covers every action of the
   same kind, not only the one shown; for a shell command, every later command
@@ -158,21 +159,33 @@ action. Further limits of the approval flow:
   with no "allow similar". With strict approvals, on the host desktop, Enter
   and Space are rated by the control that has the keyboard focus, like a click
   on it.
+- The prompt says in the language of the interface what is going to happen: the
+  control, the shortcut and how often it is pressed, the keys that are held
+  during a click, the field a text goes into, the button that Enter or Space
+  presses, and the name a control has now if that name is why DeskUse asks and
+  the AI saw another one. For a shell command it shows the shell, the folder and
+  the command. Characters that cannot be seen are made visible: one that turns
+  the writing direction around appears as `<U+202E>`.
 - The prompt shows the whole shell command up to 6,000 characters; a longer one
   is shown with its first 4,000 and last 1,500 characters and cannot be
   answered with "allow similar". The native dialog shows up to 900 characters
-  (both ends) and says that the Console shows the whole text.
-- A Yes on the native dialog given while the server is sending mouse or
+  (both ends) and says that the Console shows the whole text, or, without a
+  Console, that you can deny and ask the AI for it.
+- A shortcut from the high-risk list (Alt+F4 and others) is pressed only once per
+  call.
+- "Allow once" on the native dialog given while the server is sending mouse or
   keyboard input, or within 1.5 seconds after it with no physical input in
-  between, counts as No. In the Console the server refuses an approval in the
+  between, counts as "Deny". In the Console the server refuses an approval in the
   same case, and the request goes on waiting. The approving buttons there do
   not react for 0.8 seconds after a card appears or goes away, and the keyboard
   focus never moves to one of them by itself. A denial is always taken.
 - An emergency stop or a human takeover also denies every request that is
   still waiting for an answer (`APPROVAL_DENIED`), and an answer given later
-  for such a request is ignored. A native dialog that was open at that moment
-  stays on screen; its answer has no effect.
-- The prompt shows the reason text supplied by the model.
+  for such a request is ignored. The native dialog closes by itself then, and also
+  when the request was answered in the Console, the client took the call back or
+  the time is over.
+- The prompt shows the reason text supplied by the model, and says that it is the
+  model's.
 - **Strict mode does not cover L2.** Creating, overwriting or editing files with
   the file and document tools, and shell commands that match no high-risk
   pattern (running a script, `Copy-Item`, `Invoke-WebRequest`, `git push`),
@@ -329,17 +342,22 @@ sends input and for 1.5 seconds after it, unless physical input followed. See
 ### Keeping the person in control
 
 - **Emergency stop:** Ctrl+Alt+F12 or Ctrl+Alt+Pause, or the button in the
-  status pill, the Console or the tray. It ends the action that is under way,
+  Console, the tray or the status pill. It ends the action that is under way,
   kills the shell sessions and tracked processes started by the AI (programs
   outside the allow-list, scripts and interpreters), denies requests that are
   waiting for approval, ends every "allow similar" grant and refuses every tool
-  except `desktop_status` until you resume. If another program already owns the
-  hotkeys, or they are turned off, registration fails: the Console and the
-  startup output then say that the hotkey is not active, and only the buttons
-  work. Apps launched from the allow-list and opened URLs are not closed.
+  except `desktop_status` until you resume. The hotkeys, the Console and the tray
+  stop every DeskUse server on this Windows desktop, also those that other apps
+  started in stdio mode; the button in the pill stops only the server it belongs
+  to. A server that starts during such a stop is stopped, too. If another program
+  owns the hotkeys, they work only while the AI is at work and for a minute
+  after; if they are turned off, only the buttons work. The Console and the
+  startup output say which of these is the case. Apps launched from the
+  allow-list and opened URLs are not closed.
 - **Human takeover:** Pause in the Console, Pause AI in the tray, or the model
   asking for a person, refuses every action until you resume. It ends the same
-  sessions, programs, waiting requests and grants as an emergency stop.
+  sessions, programs, waiting requests and grants as an emergency stop. It holds
+  only the server it was given to, not those that other apps started.
 - **Human yield:** physical mouse or keyboard input during an AI input action
   ends the action and pauses the AI. The pause ends by itself after 10 seconds
   without input (`control_guard.resume_after_idle_sec`; 0 turns that off), and
@@ -351,9 +369,24 @@ sends input and for 1.5 seconds after it, unless physical input followed. See
   Input injected by other software does not count unless
   `control_guard.count_remote_input` is on, and never as a sign that a person is
   at the PC.
-- **Look only:** `control_guard.look_only` refuses input, window changes,
-  program starts and clipboard writes. It does not cover the shell, file,
-  document, browser and Chrome extension tools.
+- **Look only:** `control_guard.look_only` refuses everything that changes
+  something: input, window changes, program starts, clipboard writes, shell
+  commands, file and document writes, `browser_navigate` and the Chrome
+  extension tools that act. A tool that is not on the list of reading tools is
+  refused. Turned on in the Console or the tray, it holds at once for every
+  DeskUse server on the desktop, also when `config.json` cannot be written; a
+  server that starts later goes by its own `config.json`. Turning it off is
+  refused while the server sends input and for 1.5 seconds after it, unless
+  physical input followed. Commands that already run go on.
+- **Several servers on one desktop:** each app that uses DeskUse in stdio mode has
+  a server of its own. Only one of them at a time uses the mouse, the keyboard,
+  windows or the clipboard; the others wait up to 45 seconds and then fail
+  without having done anything. The servers tell each other about a stop, a
+  resume, look only and changed settings with window messages. A stop and look
+  only are believed whoever sends them, because they only hold the AI back. A
+  resume and changed settings count only when the sender is a DeskUse server that
+  runs from the same file and confirms that it has said so; for settings the
+  receiver reads `config.json` itself.
 - **Live overlay:** a drawn pointer, lit screen edges and a status pill show
   what the AI does on the desktop and who is in control. The pill has Resume
   and Stop while you are in control, also in stdio mode, where there is no
@@ -370,9 +403,14 @@ sends input and for 1.5 seconds after it, unless physical input followed. See
   is not undone.
 - The input hooks that notice a person see every key press and mouse movement
   of the PC while they are installed. They note the time and the kind of an
-  event, not the key. They are installed when the AI begins to work with the
-  desktop and removed after a minute without such an action.
-- `--no-guards` turns off the hotkeys, human yield and the overlay.
+  event. A key is only compared with those of the emergency stop, and none is
+  kept. The hooks pass events on, except a small movement of the mouse that would
+  divert a click the server is sending at that moment. They are installed when
+  the AI begins to use the mouse or the keyboard (or does anything at all, if
+  another program owns the emergency-stop hotkey) and removed after a minute
+  without such an action.
+- `--no-guards` turns off the hotkeys, human yield and the overlay, and cuts the
+  server off from what the other servers are told.
 
 ### Redaction and sensitive windows
 
@@ -577,12 +615,14 @@ item is removed when its fix is merged, and the fix is recorded in
 - Approval prompts are off by default.
 - File and document writes, and shell commands that match no high-risk
   pattern, never ask for approval, even with `--strict-approvals`.
-- In stdio mode nothing can show a prompt, so it cannot be answered: every L3
-  action waits 60 seconds and is denied.
-- The approval prompt for typing shows only the number of characters to be
-  typed and the `press_enter` flag, not the text; a line break inside the text
-  also presses Enter and is not shown. Every prompt shows the reason text written by the model
-  and no screenshot of the target.
+- In stdio mode only the Windows dialog can ask. Started with
+  `--no-native-dialog`, such a server denies every L3 action after 60 seconds.
+- The approval prompt for typing shows the number of characters, the field if it
+  is known, and whether Enter is pressed after it, not the text; a line break
+  inside the text also presses Enter and is not shown. The reason text is written
+  by the model and may be wrong. The Windows dialog shows no picture of the
+  target; the Console marks the place on the last picture the AI took, which can
+  be older than the request.
 - "Allow similar" still covers the same command with other arguments (for
   example the same delete command on another path).
 - With shell tools enabled, strict approvals are still not a containment
@@ -599,6 +639,36 @@ item is removed when its fix is merged, and the fix is recorded in
   window checks for GUI actions (sensitive windows, terminal and messaging
   programs, the server's own windows, occlusion, the focused-control checks)
   do not run.
+
+**Stopping and taking over**
+
+- A program with the same rights as you can do what you can do. It can press
+  Resume, answer an approval prompt, change `config.json`, end the server, or
+  keep the lock with which the servers take turns so that every AI has to wait.
+  This holds for a program that the AI has started, too.
+- A human takeover and a pause caused by your input hold one server only. The AI
+  of another app can go on, and can see the screen while you type a password.
+  Only the emergency stop and look only reach all of them.
+- An emergency stop does not reach a server started with `--no-guards`, one of
+  version 2.1.1 or earlier, or one in another Windows session.
+- The checks that keep the AI from giving control back to itself know the input
+  of their own server. The Console, the approval dialog and the buttons of the
+  pill are also refused as targets for the AI of every other server, by their
+  title. The notification-area icon and its menu are not: with several AI apps
+  at work, the AI of one could open the menu of another server there and choose
+  "Resume AI control". This follows from the code; it has not been tried.
+- While another program owns Ctrl+Alt+F12, the keys are seen by the input hooks
+  only. They do not work then while a window of a program that runs as
+  administrator is in front, or with human yield turned off.
+- The hooks do not see your input in a window that runs as administrator, unless
+  DeskUse does, too. A pause goes on while such a window is in front and used.
+- A resume is accepted from a process that runs the same `deskuse.exe` file. The
+  check compares the path of the file; it does not verify what is loaded into
+  the process.
+- A Windows call that is already running is not interrupted. The stop takes
+  effect at the next check, and what was done is not undone.
+- Look only does not keep data on the PC: screenshots and texts still go to the
+  AI client, and `browser_scrape` still fetches web addresses the AI chooses.
 
 **Deny rules**
 
@@ -647,8 +717,6 @@ item is removed when its fix is merged, and the fix is recorded in
   password fields unmasked.
 - Chromium pages with a coarse accessibility tree can hide a password field
   from the probes that look for it before typing.
-- Input of the person in a window that runs as administrator is not seen by the
-  input hooks. The pause goes on while such a window is in front and used.
 - A `policy.yaml` that already exists in the data folder is not rewritten. On
   load the server adds back only the shipped entries of `blocked_processes`,
   `deny_text_patterns`, `protected_path_prefixes`,

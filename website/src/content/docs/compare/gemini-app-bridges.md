@@ -53,7 +53,7 @@ The Gemini app can call your own MCP server as a **custom app**, by its HTTPS ad
 
 - **It controls the desktop.** Screenshots with numbered marks, the UI Automation tree, offline OCR, and mouse and keyboard input, so Gemini can operate Windows applications, not only files and commands. No other project in this group lists that in its README.
 - **A tunnel in the box.** The Tailscale Funnel sidecar ships with the release, so you do not install the Tailscale client. You still need a Tailscale account, a one-time sign-in and Funnel enabled.
-- **Rules that always deny, and an emergency stop.** Destructive commands and protected paths are refused in every mode, and <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> makes the server refuse every action except a status check (if no other program has taken that hotkey). The rules are text patterns, not a sandbox.
+- **Rules that always deny, and an emergency stop.** Destructive commands and protected paths are refused in every mode, and <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> makes the server refuse every action except a status check (if another program has taken that hotkey, only while the AI is at work). The rules are text patterns, not a sandbox.
 
 ## Open questions that affect every bridge
 

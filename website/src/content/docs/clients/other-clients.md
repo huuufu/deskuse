@@ -48,7 +48,8 @@ Optional arguments:
 | --- | --- | --- |
 | `--full-tools` | after `--stdio` | List 41 tools (`deskuse` plus 40 fine-grained ones) instead of `deskuse` alone. See [Tool reference](../reference/tools.md) |
 | `--config <path>` | before `serve` | Use another `config.json`. Its folder then also holds `policy.yaml` and the other state files, unless the file says otherwise |
-| `--strict-approvals` | after `--stdio` | Turns approvals on, but in stdio mode nothing can show the question: every high-risk action fails with `APPROVAL_TIMEOUT` after 60 seconds |
+| `--strict-approvals` | after `--stdio` | Turns approvals on: a Windows dialog on the PC asks before each high-risk action. Without an answer it fails with `APPROVAL_TIMEOUT` after 60 seconds |
+| `--no-native-dialog` | after `--stdio` | No Windows dialog. With `--strict-approvals`, every high-risk action is then denied when the time is over |
 | `--no-guards` | after `--stdio` | Turns off the emergency-stop hotkeys, the pause when you touch the mouse or keyboard, and the live overlay. Not recommended |
 
 With `--config`, the arguments look like this:
@@ -59,7 +60,7 @@ With `--config`, the arguments look like this:
 }
 ```
 
-Read [Limits of stdio mode](./index.md#limits-of-stdio-mode) before you rely on stdio: there is no console, no tray and no way to answer approval prompts; the pill at the top of the screen is the only place to resume. Full flag list: [Command-line reference](../reference/cli.md).
+Read [Limits of stdio mode](./index.md#limits-of-stdio-mode) before you rely on stdio: there is no console and no tray; you resume in the pill at the top of the screen and answer approval questions in a Windows dialog. Full flag list: [Command-line reference](../reference/cli.md).
 
 ## Streamable HTTP
 
@@ -106,7 +107,7 @@ A client on the same PC can call `http://127.0.0.1:18765/mcp` with a fixed beare
 
 The token is accepted only on a direct loopback connection: from `127.0.0.1`, `localhost` or `::1`, with a loopback `Host` header and no proxy headers such as `X-Forwarded-For`. It does not work through the bundled Tailscale sidecar; whether it is also refused through other tunnels has not been tested ([details](../guides/remote-access.md#what-gets-exposed)).
 
-Unlike stdio, this mode has the console and the tray, so you can resume after an emergency stop and answer approval prompts if you start the server with `--strict-approvals`. The token is stored in plain text, and any program running under your Windows account can read it and call the server. See [Security model](../concepts/security-model.md).
+Unlike stdio, this mode has the console and the tray, so you can also resume and answer approval prompts there, watch what the AI does and change settings. The token is stored in plain text, and any program running under your Windows account can read it and call the server. See [Security model](../concepts/security-model.md).
 
 ## What a client must support
 

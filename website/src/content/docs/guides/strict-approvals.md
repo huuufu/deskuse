@@ -32,8 +32,8 @@ The `Approvals` line of the startup banner and **Approvals** in the **Diagnostic
 
 Keep the other keys in the file as they are; the example shows only the key to change. `config.json` is read once at start, so restart the server after editing it. The `.vbs` and `.bat` launchers and autostart do not pass `--strict-approvals`; use the `config.json` setting if you start the server that way.
 
-:::caution[Use HTTP mode to answer prompts]
-Prompts are shown only by a server running in HTTP mode (the console and the native dialog). A server started with `serve --stdio` has neither, so with strict approvals every high-risk action waits 60 seconds and fails with `APPROVAL_TIMEOUT`. The status pill at the top of the screen says that an approval is waiting, but it has no buttons for it. See the [stdio limits](../clients/index.md#limits-of-stdio-mode).
+:::note[Where the question appears]
+A server that you start yourself (HTTP mode) asks in a Windows dialog and in the console. A server that an app starts with `serve --stdio` has no console and asks in the Windows dialog; add `--strict-approvals` after `--stdio` in the configuration of the app, or use the `config.json` setting. With `--no-native-dialog` the dialog is left out: over stdio there is then no place to answer, and every high-risk action fails with `APPROVAL_TIMEOUT` after 60 seconds. The status pill at the top of the screen says that an approval is waiting, but it has no buttons for it.
 :::
 
 ## What asks you
@@ -44,7 +44,7 @@ With strict approvals on, these actions wait for you. The full list of rules is 
 - Clicking a control whose name or automation ID matches a risk keyword in English, Japanese or Chinese, such as Pay, Checkout, Transfer, Delete, Uninstall, Send, Publish, Approve, or a short name that starts with Buy, Donate, Submit, Post, Remove, Discard or Install. The short-name words are in the `policy.yaml` of new installations only: a file written by an older version keeps its old list ([customize the policy](./customize-policy.md#add-risk-keywords-in-your-language)).
 - Pressing Enter or Space (alone or in any key combination) while such a control has the keyboard focus, typing a line break or `press_enter` into a field whose name matches, or a `type` call aimed at such a button. Space in a text field only types a space and does not ask. When the server cannot find out which control has the focus, Enter and Space ask too. In `sandbox` and `hyperv` mode Enter and Space are not rated this way.
 - Pressing Enter (or Ctrl+Enter, Alt+S) to send in a chat or mail app, recognized by its program name. A line break inside typed text is not covered by this rule.
-- The hotkeys Alt+F4, Shift+Delete, Win+R, Win+X, Ctrl+Alt+Delete and Ctrl+Shift+Escape.
+- The hotkeys Alt+F4, Shift+Delete, Win+R, Win+X, Ctrl+Alt+Delete and Ctrl+Shift+Escape. Such a hotkey is pressed only once per call, also when approvals are off: a `repeat` above 1 fails with `INVALID_PARAMS`.
 - Closing any window. Moving, resizing and arranging windows does not ask.
 - Starting an app that is not on the allow-list, a script interpreter with a command, a script, installer or shortcut file, a loopback address, or an allow-listed app with risky arguments. Navigating Chrome to a loopback address with `browser_navigate`.
 - Shell commands that delete, move or overwrite files (also through the .NET file API, `robocopy /MIR`, Python or Node delete calls, `git clean`), change the registry or services, stop processes, change firewall or file permissions, uninstall software, force-push or hard-reset a git repository, pipe a download into a shell, or use `Invoke-Expression`.
@@ -67,17 +67,30 @@ If you need a stricter boundary than this, run the server in a VM or a separate 
 
 ## How you answer
 
-The console card, in the **Approvals** view, says in the language of the page what the AI wants to do and why DeskUse asks. It also shows the target program, the window title when there is one, the reason text written by the model and a countdown (for example **Denied in 45 s**). **Details** has the names of the tool and the rule and the summary as the server wrote it. For an action on the desktop it also marks the place the AI wants to use on the last picture the AI took. When several requests wait, the card shows one of them and the others are listed next to it. The native dialog shows the summary, the reason and the rule. For a shell command, the summary is the whole command up to 6,000 characters (also the pending input line of `shell_input` and the arguments of `launch_app`); the working folder and the shell that `shell_start` uses are not shown. The console card wraps it and scrolls when it is long. A longer command is shown with its first 4,000 and last 1,500 characters and a line that says how many are left out. The native dialog cannot scroll: it shows up to 900 characters, else the first 600 and the last 250 with a note that the console shows the whole text. Two places can answer; the first answer wins.
+The question is a sentence in the language of the dialog or the page, for example "Click “Delete”" or "Run a PowerShell command in C:\Projects", with the reason why DeskUse asks. A command, a script or a list of files follows word by word. The question also says:
+
+- in which folder and in which shell a command runs;
+- which button Enter or Space would press, and how often a hotkey is pressed;
+- which field a text goes into, and whether Enter is pressed after it;
+- which keys are held during a click;
+- what a control is called now, if DeskUse asks because of that name and the AI saw another one.
+
+Characters that cannot be seen are made visible: a NUL as a sign, others with their number, such as `<U+202E>`, which can turn a file name around.
+
+The console card, in the **Approvals** view, and the Windows dialog show the same question, the window it is about, the reason text written by the model and the time that is left (for example **Denied in 45 s**). **Details** has the name of the rule, and in the console also the name of the tool and the summary as the server wrote it. For an action on the desktop the console also marks the place the AI wants to use on the last picture the AI took. When several requests wait, the card shows one of them and the others are listed next to it.
+
+A shell command is shown whole up to 6,000 characters (also the pending input line of `shell_input` and the arguments of `launch_app`). The console card wraps it and scrolls when it is long. A longer command is shown with its first 4,000 and last 1,500 characters and a line that says how many are left out. The dialog cannot scroll: it shows up to 900 characters, else the first 600 and the last 250 with a note. In HTTP mode the console shows the whole text; over stdio, deny and ask the AI for it if you want to read it first. Where there are two places to answer, the first answer wins.
 
 | Where | Choices | Notes |
 | --- | --- | --- |
-| Native Windows dialog | **Yes**: allow once. **No**, Esc or closing the dialog: deny | System-modal, always on top, No is the default button. Not shown with `--no-native-dialog`. A **Yes** given while the server is sending mouse or keyboard input, or within 1.5 seconds after it with no physical input from you in between, counts as **No**. |
+| Windows dialog | **Allow once**; **Deny**. Enter, Esc and closing the dialog deny, too | Always on top, with a bar for the time left. It closes by itself when the question was answered in the console, when the client took the call back, and when the time is up. Not shown with `--no-native-dialog`. An **Allow once** given while the server is sending mouse or keyboard input, or within 1.5 seconds after it with no physical input from you in between, counts as **Deny**. |
 | Local console card | **Allow once**; **Allow similar for 10 min** (only for actions that can get a grant); **Deny** | The console must be open in a browser on the same PC. For 0.8 seconds after a card appears or goes away, **Allow once** and **Allow similar for 10 min** do not react and are dimmed; **Deny** always works. When you answer a card, the keyboard focus moves to the text of the next request, never to a button. An approval given while the server is sending mouse or keyboard input, or within 1.5 seconds after it with no physical input from you in between, is refused and the request goes on waiting: press again. With a denial you can tell the AI why. |
 
-- No answer within 60 seconds (`default_approval_timeout_sec` in `policy.yaml`): the action is denied with `APPROVAL_TIMEOUT`. If you answer the dialog after that, the answer has no effect.
+- No answer within 60 seconds (`default_approval_timeout_sec` in `policy.yaml`): the action is denied with `APPROVAL_TIMEOUT`.
 - Deny: the model receives `APPROVAL_DENIED`.
-- An emergency stop or a pause (**Pause AI**, or the AI asking for your help) denies every open prompt at once with `APPROVAL_DENIED`, and an answer to it given later is ignored. A native dialog that is still on screen stays there, but its answer has no effect. A pause because you used the mouse or keyboard does not end prompts.
-- When the client takes the call back while you decide, the card goes away. A native dialog stays on screen, but its answer has no effect.
+- An emergency stop or a pause (**Pause** in the console, **Pause AI** in the tray, or the AI asking for your help) denies every open prompt at once with `APPROVAL_DENIED`; the dialog closes. A pause because you used the mouse or keyboard does not end prompts.
+- When the client takes the call back while you decide, the card and the dialog go away.
+- While a question about the mouse, the keyboard, a window or the clipboard is open, other apps that use DeskUse on this desktop wait with theirs. After 45 seconds their call fails with `TIMEOUT`.
 - After an approval, the server checks again for an emergency stop or takeover, and looks at the target again. If another control or window is there now, nothing is done, and the call ends with `STALE_ELEMENT`.
 
 ### "Allow similar for 10 minutes"
@@ -92,12 +105,12 @@ Some actions never get a grant, and their card has no "allow similar" button: a 
 
 ## Limits
 
-- **stdio mode cannot answer.** There is no console and no dialog, so every L3 action times out after 60 seconds, and later tool calls wait until then ([stdio limits](../clients/index.md#limits-of-stdio-mode)).
+- **No "allow similar" over stdio.** A server that an app started has no console, and the dialog allows one action at a time. Later tool calls of that app wait until you have answered or the time is up ([stdio limits](../clients/index.md#limits-of-stdio-mode)).
 - **Not a boundary against the model.** With the shell tools enabled, strict approvals are still not a containment boundary. Shell commands that send input are recognized by their text, so a renamed copy of a program, a script file or a call assembled at run time is not recognized, and a program the model starts can still answer an approval prompt or operate a protected window. Strict approvals guard against mistakes and against a model that follows your instructions. When they must hold against a model that works against you, run the server in a VM ([run it in a VM](./run-in-a-vm.md)); turning the shell tools off (`"enable_shell": false` under `system_tools` in `config.json`) removes only the shell tools.
-- **The reason text comes from the model.** It describes what the model says it is doing, which may be wrong or written by a prompt injection. Read the summary and the target program, not only the reason.
-- **What the summary leaves out.** For typing, the summary gives only the number of characters and the `press_enter` flag, not the text; a line break inside the text also presses Enter and is not shown. A shell command longer than 6,000 characters is shown with its beginning and end only, and the native dialog shows at most 900 characters: answer long commands in the console. **Allow similar for 10 min** given on a shell command also covers the same command with other arguments.
-- **The dialog has no picture.** The native dialog shows no screenshot of the target, no countdown and no window title; the console card shows all three. Its picture is the last one the AI took, so the screen may have changed since.
-- **The dialog can only allow once.** The native dialog has only Yes (allow once) and No (deny). To allow similar actions for 10 minutes, answer in the console, which offers that button only for actions that can get a grant.
+- **The reason text comes from the model.** It describes what the model says it is doing, which may be wrong or written by a prompt injection. Read the question and the target window, not only the reason.
+- **What the question leaves out.** For typing, it gives the number of characters, the field and whether Enter is pressed at the end, but not the text; a line break inside the text also presses Enter and is not shown. For a drag, it gives the two ends, but not the points in between or the keys that are held. A shell command longer than 6,000 characters is shown with its beginning and end only, and the dialog shows at most 900 characters: answer long commands in the console. **Allow similar for 10 min** given on a shell command also covers the same command with other arguments.
+- **The dialog has no picture.** Only the console card marks the target on a picture. It is the last one the AI took, so the screen may have changed since.
+- **The dialog can only allow once.** It has only **Allow once** and **Deny**. To allow similar actions for 10 minutes, answer in the console, which offers that button only for actions that can get a grant.
 - **Not a sandbox.** Strict approvals ask about a list of known risky actions. They do not limit what an approved program does after it starts.
 
 ## When to use it

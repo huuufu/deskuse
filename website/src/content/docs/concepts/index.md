@@ -25,10 +25,10 @@ An observation combines a **screenshot**, the **UI Automation tree** (Windows' o
 | OAuth 2.1 with PKCE and a 6-digit pairing code for remote clients | on |
 | Rules that always deny: a pattern-based list of destructive commands and protected paths (not a sandbox), clicking a password field or typing into one (the field the call targets, or the focused control when the call has no target), acting on sensitive windows | on |
 | Scrubbing of known secret formats in text; black-out of sensitive windows in every screenshot, and of password fields in observation screenshots and, only when UI Automation answers in time or the fields were seen shortly before, in the screenshot returned after an action | on |
-| Emergency-stop hotkey, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> | on |
+| Emergency-stop hotkey, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd>, for every DeskUse server on the desktop | on |
 | Pause when you use the mouse or keyboard during an AI action; it ends by itself after 10 seconds without input | on |
 | Live overlay: what the AI does, drawn on your screen, with **Resume** and **Stop** while you are in control | on |
-| Look only: the AI may see the desktop but not touch it | **off** until you set it in `config.json` |
+| Look only: the AI may look and read, but change nothing | **off** until you turn on **Look, but do not touch** in the console or tray, or set it in `config.json` |
 | Approval prompts for high-risk actions | **off** until you start with `--strict-approvals` |
 
 :::caution[Limits to know]

@@ -84,6 +84,7 @@ What you are deleting:
 | `recipes\` | The [recipes](../guides/recipes.md) that the AI kept, one file each |
 | `tsnet_state\` | The login of the bundled Tailscale node |
 | `cf_quick_home\` | Only if you used a Cloudflare quick tunnel |
+| `console-address.txt` | The address of the local console, so that a second start finds it |
 | `exports\`, `logs\`, `sandbox_share\` | The skill ZIP if you built it there; the HTTP request log `mcp-http.log`; an empty folder |
 
 Back up `policy.yaml` first if you want to keep your changes.

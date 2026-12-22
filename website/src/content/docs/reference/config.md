@@ -6,7 +6,7 @@ sidebar:
   order: 30
 ---
 
-DeskUse reads its settings once at start from `config.json` in the data folder (`%LOCALAPPDATA%\DeskUse` by default); `serve` flags override some keys for one run.
+DeskUse reads its settings at start from `config.json` in the data folder (`%LOCALAPPDATA%\DeskUse` by default); `serve` flags override some keys for one run, and the console can change some of them while the server runs.
 
 This page documents version 2.2.0 and was checked against its source code, `crates/winuse-common/src/config.rs`. The policy file `policy.yaml` has its own page: [policy reference](./policy.md).
 
@@ -23,13 +23,24 @@ Rules for `config.json`:
 
 - **Created on first start.** `serve`, `guest-agent` and the writing forms of `config` create the file with defaults and newly generated random secrets if it does not exist, and fill in an empty secret or path.
 - **Missing keys take their defaults.** You can write only the keys you want to change. Keys the program does not know are ignored.
-- **Read once.** Changes take effect at the next start; there is no reload while running (unlike `policy.yaml`).
-- **The console changes some keys.** Its **Settings** view writes 22 of them to the file: the overlay, how you take over, the pictures, the tool groups, approvals and the language. The overlay and `resume_after_idle_sec` change at once, the rest at the next start. A setting given on the command line is shown as such and cannot be changed there, and secrets are not among them. Only the changed values are replaced: the rest of the file stays as it is, also keys the program does not know. If the file is gone or not valid JSON, the console says so and writes nothing.
+- **Read at start.** What you change in the file by hand takes effect at the next start; the file is not watched (unlike `policy.yaml`).
+- **The console changes some keys.** Its **Settings** view writes 24 of them to the file: the overlay, how you take over, the pictures, the tool groups, approvals and the language. Some of them hold at once, the rest at the next start; see the table below. A setting given on the command line is shown as such and cannot be changed there, and secrets are not among them. Only the changed values are replaced: the rest of the file stays as it is, also keys the program does not know. If the file is gone or not valid JSON, the console says so and writes nothing. Only turning `look_only` on or off still works then; it holds until the server ends.
 - **Saved atomically** through `config.json.tmp`, then renamed.
 - **Invalid JSON** stops every command with `failed parsing config JSON at <path>`; a value of the wrong type gives `failed decoding config JSON at <path>`.
 - **No `autonomous_mode` key** (a file from an older version): it is treated as `true` and a warning is logged.
 - **With `--config`:** `data_dir`, `policy_path` and `isolation.sandbox_shared_dir` that are not set in the file are placed in the folder that contains the file. Commands that write the configuration save those values into it.
 - **Without `--config`:** a `data_dir` set in the file moves the data folder (policy, OAuth store, tunnel state), but the configuration file itself is still read from the default path.
+
+Which settings of the console hold at once, and for which servers:
+
+| Setting | Holds | For which servers |
+| --- | --- | --- |
+| `control_guard.look_only`, turned on | at once | Every DeskUse server on this Windows desktop, also those that an app started over stdio, whichever `config.json` they use. The tray menu does the same. A server that starts later goes by its own `config.json`. |
+| `control_guard.look_only`, turned off | at once | This server, and the others on the desktop that run from the same `deskuse.exe` file and use the same `config.json`. One of the same file with another `config.json` goes back to what its own `config.json` says. |
+| `control_guard.count_remote_input`, `resume_after_idle_sec`, `enable_amber_border`, and everything in `control_guard.overlay` | at once | This server, and the others on the desktop that run from the same `deskuse.exe` file and use the same `config.json`. |
+| All others | at the next start of a server | Every server that starts with this `config.json`. |
+
+A server that runs with `--no-guards` is not connected to the others: it does not hear what is changed there, and a change in its own console stays with it and the file. In that console `look_only` can be changed, but not the rest of `control_guard`.
 
 A minimal file that changes two settings:
 
@@ -130,17 +141,17 @@ Only `host` is a complete mode. Read [isolation modes](../concepts/isolation-mod
 
 ### `control_guard`
 
-What these protect: [human control](../concepts/human-control.md). `serve --no-guards` turns off everything in this section for one run, except `look_only`.
+What these protect: [human control](../concepts/human-control.md). `serve --no-guards` turns off everything in this section for one run, except `look_only`. Such a server also stands alone: a stop at another DeskUse server on the desktop does not reach it, and its own does not reach the others.
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `look_only` | bool | `false` | `true`: the AI may look at the desktop but not touch it. Mouse, keyboard, window changes, program starts and clipboard writes fail with [`LOOK_ONLY`](./error-codes.md#look_only). It does not cover the shell, file, document and browser tools; turn those off under [`system_tools`](#system_tools). |
+| `look_only` | bool | `false` | `true`: the AI may look, but not change anything. Mouse, keyboard, window changes, program starts, clipboard writes, commands, file writes and everything that acts in the browser fail with [`LOOK_ONLY`](./error-codes.md#look_only). Looking and reading still work. It is "Look, but do not touch" in the console and in the tray menu. |
 | `enable_human_yield` | bool | `true` | Watch the physical mouse and keyboard. Input during an AI action pauses the AI. Input just before an action makes the action wait. |
 | `count_remote_input` | bool | `false` | `true`: input that another program sends counts like yours and pauses the AI too. For a person who uses this PC through remote-control software or an input aid that sends its input by program. Any other program that sends input then interrupts the AI as well. Such input never counts as a sign that a person is at the PC when an approval is answered. |
 | `resume_after_idle_sec` | u32 | `10` | A pause that your input caused ends by itself after this many seconds without input. The status pill counts them down. `0`: it ends only when you press resume. While `overlay.status` is off it works like `0`, because control must not go back unannounced. If you interrupt the AI again within 30 seconds after it resumed by itself, that pause ends only when you press resume. A takeover and an emergency stop never end by themselves. |
 | `human_yield_cooldown_ms` | u64 | `1500` | An action with the mouse or keyboard begins only when you have not used them for this long. It waits for the rest of this time. If you go on for about 4 seconds, it fails with [`USER_CONTROL`](./error-codes.md#user_control). `0` turns the wait off. |
 | `enable_amber_border` | bool | `true` | Light up the edges of all screens while the AI is in control. |
-| `enable_global_hotkey` | bool | `true` | Register the emergency-stop hotkeys Ctrl+Alt+F12 and Ctrl+Alt+Pause. |
+| `enable_global_hotkey` | bool | `true` | Stop the AI with Ctrl+Alt+F12 and Ctrl+Alt+Pause. Windows gives a hotkey to one program, so one DeskUse server on the desktop has it and passes the stop on to the others; when it ends, another one takes the hotkey over. While a program of another kind has it, the keys stop the AI only while it is at work and for a minute after, which needs `enable_human_yield`. With `false`, this server neither asks for the hotkey nor looks for the keys, but a stop at another server still reaches it. |
 | `consent_countdown_sec` | u32 | `0` | Not used in this version. |
 
 What `overlay` contains is described next.
@@ -151,7 +162,7 @@ The live overlay shows what the AI is doing on the desktop. These keys change on
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `pointer` | bool | `true` | Draw the pointer of the AI with its light and label, the rings of a click, and the frame around the control that is about to be used. [`point`](./tools.md#desktop_point) needs it to be seen. |
+| `pointer` | bool | `true` | Draw the pointer of the AI with its light and label, the rings of a click, and the frame around the control that is about to be used. Without it, [`point`](./tools.md#desktop_point) fails with `NOT_SUPPORTED`. |
 | `status` | bool | `true` | Show the status pill at the top of the screen. It says what is happening, shows what [`notify`](./tools.md#desktop_notify) and [`request_human`](./tools.md#desktop_request_human) say, and has the **Resume** and **Stop** buttons while you are in control. |
 | `linger_sec` | u32 | `12` | Seconds the overlay stays after the last action of the AI. Limited to 1 to 600. |
 | `motion` | string | `"auto"` | `"auto"` follows the animation setting of Windows, `"full"` always moves, `"reduced"` never does. |
@@ -204,6 +215,7 @@ Through the tools, the policy denies reading `config.json`, `oauth\` and `tsnet_
 | --- | --- | --- |
 | `config.json` | first start | All settings, including secrets, in plain text. |
 | `policy.yaml` | first `serve` | Copy of the built-in default policy; you can edit it; reloaded when it changes. |
+| `console-address.txt` | every start in HTTP mode | Address of the console of the server that runs, without a key. A second start opens it. |
 | `oauth\store.json` | first OAuth registration or token | Authorized OAuth clients and all tokens, in plain text. |
 | `logs\mcp-http.log` | HTTP mode, first request | One line for every request to the MCP, OAuth and discovery endpoints: time, method, path, JSON-RPC method and tool action, the first 8 characters of the session ID, status, size, duration, user agent. No arguments, results or tokens. At 5 MiB it is renamed to `mcp-http.log.1`, replacing the one before. |
 | `recipes\` | first [recipe](./tools.md#recipes) | One JSON file per recipe, `recipe-<name>.json`, with its steps in plain text. Delete a file to delete the recipe. The policy does not protect this folder; the steps are checked every time they run. |

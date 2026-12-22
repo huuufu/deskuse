@@ -11,7 +11,7 @@ To use DeskUse, you ask your AI client in plain language; the model then calls t
 This page assumes a client is already connected (see the [quick start](./quickstart.md)). The JSON blocks show the tool calls the model sends, so you can recognize them in your client's tool log. You do not type them yourself.
 
 :::caution[Approvals are off by default]
-High-risk actions, such as clicking a "Delete" or "Send" button, closing a window or running `Remove-Item`, run without asking you. Practise on harmless windows such as Notepad. To confirm such actions first, see [Strict approvals](../guides/strict-approvals.md) (HTTP mode only).
+High-risk actions, such as clicking a "Delete" or "Send" button, closing a window or running `Remove-Item`, run without asking you. Practise on harmless windows such as Notepad. To confirm such actions first, see [Strict approvals](../guides/strict-approvals.md).
 :::
 
 ## What you see while it works
@@ -157,10 +157,13 @@ If a step fails, the batch stops there and returns what ran, unless the step say
 
 | To | Do this |
 |---|---|
-| Stop everything now | Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> (or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>), or choose **Emergency stop** in the local console or **Emergency stop (Ctrl+Alt+F12)** in the tray menu. |
+| Stop everything now | Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> (or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>), or choose **Stop** in the local console or **Emergency stop (Ctrl+Alt+F12)** in the tray menu. This stops the AI in every app that uses DeskUse on this desktop. |
 | Interrupt it for a moment | Use the mouse or keyboard while the AI is clicking or typing. The AI lets go, and goes on after 10 seconds without input from you. |
-| Pause on purpose | Choose **Pause AI** in the console or the tray menu. |
-| Resume | Press **Resume** in the pill at the top of the screen, or choose **Resume AI control** in the console or the tray menu. There is no resume hotkey. |
+| Pause on purpose | Choose **Pause** in the console or **Pause AI** in the tray menu. This pauses only the clients that are connected to that DeskUse, not a client that started one of its own over stdio. |
+| Let it only look | Turn on **Look, but do not touch** in the tray menu or in the **Settings** view of the console. The AI then sees and reads, but changes nothing. |
+| Resume | Press **Resume** in the pill at the top of the screen or in the console, or choose **Resume AI control** in the tray menu. There is no resume hotkey. |
+
+The console and the tray menu are there when DeskUse also runs on its own. A server that a client started over stdio has neither.
 
 What the model sees:
 
@@ -168,7 +171,7 @@ What the model sees:
 - **`CONTROL_RETURNED`**: you interrupted an action with the mouse or keyboard and have stopped since. The action was not carried out to its end; the model looks again and goes on.
 - **`USER_CONTROL`**: you are using the PC. Either you keep typing or moving the mouse, or you interrupted the AI twice in a row and have to press **Resume**.
 
-While stopped or paused, the server also refuses screenshots, so the AI cannot watch while you work. The hotkey only works if Windows let the server register it; another program, or another running copy of DeskUse, may already own it. Details: [Staying in control](../concepts/human-control.md).
+While stopped or paused, the server also refuses screenshots, so the AI cannot watch while you work. While another program owns the hotkey, it stops the AI only while the AI is at work, and for a minute after. Details: [Staying in control](../concepts/human-control.md).
 
 ## Prompts that work well
 

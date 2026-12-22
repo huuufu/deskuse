@@ -35,7 +35,7 @@ This table is the default configuration of version 2.2.0: a new `config.json` an
 | Click or type in a terminal or admin tool: Command Prompt, PowerShell, Windows Terminal, Registry Editor, MMC, Task Manager | **Runs without asking** | Asks you |
 | Click a control whose name or automation ID matches a risk keyword: Pay, Checkout, Transfer, Delete, Uninstall, Send, Publish, Approve, Submit, Buy, Install and others, in English, Japanese and Chinese; or press Enter or Space while such a control has the keyboard focus | **Runs without asking** | Asks you |
 | Press Enter or a send shortcut (Ctrl+Enter, Alt+S) in a chat or mail app, recognized by program name, or type with `press_enter` there (a line break inside the typed text is not rated by this rule) | **Runs without asking** | Asks you |
-| Press Alt+F4, Shift+Delete, Win+R, Win+X, Ctrl+Alt+Delete or Ctrl+Shift+Escape | **Runs without asking** | Asks you |
+| Press Alt+F4, Shift+Delete, Win+R, Win+X, Ctrl+Alt+Delete or Ctrl+Shift+Escape (once per call; `repeat` is refused) | **Runs without asking** | Asks you |
 | Close any window | **Runs without asking** | Asks you |
 | Start an app that is not allow-listed; a script interpreter with a command (cmd, PowerShell, Python, node and others); a script, installer or shortcut file; a loopback address such as `http://127.0.0.1:3000`, or load one in the debugging Chrome; an allow-listed app with executable, script or loopback arguments, or Explorer with any argument | **Runs without asking** | Asks you |
 | Run a shell command matching a high-risk pattern: delete, move or overwrite (`rm`, `del`, `Remove-Item`, `Move-Item`, `Set-Content`, `Out-File` and others, the .NET file API, `robocopy /MIR`, the delete calls of Python and Node, `git clean`), registry or service changes, `Stop-Process`, `taskkill`, `netsh`, `icacls`, `takeown`, `winget`/`choco uninstall`, `git push --force`, `git reset --hard`, `curl … \| sh`, `Invoke-Expression` | **Runs without asking** | Asks you |
@@ -48,7 +48,7 @@ This table is the default configuration of version 2.2.0: a new `config.json` an
 | Change the server's own `policy.yaml`, `config.json`, OAuth store or Tailscale state, or read the secret ones (file tools check the resolved path; shell and launch check the command text); open the local console or its API; start this program as a server or guest agent from the shell or launch tools; switch to `sandbox` or `hyperv` mode when you have not configured a guest agent | Denied | Denied |
 | More than 300 policy-checked actions within one minute | Denied | Denied |
 
-"Asks you" means a prompt in a native dialog or in the local console. You have 60 seconds to answer; then the action is denied. In stdio mode there is no dialog and no console, so every action in an "Asks you" row times out and is denied (see [stdio limits](../clients/index.md#limits-of-stdio-mode)).
+"Asks you" means a prompt in a native dialog or in the local console. You have 60 seconds to answer; then the action is denied. A server that an app started in stdio mode has no console and asks in the dialog (see [stdio limits](../clients/index.md#limits-of-stdio-mode)). With look only turned on, every row that changes something is refused, whatever this table says ([look only](./human-control.md#look-only)).
 
 ### What the table does not say
 
@@ -108,10 +108,10 @@ Nothing scans screenshot pixels for personal data. Whatever is visible in an ord
 
 ## What keeps you in control
 
-- **Emergency stop:** <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>, or the button in the status pill, the console or the tray. Every tool except `desktop_status` is refused until you resume. If another program owns the hotkeys, only the buttons work.
+- **Emergency stop:** <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>, or the button in the console, the tray or the status pill. Every tool except `desktop_status` is refused until you resume. All DeskUse servers on the desktop stop, also those that other apps started; only the button in the pill stops a single one. If another program owns the hotkeys, they work only while the AI is at work.
 - **Pause by your input:** physical mouse or keyboard input during an AI input action ends the action and pauses the AI. Control returns after 10 seconds without input, or when you press **Resume**; interrupt a second time and only **Resume** ends the pause. Right after your input, the AI's next input action waits for you.
-- **Takeover:** pause the AI from the console or tray while you work; the AI can also hand over with `request_human`. It never ends by itself.
-- **Look only:** `control_guard.look_only` lets the AI see the desktop but not touch it.
+- **Takeover:** pause the AI from the console or tray while you work; the AI can also hand over with `request_human`. It never ends by itself. It holds one server, not the AI of other apps.
+- **Look only:** **Look, but do not touch** in the console or tray (`control_guard.look_only`) lets the AI look and read, but change nothing: no input, commands, files or browser actions.
 - **Live overlay:** a second pointer, lit screen edges and a status pill show what the AI does and who is in control.
 - **Taking a call back:** a client can end a running action; keys and buttons are let go.
 
@@ -124,19 +124,21 @@ In stdio mode the server opens no network port. In HTTP mode it listens on `127.
 ## Limits you should know
 
 - In the default mode every L3 action runs without asking.
-- Approval prompts cannot be answered in stdio mode.
-- The prompt shows the reason text written by the model, and no screenshot of the target. For typing it shows only the number of characters and the `press_enter` flag, not the text itself; a line break inside the text also presses Enter and is not shown.
-- An "allow similar for 10 minutes" grant ends at an emergency stop or a takeover and does not come back when you resume; a human yield does not end it. An approval prompt that is still open at an emergency stop or a takeover is denied at once and stays denied after you resume; a native dialog stays on screen, but its answer is ignored.
+- In stdio mode only the Windows dialog can ask. With `--no-native-dialog` such a server has no place to answer, and every L3 action is denied after 60 seconds.
+- The prompt shows the reason text written by the model, which may be wrong. The dialog shows no picture of the target; the console marks the place on the last picture the AI took. For typing the prompt shows the number of characters, the field if it is known, and whether Enter follows, not the text itself; a line break inside the text also presses Enter and is not shown.
+- An "allow similar for 10 minutes" grant ends at an emergency stop or a takeover and does not come back when you resume; a human yield does not end it. An approval prompt that is still open at an emergency stop or a takeover is denied at once and stays denied after you resume; its dialog closes.
 - A pause that your input caused ends by itself after 10 seconds without input. Set `control_guard.resume_after_idle_sec` to `0` if the AI should go on only when you say so.
 - Input from remote-control software and input aids does not pause the AI unless you turn on `control_guard.count_remote_input`.
-- Look only covers the desktop. Shell, file, document and browser actions still run.
+- Look only does not end commands that already run, and it keeps nothing private: screenshots and texts still go to the AI client, and `browser_scrape` still fetches web addresses.
+- A takeover and a pause caused by your input hold one server only. The AI of another app can go on and see the screen; only the emergency stop and look only reach all of them.
+- An emergency stop does not reach a server started with `--no-guards`, one of version 2.1.1 or earlier, or one in another Windows session.
 - [Recipes](../guides/recipes.md) are plain files in the data folder. The AI can read and change them with its file tools. Every step is checked again when a recipe runs.
 - `read` returns text that is not visible on the screen, such as the rest of a document or the earlier output of a terminal.
 - Files on the clipboard can be pasted into any program, and nothing asks before the AI puts them there.
 - Screenshots are not scanned for personal data; only sensitive windows and password fields are masked, and password fields in the screenshot after an action only when UI Automation answers in time or the server saw them in that window shortly before.
 - Risk keywords, sensitive titles and the national ID rules cover English, Japanese and Chinese only, and an existing `policy.yaml` from an earlier version keeps its older lists. On a Windows in another language, buttons labeled in that language do not trigger the risk-keyword rule, even with `--strict-approvals`. Chat and mail apps are recognized by a fixed list of program names.
 - Window protections are based on program names and window titles. A window whose title no longer contains the prefix `DeskUse · ` (a browser's "name window", an extension that renames tabs or rewrites the separator, a translator that ignores the page's request not to be translated) is not recognized as protected.
-- Double-clicking the tray icon opens a console that is already signed in. The tray ignores a double-click, "Open console" and "Resume AI control" while the server sends input and for 1.5 seconds after it, unless physical input followed, but a window message posted directly to the tray window by another process can still open a signed-in console. The console's approve and resume buttons in the browser are protected by the title check, and the server refuses them for the same 1.5 seconds; a program the AI has started can still press them after that. The console keeps its session key in the browser's `sessionStorage` while the tab is open, which the browser may store in its profile folder.
+- Double-clicking the tray icon opens a console that is already signed in. The tray ignores a double-click, "Open console" and "Resume AI control" while the server sends input and for 1.5 seconds after it, unless physical input followed. It knows only the input of its own server: with several AI apps at work, the AI of one could use the tray menu of another server (this follows from the code and has not been tried). And a window message posted directly to the tray window by another process can still open a signed-in console. The console's approve and resume buttons in the browser are protected by the title check, and the server refuses them for the same 1.5 seconds; a program the AI has started can still press them after that. The console keeps its session key in the browser's `sessionStorage` while the tab is open, which the browser may store in its profile folder.
 - Masking and title redaction do not cover every path. Live thumbnails (Task View, Alt+Tab, taskbar previews) can show protected windows unmasked in screenshots; the URL of a tab with a sensitive title is still listed by the Chrome tools; a terminal that ignores the titles programs set keeps its own title, so the terminal with the server's startup output (including the pairing code) is then not protected. In the screenshot after an action, a password field that scrolled is masked where it is now, and while one password query is stuck on a hung window, other windows without remembered fields are returned with their password fields unmasked.
 - `browser_navigate` looks a host name up and rates a name that resolves to a loopback address like a loopback address, but Chrome resolves the name again itself, so a name that changes its answer in between gets through; a name that does not resolve within 1.5 seconds is rated by its text, `example.com`, `example.net` and `example.org` are not looked up, and `launch_app` with an address still rates it by its text. `browser_scrape` refuses names that resolve to a loopback address when it connects.
 - Shell rules match text; child processes run with your rights and are not sandboxed.
@@ -145,7 +147,7 @@ In stdio mode the server opens no network port. In HTTP mode it listens on `127.
 - `/health` is public through a tunnel and shows the version, state and public URL. The MCP and OAuth endpoints answer cross-origin requests from any origin.
 - Screen text is wrapped in `<UNTRUSTED_DESKTOP_OBSERVATION>` tags, and look-alike tags inside it are neutralized. The tag is a hint to the model, not enforcement. Error messages are scrubbed but not wrapped (the list of controls that comes with `AMBIGUOUS` is), and file, document and shell results are not marked as untrusted content.
 - Keyboard input is refused when the foreground window is a browser window whose title contains "gemini", "google ai studio", "claude" or "chatgpt" and no target was given. Any tab with such a title triggers this.
-- The hotkeys can fail to register. The overlay shows what the AI does; it is not a check, and shell and file actions do not appear in it.
+- While another program owns <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd>, the hotkey works only while the AI is at work and for a minute after. The overlay shows what the AI does; it is not a check, and shell and file actions do not appear in it.
 - The `vdesktop`, `sandbox` and `hyperv` isolation modes do not isolate shell, file, document or browser tools (see [isolation modes](./isolation-modes.md)). The guest agent uses plain HTTP and the built-in policy only. `switch_mode` is an L3 action: with approvals off it runs without asking, and a switch to `sandbox` or `hyperv` is refused unless you configured a guest agent. In `sandbox` and `hyperv` mode the host-side window checks (sensitive windows, the server's own windows, focus and position checks) are skipped for GUI actions.
 - Tailscale environment variables such as `TS_AUTHKEY` set for the server are inherited by the tunnel sidecar.
 - Release binaries are not code-signed (see [the SmartScreen warning](../help/smartscreen.md)).
@@ -155,7 +157,7 @@ The full list of gaps, including untested areas, is in [known limitations](../he
 ## Recommended setup
 
 1. Run the server from a standard (non-administrator) Windows account, only while you use it. For a real boundary, use a VM or a separate account: [run it in a VM](../guides/run-in-a-vm.md).
-2. Start with `--strict-approvals` until you know how your model and client behave, and use an HTTP-mode client so you can answer the prompts. To let a model only watch, set `control_guard.look_only`.
+2. Start with `--strict-approvals` until you know how your model and client behave. To let a model only watch, turn on **Look, but do not touch**.
 3. Use `--tunnel none` unless a hosted client such as the Gemini app needs a public address.
 4. Close password managers, banking sites and private documents before the AI observes the screen.
 5. Keep the data folder (`%LOCALAPPDATA%\DeskUse`, or the folder of your `--config` file) private. Do not sync it or attach it to issues.

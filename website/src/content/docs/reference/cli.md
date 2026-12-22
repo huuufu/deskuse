@@ -55,7 +55,7 @@ What `--config` changes besides the file location:
 
 ### UI language
 
-The UI language applies to text for people: the console page as first shown (the page has its own language switcher, kept in the browser), the sign-in, consent and error pages, the tray menu and tooltip, the approval dialog, tunnel status messages, and the "already running" line. Everything the server sends to the model (tool descriptions, results, error messages) is always English. The UI language does not change what the policy matches: the default policy lists window titles and button labels in English, Japanese and Chinese together (see [policy languages](./policy.md#languages)).
+The UI language applies to text for people: the console page as first shown (the page has its own language switcher, kept in the browser), the sign-in, consent and error pages, the tray menu and tooltip, the status pill, the approval dialog, tunnel status messages, and the "already running" line. Everything the server sends to the model (tool descriptions, results, error messages) is always English. The UI language does not change what the policy matches: the default policy lists window titles and button labels in English, Japanese and Chinese together (see [policy languages](./policy.md#languages)).
 
 The language is taken from the first of these that names a supported language:
 
@@ -86,12 +86,12 @@ Starts the MCP server. Without `--stdio` it serves Streamable HTTP with OAuth on
 
 | Flag | Value | Default | Effect |
 | --- | --- | --- | --- |
-| `--stdio` | | off | stdio mode: newline-delimited JSON-RPC on stdin and stdout, logs on stderr. No HTTP server, OAuth, tunnel, tray, console, native approval dialog or single-instance check. The emergency-stop hotkeys, human yield and the live overlay still run unless `--no-guards` is given; the status pill has the buttons to resume and stop. The server exits when stdin closes. An action that is still running then is ended if the app that started the server has ended, else carried out. |
+| `--stdio` | | off | stdio mode: newline-delimited JSON-RPC on stdin and stdout, logs on stderr. No HTTP server, OAuth, tunnel, tray, console or single-instance check, so several of them can run side by side. With `--strict-approvals` it asks in the Windows dialog. The emergency-stop hotkeys, human yield and the live overlay still run unless `--no-guards` is given; the status pill has the buttons to resume and stop. The server exits when stdin closes. An action that is still running then is ended if the app that started the server has ended, else carried out. |
 | `--host` | host or IP | `server.host` (`127.0.0.1`) | Bind address for this run only. A non-loopback address makes the MCP and OAuth endpoints reachable from the network; the console still accepts only loopback clients. |
 | `--port` | 0 to 65535 | `server.port` (`18765`) | Bind port for this run only. |
 | `--tunnel` | `auto`, `tsnet`, `tailscale`, `quick`, `named`, `none` | `tunnel.mode` (`auto`) | Tunnel mode for this run only. `none` also turns tunneling off. How each mode works: [remote access](../guides/remote-access.md), [Cloudflare tunnel](../guides/cloudflare-tunnel.md). |
-| `--no-guards` | | off | Do not start the desktop guards: no emergency-stop hotkeys (Ctrl+Alt+F12, Ctrl+Alt+Pause), no human yield, no live overlay (pointer, status pill, lit screen edges). `control_guard.look_only` still applies. See [human control](../concepts/human-control.md). |
-| `--no-native-dialog` | | off | Do not show approval prompts as a Windows dialog; answer them in the console only. Has an effect only with strict approvals. |
+| `--no-guards` | | off | Do not start the desktop guards: no emergency-stop hotkeys (Ctrl+Alt+F12, Ctrl+Alt+Pause), no human yield, no live overlay (pointer, status pill, lit screen edges). The server also stands alone: a stop or a changed setting at another DeskUse server on the desktop does not reach it, and its own do not reach the others. `control_guard.look_only` still applies. See [human control](../concepts/human-control.md). |
+| `--no-native-dialog` | | off | Do not show approval prompts as a Windows dialog; answer them in the console only. With `--stdio` there is no console, so every such action is denied when the time is over (60 seconds by default). Has an effect only with strict approvals. |
 | `--no-tray` | | off | No tray icon. |
 | `--no-auto-open-login` | | off | Do not open the Tailscale sign-in or Funnel-enable page in the browser automatically (sets `tunnel.auto_open_login_url` to `false` for this run). |
 | `--open-ui` | | off (on when no command is given) | Open the local console in the default browser at start, signed in through a one-time link. |
@@ -106,13 +106,13 @@ With `--full-tools` the list has 41 tools: `deskuse` plus 40 fine-grained tools.
 **At start (HTTP mode):**
 
 1. The configuration is loaded and, if needed, created: the data folder, `config.json` (with new random secrets on first run), `oauth\`, `logs\`, `exports\` and the sandbox share folder. `policy.yaml` is created from the built-in default if missing.
-2. Single instance: if another HTTP-mode instance with the same configuration file is running, the server prints the "already running" line in the UI language, opens that instance's console (unless `--silent`) and exits with status 0. In English the line is `[DeskUse] Already running. Opening the console of the running copy: (http://127.0.0.1:18765/ui)`, with the configured host and port.
+2. Single instance: if another HTTP-mode instance with the same configuration file is running, the server prints the "already running" line in the UI language, opens that instance's console (unless `--silent`) and exits with status 0. In English the line is `[DeskUse] Already running. Opening the console of the running copy: (http://127.0.0.1:18765/ui)`. The address is the one the running instance left in `console-address.txt` in the data folder, else the configured host and port.
 3. The HTTP listener is bound before the tunnel starts. If the port is in use, the server exits with an error.
-4. A summary is printed to stderr: the version and UI language tag, tool mode and count, whether approvals are on, the MCP endpoint, tunnel status, a sign-in link when needed, the pairing code, the console URL, the console key (only when `DESKUSE_PRINT_CONSOLE_KEY=1`), the autostart state, the emergency-stop keys (it names a key as working only after Windows registered it, says "registration not confirmed yet" before that, and says the hotkey is off with `--no-guards`) and whether human yield is on.
+4. A summary is printed to stderr: the version and UI language tag, tool mode and count, whether approvals are on, the MCP endpoint, tunnel status, a sign-in link when needed, the pairing code, the console URL, the console key (only when `DESKUSE_PRINT_CONSOLE_KEY=1`), the autostart state, the emergency-stop keys (it names a key as working only when Windows gave it to this server or to another DeskUse server on the desktop, says "registration not confirmed yet" before that is known, says "only while the AI works" when another program has the hotkey, and says the hotkey is off with `--no-guards`) and whether human yield is on.
 
 **At shutdown** (tray "Exit", Ctrl+C, or the HTTP server ending), the server stops the tunnel and ends all shell sessions.
 
-**In stdio mode** `--host`, `--tunnel`, `--no-auto-open-login`, `--no-native-dialog`, `--no-tray`, `--open-ui` and `--silent` have no effect. `--port` opens no port, but it still sets which local port the policy and the Chrome tools treat as the server's own console. `--strict-approvals` does have an effect: with no dialog and no console, every L3 action waits and then fails with `APPROVAL_TIMEOUT`. The configuration is still loaded and created as in step 1. Limits of stdio mode: [connect your AI client](../clients/index.md).
+**In stdio mode** `--host`, `--tunnel`, `--no-auto-open-login`, `--no-tray`, `--open-ui` and `--silent` have no effect. `--port` opens no port, but it still sets which local port the policy and the Chrome tools treat as the server's own console. `--strict-approvals` does have an effect: every L3 action asks in the Windows dialog. With `--no-native-dialog` as well there is no place to answer, so it waits and then fails with `APPROVAL_TIMEOUT`. The configuration is still loaded and created as in step 1. Limits of stdio mode: [connect your AI client](../clients/index.md).
 
 ```powershell
 C:\Tools\deskuse\deskuse.exe serve --tunnel none --no-tray
@@ -291,7 +291,7 @@ C:\Tools\deskuse\deskuse.exe chrome-status
 
 | Command | Writes |
 | --- | --- |
-| no command, `serve`, `guest-agent`, `config --tunnel-mode`, `config --public-base-url`, `config --language` | Creates the data folder with `oauth\`, `logs\`, `exports\` and the sandbox share folder; writes `config.json` when it is new or a value was filled in. `serve` (HTTP and stdio) also creates `policy.yaml` if missing; in HTTP mode it writes `oauth\store.json` when clients register and tokens are issued, and the tunnel writes `tsnet_state\` or `cf_quick_home\`. |
+| no command, `serve`, `guest-agent`, `config --tunnel-mode`, `config --public-base-url`, `config --language` | Creates the data folder with `oauth\`, `logs\`, `exports\` and the sandbox share folder; writes `config.json` when it is new or a value was filled in. `serve` (HTTP and stdio) also creates `policy.yaml` if missing; in HTTP mode it writes `console-address.txt` at start and `oauth\store.json` when clients register and tokens are issued, and the tunnel writes `tsnet_state\` or `cf_quick_home\`. |
 | `autostart --enable`, `autostart --disable` | The HKCU Run value only. |
 | `build-skill` | The ZIP, creating the output folder if needed; an existing ZIP is replaced. |
 | `chrome-install`, `chrome-uninstall` | `chrome-extension\` and `chrome-host\` in `%LOCALAPPDATA%\DeskUse`, the native messaging host values under HKCU, and `system_tools.enable_chrome_extension` in `config.json` (the configuration is loaded and created like `serve`). |

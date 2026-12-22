@@ -93,7 +93,7 @@ If you see a dialog on the PC itself titled "DeskUse · Approval needed", that i
 
 This may be open question R2: one third-party README states that the Gemini app drops image blocks from MCP results. We have not verified it. An observation still returns a text list of elements on the screen; ask Gemini to list the elements it received, or to observe with OCR. Please report what you see.
 
-If the tool returned an error instead, read its code: `EMERGENCY_STOPPED` or `HUMAN_TAKEOVER` means the AI is stopped until you press **Resume** in the pill at the top of the screen or **Resume AI control** in the console or tray, `USER_CONTROL` means that you are using the PC, and a capture error that mentions a locked screen means the desktop is locked. See [Troubleshooting](./troubleshooting.md).
+If the tool returned an error instead, read its code: `EMERGENCY_STOPPED` or `HUMAN_TAKEOVER` means the AI is stopped until you press **Resume** in the pill at the top of the screen or in the console, or **Resume AI control** in the tray menu, `USER_CONTROL` means that you are using the PC, and a capture error that mentions a locked screen means the desktop is locked. See [Troubleshooting](./troubleshooting.md).
 
 ## What to include in a report
 

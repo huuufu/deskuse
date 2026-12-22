@@ -49,7 +49,7 @@ None of the client setups has been tested end to end yet. Each is derived from t
 
 ## What it does without asking
 
-By default, approval prompts are off: actions the policy rates as high risk, such as clicking a "Delete" button, typing into a terminal or running `Remove-Item`, run without asking you. Start the server with `--strict-approvals` to confirm each of them first. In stdio mode there is no dialog and no console, so approvals cannot be answered there.
+By default, approval prompts are off: actions the policy rates as high risk, such as clicking a "Delete" button, typing into a terminal or running `Remove-Item`, run without asking you. Start the server with `--strict-approvals` to confirm each of them first. A Windows dialog asks you; a server that you started yourself also asks in its local console.
 
 Some actions are always denied, such as formatting a disk or writing under `C:\Windows` with the file tools. These rules match text patterns; they are not a sandbox. The full defaults are in the [security model](../concepts/security-model.md).
 

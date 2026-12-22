@@ -76,7 +76,7 @@ DeskUse keeps the program and its data in two different places.
 | Folder | What is in it | Who writes it |
 |---|---|---|
 | Program folder, for example `C:\Tools\deskuse` | The files from the zip | You. The server does not write here. |
-| Data folder, `%LOCALAPPDATA%\DeskUse` by default | `config.json` (settings and secrets, in plain text), `policy.yaml` (the active policy), `oauth\store.json` (remote clients and their tokens, in plain text), `tsnet_state\` (the bundled Tailscale node's login), plus `exports\`, `logs\` and `sandbox_share\`; later also `recipes\` | The server, on first start |
+| Data folder, `%LOCALAPPDATA%\DeskUse` by default | `config.json` (settings and secrets, in plain text), `policy.yaml` (the active policy), `oauth\store.json` (remote clients and their tokens, in plain text), `tsnet_state\` (the bundled Tailscale node's login), plus `exports\`, `logs\` and `sandbox_share\`; later also `recipes\`, and `console-address.txt` with the address of the local console | The server, on first start |
 
 - Do not unzip the program into the data folder. The server protects that folder from the AI, and it holds secrets.
 - Treat the data folder as secret. Do not sync it to cloud storage or attach it to issues.

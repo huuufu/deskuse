@@ -30,9 +30,9 @@ No Python, Node.js or other runtime is required. The remote path needs a Tailsca
 ## Know the defaults before your first task
 
 :::caution[Approvals are off by default]
-Out of the box, actions the policy rates as high-risk run **without asking you**. Start the server with `--strict-approvals` to confirm them first; in stdio mode there is nothing to ask you with, so those actions are denied after 60 seconds instead. Rules that always deny, and the emergency stop, are active in both modes. Details: [Security model](../concepts/security-model.md).
+Out of the box, actions the policy rates as high-risk run **without asking you**. Start the server with `--strict-approvals` to confirm them first, in a Windows dialog or in the console; without an answer they are denied after 60 seconds. Rules that always deny, and the emergency stop, are active in both modes. Details: [Security model](../concepts/security-model.md).
 :::
 
-- **Emergency stop:** press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd>. It is also in the console and the tray menu.
+- **Emergency stop:** press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd>. It stops the AI in every app that uses DeskUse on this desktop. The console and the tray menu can do the same.
 - **Interrupt it:** use the mouse or keyboard while the AI is acting and it lets go. It goes on after 10 seconds without input from you, or when you press **Resume** in the pill at the top of the screen.
 - **One tool by default:** clients see a single tool named `deskuse`. With `--full-tools` they see 41 tools: `deskuse` plus 40 fine-grained ones.

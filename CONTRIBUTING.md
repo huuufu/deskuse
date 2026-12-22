@@ -287,13 +287,17 @@ banner.
 - **Do not touch autostart** (console button, tray checkbox or the `autostart`
   subcommand). There is only one `HKCU\...\Run` entry for all copies, so the
   development instance would overwrite the one of your installation.
-- **Global hotkeys go to whoever registered them first.** With another instance
-  running, Ctrl+Alt+F12 stops that instance, not your development one. Use the
-  emergency stop button in the development console instead. `--no-guards`
-  turns the hotkeys, human yield and the live overlay off completely.
+- **Stopping reaches your other servers, too.** Ctrl+Alt+F12, Stop in the console
+  and Emergency stop in the tray stop every DeskUse server on the desktop: your
+  installation, those that AI apps have started, and your build. So does turning
+  on "Look, but do not touch". Resume, and turning look only off, reach only
+  servers that run from the same `deskuse.exe` file, so do both in your
+  installation and in your build. The servers also take turns on the desktop. A
+  build started with `--no-guards` has no hotkeys, no human yield and no live
+  overlay, and hears nothing from the others.
 - **The desktop is real.** GUI tools move your mouse and type into your
   windows; shell and file tools act on your files. `--strict-approvals` makes
-  risky actions wait for your approval in the console.
+  risky actions wait for your approval, in the console or in a Windows dialog.
 - Stop the development instance with Ctrl+C in its terminal. Do not use
   `Stop-Process -Name deskuse`, which also stops your installation.
 - Do not start development builds with the `.bat` or `.vbs` launchers or without
@@ -339,11 +343,11 @@ message when the pull request is squashed.
 ## Adding or changing a UI translation
 
 All user-facing text (the Console, its lock screen, the OAuth pages, tray menu,
-approval dialog, tunnel status and localized CLI lines) lives in one flat JSON
-catalog per language in `locales/`: `en.json` (English, the source of truth and
-fallback), `ja.json` and `zh-CN.json`, 305 keys each today. Text sent to the AI
-model (tool names, descriptions, results and errors) is English only and is not
-translated.
+approval dialog, live overlay, tunnel status and localized CLI lines) lives in
+one flat JSON catalog per language in `locales/`: `en.json` (English, the source
+of truth and fallback), `ja.json` and `zh-CN.json`, 693 keys each today. Text
+sent to the AI model (tool names, descriptions, results and errors) is English
+only and is not translated.
 
 The format rules and the full steps are in
 [`locales/README.md`](locales/README.md). In short:
@@ -380,8 +384,9 @@ the UI language.
 
 ## Adding a tool
 
-All MCP tools are defined and dispatched in `crates/winuse-mcp/src/tools.rs`; the
-work itself is done in the crate for that area.
+All MCP tools are defined in `crates/winuse-mcp/src/tools/schema.rs` and
+dispatched in `crates/winuse-mcp/src/tools.rs`; the work itself is done in the
+crate for that area.
 
 1. **Implement the operation** in the right crate: `winuse-win32` for desktop
    work (exposed through the `IsolationDriver` trait in `winuse-isolation` so it
@@ -394,7 +399,11 @@ work itself is done in the crate for that area.
 3. **Dispatch it** in `dispatch_single`. Every tool that does more than read
    must ask the `PolicyEngine` for a decision and pass it through
    `enforce_policy`, so that L4 denials, approvals in strict mode and rate
-   limits apply. Do not add a path that skips this.
+   limits apply. Do not add a path that skips this. If the tool changes nothing,
+   add it to `only_reads`; every other tool is refused while the AI may only
+   look. If it works with the desktop, add it to `needs_gui_lock`; if it uses the
+   mouse, the keyboard, windows or the clipboard, also to `needs_turn`, so that
+   the servers of several apps do not do that at the same time.
 4. **Protect the output.** Run text that comes from the screen, files, web pages
    or processes through the policy's redaction, and wrap screen and web content
    with `wrap_untrusted_screen_text` (in `winuse-security`) as the existing tools
@@ -426,8 +435,12 @@ security impact in the pull request and include fail-closed tests.
   really under a point before it is clicked.
 - `crates/winuse-mcp/src/tunnel.rs` and `sidecars/tsfunnel/`: anything that
   exposes the server to the internet.
-- `crates/winuse-win32/src/guards.rs` and `input.rs`: emergency stop, human
-  yield, app launching.
+- `crates/winuse-win32/src/guards.rs`, `stop_keys.rs`, `neighbours.rs` and
+  `input.rs`, and `crates/winuse-common/src/state.rs`: emergency stop, human
+  yield, what the servers of one desktop believe each other, app launching.
+- `crates/winuse-win32/src/approval_dialog.rs`, `tray.rs` and `overlay/`, and
+  `crates/winuse-mcp/src/console_api/settings.rs`: the places where only a person
+  may approve, resume or loosen a setting.
 - `crates/winuse-win32/src/hidden.rs` and `observe.rs`: what is blacked out
   before a picture is sent.
 - UI strings used as protected window titles (see above).

@@ -88,6 +88,8 @@ Nothing in a recipe is trusted. Every step passes the same checks and the same p
 - **Labels are what it goes by.** An update of the program that renames a button, or another display language, breaks the steps that name it.
 - **It does not undo.** When a recipe stops in the middle, the steps before it have happened. Running it again starts from the first step.
 - **You can interrupt it like any batch.** Your mouse or keyboard ends it at the step that is running, and it does not go on by itself ([staying in control](../concepts/human-control.md#human-yield)).
+- **Other apps wait.** A recipe that uses the mouse, the keyboard or a window keeps the desktop until its end. Another app that uses DeskUse waits for it, at most 45 seconds.
+- **Look only.** While the AI may [only look](../concepts/human-control.md#look-only), no recipe can be kept, and one that runs stops with `LOOK_ONLY` at the first step that would change something.
 
 ## Related pages
 

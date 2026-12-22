@@ -87,7 +87,7 @@ If you want to keep an existing file, tell the AI to write to a new file name. T
 - **Text redaction, not a privacy filter.** Cell values, document text and CSV headers and cells are scrubbed for the secret formats in the policy's redaction rules (such as private keys, API keys and card numbers) before they are returned. Everything else in the file reaches your AI client. See [privacy](../concepts/privacy.md).
 - **Not marked as untrusted.** Unlike screen text, document contents are returned as plain JSON, without the `<UNTRUSTED_DESKTOP_OBSERVATION>` marker. A document can contain text that tries to instruct the model. Treat what the AI does after reading an unknown file with care.
 - **Protected locations.** Reads are refused for the server's own secret files (for example `config.json`, its `config.json.tmp` save copy and the `oauth` folder in the data folder). Writes are refused under Windows system folders, for the server's own policy and configuration files, and outside `system_tools.allowed_roots` when you set it. See the [policy reference](../reference/policy.md).
-- **Can be turned off.** `"system_tools": { "enable_documents": false }` in `config.json` removes all six actions; calls then fail with `POLICY_DENIED`. See the [configuration reference](../reference/config.md).
+- **Can be turned off.** `"system_tools": { "enable_documents": false }` in `config.json` removes all six actions; calls then fail with `POLICY_DENIED`. While the AI may [only look](../concepts/human-control.md#look-only), the two writers fail with `LOOK_ONLY`, and reading still works. See the [configuration reference](../reference/config.md).
 
 ## When to drive the real Excel or Word window instead
 

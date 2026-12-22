@@ -1,6 +1,6 @@
 ---
 title: "Known limitations"
-description: "What DeskUse does not do yet or does only under conditions: isolation, approvals in stdio mode, unsigned binaries, OCR languages and more."
+description: "What DeskUse does not do yet or does only under conditions: isolation, several AI apps on one desktop, unsigned binaries, OCR languages and more."
 sidebar:
   order: 40
 ---
@@ -19,7 +19,7 @@ This list describes version 2.2.0. Each item links to the page with the details.
 
 **Log files.** The server's log goes to standard error, and the action log keeps the last 300 entries in memory only. The one file written is `logs\mcp-http.log` in the data folder (HTTP mode): one line for each request to the MCP and OAuth endpoints, with the JSON-RPC method and the tool action but no arguments or results, so it does not tell what the AI did in detail.
 
-**A screenshot in the approval dialog.** The Windows dialog shows a summary, the rule and the model's own reason text, with no picture of the target. The console marks the place on the last picture the AI took, which may be older than what is on the screen now. For typing, the summary gives only the number of characters and the `press_enter` flag, not the text; a line break inside the text also presses Enter and is not shown. The console card counts down to the automatic denial; the native dialog does not. See [strict approvals](../guides/strict-approvals.md#limits).
+**A screenshot in the approval dialog.** The Windows dialog says what is going to happen, in which window and why DeskUse asks, with the model's own reason text, but it has no picture of the target. The console marks the place on the last picture the AI took, which may be older than what is on the screen now. For typing, the question gives the number of characters, the field and whether Enter is pressed at the end, not the text; a line break inside the text also presses Enter and is not shown. See [strict approvals](../guides/strict-approvals.md#limits).
 
 **MCP resources, prompts and a server-initiated event stream.** The server offers tools only; `GET /mcp` answers `405`. See [HTTP endpoints](../reference/http-api.md).
 
@@ -27,7 +27,7 @@ This list describes version 2.2.0. Each item links to the page with the details.
 
 **More interface languages.** The console, tray and approval dialog are in English, Simplified Chinese or Japanese; any other Windows display language, including Traditional Chinese, gets English. Messages to the model are always in English.
 
-**Installer, package managers and a custom icon.** There is no installer and no winget, Scoop, Chocolatey, crates.io or MCP Registry listing; the release files for some of these are prepared but not submitted. The tray shows the standard Windows application icon. See [install](../start/install.md#package-managers).
+**Installer and package managers.** There is no installer and no winget, Scoop, Chocolatey, crates.io or MCP Registry listing; the release files for some of these are prepared but not submitted. See [install](../start/install.md#package-managers).
 
 ## Works only under conditions
 
@@ -51,19 +51,21 @@ This list describes version 2.2.0. Each item links to the page with the details.
 
 **Your signed-in Chrome.** The Chrome actions through the debugging port (`browser_*`) need a Chrome you start yourself with a remote-debugging port, and since Chrome 136 the port works only with a separate `--user-data-dir` profile, not your everyday one. So with them "use my logged-in Chrome" means a second profile that you sign in to for the AI. Clicking and form filling go through the normal screen actions, not the debugging port. See [Chrome through the debugging port](../guides/chrome-cdp.md). The Chrome extension (`chrome_*`, new in 2.1.0, off by default) works in your everyday Chrome instead, in tabs of a "DeskUse" tab group, and has limits of its own: see [Chrome extension](../guides/chrome-extension.md#limits).
 
-**The emergency-stop hotkey.** <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> works only if Windows lets the server register it. If another program or another copy of DeskUse owns it, registration fails. In HTTP mode the console says so, and its button and the one in the tray stop the AI instead; a stdio copy only logs it. In both modes you can also touch the mouse while the AI clicks or types, and then press **Stop** in the status pill. There are no hotkeys with `--no-guards`. See [emergency stop](../concepts/human-control.md#emergency-stop).
+**The emergency-stop hotkey.** Windows gives <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> to one program. One DeskUse has it and passes the stop on to all others on the desktop. While a program of another kind has it, the keys stop the AI only while the AI is at work, and for a minute after; the console and the startup banner say so, and DeskUse asks Windows for the key again every 5 seconds. The buttons in the console and the tray always work. You can also touch the mouse while the AI clicks or types, and then press **Stop** in the status pill. A server started with `--no-guards` has no hotkey and is not stopped by the hotkey, the tray or the console of another one. See [emergency stop](../concepts/human-control.md#emergency-stop).
+
+**Several AI apps on one desktop.** Every app that uses DeskUse over stdio starts a server of its own, and they share one mouse and one keyboard. Only one of them at a time uses the mouse, the keyboard, windows or the clipboard. The others wait, at most 45 seconds; then their call fails with `TIMEOUT`, and nothing was done. A long batch, or an approval question that nobody answers, can take that long. A stop reaches every DeskUse, but **Resume**, and turning look only off, reach only those that run from the same `deskuse.exe` file: with two copies in two folders, do it in both, or restart the app. **Pause** in the console and **Pause AI** in the tray pause only the clients of that server: the AI of another app can go on, and it can see the screen. Use the emergency stop when none of them may look. See [limits of stdio mode](../clients/index.md#limits-of-stdio-mode).
 
 **The pause by your input.** Using the mouse or keyboard interrupts the AI only while it is clicking, typing, pressing keys, scrolling, dragging or moving the pointer. Looking, shell, file and browser actions are not interrupted. By default the AI goes on by itself after 10 seconds without input from you; set `control_guard.resume_after_idle_sec` to `0` to end a pause only with **Resume**. Input that remote-control software or an input aid sends does not count unless you turn on `control_guard.count_remote_input`, and then every program that sends input interrupts the AI. See [human yield](../concepts/human-control.md#human-yield).
 
-**The live overlay.** It shows actions on the desktop, not shell, file, document or `browser_*` actions, so a task can be running while nothing is drawn. While the AI works, the status pill has no **Stop** button; it names the hotkey. A message from the AI in the pill is written by the model. See [the live overlay](../concepts/human-control.md#the-live-overlay).
+**The live overlay.** It shows actions on the desktop, not shell, file, document or `browser_*` actions, so a task can be running while nothing is drawn. While the AI works, the status pill has no **Stop** button; it names the hotkey. **Stop** in a pill stops only the server the pill belongs to. A message from the AI in the pill is written by the model. See [the live overlay](../concepts/human-control.md#the-live-overlay).
 
-**Look only.** `control_guard.look_only` covers the desktop. Shell, file, document and browser actions still run. See [look only](../concepts/human-control.md#look-only).
+**Look only.** With **Look, but do not touch** (`control_guard.look_only`) the AI changes nothing, but it still sees the screen and reads files, documents and web pages, and what it reads goes to the AI client. A command or program that was started before goes on. A server that was started with `--no-guards` does not hear when look only is turned on in another one. See [look only](../concepts/human-control.md#look-only).
 
 **Taking a call back.** The client has to send `notifications/cancelled`. What was already clicked, typed or written is not undone. See [taking a call back](../concepts/human-control.md#taking-a-call-back).
 
-**stdio mode.** There is no console and no tray. Approval prompts cannot be answered (with `--strict-approvals` every high-risk action fails after 60 seconds), and the status pill is the only place to resume: with `--no-guards` or with the pill turned off, the client has to restart the server after a stop or a takeover. See [limits of stdio mode](../clients/index.md#limits-of-stdio-mode).
+**stdio mode.** There is no console and no tray. With `--strict-approvals` a Windows dialog asks; together with `--no-native-dialog` there is no place to answer, and every high-risk action fails after 60 seconds. You resume in the status pill: with `--no-guards` or with the pill turned off, the client has to restart the server after a pause or a takeover. See [limits of stdio mode](../clients/index.md#limits-of-stdio-mode).
 
-**The native approval dialog.** It appears only in HTTP mode with strict approvals, and it can only allow once or deny; the 10-minute permission is granted in the console only. See [how you answer](../guides/strict-approvals.md#how-you-answer).
+**The approval dialog of Windows.** It can only allow once or deny; the 10-minute permission is granted in the console only, so there is none over stdio. See [how you answer](../guides/strict-approvals.md#how-you-answer).
 
 **Tunnels.** The built-in public address needs a Tailscale account, a one-time sign-in and Funnel enabled for your tailnet, or `cloudflared` for a Cloudflare tunnel. Tailscale Funnel is a beta feature with bandwidth limits, and a Cloudflare quick tunnel gets a new address at every start. See [remote access](../guides/remote-access.md#limits).
 
@@ -115,7 +117,7 @@ The full defaults are in the [security model](../concepts/security-model.md). Th
 
 **Risk keywords.** Enter or Space is rated by the control that has the keyboard focus, but Enter in a text field can submit a default button whose label is not looked at; access keys and controls UI Automation does not describe are not rated. The keywords exist in English, Japanese and Chinese only, and the only national ID numbers redacted are the Japanese My Number and the Chinese resident ID. On a Windows in another language, buttons labeled in that language do not trigger the risk-keyword rule, even with `--strict-approvals`. See [what the table does not say](../concepts/security-model.md#what-the-table-does-not-say).
 
-**The tray icon and the console key.** The tray ignores a double-click, **Open console** and **Resume AI control** while the server sends input and for 1.5 seconds after, but a window message posted directly to the tray window by another process can still open a signed-in console; the console's approve and resume buttons in the browser are protected by the title check and refused in the same 1.5 seconds, but a program the AI has started can still press them later; the console key is in the browser's `sessionStorage` while the tab is open. See [limits you should know](../concepts/security-model.md#limits-you-should-know).
+**The tray icon and the console key.** The tray ignores a double-click, **Open console**, **Resume AI control** and turning off **Look, but do not touch** while the server sends input and for 1.5 seconds after, but a window message posted directly to the tray window by another process can still open a signed-in console; the console's approve and resume buttons in the browser are protected by the title check and refused in the same 1.5 seconds, but a program the AI has started can still press them later; the console key is in the browser's `sessionStorage` while the tab is open. See [limits you should know](../concepts/security-model.md#limits-you-should-know).
 
 **Around the masks.** Live thumbnails (Task View, Alt+Tab, taskbar previews) can show protected windows unmasked in screenshots; the URL of a sensitive tab is still listed; a terminal that ignores application titles is not protected. See [limits you should know](../concepts/security-model.md#limits-you-should-know).
 

@@ -119,7 +119,7 @@ The same call with the arguments in `params`:
 
 #### Actions and accepted aliases
 
-The schema's `action` list contains only the names in the first column (the shell, file, document and browser names only while their group is enabled). The aliases are accepted but not advertised. Alias matching is case-sensitive, except `batch`, `focus_window` and `focus`, which are matched case-insensitively. A value that is not in the table is passed through as a tool name; an unknown name returns `INVALID_PARAMS`.
+The schema's `action` list contains only the names in the first column (the shell, file, document and browser names only while their group is enabled). The aliases are accepted but not advertised. Capital letters do not matter. A value that is not in the table is passed through as a tool name; an unknown name returns `INVALID_PARAMS`, and the message lists the actions there are.
 
 | `action` | Aliases also accepted | Runs |
 | --- | --- | --- |
@@ -177,11 +177,11 @@ Runs 1 to 50 steps in order in one call and returns one screenshot at the end. A
 - **Policy level:** each step is checked like a single call; the batch itself is logged as L2.
 - **Steps:** each step is an object with its own `action` (any action except `batch`; aliases work) and that action's parameters. Every step is dispatched through `deskuse`, so `window_action` and `clipboard_action` apply inside steps too.
 - **Default target:** a `target_window` or `hwnd` given next to `steps` is used for every step that has neither. If both are given, `hwnd` is used.
-- **Between steps:** after a step that acts on the screen, DeskUse gives the screen a short moment to react before a step that needs it. No `wait` is needed for that. For something that takes longer, such as a page that loads, add a `wait` step with `find`. A step with its own `wait_after_ms` waits exactly that long.
+- **Between steps:** after a step that acts on the screen, DeskUse gives the screen a short moment to react before a step that looks at it or acts on it. A window or control that the next step names is waited for as well; see [Naming a target](#naming-a-target). No `wait` is needed for that. For something that takes longer than 2.5 seconds, such as a page that loads, add a `wait` step with `find`. A step with its own `wait_after_ms` waits exactly that long.
 - **Screenshots:** steps return no screenshot unless a step asks for one, and a step's picture is not part of the answer. One screenshot is attached after the last step (`return_screenshot` and `wait_after_ms` next to `steps` control it).
 - **When a step fails:** the batch stops there and returns `isError: true` with the step log and a screenshot; see [Batch failures](./error-codes.md#batch-failures). Steps already done are not undone. A step with `on_fail: "continue"` does not stop the batch.
-- **When the person takes control:** the batch always ends, whatever `on_fail` says. This also holds when they stopped the AI and resumed it between two steps.
-- **Notable errors:** `INVALID_PARAMS` (`steps` missing, empty, longer than 50, a step that is not an object, a nested `batch`, an unknown `on_fail`; see also [Recipes](#recipes)). All steps are checked for this before the first one runs.
+- **When the person takes control:** the batch always ends, whatever `on_fail` says. This also holds when they stopped the AI and resumed it between two steps. A `request_human` step hands control to the person, so the steps after it are not carried out, also when it waited for the person with `timeout_ms`: put it last.
+- **Notable errors:** `INVALID_PARAMS` (`steps` missing, empty, longer than 50, a step that is not an object, a nested `batch`, an unknown `on_fail`; see also [Recipes](#recipes)). All steps are checked for this before the first one runs. Also `LOOK_ONLY` (`save_as` while the AI may only look).
 - **Schema note:** the advertised step schema lists a subset of parameters. It has no `url`, `pattern`, `mode`, `prompt`, `offset`, `max_chars`, `filter`, `seconds` or `level`, for example. The server passes every key of a step through, but a client that validates arguments against the schema may reject the others.
 
 | Parameter | Type | Required | Default | Meaning |
@@ -190,6 +190,7 @@ Runs 1 to 50 steps in order in one call and returns one screenshot at the end. A
 | `steps[].on_fail` | string: `stop`, `continue` | no | `stop` | What the batch does when this step fails. |
 | `target_window` | string | no | | Default target for steps without `target_window` or `hwnd`. |
 | `hwnd` | integer | no | | Default window handle for steps without `target_window` or `hwnd`. |
+| `reason` | string | no | | Reason for the steps that give none of their own; see [Common parameters](#common-parameters). |
 | `save_as` | string, at most 60 characters | no | | Keep the steps under this name once all of them have worked. |
 | `recipe` | string | no | | Run the steps kept under this name instead of `steps`. |
 | `values` | object | no | | What goes into the gaps of the steps, for example `{"month": "March"}`. |
@@ -215,7 +216,7 @@ The answer (inside the untrusted-content marker) has these fields, and those of 
 
 A recipe is the list of steps of a batch, kept under a name. A model that has worked out how a task is done can keep the steps with `save_as` and run them again later with `recipe`, in one call.
 
-- **Keeping:** `save_as` keeps the steps after all of them have worked in this call. If one fails, nothing is kept and the answer says so in `note`.
+- **Keeping:** `save_as` keeps the steps after all of them have worked in this call. If one fails, nothing is kept and the answer says so in `note`. While the AI may only look, `save_as` is refused with `LOOK_ONLY`.
 - **Gaps:** `{{month}}` in any text of a step is a gap that `values` fills in, in the call that keeps the recipe and in every later one. A value is a string, a number or a boolean. If one is missing, nothing runs: `INVALID_PARAMS: 'values' lacks: month`.
 - **What cannot be kept:** whatever holds only for one moment. That is `element_id`, `observation_id`, `hwnd`, `x` and `y` (except those that place a window in `window_control`), the points and numbers of a drag, `via`, `region`, `session_id` and `tab_id`. An `hwnd` next to `steps` is refused too, unless there is a `target_window` as well; the recipe keeps only that one. Name controls with `find` and windows with `target_window`. Text that matches a [redaction rule](./policy.md#redaction-rules) is refused as well; put a gap in its place. All this is checked before the first step runs.
 - **Running:** a recipe runs like any other batch. Every step is checked by the policy again and can ask for approval. The recipe's `target_window` applies unless the call names another one.
@@ -270,6 +271,8 @@ If two fit equally well, a control that can be used goes before plain text, and 
 
 **When several are equal**, the call fails with [`AMBIGUOUS`](./error-codes.md#ambiguous) and lists them. Repeat it with `nth`, `near`, `role`, or more of the name.
 
+**When it is not there yet.** An action often opens what the next one names. So for 2.5 seconds after the last action, or after a `wait` that saw something appear or change, DeskUse goes on looking for the window in `target_window` and for the control. An action that uses the control also waits until it is enabled. If nothing was done in the last 2.5 seconds, the answer comes at once.
+
 **When no control fits:**
 
 - If the call has no `role`, or the role `text`, the pixels of the window are read with Windows OCR. An action then goes to the words themselves. `find` and `wait` do this only when the window is in front.
@@ -278,7 +281,7 @@ If two fit equally well, a control that can be used goes before plain text, and 
 
 A password field is found by its name, never by its content. Clicking it or typing into it is refused with `POLICY_DENIED`.
 
-In a guest mode the controls and the text are looked up in an observation of the guest.
+In a guest mode the controls and the text are looked up in an observation of the guest, once and without waiting.
 
 ### Roles
 
@@ -309,7 +312,7 @@ These parameters mean the same thing on every tool that accepts them. Those that
 | `element_id` | integer | Number of an element in an observation (the numbered marks). Numbers come from `observe` only; screenshots after an action and `zoom` do not change them. They are valid for 60 seconds after the observation, then the call fails with `STALE_ELEMENT`. If the control has moved meanwhile, it is looked up again in its window; if that does not lead to exactly one control, the code is the same. Not in the observation: `ELEMENT_NOT_FOUND`. |
 | `x`, `y` | number | A point in the pixels of a picture: the one named by `observation_id`, else the latest one, whether it came from `observe`, from an action or from `zoom`. With no picture at all they are screen pixels. A point that is not on any monitor: `INVALID_PARAMS`. |
 | `observation_id` | string | The picture that `element_id` or the coordinates refer to. Every screenshot has one. The server keeps the 24 most recent. Unknown or expired: `STALE_OBSERVATION_ID`. |
-| `prefer_cursorless` | boolean | Default `true`. Try UI Automation first (Invoke, Toggle or Select for a plain left click on a control; ValuePattern for typing) before moving the real mouse or sending keystrokes. |
+| `prefer_cursorless` | boolean | Default `true`. Try UI Automation first (Invoke, Toggle or Select for a plain left click on a control, Expand or Collapse for a menu entry with a menu of its own; ValuePattern for typing) before moving the real mouse or sending keystrokes. |
 | `modifiers` | array of strings: `ctrl`, `shift`, `alt`, `win` | Keys held during `click`, `scroll` and `drag`. The call then uses the real mouse. |
 | `return_screenshot` | boolean | Attach a screenshot after the action. Default `true` where a tool does not say otherwise, and `false` for the steps of a batch. |
 | `wait_after_ms` | integer, 0 to 3000 | Take the screenshot after exactly this time instead of when the screen has come to rest. The time is waited also without a screenshot. Larger values are cut to 3000. |
@@ -320,7 +323,7 @@ These parameters mean the same thing on every tool that accepts them. Those that
 
 **Waiting for the person.** Before any GUI input (`click`, `move`, `type`, `hotkey`, `scroll`, `drag`) the server looks at when the person last used the mouse or keyboard. If that was less than `control_guard.human_yield_cooldown_ms` ago (1500 ms by default), it waits for the rest of the pause. If they go on for about 4 seconds, the call fails with `USER_CONTROL`. See [human control](../concepts/human-control.md).
 
-**Looking only.** With `control_guard.look_only` in `config.json`, every action on the desktop that changes something fails with [`LOOK_ONLY`](./error-codes.md#look_only).
+**Looking only.** While `control_guard.look_only` is on, every action that changes something fails with [`LOOK_ONLY`](./error-codes.md#look_only): mouse, keyboard, windows, programs, clipboard writes, commands, files and the browser. Looking and reading still work. The person can switch it while the server runs.
 
 ## Result format
 
@@ -363,7 +366,8 @@ Every `tools/call` that is answered returns a JSON-RPC result, also when the too
 | `refocused_target_window` | The window that had to be brought to the front first. |
 | `observation_id`, `image_size`, `capture_rect` | The screenshot: its ID, its size in pixels, and the part of the screen it shows (left, top, right, bottom, in screen pixels). |
 | `screen.changed` | Whether anything on the screen looks different after the action. |
-| `screen.area` | The part of the picture that changed: left, top, right, bottom, in pixels of the picture. |
+| `screen.area` | The part of the picture that changed: left, top, right, bottom, in pixels of the picture. Missing when nothing changed, or when the change was on another monitor than the picture. |
+| `screen.note` | Says so when the change was on another monitor. |
 | `screen.still_changing` | `true` when the picture was taken while something was still changing. Otherwise missing. |
 | `screen.waited_ms` | How long DeskUse waited for the picture. |
 | `locked_window_closed` | `true` when the window pinned with `lock_target` is gone. The lock is cleared and there is no screenshot. |
@@ -386,7 +390,8 @@ Only changes that belong to the action count: those of the program that is worke
 
 - **Stopped states:** during an emergency stop or a human takeover, every tool except `desktop_status` (action `status`) returns `EMERGENCY_STOPPED` or `HUMAN_TAKEOVER`.
 - **The person uses the PC:** when their input pauses the AI, the call waits up to 45 seconds for control to come back. `observe`, `list_windows`, `find`, `read`, `zoom` and `wait` are then carried out from the beginning. Any other call ends with [`CONTROL_RETURNED`](./error-codes.md#control_returned). If control does not come back, the call ends with [`USER_CONTROL`](./error-codes.md#user_control).
-- **One at a time:** tools that work with the desktop (all `desktop_*` tools except `desktop_status`, `desktop_list_windows`, `desktop_wait`, `desktop_notify` and `desktop_request_human`; `focus_window`; `batch`) run one at a time across all clients.
+- **One at a time:** tools that work with the desktop (all `desktop_*` tools except `desktop_status`, `desktop_list_windows`, `desktop_wait`, `desktop_notify` and `desktop_request_human`; `focus_window`; `batch`) run one at a time across all clients of a server.
+- **Several servers on one desktop:** every app that uses DeskUse over stdio starts a server of its own. Only one server at a time uses the mouse, the keyboard, windows or the clipboard. The others wait for up to 45 seconds; then the call fails with [`TIMEOUT`](./error-codes.md#timeout), and nothing was done. Looking does not wait: `observe` without `target_window`, `list_windows`, `find`, `read`, `zoom` and `point`. A batch with a step that uses the desktop keeps its turn to its end.
 - **stdio:** in stdio mode all tool calls run one after another, in the order in which they came, so a call that waits holds up every later call. Other requests, such as `ping` and `tools/list`, are answered at once. See [Limits of stdio mode](../clients/index.md#limits-of-stdio-mode).
 
 ## Desktop tools
@@ -482,7 +487,7 @@ Lists the controls of a window that say something, the best fit first. It touche
 - **Annotations:** `readOnlyHint` true, `destructiveHint` false.
 - **Result** (inside the untrusted-content marker): `found` (how many fit), `elements` (the first 20), `window` (`hwnd`, `title`, `process_name`), and `note` when nothing was found or a place is missing.
 - **Each element** has `nth` (to use in the next call), `type`, `name`, `value` when it has content, `enabled: false` when it is disabled, and `bbox` in the pixels of the last picture. A control that the last picture does not show, for example after `zoom` or on another monitor, has no `bbox`; use it with `find` and `nth`.
-- **Nothing found is not an error:** `found` is 0. The control may be scrolled out of sight; [`scroll`](#desktop_scroll) with the same `find` brings it into view.
+- **Nothing found is not an error:** `found` is 0. That answer comes 2.5 seconds after the last action at the earliest, because what that action opens may still come. The control may be scrolled out of sight; [`scroll`](#desktop_scroll) with the same `find` brings it into view.
 - **Text in pixels** is found only while the window is in front.
 - **Notable errors:** `INVALID_PARAMS` (no `find`, an unknown `role`), `FOCUS_FAILED` (no window matches, or none is in front), `AMBIGUOUS` (for `target_window`), `WINDOW_NOT_FOUND`, `POLICY_DENIED`.
 
@@ -528,13 +533,13 @@ Returns the text of a window (a page, a document, the output of a terminal), of 
 | `next_offset` | Where the next part begins; only when there is more. |
 | `note` | Says so when nothing is selected. |
 
-DeskUse tries these ways in order. The first one that gives a text is used:
+DeskUse tries these ways in order. The first one that gives a text is used. For a whole window, `window_text` and `controls` count only with at least 40 characters:
 
 | `method` | Where the text comes from |
 | --- | --- |
 | `ui_automation` | The document or control as the program describes it. |
 | `window_text` | The text that the main control of the window tells Windows. Whole window only. |
-| `controls` | What all controls of the window say, row by row. Whole window only. |
+| `controls` | What the controls say, row by row: all controls of the window, or the named control and what is inside of it, for example the words of a label. |
 | `ocr` | The pixels, read with Windows OCR: only what can be seen, and only while the window is in front. Characters can be wrong. |
 
 | Parameter | Type | Required | Default | Meaning |
@@ -584,7 +589,7 @@ Clicks a control by what it says, by its number, or at a point in the screenshot
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
 - **Checks before clicking:** the person's hands are off the mouse and keyboard; the target window is in front; the point lies on a monitor; the window under the point is the expected one; the control is still what it was; the window is not one of the server's own.
 - **A covered or moved control:** when something lies over the middle of a control, another place on it is used. A numbered control that has moved is looked up again in its window; the answer says so in `note`.
-- **Input:** a plain left click on a control tries UI Automation Invoke, Toggle or Select first when `prefer_cursorless` is true. Points, right, middle and double clicks, `modifiers` and `hold_ms` use the real mouse. The pointer goes back to where the person had it a moment later (`restore_cursor_after_fallback` in `policy.yaml`).
+- **Input:** a plain left click on a control tries UI Automation Invoke, Toggle or Select first when `prefer_cursorless` is true. A menu entry that has a menu of its own is opened (`method` is `uia_expand`), or closed when it is open (`uia_collapse`). Points, right, middle and double clicks, `modifiers` and `hold_ms` use the real mouse. The pointer goes back to where the person had it a moment later (`restore_cursor_after_fallback` in `policy.yaml`).
 - **After an approval** (strict approvals), the target is looked at again. If it is no longer what the person approved, nothing is done and the call fails with `STALE_ELEMENT`.
 - **Answer:** see [The answer to an action](#the-answer-to-an-action).
 - **Notable errors:** `INVALID_PARAMS`, `ELEMENT_NOT_FOUND`, `AMBIGUOUS`, `STALE_ELEMENT`, `STALE_OBSERVATION_ID`, `FOCUS_FAILED`, `WINDOW_NOT_FOUND`, `INPUT_BLOCKED`, `LOOK_ONLY`, `POLICY_DENIED`, `USER_CONTROL`, `CONTROL_RETURNED`, `TIMEOUT`.
@@ -670,8 +675,9 @@ Presses a key combination in the foreground window, once, several times, or for 
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
 - **Key names** (case-insensitive): `ctrl`/`control`, `lctrl`, `rctrl`, `shift`, `lshift`, `rshift`, `alt`/`menu`, `lalt`, `ralt`, `win`/`super`/`meta`/`cmd`/`lwin`, `rwin`, `enter`/`return`, `tab`, `space`, `esc`/`escape`, `backspace`/`bs`, `delete`/`del`, `insert`/`ins`, `home`, `end`, `pageup`/`pgup`, `pagedown`/`pgdn`, `up`, `down`, `left`, `right`, `pause`/`break`, `printscreen`/`prtsc`, `apps`/`context`, `f1` to `f12`, single letters and digits, and the punctuation keys `` - = [ ] \ ; ' , . / ` ``.
 - **Input:** always real keystrokes.
+- **High-risk shortcuts** (`high_risk_hotkeys` in the policy, such as `alt+f4`) are pressed once per call. With `repeat` above 1 the call fails with `INVALID_PARAMS`, and nothing is pressed.
 - **Answer:** see [The answer to an action](#the-answer-to-an-action).
-- **Notable errors:** `INVALID_PARAMS` (missing or empty `keys`, an unknown key), `FOCUS_FAILED`, `AMBIGUOUS`, `INPUT_BLOCKED`, `LOOK_ONLY`, `POLICY_DENIED`, `USER_CONTROL`, `CONTROL_RETURNED`.
+- **Notable errors:** `INVALID_PARAMS` (missing or empty `keys`, an unknown key, `repeat` for a high-risk shortcut), `FOCUS_FAILED`, `AMBIGUOUS`, `INPUT_BLOCKED`, `LOOK_ONLY`, `POLICY_DENIED`, `USER_CONTROL`, `CONTROL_RETURNED`.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
@@ -693,7 +699,7 @@ Scrolls by an amount, or, with `find`, until something is in view.
 - **Policy level:** L1. No policy-engine evaluation (so no keyword rules and no rate limit); sensitive windows and the server's own windows are refused with `POLICY_DENIED`.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
 - **By an amount:** an element is scrolled with the UI Automation ScrollPattern when possible, otherwise with the mouse wheel on it; with `x`, `y` the wheel is turned at that point; with neither, at the current pointer position.
-- **With `find`:** if the program can scroll the control into view itself, it is asked to. Otherwise the wheel is turned in `direction`, `amount` notches at a time, until the control shows, nothing moves any more, or 20 seconds have passed. The wheel turns at `x`, `y` if given, else in the middle of the window. `modifiers` are not used.
+- **With `find`:** if the control is in view already, nothing is scrolled. If the program can scroll it into view itself, it is asked to. Otherwise the wheel is turned in `direction`, `amount` notches at a time, until the control shows, nothing moves any more, or 20 seconds have passed. The wheel turns at `x`, `y` if given, else in the middle of the window. `modifiers` are not used.
 - **Answer:** see [The answer to an action](#the-answer-to-an-action). With `find`, `hit` is the control that was found.
 - **Notable errors:** `ELEMENT_NOT_FOUND` (with `find`: the end was reached, or there is more and the same call goes on from here; the message says which), `STALE_ELEMENT`, `STALE_OBSERVATION_ID`, `FOCUS_FAILED`, `INPUT_BLOCKED`, `LOOK_ONLY`, `POLICY_DENIED`, `USER_CONTROL`, `CONTROL_RETURNED`.
 
@@ -701,7 +707,7 @@ Scrolls by an amount, or, with `find`, until something is in view.
 | --- | --- | --- | --- | --- |
 | `find`, `role`, `near`, `exact` | | no | | Scroll until this is in view; see [Naming a target](#naming-a-target). |
 | `direction` | string: `up`, `down`, `left`, `right` | no | `down` | Scroll direction. |
-| `amount` | integer, 1 to 20 | no | `4`; with `find`, `5` | Wheel notches. |
+| `amount` | integer, 1 to 20 | no | `4` | Wheel notches. |
 | `element_id` | integer | no | | Element to scroll. It goes before `find`. |
 | `x`, `y` | number | no | | Point to scroll at. |
 | `observation_id` | string | no | latest | Picture the number or point refers to. |
@@ -754,8 +760,8 @@ Focuses, minimizes, maximizes, restores, closes, moves, arranges or locks a wind
 - **Policy level:** L1; `close` is always L3 (it asks first only with strict approvals). The server's own windows and console are refused with `POLICY_DENIED`. On the host desktop, sensitive windows (password managers, credential and sign-in prompts, sensitive titles) are refused too, for every operation including `lock_target`: `window_control '<operation>' on blocked/sensitive window '[REDACTED_SENSITIVE_WINDOW]' (<program>) is forbidden.` These checks look at the window itself, its top-level window and the window that owns it, so a child control or an owned dialog of such a window is refused as well; a handle that cannot be described returns `WINDOW_NOT_FOUND` and nothing is done. `unlock_target` takes no window and always works.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
 - **Answer:** `ok` and `detail`, and what belongs to a screenshot; see [The answer to an action](#the-answer-to-an-action).
-- **Screenshot after the action:** by default for `focus`, `maximize`, `restore` and `move_resize`. For the others only with `return_screenshot: true`.
-- **Notable errors:** `INVALID_PARAMS` (missing operation or window), `WINDOW_NOT_FOUND` (also when Windows does not carry out the operation, for example because the window hangs, and for an unknown operation), `FOCUS_FAILED`, `AMBIGUOUS`, `LOOK_ONLY`, `POLICY_DENIED`.
+- **Screenshot after the action:** for every operation except `lock_target` and `unlock_target`. When the window is closed or minimized by then, it shows the monitor with the window that is in front. Turn it off with `return_screenshot: false`.
+- **Notable errors:** `INVALID_PARAMS` (missing operation or window, or an unknown operation; the message lists the operations), `WINDOW_NOT_FOUND` (also when Windows does not carry out the operation, for example because the window hangs), `FOCUS_FAILED`, `AMBIGUOUS`, `LOOK_ONLY`, `POLICY_DENIED`.
 
 | Operation | Effect |
 | --- | --- |
@@ -777,11 +783,10 @@ Halves and quarters leave the taskbar free. The visible edges of the window are 
 | `hwnd` | integer | one of the two, except for `unlock_target` | | Window handle. |
 | `target_window` | string | see above | | Title or process name. |
 | `x`, `y`, `width`, `height` | integer | no | | For `move_resize`, in screen pixels. |
-| `return_screenshot` | boolean | no | see above | Attach a screenshot after the action. |
-| `wait_after_ms`, `reason` | | no | | See [Common parameters](#common-parameters). |
+| `return_screenshot`, `wait_after_ms`, `reason` | | no | | See [Common parameters](#common-parameters). |
 
 ```json
-{ "name": "deskuse", "arguments": { "action": "window_control", "window_action": "left_half", "target_window": "Notepad", "return_screenshot": true } }
+{ "name": "deskuse", "arguments": { "action": "window_control", "window_action": "left_half", "target_window": "Notepad" } }
 ```
 
 ### `desktop_launch_app`
@@ -793,7 +798,7 @@ Starts an application or opens an `http` or `https` URL, and waits for its windo
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
 - **Waiting for the window:** the call returns as soon as the window is there, and after `timeout_ms` at the latest. If no window has opened by then, the call still succeeds and `note` says so.
 - **Which window counts:** one that has opened since and belongs to the program or is in front; an existing one that came to the front; or the one that was in front already, if it belongs to the program, its title now names the opened file, or a browser opened the address in it.
-- **Answer:** `ok`, `method`, `detail`, `window` (`hwnd`, `title`, `process_name`) and a screenshot; see [The answer to an action](#the-answer-to-an-action). In a guest mode the call does not wait, `window` is not reported, and `note` says that no window has opened, whether or not one did.
+- **Answer:** `ok`, `method`, `detail`, `window` (`hwnd`, `title`, `process_name`) and a screenshot; see [The answer to an action](#the-answer-to-an-action). In a guest mode the call does not wait, and neither `window` nor a `note` about it is returned.
 - **Process tracking:** scripts, interpreters, apps not on the allow-list and allow-listed apps started with risky arguments are placed in a Job Object and ended by an emergency stop or a human takeover. Allow-listed apps and web URLs are not tracked and stay open.
 - **Notable errors:** `INVALID_PARAMS`, `LOOK_ONLY`, `POLICY_DENIED`, `APPROVAL_DENIED`, `APPROVAL_TIMEOUT`, `EMERGENCY_STOPPED`, `HUMAN_TAKEOVER`.
 
@@ -840,24 +845,25 @@ Waits until something has happened: a control is there, a window is open, a file
 - **Policy level:** L0. The place of a file is checked like a file that is read (L4 for the server's own secrets).
 - **Annotations:** `readOnlyHint` true, `destructiveHint` false.
 - **When it does not happen in time**, the call fails with [`TIMEOUT`](./error-codes.md#timeout), and a batch stops there. Versions up to 2.1.1 answered `matched: false` and counted that as a success.
-- **Notable errors:** `TIMEOUT`, `INVALID_PARAMS`, `POLICY_DENIED`, `FOCUS_FAILED`, `AMBIGUOUS` (for `target_window`), `WINDOW_NOT_FOUND`.
+- **Notable errors:** `TIMEOUT`, `INVALID_PARAMS`, `POLICY_DENIED`, `FOCUS_FAILED` (`until` with a `target_window` that is not open), `AMBIGUOUS` (for `target_window`), `WINDOW_NOT_FOUND` (for `hwnd`).
 
 A call waits for one thing. If it names several, the first in this table counts:
 
 | Parameter | Waits until | With `gone: true` |
 | --- | --- | --- |
-| `find` (with `role`, `near`, `exact`) | a control or a text is there; see [Naming a target](#naming-a-target) | it is no longer there, or its window is closed |
+| `find` (with `role`, `near`, `exact`) | a control or a text is there; see [Naming a target](#naming-a-target) | it is no longer there, or its window is closed or was not found |
 | `wait_for_window_title` | a window with this text in its title is open | no such window is open |
 | `path` | the file is there, its size stays the same and no program writes to it | the file is gone |
 | `until: "change"` | something on the screen looks different | |
 | `until: "rest"` | nothing on the screen has changed for `ms` | |
 | none of these | `ms` have passed | |
 
+- **`find` with `target_window`:** the window may open or close while the call waits. If no window has that name, the call goes on waiting, and the message of `TIMEOUT` says so.
 - **`gone` with `find`** ends only when the whole window could be looked at. If the program does not answer, or the window is behind others and shows its text only in the picture, the call goes on waiting. It then ends with `TIMEOUT`, and the message says so.
 - **Window titles** are compared after secrets were removed, without regard to the case of ASCII letters. Sensitive windows and the server's own windows never match.
 - **Files:** `path` is absolute. The file name may contain `*`, for example `C:\Users\me\Downloads\report*.pdf`. Then the newest file counts that fits and was changed at the earliest 60 seconds before the call; unfinished downloads (`.crdownload`, `.part` and similar) do not count. This needs `enable_filesystem`.
-- **`until`** looks at the window given with `target_window` or `hwnd`, else at the pinned window, else at the first monitor. Where Windows does not report changes, `change` compares pictures, and `rest` waits for `ms` once.
-- **Answer** (inside the untrusted-content marker): `waited_ms`; `matched` true, except for a fixed time; and what was found: `hit` for a control, `hwnd`, `title`, `process_name` and `is_responding` for a window, `path` and `size` for a file, `window: "closed"` when the window of a control is gone. The rest is as in [The answer to an action](#the-answer-to-an-action).
+- **`until`** looks at the window given with `target_window` or `hwnd`, else at the pinned window, else at the monitor with the window in front. Where Windows does not report changes, `change` compares pictures, and `rest` waits for `ms` once.
+- **Answer** (inside the untrusted-content marker): `waited_ms`; `matched` true, except for a fixed time; and what was found: `hit` for a control, `hwnd`, `title`, `process_name` and `is_responding` for a window, `path` and `size` for a file. With `gone` and `find`, `window` is `closed` when the window of the control has closed, and `not_found` when no window of the name in `target_window` was there at all; a `note` then says so, because the name may be wrong. The rest is as in [The answer to an action](#the-answer-to-an-action).
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
@@ -868,7 +874,7 @@ A call waits for one thing. If it names several, the first in this table counts:
 | `gone` | boolean | no | `false` | Wait until it is no longer there. |
 | `ms` | integer | no | `800`; with `until: "rest"`, `600` | The fixed time, limited to 50 to 15000. With `until: "rest"`: how long nothing may change, limited to 100 to 5000. |
 | `timeout_ms` | integer | no | `8000` | Give up after this time, limited to 300 to 30000. |
-| `target_window`, `hwnd` | | no | pinned window; without one, the window in front for `find`, the first monitor for `until` | Where `find` and `until` look. |
+| `target_window`, `hwnd` | | no | pinned window; without one, the window in front for `find`, its monitor for `until` | Where `find` and `until` look. |
 | `return_screenshot` | boolean | no | `true`; `false` for a fixed time and for a file | Attach a screenshot when it has happened. |
 | `wait_after_ms` | integer | no | | See [Common parameters](#common-parameters). |
 
@@ -892,9 +898,9 @@ Shows the person at the PC where something is. The drawn pointer of the live ove
 - **Policy level:** L0. A control or a point in a sensitive window, or in one of the server's own windows, is refused with `POLICY_DENIED`.
 - **Annotations:** `readOnlyHint` true, `destructiveHint` false.
 - **Nothing is touched:** no click, no movement of the real pointer, no window comes to the front. It also works with `control_guard.look_only`.
-- **Needs the live overlay.** Without it (`serve --no-guards`, or all its parts turned off) the call fails with `NOT_SUPPORTED`. The pointer and the frame are drawn only while `control_guard.overlay.pointer` is on; the call succeeds without it too.
+- **Needs the drawn pointer.** With `control_guard.overlay.pointer` off, or with `serve --no-guards`, the call fails with `NOT_SUPPORTED`, also when other parts of the overlay are on.
 - **Result:** `ok` and `shown_sec`. No screenshot.
-- **Notable errors:** `INVALID_PARAMS` (nothing named), `NOT_SUPPORTED` (no overlay, or a guest mode), `STALE_ELEMENT` (another window covers the control), `ELEMENT_NOT_FOUND`, `AMBIGUOUS`, `POLICY_DENIED`.
+- **Notable errors:** `INVALID_PARAMS` (nothing named), `NOT_SUPPORTED` (the drawn pointer is off, or a guest mode), `STALE_ELEMENT` (another window covers the control), `ELEMENT_NOT_FOUND`, `AMBIGUOUS`, `POLICY_DENIED`.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
@@ -914,7 +920,7 @@ Shows the person at the PC one line in the status pill, for example how far a lo
 - **`deskuse` action:** `notify` (alias `say`)
 - **Policy level:** L0.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
-- **Result:** `ok`. It is `true` also when the pill is turned off (`control_guard.overlay.status`, `serve --no-guards`) and the person sees nothing. Do not rely on it for something the person has to know.
+- **Result:** `ok`. When the pill is turned off (`control_guard.overlay.status`, `serve --no-guards`), the call still succeeds, and the answer has `shown: false` and a `note`. Say it in the chat then.
 - **How long:** the line stays for 6 seconds, or until the next action on the desktop begins.
 - **It does not wait for an answer.** To ask the person to do something, use [`request_human`](#desktop_request_human).
 - **Notable errors:** `INVALID_PARAMS` (no text, or an unknown `level`).
@@ -938,7 +944,7 @@ Changes the isolation mode for later GUI calls and clears the cached observation
 - **What a guest mode cannot do:** `read`, `zoom`, `point` and files on the clipboard fail with `NOT_SUPPORTED`. So do `move`, `modifiers`, `hold_ms`, `repeat` and `via` while the guest runs DeskUse 2.1.1 or older.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
 - **Result:** a summary of the isolation backends.
-- **Notable errors:** `INVALID_PARAMS` (missing or unknown `mode`), `POLICY_DENIED`, `APPROVAL_DENIED`, `APPROVAL_TIMEOUT`.
+- **Notable errors:** `INVALID_PARAMS` (missing or unknown `mode`), `LOOK_ONLY`, `POLICY_DENIED`, `APPROVAL_DENIED`, `APPROVAL_TIMEOUT`.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
@@ -957,7 +963,7 @@ Hands control to the person, for example for a password, a CAPTCHA or a payment,
 - **Policy level:** L0.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false. The call changes the engine state, so it is not marked read-only.
 - **Effect:** switches the engine to human takeover. With strict approvals this also ends "allow similar" grants and denies approval prompts that are still waiting. Running shell sessions and tracked launched processes are ended. Every later call except `status` returns `HUMAN_TAKEOVER` until the person gives control back. A takeover never ends by itself.
-- **What the person sees:** the status pill shows the prompt (at most 90 characters of it) next to its **Resume** button. They can also resume in the console or the tray menu. In stdio mode there is no console and no tray, so the pill is the only way; without it (`control_guard.overlay.status` off, or `--no-guards`) the server must be restarted.
+- **What the person sees:** the status pill shows the prompt (at most 90 characters of it) next to its **Resume** button. The console shows it too. They can also resume in the console or the tray menu. In stdio mode there is no console and no tray, so the pill is the only way; without it (`control_guard.overlay.status` off, or `--no-guards`) the server must be restarted.
 - **Waiting:** without `timeout_ms` the call returns at once. With it, the call waits until the person gives control back or the time is over.
 - **Result:** `status`, the `prompt`, and an `instruction` for the model. `status` is `RESUMED` when control is back: the model should look at the screen again. It is `WAITING_FOR_HUMAN` otherwise: the model should tell the person what to do and wait for their reply.
 - **Notable errors:** `EMERGENCY_STOPPED` when the person stops the AI meanwhile.
@@ -980,12 +986,12 @@ These tools are present when `system_tools.enable_shell` is `true` (the default)
 Runs a PowerShell, PowerShell 7 or cmd command. A command that is still running after `timeout_ms` keeps running in the background and is read with `shell_read`.
 
 - **`deskuse` action:** `shell_start` (aliases `shell`, `run`, `cmd`, `powershell`)
-- **Policy level:** L2; L3 for commands matching the policy's high-risk patterns, and for commands that send keyboard or mouse input or drive other windows (`input_control_shell_patterns`, asked every time with strict approvals, no "allow similar"); L4 for always-denied commands, for starting this program as a server or guest agent, and for a `cwd` inside the server's own data or configuration folder. With strict approvals the prompt shows the whole command up to 6,000 characters; a longer one is shown with its first 4,000 and last 1,500 characters and cannot be answered with "allow similar"; the Windows dialog shows at most 900 characters of it.
+- **Policy level:** L2; L3 for commands matching the policy's high-risk patterns, and for commands that send keyboard or mouse input or drive other windows (`input_control_shell_patterns`, asked every time with strict approvals, no "allow similar"); L4 for always-denied commands, for starting this program as a server or guest agent, and for a `cwd` inside the server's own data or configuration folder. With strict approvals the prompt names the shell and the folder, and shows the whole command up to 6,000 characters; a longer one is shown with its first 4,000 and last 1,500 characters and cannot be answered with "allow similar"; the Windows dialog shows at most 900 characters of it.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` true.
 - **Working folder:** `cwd`, or the server's current folder. If that folder is inside the server's data folder, the command runs in `%USERPROFILE%` (or the temp folder) instead, and the result contains `relocated_cwd`.
 - **Result:** `session_id`, `running`, `exit_code`, `total_bytes`, `offset`, `returned_bytes`, `output` (first 16384 bytes, redacted), `truncated`. Each session keeps the last 512 KiB of output.
 - **Stops:** an emergency stop or a human takeover ends the session and returns `EMERGENCY_STOPPED` or `HUMAN_TAKEOVER`. A call that the client takes back before it was answered ends its command.
-- **Notable errors:** `INVALID_PARAMS`, `POLICY_DENIED`, `APPROVAL_DENIED`, `APPROVAL_TIMEOUT`, `INTERNAL` (the shell could not be started).
+- **Notable errors:** `INVALID_PARAMS`, `LOOK_ONLY`, `POLICY_DENIED`, `APPROVAL_DENIED`, `APPROVAL_TIMEOUT`, `INTERNAL` (the shell could not be started).
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
@@ -1028,7 +1034,7 @@ Writes text to the stdin of a session started with `interactive: true`.
 - **Policy level:** L2 to L4, with the rules of `shell_start`. The policy checks the current input line (text sent earlier without a line break plus the new text), so a command cannot be split across calls to avoid a rule. The approval prompt shows that line by the same 6,000-character rule; the Windows dialog shows at most 900 characters of it.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
 - **Input:** written as given; include `\n` to end a line.
-- **Notable errors:** `INVALID_PARAMS` (unknown or ended session, or stdin closed because the session was not interactive), `TIMEOUT` (the process does not read its stdin), `POLICY_DENIED`.
+- **Notable errors:** `INVALID_PARAMS` (unknown or ended session, or stdin closed because the session was not interactive), `TIMEOUT` (the process does not read its stdin), `LOOK_ONLY`, `POLICY_DENIED`.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
@@ -1132,7 +1138,7 @@ Writes or appends UTF-8 text to a file. A full write replaces the file atomicall
 - **Policy level:** L2; L4 for protected system paths, the server's own policy and configuration files, and paths outside `allowed_roots` when it is set.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` true.
 - **Result:** `ok`, `path`, `bytes_written`, `append`.
-- **Notable errors:** `INVALID_PARAMS`, `IO_ERROR`, `POLICY_DENIED`.
+- **Notable errors:** `INVALID_PARAMS`, `IO_ERROR`, `LOOK_ONLY`, `POLICY_DENIED`.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
@@ -1153,7 +1159,7 @@ Replaces an exact piece of text in a file and returns a diff.
 - **Policy level:** L2 or L4, as for `fs_write`.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` true.
 - **Result:** `path`, `replacements`, `diff_preview` (redacted like `fs_read` output).
-- **Notable errors:** `INVALID_PARAMS` (`old_text` empty, not found, or found more than once without `replace_all`), `IO_ERROR`, `POLICY_DENIED`.
+- **Notable errors:** `INVALID_PARAMS` (`old_text` empty, not found, or found more than once without `replace_all`), `IO_ERROR`, `LOOK_ONLY`, `POLICY_DENIED`.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
@@ -1224,7 +1230,7 @@ Creates a `.xlsx` workbook with one sheet, bold headers and fitted column widths
 - **Policy level:** L2 or L4 (file write rules, as for `fs_write`).
 - **Annotations:** `readOnlyHint` false, `destructiveHint` true.
 - **Result:** `ok`, `path`, `rows_written`.
-- **Notable errors:** `INVALID_PARAMS` (missing `rows`), `INTERNAL`, `POLICY_DENIED`.
+- **Notable errors:** `INVALID_PARAMS` (missing `rows`), `INTERNAL`, `LOOK_ONLY`, `POLICY_DENIED`.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
@@ -1265,7 +1271,7 @@ Creates a `.docx` file from a list of paragraphs, with an optional title.
 - **Policy level:** L2 or L4 (file write rules).
 - **Annotations:** `readOnlyHint` false, `destructiveHint` true.
 - **Result:** `ok`, `path`, `paragraphs_written`.
-- **Notable errors:** `INVALID_PARAMS` (missing `paragraphs`), `IO_ERROR`, `INTERNAL`, `POLICY_DENIED`.
+- **Notable errors:** `INVALID_PARAMS` (missing `paragraphs`), `IO_ERROR`, `INTERNAL`, `LOOK_ONLY`, `POLICY_DENIED`.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
@@ -1351,7 +1357,7 @@ Opens a URL in an existing tab or in a new tab.
 - **Policy level:** rated like opening the same address with `launch_app`. L1 for an `http://` or `https://` address that is not loopback; L3 for any other loopback address (asks first only with strict approvals, and an "allow similar" answer is not offered); L4 (`POLICY_DENIED`) for other schemes and for the server's own console, local API and OAuth addresses. Before rating, a host name is looked up with the system resolver for at most 1.5 seconds; a name that resolves to a loopback address is rated like a loopback address (the server's own port and the console, API and OAuth paths are denied with `Navigating the browser to the local control console/API endpoints is forbidden (the host name resolves to this PC).`). A name that does not resolve in time is rated by its text, and `example.com`, `example.net` and `example.org` are not looked up. Each call counts toward the action rate limit.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
 - **Result:** `ok` and `result`. With `new_tab`, `result` is the new tab (`id`, `title`, `url`, `type`, title and URL scrubbed) and the result is wrapped in the untrusted-content marker; otherwise `result` is the DevTools answer for the navigation.
-- **Notable errors:** `INVALID_PARAMS`, `POLICY_DENIED`, `APPROVAL_DENIED`, `APPROVAL_TIMEOUT`, `TIMEOUT` (a DevTools command took more than 10 seconds), `INTERNAL`.
+- **Notable errors:** `INVALID_PARAMS`, `LOOK_ONLY`, `POLICY_DENIED`, `APPROVAL_DENIED`, `APPROVAL_TIMEOUT`, `TIMEOUT` (a DevTools command took more than 10 seconds), `INTERNAL`.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |

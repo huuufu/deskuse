@@ -71,7 +71,7 @@ The post-action screenshot is a full observation from the guest without numbered
 
 The [live overlay](./human-control.md#the-live-overlay) does not show what happens in the guest: no pointer, no frames, no lit edges. The status pill still appears on the host when you stop the AI or take over, and for messages from the AI.
 
-The emergency stop, takeover, [look only](./human-control.md#look-only) and the policy rules that need no window (deny patterns on typed text and clipboard writes, the launch rules, the high-risk hotkey list, the rate limit) still apply on the host, because every call passes the host first. The host watches its own mouse and keyboard, not the guest's: input on the host makes the next action wait, but it does not interrupt an action that is running in the guest.
+The emergency stop, takeover, [look only](./human-control.md#look-only) and the policy rules that need no window (deny patterns on typed text and clipboard writes, the launch rules, the high-risk hotkey list, the rate limit) still apply on the host, because every call passes the host first. The host watches its own mouse and keyboard, not the guest's: input on the host makes the next action wait, but it does not interrupt an action that is running in the guest. Actions in a guest do not wait for the DeskUse servers of other apps on the host.
 
 ## What to do instead
 
