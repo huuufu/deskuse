@@ -779,9 +779,16 @@ pub fn send_hotkey(
     runtime.ensure_may_go_on()?;
     ensure_input_arrives()?;
     let mut vks: Vec<VIRTUAL_KEY> = Vec::with_capacity(keys.len());
-    for k in keys {
-        let vk = parse_virtual_key(k)
-            .ok_or_else(|| WinUseError::InvalidParams(format!("unknown key: '{k}'")))?;
+    for (n, key) in keys.iter().enumerate() {
+        let vk = parse_virtual_key(key).ok_or_else(|| {
+            // The key itself is not repeated. An error stays in the log, and a password can be
+            // typed one key at a time.
+            WinUseError::InvalidParams(format!(
+                "key {} of {} is not one that can be pressed; use 'type' for text and signs such as '@'",
+                n + 1,
+                keys.len()
+            ))
+        })?;
         vks.push(vk);
     }
     if vks.is_empty() {

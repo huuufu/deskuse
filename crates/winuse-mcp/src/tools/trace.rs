@@ -229,8 +229,16 @@ fn target_arguments(action: &str, args: &Value) -> &'static [&'static str] {
 /// be a password.
 fn action_target(action: &str, args: &Value) -> Option<String> {
     let mut names = target_arguments(action, args).iter();
-    let target = names.find_map(|name| text_arg(args, name))?;
-    Some(truncate(target, TARGET_MAX_CHARS))
+    let mut target = names.find_map(|name| text_arg(args, name))?.to_string();
+    if action == "launch_app" {
+        // What a program is told to do can say more than its name.
+        let told = args.get("args").and_then(Value::as_array);
+        for arg in told.into_iter().flatten().filter_map(Value::as_str) {
+            target.push(' ');
+            target.push_str(arg);
+        }
+    }
+    Some(truncate(&target, TARGET_MAX_CHARS))
 }
 
 #[cfg(test)]
@@ -371,6 +379,11 @@ mod tests {
                 None,
             ),
             ("launch_app", json!({"target": "calc"}), Some("calc")),
+            (
+                "launch_app",
+                json!({"target": "powershell", "args": ["-Command", "dir"]}),
+                Some("powershell -Command dir"),
+            ),
             (
                 "browser_navigate",
                 json!({"url": "https://a.example"}),
