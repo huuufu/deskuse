@@ -4,7 +4,7 @@
 //! What they have in common comes first: who is in control, which window is meant, what is
 //! really under a point, and the picture that answers an action.
 
-use super::aim::{arg_hwnd, Aimed, At, Care, Spot};
+use super::aim::{arg_hwnd, changed_meanwhile, is_same_control, Aimed, At, Care, Spot};
 use super::find::Wanted;
 use super::*;
 
@@ -33,6 +33,13 @@ fn arg_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
+}
+
+/// The control with the keyboard focus, `Err` when it cannot be told.
+async fn focused_control() -> Result<Option<ElementNode>, String> {
+    tokio::task::spawn_blocking(uia_focused_element_checked)
+        .await
+        .unwrap_or_else(|e| Err(format!("UIA focus probe task failed: {e}")))
 }
 
 fn arg_u64(args: &Value, key: &str) -> Option<u64> {
@@ -1317,11 +1324,12 @@ impl ToolRegistry {
         // that control is looked up and rated by the risk keywords a click would be
         // rated by. (With prompts off nothing would be asked either way, so the
         // lookup is skipped.)
+        let mut activates = None;
         if !self.cfg.autonomous_mode && self.is_host_desktop() {
             if let Some(key) = chord_activation(&input.keys) {
-                let probe = tokio::task::spawn_blocking(uia_focused_element_checked)
-                    .await
-                    .unwrap_or_else(|e| Err(format!("UIA focus probe task failed: {e}")));
+                let probe = focused_control().await;
+                // Unknown is what the person is asked about then.
+                activates = probe.clone().ok();
                 decision = decision.stricter(activation_key_decision(&self.policy, key, probe));
             }
         }
@@ -1334,6 +1342,15 @@ impl ToolRegistry {
             aimed = self
                 .aim_again(&aimed, &spot, Care::Keys, LABEL, &shown)
                 .await?;
+            if let Some(before) = &activates {
+                // The focus may have gone to a button that the person was not asked about.
+                let now = focused_control()
+                    .await
+                    .map_err(|_| changed_meanwhile(LABEL))?;
+                if !is_same_control(before.as_ref(), now.as_ref()) {
+                    return Err(changed_meanwhile(LABEL));
+                }
+            }
         }
         self.before_action().await;
         let out = self.isolation.active().hotkey(&input).await?;
@@ -1489,8 +1506,8 @@ impl ToolRegistry {
                 )));
             }
         }
-        let from = self.aim(&start, Care::Pointer, LABEL, &shown).await?;
-        let to = self.aim_anywhere(&end, LABEL, &shown).await?;
+        let mut from = self.aim(&start, Care::Pointer, LABEL, &shown).await?;
+        let mut to = self.aim_anywhere(&end, LABEL, &shown).await?;
         let (Some(first), Some(last)) = (from.point, to.point) else {
             return Err(WinUseError::InvalidParams(
                 "a drag needs a start and an end".into(),
@@ -1520,8 +1537,18 @@ impl ToolRegistry {
                 .permit(decision, LABEL, &summary, reason, from.window.as_ref())
                 .await?;
             if permit.asked {
-                self.aim_again(&from, &start, Care::Pointer, LABEL, &shown)
+                // Both ends may have moved, and something else may lie over them.
+                from = self
+                    .aim_again(&from, &start, Care::Pointer, LABEL, &shown)
                     .await?;
+                to = self.aim_anywhere_again(&to, &end, LABEL, &shown).await?;
+                let ends = (from.point, to.point);
+                if path.len() > 2 && ends != (Some(first), Some(last)) {
+                    return Err(changed_meanwhile(LABEL));
+                }
+                if let ((Some(first), Some(last)), [a, .., b]) = (ends, path.as_mut_slice()) {
+                    (*a, *b) = (first, last);
+                }
             }
             risk = permit.risk.max(risk);
         }

@@ -92,6 +92,26 @@ fn target_args() -> Value {
     })
 }
 
+/// Both ends of a drag. Each is called like the target of a click, with a word in front.
+fn ends_of_a_drag() -> Value {
+    let mut all = serde_json::Map::new();
+    for end in ["start_", "end_"] {
+        for (name, what) in [
+            ("find", json!({ "type": "string" })),
+            ("near", json!({ "type": "string" })),
+            ("nth", json!({ "type": "integer", "minimum": 1 })),
+            ("role", json!({ "type": "string", "enum": ROLES })),
+            ("element_id", json!({ "type": "integer" })),
+            ("x", json!({ "type": "number" })),
+            ("y", json!({ "type": "number" })),
+        ] {
+            all.insert(format!("{end}{name}"), what);
+        }
+    }
+    all["start_x"]["description"] = json!("For drag, like x of a click: both ends can also be named (start_find, end_find with their own near, nth and role) or numbered (start_element_id, end_element_id).");
+    Value::Object(all)
+}
+
 /// What every action on the desktop takes besides its own parameters.
 fn answer_args() -> Value {
     json!({
@@ -239,15 +259,8 @@ Key rules for reliable GUI control: \
             "direction": { "type": "string", "enum": ["up", "down", "left", "right"] },
             "amount": { "type": "integer", "minimum": 1, "maximum": 20 }
         }),
+        ends_of_a_drag(),
         json!({
-            "start_x": { "type": "number" },
-            "start_y": { "type": "number" },
-            "start_element_id": { "type": "integer" },
-            "start_find": { "type": "string" },
-            "end_x": { "type": "number" },
-            "end_y": { "type": "number" },
-            "end_element_id": { "type": "integer" },
-            "end_find": { "type": "string" },
             "via": { "type": "array", "items": { "type": "array", "items": { "type": "number" } } },
             "duration_ms": { "type": "integer", "minimum": DRAG_DURATION_MS_MIN, "maximum": DRAG_DURATION_MS_MAX },
             "width": { "type": "integer" },
@@ -338,15 +351,8 @@ Key rules for reliable GUI control: \
             "direction": { "type": "string", "enum": ["up", "down", "left", "right"], "default": "down" },
             "amount": { "type": "integer", "minimum": 1, "maximum": 20, "default": 4 }
         }),
+        ends_of_a_drag(),
         json!({
-            "start_x": { "type": "number", "description": "For drag. Both ends can also be named with start_find / end_find, or numbered with start_element_id / end_element_id." },
-            "start_y": { "type": "number" },
-            "start_find": { "type": "string" },
-            "start_element_id": { "type": "integer" },
-            "end_x": { "type": "number" },
-            "end_y": { "type": "number" },
-            "end_find": { "type": "string" },
-            "end_element_id": { "type": "integer" },
             "via": { "type": "array", "items": { "type": "array", "items": { "type": "number" } }, "description": "For drag: points to pass on the way, [[x, y], ...]." },
             "duration_ms": { "type": "integer", "minimum": DRAG_DURATION_MS_MIN, "maximum": DRAG_DURATION_MS_MAX, "default": DRAG_DURATION_MS_DEFAULT, "description": "Drag duration in ms; values outside the range are clamped." },
             "width": { "type": "integer" },
@@ -532,19 +538,11 @@ pub(super) fn build_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
             "find": { "type": "string", "description": "Scroll until this is in view, instead of by an amount." }
         })], &[]), false, false),
         tool_def("desktop_drag", "Drag smoothly from one place to another: screenshot coordinates (start_x, start_y) and (end_x, end_y), or controls named with start_find and end_find. Yields on physical user input and returns a fresh post-action screenshot.", takes(&[json!({
-            "start_x": { "type": "number" },
-            "start_y": { "type": "number" },
-            "start_element_id": { "type": "integer" },
-            "start_find": { "type": "string" },
-            "end_x": { "type": "number" },
-            "end_y": { "type": "number" },
-            "end_element_id": { "type": "integer" },
-            "end_find": { "type": "string" },
             "via": { "type": "array", "items": { "type": "array", "items": { "type": "number" } }, "description": "Points to pass on the way, [[x, y], ...]." },
             "observation_id": { "type": "string" },
             "button": { "type": "string", "enum": ["left", "right", "middle"], "default": "left" },
             "duration_ms": { "type": "integer", "minimum": DRAG_DURATION_MS_MIN, "maximum": DRAG_DURATION_MS_MAX, "default": DRAG_DURATION_MS_DEFAULT, "description": "Drag duration in ms; values outside the range are clamped." }
-        }), window_args(), modifier_args(), answer_args()], &[]), false, false),
+        }), ends_of_a_drag(), window_args(), modifier_args(), answer_args()], &[]), false, false),
         tool_def("desktop_window_control", "Control a window by hwnd or target_window: focus, minimize, maximize, restore, close, move_resize, put it into a half or a quarter of the screen, in the middle or on the next monitor, lock_target, unlock_target.", json!({"type":"object","properties":{"hwnd":{"type":"integer"},"target_window":{"type":"string"},"action":{"type":"string","enum":window_actions()},"x":{"type":"integer"},"y":{"type":"integer"},"width":{"type":"integer"},"height":{"type":"integer"},"return_screenshot":{"type":"boolean"},"wait_after_ms":{"type":"integer"},"reason":{"type":"string"}},"required":["action"],"additionalProperties":false}), false, false),
         tool_def("desktop_launch_app", "Launch a Windows app (MSIX-safe de-elevated launch via explorer.exe when needed) or open an https:// URL. Waits for its window and returns it with a screenshot.", takes(&[json!({
             "target": { "type": "string" },

@@ -32,14 +32,22 @@ pub(super) struct Wanted {
     near: Option<String>,
     /// Text is going to be typed: a field goes before the label next to it.
     for_text: bool,
+    /// What stands in front of the parameters: `start_` and `end_` for a drag.
+    prefix: String,
 }
 
 impl Wanted {
-    /// `find`, `role`, `exact`, `nth` and `near` of a call, with `prefix` before `find`.
-    /// `None` when it does not look for anything.
+    /// `find`, `role`, `exact`, `nth` and `near` of a call, all with `prefix` in front. `None`
+    /// when it does not look for anything. The start of a drag also takes the last four
+    /// without it; for the end they would mean something else.
     pub fn of(args: &Value, prefix: &str) -> WinUseResult<Option<Self>> {
-        let Some(text) = args.get(format!("{prefix}find")).filter(|v| !v.is_null()) else {
+        let own = |key: &str| args.get(format!("{prefix}{key}")).filter(|v| !v.is_null());
+        let Some(text) = own("find") else {
             return Ok(None);
+        };
+        let get = |key: &str| {
+            let bare = args.get(key).filter(|v| !v.is_null() && prefix != "end_");
+            own(key).or(bare)
         };
         let text = |v: &Value, name: &str| -> WinUseResult<String> {
             let text = v.as_str().unwrap_or("").trim();
@@ -50,7 +58,7 @@ impl Wanted {
             }
             Ok(text.to_string())
         }(text, "find")?;
-        let near = match args.get("near").filter(|v| !v.is_null()) {
+        let near = match get("near") {
             Some(near) => match near.as_str().map(str::trim) {
                 Some(near) if !near.is_empty() => Some(truncate(near, WANTED_MAX_CHARS)),
                 _ => {
@@ -61,7 +69,7 @@ impl Wanted {
             },
             None => None,
         };
-        let role = match args.get("role").and_then(Value::as_str).map(str::trim) {
+        let role = match get("role").and_then(Value::as_str).map(str::trim) {
             None | Some("") => Vec::new(),
             Some(role) => kinds(role).ok_or_else(|| {
                 WinUseError::InvalidParams(format!(
@@ -74,13 +82,13 @@ impl Wanted {
             text,
             role,
             near,
-            exact: args.get("exact").and_then(Value::as_bool).unwrap_or(false),
-            nth: args
-                .get("nth")
+            exact: get("exact").and_then(Value::as_bool).unwrap_or(false),
+            nth: get("nth")
                 .and_then(Value::as_u64)
                 .filter(|&n| n > 0)
                 .map(|n| n as usize),
             for_text: false,
+            prefix: prefix.to_string(),
         }))
     }
 

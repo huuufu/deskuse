@@ -115,6 +115,15 @@ impl Aimed {
     pub fn element(&self) -> Option<ElementNode> {
         self.known.clone()
     }
+
+    fn ensure_same_target(&self, now: &Self, label: &str) -> WinUseResult<()> {
+        let window = |a: &Self| a.window.as_ref().map(|w| (w.hwnd, w.pid));
+        let same_control = is_same_control(self.live.as_ref(), now.live.as_ref());
+        if window(self) != window(now) || !same_control {
+            return Err(changed_meanwhile(label));
+        }
+        Ok(())
+    }
 }
 
 /// What is at a point of the screen now.
@@ -434,18 +443,44 @@ impl ToolRegistry {
             ..spot.clone()
         };
         let now = self.aim(&spot, care, label, shown).await?;
-        let window = |a: &Aimed| a.window.as_ref().map(|w| (w.hwnd, w.pid));
-        let control = |a: &Aimed| {
-            a.live
-                .as_ref()
-                .map(|e| (e.control_type.clone(), e.name.clone()))
-        };
-        if window(before) != window(&now) || control(before) != control(&now) {
-            return Err(WinUseError::StaleElement(format!(
-                "What {label} was aimed at changed while the person was asked for approval; nothing was done. Call observe again."
-            )));
-        }
+        before.ensure_same_target(&now, label)?;
         Ok(now)
+    }
+
+    /// The same for a place that was found with [`Self::aim_anywhere`].
+    pub(super) async fn aim_anywhere_again(
+        &self,
+        before: &Aimed,
+        spot: &Spot<'_>,
+        label: &str,
+        shown: &Shown<'_>,
+    ) -> WinUseResult<Aimed> {
+        let now = self.aim_anywhere(spot, label, shown).await?;
+        before.ensure_same_target(&now, label)?;
+        Ok(now)
+    }
+}
+
+/// The error when something else is there after the person was asked.
+pub(super) fn changed_meanwhile(label: &str) -> WinUseError {
+    WinUseError::StaleElement(format!(
+        "What {label} was aimed at changed while the person was asked for approval; nothing was done. Call observe again."
+    ))
+}
+
+/// Whether two looks at a place saw the same control. The two fields of a sign-in form often
+/// have no name, and differ only in that one of them takes a password.
+pub(super) fn is_same_control(a: Option<&ElementNode>, b: Option<&ElementNode>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => {
+            let about = |e: &ElementNode| (e.is_password, e.native_hwnd);
+            a.control_type == b.control_type
+                && a.name == b.name
+                && a.automation_id == b.automation_id
+                && about(a) == about(b)
+        }
+        (None, None) => true,
+        _ => false,
     }
 }
 
@@ -480,6 +515,36 @@ mod tests {
             assert_eq!(Spot::of(&nothing).unwrap().at, At::Nothing);
         }
         assert!(Spot::of(&json!({"find": ""})).is_err());
+        // What tells twins apart belongs to one end of a drag. Without a prefix it is meant
+        // for the start: "nth" for a file chose the second-best folder to drop it in.
+        let args = json!({
+            "start_find": "report", "nth": 2, "role": "item",
+            "end_find": "Archive", "end_near": "Files"
+        });
+        let named = |prefix: &str| match Spot::with_prefix(&args, prefix).unwrap().at {
+            At::Named(wanted) => wanted,
+            other => panic!("{other:?}"),
+        };
+        let bare = json!({"find": "report", "nth": 2, "role": "item"});
+        let start = Wanted::of(&bare, "").unwrap().unwrap();
+        assert_eq!(named("start_").describe(), start.describe());
+        assert_eq!(named("end_").describe(), "'Archive' near 'Files'");
+    }
+
+    #[test]
+    fn the_password_field_next_to_a_field_is_not_the_same() {
+        let field = |is_password: bool, native_hwnd: isize| ElementNode {
+            control_type: "Edit".into(),
+            is_password,
+            native_hwnd,
+            ..Default::default()
+        };
+        let (user, password) = (field(false, 1), field(true, 2));
+        assert!(is_same_control(Some(&user), Some(&user)));
+        assert!(!is_same_control(Some(&user), Some(&password)));
+        assert!(!is_same_control(Some(&user), Some(&field(false, 3))));
+        assert!(!is_same_control(Some(&user), None));
+        assert!(is_same_control(None, None));
     }
 
     #[test]
