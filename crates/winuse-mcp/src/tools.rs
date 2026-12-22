@@ -38,10 +38,10 @@ use winuse_win32::{
     get_root_window_hwnd, get_window_info, is_ai_host_browser_window, is_browser_window,
     is_hwnd_owned_by_or_same, is_point_on_any_monitor, is_window_busy,
     is_window_same_app_foreground, list_monitors, list_windows, monitor_index_for_hwnd,
-    monitor_of_window, observe_place, read_place, text_of_main_control,
+    monitor_of_window, observe_place, read_place, take_turn, text_of_main_control,
     uia_element_at_point_checked, uia_focused_element_checked, uia_read_text, uia_scroll_into_view,
     virtual_screen_rect, wait_for_change, wait_until_settled, watch_from_now, window_from_point,
-    ChordActivation, Clipboard, Patience, PointProbe, ProbeError, Settled, TextLine, TextOf,
+    ChordActivation, Clipboard, Patience, PointProbe, ProbeError, Settled, TextLine, TextOf, Turn,
     UiaCollectRequest, WINDOW_PLACES,
 };
 
@@ -112,6 +112,7 @@ impl DispatchOutput {
 struct Desktop<'a> {
     runtime: &'a RuntimeState,
     _turn: tokio::sync::MutexGuard<'a, ()>,
+    _among_servers: Option<Turn>,
 }
 
 impl Drop for Desktop<'_> {
@@ -305,14 +306,47 @@ impl ToolRegistry {
         }
     }
 
-    /// The desktop, for one action at a time. The others wait in line.
-    async fn desktop(&self) -> Desktop<'_> {
+    /// The desktop, for one action at a time. The others wait in line, and an action that
+    /// touches something also waits for the other servers on this desktop: every app that uses
+    /// DeskUse over stdio has one of its own.
+    async fn desktop(&self, touches: bool) -> WinUseResult<Desktop<'_>> {
         let turn = self.gui_lock.lock().await;
+        let among_servers = match touches {
+            true => self.turn_among_servers().await?,
+            false => None,
+        };
         let call = CALL.try_with(Arc::clone).ok();
         self.runtime.set_call_on_desktop(call);
-        Desktop {
+        Ok(Desktop {
             runtime: &self.runtime,
             _turn: turn,
+            _among_servers: among_servers,
+        })
+    }
+
+    async fn turn_among_servers(&self) -> WinUseResult<Option<Turn>> {
+        /// The other one may wait for a person who has to approve something.
+        const PATIENCE: Duration = Duration::from_secs(60);
+        const LOOK_UP: Duration = Duration::from_millis(500);
+        if !self.is_host_desktop() || self.runtime.ensure_may_touch().is_err() {
+            return Ok(None);
+        }
+        let _waiting = phase("turn");
+        let until = Instant::now() + PATIENCE;
+        loop {
+            let turn = tokio::task::spawn_blocking(|| take_turn(LOOK_UP))
+                .await
+                .map_err(|e| WinUseError::Internal(e.to_string()))?;
+            if turn.is_some() {
+                return Ok(turn);
+            }
+            self.runtime.ensure_can_act()?;
+            if Instant::now() >= until {
+                return Err(WinUseError::Timeout(format!(
+                    "Another AI app has been using this desktop for {} s, so nothing was done. Try again later, or ask the person which of the two should go on.",
+                    PATIENCE.as_secs()
+                )));
+            }
         }
     }
 
@@ -591,7 +625,7 @@ impl ToolRegistry {
             return self.dispatch_unified(args, holding_gui_lock).await;
         }
         let _desktop = if !holding_gui_lock && needs_gui_lock(name) {
-            Some(self.desktop().await)
+            Some(self.desktop(touches_the_desktop(name)).await?)
         } else {
             None
         };
@@ -623,7 +657,7 @@ impl ToolRegistry {
 
         if action.eq_ignore_ascii_case("focus_window") || action.eq_ignore_ascii_case("focus") {
             let _desktop = if !holding_gui_lock {
-                Some(self.desktop().await)
+                Some(self.desktop(true).await?)
             } else {
                 None
             };
@@ -648,7 +682,7 @@ impl ToolRegistry {
             }
         }
         let _desktop = if !holding_gui_lock && needs_gui_lock(mapped) {
-            Some(self.desktop().await)
+            Some(self.desktop(touches_the_desktop(mapped)).await?)
         } else {
             None
         };
@@ -1621,6 +1655,23 @@ fn route_unified_clipboard_action(obj: &mut serde_json::Map<String, Value>) {
     } else {
         obj.insert("action".into(), json!("read"));
     }
+}
+
+/// The actions that use the mouse, the keyboard, windows or the clipboard. Two servers must not
+/// do that at the same time.
+fn touches_the_desktop(tool: &str) -> bool {
+    matches!(
+        tool,
+        "desktop_click"
+            | "desktop_move"
+            | "desktop_type"
+            | "desktop_hotkey"
+            | "desktop_scroll"
+            | "desktop_drag"
+            | "desktop_window_control"
+            | "desktop_launch_app"
+            | "desktop_clipboard"
+    )
 }
 
 fn needs_gui_lock(mapped_tool: &str) -> bool {

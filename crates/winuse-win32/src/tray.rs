@@ -410,7 +410,7 @@ mod win_impl {
                 release_held_input();
                 release_all_modifiers();
                 ctx.runtime
-                    .trigger_emergency_stop("Triggered from system tray menu");
+                    .stop_everywhere("Triggered from system tray menu");
             }
             CMD_LOOK_ONLY => {
                 let next = !ctx.runtime.is_look_only();

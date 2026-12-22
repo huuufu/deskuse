@@ -101,6 +101,14 @@ pub struct RuntimeSnapshot {
     pub recent_actions: Vec<ActionLogEntry>,
 }
 
+/// What the servers of one desktop tell each other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SharedStop {
+    Stop,
+    /// The person has ended a stop that was meant for all of them.
+    Resume,
+}
+
 /// Lock-free hot-path runtime coordinator shared across MCP, Win32 guards, and UI.
 pub struct RuntimeState {
     state: AtomicU8,
@@ -162,6 +170,10 @@ pub struct RuntimeState {
     guard_hotkeys: AtomicU8,
     /// See `wake_guards`.
     guard_waker: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    /// Passes a stop, and the end of it, on to the other servers of this desktop.
+    neighbours: OnceLock<Box<dyn Fn(SharedStop) + Send + Sync>>,
+    /// The emergency stop that is in force was meant for all of them.
+    stopped_together: AtomicBool,
     guards_awake: AtomicBool,
     /// When the AI last worked with the desktop (ms since `start_instant`; 0 = never).
     desktop_used_ms: AtomicU64,
@@ -221,6 +233,8 @@ impl RuntimeState {
             guards_enabled: AtomicBool::new(false),
             guard_hotkeys: AtomicU8::new(0),
             guard_waker: OnceLock::new(),
+            neighbours: OnceLock::new(),
+            stopped_together: AtomicBool::new(false),
             guards_awake: AtomicBool::new(false),
             desktop_used_ms: AtomicU64::new(0),
             ui_locale: RwLock::new(Locale::EN),
@@ -562,14 +576,76 @@ impl RuntimeState {
         });
     }
 
+    /// The emergency stop for every server on this desktop. An app that uses DeskUse over
+    /// stdio has a server of its own, and a person who presses the hotkey does not ask which
+    /// one is at work.
+    pub fn stop_everywhere(&self, reason: impl Into<String>) {
+        if self.state() != EngineState::EmergencyStopped {
+            self.stopped_together.store(true, Ordering::Release);
+            self.trigger_emergency_stop(reason);
+        }
+        self.tell_the_neighbours(SharedStop::Stop);
+    }
+
+    /// `tell` passes something on to the other servers of this desktop and returns at once.
+    pub fn install_neighbours(&self, tell: impl Fn(SharedStop) + Send + Sync + 'static) {
+        let _ = self.neighbours.set(Box::new(tell));
+    }
+
+    fn tell_the_neighbours(&self, what: SharedStop) {
+        if let Some(tell) = self.neighbours.get() {
+            tell(what);
+        }
+    }
+
+    /// Another server on this desktop has passed this on.
+    pub fn heard_from_a_neighbour(&self, what: SharedStop) {
+        /// Longer ago, and the AI of this server was not at work when the person stopped it.
+        const AT_WORK: Duration = Duration::from_secs(60);
+        let stopped = self.state() == EngineState::EmergencyStopped;
+        match what {
+            SharedStop::Stop if !stopped => {
+                self.stopped_together.store(true, Ordering::Release);
+                self.stop_generation.fetch_add(1, Ordering::AcqRel);
+                self.state
+                    .store(EngineState::EmergencyStopped.to_u8(), Ordering::Release);
+                let event = RuntimeEvent::StateChanged {
+                    state: EngineState::EmergencyStopped,
+                    reason: "stopped together with another DeskUse server".to_string(),
+                };
+                if self.desktop_used_within(AT_WORK) {
+                    self.emit(event);
+                } else {
+                    // A dozen idle servers would all show that they are stopped. This one does
+                    // when its AI tries to act.
+                    let _ = self.events_tx.send(event);
+                }
+            }
+            SharedStop::Resume if stopped && self.stopped_together.load(Ordering::Acquire) => {
+                self.end_the_stop();
+            }
+            SharedStop::Stop | SharedStop::Resume => {}
+        }
+    }
+
+    /// The AI may act again, here and at every server that was stopped together with this one.
     pub fn reset_emergency_stop(&self) {
+        if self.end_the_stop() {
+            self.tell_the_neighbours(SharedStop::Resume);
+        }
+    }
+
+    /// Whether the stop was one for every server on this desktop.
+    fn end_the_stop(&self) -> bool {
         *self.yield_reason.write() = None;
+        let together = self.stopped_together.swap(false, Ordering::AcqRel);
         self.state
             .store(EngineState::Ready.to_u8(), Ordering::Release);
         self.emit(RuntimeEvent::StateChanged {
             state: EngineState::Ready,
             reason: "emergency stop cleared".to_string(),
         });
+        together
     }
 
     pub fn set_human_takeover(&self, active: bool) {

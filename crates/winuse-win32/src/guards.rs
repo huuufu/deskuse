@@ -7,6 +7,7 @@ use winuse_common::{spawn_vital, ControlGuardConfig, EngineState, RuntimeState};
 #[cfg(windows)]
 use {
     crate::input::{release_all_modifiers, release_held_input, INPUT_TAG},
+    crate::neighbours::{tell_the_neighbours, Letterbox},
     crate::overlay::start_live_overlay,
     crate::rights::window_out_of_reach,
     crate::takeover::{Echoes, HandOnMouse},
@@ -19,8 +20,9 @@ use {
     windows::Win32::System::SystemInformation::GetTickCount,
     windows::Win32::System::Threading::GetCurrentThreadId,
     windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetLastInputInfo, RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, LASTINPUTINFO,
-        MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, VK_F12, VK_PAUSE,
+        GetAsyncKeyState, GetLastInputInfo, RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS,
+        LASTINPUTINFO, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, VIRTUAL_KEY, VK_CANCEL, VK_CONTROL,
+        VK_F12, VK_MENU, VK_PAUSE,
     },
     windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, KillTimer,
@@ -36,6 +38,9 @@ use {
 const HOTKEY_ID_F12: i32 = 0x5701;
 #[cfg(windows)]
 const HOTKEY_ID_PAUSE: i32 = 0x5702;
+/// With Ctrl, the Pause key is another key for Windows: Break.
+#[cfg(windows)]
+const HOTKEY_ID_BREAK: i32 = 0x5703;
 #[cfg(windows)]
 const LLMHF_INJECTED: u32 = 0x0000_0001;
 #[cfg(windows)]
@@ -56,6 +61,9 @@ const HOOKS_REST: Duration = Duration::from_secs(60);
 /// Asks the guard thread to listen again.
 #[cfg(windows)]
 const WAKE: u32 = WM_APP + 1;
+/// A hook has seen the keys of the emergency stop.
+#[cfg(windows)]
+const STOP_KEYS_PRESSED: u32 = WM_APP + 2;
 
 /// Handle to the background guard thread: emergency-stop hotkeys and the hooks that notice a
 /// person at the mouse or the keyboard.
@@ -84,6 +92,8 @@ impl DesktopGuardHandle {
         #[cfg(windows)]
         {
             let _ = HOOK_RUNTIME.set(Arc::clone(&runtime));
+            runtime.install_neighbours(tell_the_neighbours);
+            STOP_KEYS.store(cfg.enable_global_hotkey, Ordering::Release);
             let stop_flag = Arc::clone(&handle.stop_flag);
             let thread_id = Arc::clone(&handle.thread_id);
             if cfg.enable_human_yield {
@@ -161,6 +171,22 @@ static COUNT_REMOTE: AtomicBool = AtomicBool::new(false);
 static LAST_OWN_KEY: AtomicU32 = AtomicU32::new(0);
 #[cfg(windows)]
 const KEY_ECHO_MS: u32 = 60;
+
+/// The hooks look for the keys of the emergency stop as well (`enable_global_hotkey`).
+#[cfg(windows)]
+static STOP_KEYS: AtomicBool = AtomicBool::new(false);
+
+/// Whether this key makes Ctrl+Alt+F12 or Ctrl+Alt+Pause complete.
+#[cfg(windows)]
+fn completes_the_stop_keys(key: u32) -> bool {
+    // SAFETY: reads the state of a key.
+    let down = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0;
+    [VK_F12, VK_PAUSE, VK_CANCEL]
+        .iter()
+        .any(|k| u32::from(k.0) == key)
+        && down(VK_CONTROL)
+        && down(VK_MENU)
+}
 
 /// Whose input a hook sees.
 #[cfg(windows)]
@@ -276,7 +302,7 @@ impl Drop for Hooks {
 
 #[cfg(windows)]
 fn run_win32_guard_loop(
-    runtime: &RuntimeState,
+    runtime: &Arc<RuntimeState>,
     cfg: &ControlGuardConfig,
     stop_flag: &AtomicBool,
     thread_id: &AtomicU32,
@@ -287,15 +313,19 @@ fn run_win32_guard_loop(
         // Makes the message queue, so that nothing that is posted from now on gets lost.
         let _ = PeekMessageW(&mut msg, HWND::default(), WM_APP, WM_APP, PM_NOREMOVE);
         thread_id.store(GetCurrentThreadId(), Ordering::Release);
-        let mut registered_hotkeys = false;
+        let _letterbox = Letterbox::open(runtime);
         if cfg.enable_global_hotkey {
             let mods = HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_ALT.0 | MOD_NOREPEAT.0);
-            let ok1 = RegisterHotKey(HWND::default(), HOTKEY_ID_F12, mods, VK_F12.0 as u32).is_ok();
-            let ok2 =
-                RegisterHotKey(HWND::default(), HOTKEY_ID_PAUSE, mods, VK_PAUSE.0 as u32).is_ok();
-            registered_hotkeys = ok1 || ok2;
-            runtime.report_emergency_hotkeys(ok1, ok2);
-            tracing::info!("Global emergency stop hotkeys registered: F12={ok1}, Pause={ok2}");
+            let register = |id: i32, key: VIRTUAL_KEY| {
+                RegisterHotKey(HWND::default(), id, mods, u32::from(key.0)).is_ok()
+            };
+            let f12 = register(HOTKEY_ID_F12, VK_F12);
+            let pause = register(HOTKEY_ID_PAUSE, VK_PAUSE) | register(HOTKEY_ID_BREAK, VK_CANCEL);
+            tracing::info!("Global emergency stop hotkeys registered: F12={f12}, Pause={pause}");
+            // A hotkey belongs to one program. Where another one has it, most often another
+            // server of this kind, the hooks see the keys as long as the AI works.
+            let seen = cfg.enable_human_yield;
+            runtime.report_emergency_hotkeys(f12 || seen, pause || seen);
         } else {
             runtime.report_emergency_hotkeys(false, false);
         }
@@ -314,13 +344,13 @@ fn run_win32_guard_loop(
                 break;
             }
             let id = msg.wParam.0;
-            if msg.message == WM_HOTKEY
-                && (id == HOTKEY_ID_F12 as usize || id == HOTKEY_ID_PAUSE as usize)
-            {
-                tracing::warn!("HARDWARE EMERGENCY STOP TRIGGERED (hotkey id={id})");
+            let hotkey = msg.message == WM_HOTKEY
+                && [HOTKEY_ID_F12, HOTKEY_ID_PAUSE, HOTKEY_ID_BREAK].contains(&(id as i32));
+            if hotkey || msg.message == STOP_KEYS_PRESSED {
+                tracing::warn!("HARDWARE EMERGENCY STOP TRIGGERED");
                 release_held_input();
                 release_all_modifiers();
-                runtime.trigger_emergency_stop("Global hardware hotkey Ctrl+Alt+F12/Pause");
+                runtime.stop_everywhere("Global hardware hotkey Ctrl+Alt+F12/Pause");
             } else if msg.message == WAKE {
                 let idle = idle();
                 if hooks.is_none() {
@@ -356,9 +386,8 @@ fn run_win32_guard_loop(
         }
 
         drop(hooks);
-        if registered_hotkeys {
-            let _ = UnregisterHotKey(HWND::default(), HOTKEY_ID_F12);
-            let _ = UnregisterHotKey(HWND::default(), HOTKEY_ID_PAUSE);
+        for id in [HOTKEY_ID_F12, HOTKEY_ID_PAUSE, HOTKEY_ID_BREAK] {
+            let _ = UnregisterHotKey(HWND::default(), id);
         }
     }
 }
@@ -455,6 +484,20 @@ unsafe extern "system" fn kbd_ll_proc(code: i32, wparam: WPARAM, lparam: LPARAM)
         if let (true, Some(runtime)) = (pressed, HOOK_RUNTIME.get()) {
             let injected = info.flags.0 & LLKHF_INJECTED != 0;
             let now = GetTickCount();
+            // Whoever presses these, stopping is right. Only the keys of a server do not count.
+            if STOP_KEYS.load(Ordering::Acquire)
+                && info.dwExtraInfo != INPUT_TAG
+                && completes_the_stop_keys(info.vkCode)
+            {
+                // Not here: a hook that takes its time is removed.
+                let _ = PostThreadMessageW(
+                    GetCurrentThreadId(),
+                    STOP_KEYS_PRESSED,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+                return CallNextHookEx(HHOOK::default(), code, wparam, lparam);
+            }
             match From::of(runtime, injected, info.dwExtraInfo) {
                 From::Machine => LAST_OWN_KEY.store(now, Ordering::Release),
                 From::Remote

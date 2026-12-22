@@ -38,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   how far a longer task is.
 - `request_human` shows on the screen what the person is asked to do, next to
   the button that gives control back, and can wait for that (`timeout_ms`).
+- Several AI apps can share one desktop. Each app that starts DeskUse over stdio
+  has a server of its own; now only one of them at a time uses the mouse, the
+  keyboard and the windows, and the others wait for it. A click of one could
+  land in the middle of the drag of another.
 - A client can take a call back (`notifications/cancelled`; Esc in Claude Code).
   Input that is under way ends within a few milliseconds and lets go of every
   key and button. Before, the action was carried out to its end.
@@ -287,6 +291,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dialogs looked like those of an old Windows version.
 - Starting DeskUse a second time opens the console of the one that is running
   also when that one listens on another port.
+- Ctrl+Alt+F12 stops every DeskUse on the desktop. Windows gives a hotkey to one
+  program only, so with several AI apps it stopped the server that was started
+  first, and the AI of the others went on. The tray menu and the console stop
+  all of them as well, and one Resume lets all of them go on.
+- Ctrl+Alt+Pause works. With Ctrl held down, Windows takes the Pause key for
+  another one.
 - The emergency-stop hotkey could fail while an action was running. The keyboard
   hook answered every key press of the person by releasing the modifier keys, and
   so took Ctrl and Alt out of Ctrl+Alt+F12.

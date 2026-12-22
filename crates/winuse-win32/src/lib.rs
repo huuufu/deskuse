@@ -11,6 +11,8 @@ pub mod guards;
 mod hidden;
 pub mod input;
 pub mod locale;
+#[cfg(windows)]
+pub mod neighbours;
 pub mod observe;
 pub mod ocr;
 pub mod overlay;
@@ -38,6 +40,8 @@ pub use dpi::*;
 pub use guards::*;
 pub use input::*;
 pub use locale::*;
+#[cfg(windows)]
+pub use neighbours::*;
 pub use observe::*;
 pub use ocr::*;
 #[cfg(windows)]

@@ -55,9 +55,12 @@ impl ToolRegistry {
     pub(super) async fn dispatch_batch(&self, args: &Value) -> WinUseResult<DispatchOutput> {
         let (args, keep) = self.batch_to_run(args)?;
         let args = &args;
-        let _desktop = self.desktop().await;
-        self.runtime.ensure_can_act()?;
         let steps = check_steps(args)?;
+        let touches = steps
+            .iter()
+            .any(|step| acts_on_the_screen(&action_name("deskuse", step)));
+        let _desktop = self.desktop(touches).await?;
+        self.runtime.ensure_can_act()?;
         // Stopping and resuming between two steps voids the rest: the person did not stop
         // the AI to have it go on where it was.
         let generation = self.runtime.stop_generation();

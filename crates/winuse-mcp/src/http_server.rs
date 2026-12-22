@@ -1610,8 +1610,7 @@ async fn h_local_estop(
     ensure_local_console_access(&headers, peer, &st, LocalAccessLevel::AuthenticatedWrite)?;
     winuse_win32::release_held_input();
     winuse_win32::release_all_modifiers();
-    st.runtime
-        .trigger_emergency_stop("Triggered from local console");
+    st.runtime.stop_everywhere("Triggered from local console");
     Ok(Json(json!({ "ok": true, "state": st.runtime.state() })))
 }
 
