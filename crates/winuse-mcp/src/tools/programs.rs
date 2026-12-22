@@ -113,6 +113,9 @@ impl ToolRegistry {
             })
             .unwrap_or_default();
         let behind = self.stays_behind(args);
+        if !behind && self.is_host_desktop() {
+            self.wait_for_the_person().await?;
+        }
         let shown =
             Shown::start_named(&self.runtime, LiveAction::Launch, Some(launch_name(target)));
         let reason = args

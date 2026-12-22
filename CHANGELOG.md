@@ -266,6 +266,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `read` with `find` or `element_id` returns what the control says when it has
   no text document, for example a label. It tried to read the pixels, which
   fails for small letters.
+- No window is brought to the front while the person types or uses the mouse.
+  Only clicks and keys waited for a pause before; opening a program,
+  `focus_window`, `window_control` and `observe` with `target_window` did not,
+  and the rest of a password could end up in the other window. While the person
+  does what one AI has asked them for, the AIs of other apps wait for a longer
+  pause. `observe` looks at the window where it is when the person goes on.
+- The AI of one app cannot use the tray menu of another DeskUse server, and with
+  it resume an AI that the person has paused.
 - Ctrl+Alt+F12 stops the AI also while the terminal of the server holds its
   output back, because text is selected in it. The keys waited for a line in the
   log then, and nothing was stopped. The log is written by a thread of its own
@@ -336,7 +344,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   all of them as well, and one Resume lets all of them go on, except an AI that
   the person had taken over from before. A server that starts during the stop is
   stopped, too. When the server that has the hotkey ends, another one takes it
-  over.
+  over. A server that runs from another copy of the program, or with
+  administrator rights, does not take the word of this one that it may go on: it
+  shows the pill again, and Resume there ends its stop.
 - Ctrl+Alt+Pause works. With Ctrl held down, Windows takes the Pause key for
   another one.
 - The emergency-stop hotkey could fail while an action was running. The keyboard

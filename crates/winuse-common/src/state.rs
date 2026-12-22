@@ -142,6 +142,11 @@ pub trait Neighbours: Send + Sync {
     /// Whether a stop that was meant for all of them is in force here. As long as it is
     /// anywhere, a server that starts is stopped, too.
     fn keep_stopped(&self, stopped: bool);
+    /// Whether the person is in control here, because the AI asked them to do something or
+    /// because they took over.
+    fn keep_in_control(&self, in_control: bool);
+    /// Whether they are at one of them.
+    fn person_in_control(&self) -> bool;
 }
 
 /// Lock-free hot-path runtime coordinator shared across MCP, Win32 guards, and UI.
@@ -209,6 +214,8 @@ pub struct RuntimeState {
     neighbours: OnceLock<Arc<dyn Neighbours>>,
     /// See `install_settings_reader`.
     settings_reader: OnceLock<Box<dyn Fn(Word) + Send + Sync>>,
+    /// What the other servers were told last: the person is in control here.
+    said_in_control: Mutex<bool>,
     /// The emergency stop that is in force was meant for all servers of this desktop.
     stopped_together: AtomicBool,
     /// What that stop has interrupted, if only the person may end it: a takeover, or a pause
@@ -279,6 +286,7 @@ impl RuntimeState {
             guard_waker: OnceLock::new(),
             neighbours: OnceLock::new(),
             settings_reader: OnceLock::new(),
+            said_in_control: Mutex::new(false),
             stopped_together: AtomicBool::new(false),
             before_the_stop: AtomicU8::new(EngineState::Ready.to_u8()),
             asked_for: RwLock::new(None),
@@ -351,7 +359,10 @@ impl RuntimeState {
 
     pub fn emit(&self, event: RuntimeEvent) {
         match &event {
-            RuntimeEvent::StateChanged { state, .. } => self.show_state(*state),
+            RuntimeEvent::StateChanged { state, .. } => {
+                self.say_who_is_in_control();
+                self.show_state(*state);
+            }
             RuntimeEvent::ApprovalRequested(_) => {
                 self.live.send(LiveCue::Approval { waiting: true })
             }
@@ -361,6 +372,25 @@ impl RuntimeState {
             _ => {}
         }
         let _ = self.events_tx.send(event);
+    }
+
+    fn say_who_is_in_control(&self) {
+        let Some(neighbours) = self.neighbours.get() else {
+            return;
+        };
+        let mut said = self.said_in_control.lock();
+        let in_control = self.state() == EngineState::HumanTakeover;
+        if *said != in_control {
+            *said = in_control;
+            neighbours.keep_in_control(in_control);
+        }
+    }
+
+    /// The person does something at the moment that another DeskUse server has handed over to
+    /// them. They type a password perhaps, and a window that comes to the front would get it.
+    pub fn person_is_busy_elsewhere(&self) -> bool {
+        let there = self.neighbours.get().map(|n| n.person_in_control());
+        there.unwrap_or(false) && self.state() != EngineState::HumanTakeover
     }
 
     fn show_state(&self, state: EngineState) {
@@ -913,6 +943,12 @@ impl RuntimeState {
     pub fn set_resume_after_idle(&self, idle: Option<Duration>) {
         let ms = idle.map_or(0, |d| d.as_millis() as u64);
         self.resume_after_ms.store(ms, Ordering::Release);
+    }
+
+    /// See `set_resume_after_idle`; `None`: only the person ends a pause.
+    pub fn resume_after_idle(&self) -> Option<Duration> {
+        let ms = self.resume_after_ms.load(Ordering::Acquire);
+        (ms > 0).then(|| Duration::from_millis(ms))
     }
 
     /// The time left until control returns to the AI by itself, and the whole wait. `None`

@@ -116,8 +116,9 @@ pub(crate) struct Street {
     /// The window class by which they find each other.
     class: Vec<u16>,
     /// The sign that a stop for all of them is in force somewhere.
-    stopped: Vec<u16>,
-    sign: Mutex<Option<Handle>>,
+    stopped: Sign,
+    /// The sign that the person does something for one of them.
+    in_control: Sign,
     /// The window of this server.
     letterbox: AtomicIsize,
     /// When this server last said each word.
@@ -128,15 +129,15 @@ impl Street {
     /// The servers on the desktop of this process.
     pub fn of_this_desktop() -> Arc<Self> {
         static STREET: OnceLock<Arc<Street>> = OnceLock::new();
-        let street = || Self::named("DeskUse.Neighbour", r"Local\DeskUse.Stopped");
+        let street = || Self::named("DeskUse.Neighbour", r"Local\DeskUse");
         Arc::clone(STREET.get_or_init(street))
     }
 
-    fn named(class: &str, stopped: &str) -> Arc<Self> {
+    fn named(class: &str, signs: &str) -> Arc<Self> {
         Arc::new(Self {
             class: wide(class),
-            stopped: wide(stopped),
-            sign: Mutex::new(None),
+            stopped: Sign::named(&format!("{signs}.Stopped")),
+            in_control: Sign::named(&format!("{signs}.PersonInControl")),
             letterbox: AtomicIsize::new(0),
             said: Mutex::new([None; Word::ALL.len()]),
         })
@@ -188,7 +189,7 @@ impl Street {
         };
         self.letterbox.store(window.0 as isize, Ordering::Release);
         // Only now: a stop from this moment on comes as a message.
-        if is_there_a_sign(&self.stopped) {
+        if self.stopped.is_up() {
             runtime.heard_from_a_neighbour(Word::Stop);
         }
         Some(Letterbox(window))
@@ -259,12 +260,71 @@ impl Neighbours for Street {
     }
 
     fn keep_stopped(&self, stopped: bool) {
-        let sign = match stopped {
-            true => put_up_a_sign(&self.stopped),
-            false => None,
-        };
-        *self.sign.lock() = sign;
+        self.stopped.keep(stopped);
     }
+
+    fn keep_in_control(&self, in_control: bool) {
+        self.in_control.keep(in_control);
+    }
+
+    fn person_in_control(&self) -> bool {
+        self.in_control.is_up()
+    }
+}
+
+/// Something that is so for every server as long as one of them says it. It ends with the
+/// server, whatever becomes of that.
+struct Sign {
+    name: Vec<u16>,
+    own: Mutex<Option<Handle>>,
+}
+
+impl Sign {
+    fn named(name: &str) -> Self {
+        Self {
+            name: wide(name),
+            own: Mutex::new(None),
+        }
+    }
+
+    fn keep(&self, up: bool) {
+        *self.own.lock() = up.then(|| put_up_a_sign(&self.name)).flatten();
+    }
+
+    fn is_up(&self) -> bool {
+        is_there_a_sign(&self.name)
+    }
+}
+
+/// Whether a process is a DeskUse server on this desktop: it has a letterbox, or the icon next
+/// to the clock, which versions without a letterbox have, too.
+pub fn is_a_server(process: u32) -> bool {
+    let desktop = HWND::default();
+    [
+        (HWND_MESSAGE, w!("DeskUse.Neighbour")),
+        (desktop, w!("DeskUseTrayWnd")),
+        (desktop, w!("GeminiWinUseTrayWnd")),
+    ]
+    .into_iter()
+    .any(|(parent, class)| has_a_window(process, parent, class))
+}
+
+fn has_a_window(process: u32, parent: HWND, class: PCWSTR) -> bool {
+    let mut last = HWND::default();
+    // SAFETY: goes through the windows of the class; the name of it lives longer.
+    while let Ok(next) = unsafe { FindWindowExW(parent, last, class, None) } {
+        if next.0.is_null() {
+            break;
+        }
+        let mut owner = 0;
+        // SAFETY: fills in the process.
+        unsafe { GetWindowThreadProcessId(next, Some(&mut owner)) };
+        if owner == process {
+            return true;
+        }
+        last = next;
+    }
+    false
 }
 
 /// See [`Street::move_in`].
@@ -310,6 +370,12 @@ unsafe extern "system" fn read(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
     if word.restricts() || street.confirms(HWND(wparam.0 as *mut _), word) {
         runtime.heard_from_a_neighbour(word);
     } else {
+        if word == Word::Resume {
+            // It may come from the person all the same, who has resumed at a server that runs
+            // from another copy of the program. This one stays stopped, so it shows that, with
+            // the button that lets it go on.
+            runtime.show_refusal();
+        }
         tracing::warn!("{word:?} did not come from another DeskUse server and is ignored");
     }
     LRESULT(0)
@@ -375,7 +441,7 @@ mod tests {
     use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
     use windows::Win32::System::Threading::CreateMutexW;
     use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, PeekMessageW, MSG, PM_REMOVE};
-    use winuse_common::{EngineState, IsolationMode};
+    use winuse_common::{EngineState, IsolationMode, LiveCue};
 
     fn own_name(what: &str) -> String {
         format!("DeskUse.Test.{what}.{}", std::process::id())
@@ -490,6 +556,36 @@ mod tests {
         desk.come_to(&[Ready; 2]);
     }
 
+    /// While the person does something for one AI, the others keep their windows out of the way.
+    #[test]
+    fn every_server_knows_that_the_person_is_in_control_at_another_one() {
+        let desk = Desk::new("busy", 2);
+        let server = |n: usize| &desk.servers[n].0;
+        let busy = || [0, 1].map(|n| server(n).person_is_busy_elsewhere());
+        assert_eq!(busy(), [false, false]);
+        server(0).hand_over("Please sign in");
+        assert_eq!(busy(), [false, true]);
+        // A stop comes before it, and it is there again after that.
+        server(1).stop_everywhere("the hotkey");
+        desk.come_to(&[EmergencyStopped; 2]);
+        assert_eq!(busy(), [false, false]);
+        server(1).reset_emergency_stop();
+        desk.come_to(&[HumanTakeover, Ready]);
+        assert_eq!(busy(), [false, true]);
+        server(0).set_human_takeover(false);
+        assert_eq!(busy(), [false, false]);
+    }
+
+    #[test]
+    fn a_server_is_known_by_its_letterbox() {
+        let desk = Desk::new("known", 1);
+        let class = wide(&desk.name);
+        let has = |process| has_a_window(process, HWND_MESSAGE, PCWSTR(class.as_ptr()));
+        assert!(has(std::process::id()));
+        assert!(!has(4) && !has(0));
+        assert!(!is_a_server(4) && !is_a_server(0));
+    }
+
     /// An app that starts its server again after the stop had an AI that could act.
     #[test]
     fn a_server_that_starts_during_a_stop_is_stopped() {
@@ -519,10 +615,21 @@ mod tests {
                 PostMessageW(to, message, WPARAM(from as usize), LPARAM(0)).unwrap();
             }
         };
+        let mut shown = desk.servers[1].0.subscribe_live();
         for from in [0, 1, letterbox(0), letterbox(1)] {
             post(letterbox(1), Word::Resume, from);
         }
         desk.come_to(&[EmergencyStopped; 2]);
+        // It may have been the person, at a server that runs from another copy of the program.
+        // So this one shows that it is still stopped, with the button that ends it.
+        let state = shown.try_recv().unwrap();
+        assert!(matches!(
+            state,
+            LiveCue::State {
+                state: EmergencyStopped,
+                ..
+            }
+        ));
         // A server that has said something else has not said this.
         street.tell(Word::Settings);
         post(letterbox(1), Word::Resume, letterbox(0));

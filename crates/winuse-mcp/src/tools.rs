@@ -36,8 +36,8 @@ use winuse_win32::{
     ensure_input_arrives, field_kind, find_window_candidates_hiding_titles,
     find_window_candidates_in_list, fit, floating_popups, get_foreground_window_info,
     get_root_owner_window_hwnd, get_root_window_hwnd, get_window_info, has_classic_menu,
-    has_more_rights, has_stopped_drawing, is_ai_host_browser_window, is_browser_window,
-    is_classic_control, is_held_by_a_dialog, is_hwnd_owned_by_or_same, is_page,
+    has_more_rights, has_stopped_drawing, is_a_server, is_ai_host_browser_window,
+    is_browser_window, is_classic_control, is_held_by_a_dialog, is_hwnd_owned_by_or_same, is_page,
     is_point_on_any_monitor, is_window_busy, is_window_same_app_foreground, keyboard_focus_in,
     list_monitors, list_windows, monitor_index_for_hwnd, monitor_of_window, observe_desktop,
     observe_place, observe_place_behind, post_click, post_keys, post_text, post_wheel, put_behind,
@@ -4704,6 +4704,45 @@ mod tests {
         rt.trigger_emergency_stop("test");
         let err = reg.wait_for_the_person().await.unwrap_err();
         assert_eq!(err.code(), "EMERGENCY_STOPPED");
+    }
+
+    /// The AI of one app has asked the person to sign in somewhere. Between two keys the AI of
+    /// another one brought its own window to the front, and got the rest of the password.
+    #[tokio::test]
+    async fn a_person_who_is_busy_for_another_ai_gets_more_time() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        #[derive(Default)]
+        struct Other(AtomicBool);
+        impl winuse_common::Neighbours for Other {
+            fn tell(&self, _: winuse_common::Word) {}
+            fn keep_stopped(&self, _: bool) {}
+            fn keep_in_control(&self, _: bool) {}
+            fn person_in_control(&self) -> bool {
+                self.0.load(Ordering::Acquire)
+            }
+        }
+        let mut cfg = AppConfig::default();
+        cfg.control_guard.human_yield_cooldown_ms = 50;
+        let (reg, rt) = make_registry_with(cfg);
+        let other = Arc::new(Other::default());
+        rt.install_neighbours(Arc::clone(&other) as Arc<dyn winuse_common::Neighbours>);
+        rt.set_resume_after_idle(Some(Duration::from_millis(600)));
+        let wait = async || {
+            rt.record_human_input_timestamp();
+            let started = Instant::now();
+            reg.wait_for_the_person().await.unwrap();
+            started.elapsed().as_millis()
+        };
+        assert!(wait().await < 400);
+        other.0.store(true, Ordering::Release);
+        assert!(wait().await >= 600);
+        // They say that they are done, in the middle of the wait.
+        let done = Arc::clone(&other);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            done.0.store(false, Ordering::Release);
+        });
+        assert!(wait().await < 500);
     }
 
     /// The person moves the mouse in the middle of an action. When control comes back by

@@ -176,16 +176,29 @@ impl ToolRegistry {
     /// A call often arrives right after they pressed Enter in the chat window. The rest of
     /// `human_yield_cooldown_ms` is waited for then. When they go on typing or moving the
     /// mouse, they are using the PC, and the call fails with `USER_CONTROL`.
+    ///
+    /// Whatever may take the front from the window they work in waits as well: the rest of a
+    /// password would go to the other one.
     pub(super) async fn wait_for_the_person(&self) -> WinUseResult<()> {
         /// Longest wait for a pause in the person's input.
         const LONGEST: Duration = Duration::from_secs(4);
+        /// A shorter pause does not mean that they have finished what another AI asked them to
+        /// do, unless the person has said how long to wait (`resume_after_idle_sec`).
+        const FINISHED: Duration = Duration::from_secs(10);
         self.runtime.ensure_can_act()?;
         let guard = &self.cfg.control_guard;
-        let cooldown = guard.human_yield_cooldown_ms;
-        if !guard.enable_human_yield || cooldown == 0 {
+        if !guard.enable_human_yield || guard.human_yield_cooldown_ms == 0 {
             return Ok(());
         }
-        let until = Instant::now() + LONGEST.max(Duration::from_millis(cooldown + 250));
+        let finished = self.runtime.resume_after_idle().unwrap_or(FINISHED);
+        let pause = || match self.runtime.person_is_busy_elsewhere() {
+            true => {
+                let longer = finished.as_millis() as u64;
+                (guard.human_yield_cooldown_ms.max(longer), true)
+            }
+            false => (guard.human_yield_cooldown_ms, false),
+        };
+        let until = Instant::now() + LONGEST.max(Duration::from_millis(pause().0 + 250));
         let _waiting = phase("person");
         // The guard sleeps while the AI does nothing. It knows when the last input was.
         if !self.runtime.wake_guards() {
@@ -195,13 +208,18 @@ impl ToolRegistry {
             }
         }
         loop {
+            let (cooldown, elsewhere) = pause();
             let since = match self.runtime.millis_since_human_input() {
                 Some(ms) if ms < cooldown => ms,
                 _ => return Ok(()),
             };
             if Instant::now() >= until {
+                let reason = match elsewhere {
+                    true => "the person is doing something that another AI app has asked them for",
+                    false => "the person is typing or moving the mouse",
+                };
                 return Err(WinUseError::UserControlYielded {
-                    reason: "the person is typing or moving the mouse".into(),
+                    reason: reason.into(),
                 });
             }
             tokio::time::sleep(Duration::from_millis((cooldown - since).min(60))).await;
@@ -251,7 +269,9 @@ impl ToolRegistry {
         if !self.is_host_desktop() {
             return Ok(());
         }
-        if win.pid != 0 && win.pid == std::process::id() {
+        // The menu and the questions of every server on this desktop: the person has perhaps
+        // stopped the AI of another one, and this one must not let it go on.
+        if win.pid != 0 && (win.pid == std::process::id() || is_a_server(win.pid)) {
             return Err(WinUseError::PolicyDenied(format!(
                 "Automated {action_label} targeting DeskUse's own window '{}' is forbidden.",
                 self.safe_window_title(win)
@@ -629,6 +649,7 @@ impl ToolRegistry {
             return Ok(false);
         }
         self.runtime.ensure_may_touch()?;
+        self.wait_for_the_person().await?;
 
         for _ in 0..2 {
             let limit = Duration::from_millis(160);
@@ -1060,13 +1081,21 @@ impl ToolRegistry {
 
     /// The picture of the screen or of a window, with its controls.
     pub(super) async fn observe(&self, args: &Value) -> WinUseResult<Done> {
-        let behind = self.stays_behind(args);
+        let mut behind = self.stays_behind(args);
         let shown = Shown::start_where(&self.runtime, LiveAction::Look, behind);
         if let Some(tw) = args.get("target_window").and_then(|v| v.as_str()) {
             if !tw.trim().is_empty() && !behind {
-                let _ = self
-                    .ensure_target_window_foreground(Some(tw), None, false, true)
-                    .await?;
+                let to_the_front =
+                    self.ensure_target_window_foreground(Some(tw), None, false, true);
+                match to_the_front.await {
+                    // The person goes on in another window. Looking does not need the front.
+                    Err(WinUseError::UserControlYielded { .. })
+                        if self.runtime.ensure_can_act().is_ok() =>
+                    {
+                        behind = true;
+                    }
+                    other => drop(other?),
+                }
             }
         }
         let mut explicit_hwnd = args
@@ -1874,6 +1903,13 @@ impl ToolRegistry {
         }
         // Nobody is asked about something that cannot happen anyway.
         self.runtime.ensure_may_touch()?;
+        let takes_the_front = matches!(action, "focus" | "maximize" | "restore")
+            || win
+                .as_ref()
+                .is_some_and(|w| is_window_same_app_foreground(w.hwnd, w.pid));
+        if takes_the_front && self.is_host_desktop() {
+            self.wait_for_the_person().await?;
+        }
         let title = win.as_ref().map(|w| self.safe_window_title(w));
         let shown = Shown::start_named(&self.runtime, LiveAction::Window, title.as_deref());
         let reason = args
