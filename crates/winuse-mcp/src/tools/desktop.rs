@@ -53,12 +53,12 @@ fn arg_bool(args: &Value, key: &str) -> Option<bool> {
 /// What a click is asked about with: the control under it, by its name when it has one, and the
 /// place. The console makes a sentence of it (`requestText` in approvals.js).
 /// `known` is what the AI has seen, `live` what is there now. Usually they have one name. When
-/// they do not and the policy asks because of the live one, the person has to read that one.
+/// they do not, the person has to read the live one, if it says anything (`live_counts`).
 fn click_summary(
     input: &ClickInput,
     known: Option<&ElementNode>,
     live: Option<&ElementNode>,
-    asked_for_live: bool,
+    live_counts: bool,
     point: Option<(i32, i32)>,
 ) -> String {
     let name = |control: Option<&ElementNode>| -> Option<String> {
@@ -70,7 +70,7 @@ fn click_summary(
         text.push_str(&format!(" with {}", input.modifiers.join("+")));
     }
     text.push_str(&match (name(known), name(live)) {
-        (Some(known), Some(live)) if asked_for_live && known != live => {
+        (Some(known), Some(live)) if live_counts && known != live => {
             format!(" on '{live}' (was '{known}')")
         }
         (Some(name), _) | (None, Some(name)) => format!(" on '{name}'"),
@@ -1295,7 +1295,8 @@ impl ToolRegistry {
         // only shown when it is what makes the policy ask.
         let harmless = self.policy.rate_click(window, known).action == PolicyAction::Allow;
         let asked_for_live = decision.action == PolicyAction::Approve && harmless;
-        let summary = click_summary(&input, known, live, asked_for_live, aimed.point);
+        let live_counts = asked_for_live || known.is_some_and(|el| el.source != "ocr");
+        let summary = click_summary(&input, known, live, live_counts, aimed.point);
         let reason = arg_str(args, "reason").unwrap_or("UI click");
         let permit = self
             .permit(decision, LABEL, &summary, reason, window)

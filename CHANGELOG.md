@@ -272,6 +272,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with Shift on a button is asked about like Enter alone.
 - `scroll` with a window but no place turns the wheel in that window. It turned
   wherever the pointer of the person was, in another program for example.
+- With strict approvals, the question about a click shows the present label of a
+  button whenever that has changed since the AI looked, "Pay 499 EUR" for "Pay".
 - In a batch, reading the clipboard after Ctrl+C waits until the program has
   copied something. It came too early and returned what was on the clipboard
   before. What is written to the clipboard after Ctrl+V no longer replaces what
