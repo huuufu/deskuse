@@ -19,6 +19,8 @@ The commands below use `C:\Tools\deskuse\deskuse.exe`. Use your own program fold
   C:\Tools\deskuse\deskuse.exe connect --remove --all
   ```
 
+  An entry with this name that is an address or another program is left alone, and the command says so. Take it out with the name of the client, for example `connect --remove cursor`.
+
   In other clients, in the settings of single projects, and if you already deleted the program, delete the entry by hand. Each [client page](../clients/index.md) shows where it is. Then start the client again.
 - **The Gemini app:** remove the custom app from Connected Apps in Gemini's settings. If you uploaded the skill, delete it from your skills too. See [the Gemini app](../clients/gemini-app.md) and [the Gemini skill](../guides/gemini-skill.md).
 - **claude.ai or Claude Desktop custom connector:** remove the connector. See [Claude Desktop and claude.ai](../clients/claude-desktop.md).
@@ -63,7 +65,7 @@ If you already deleted the program, remove the leftovers by hand: the folders `c
 
 ## 4. Delete the program folder
 
-Delete the folder you unzipped, for example `C:\Tools\deskuse`. Apart from the data folder, the startup entry and, if you set it up, the Chrome extension's folders and registration (step 3), the server keeps no files of its own. If you used `connect`, a copy from before DeskUse was added is next to the configuration file of the client, with `.before-deskuse` at the end of its name; delete it if you do not need it. Files that were created at the AI client's request stay where they were saved.
+Delete the folder you unzipped, for example `C:\Tools\deskuse`. Apart from the data folder, the startup entry and, if you set it up, the Chrome extension's folders and registration (step 3), the server keeps no files of its own. If you used `connect`, a copy from before DeskUse was added is next to the configuration file of the client, with `.before-deskuse` at the end of its name, or `.before-deskuse-2` and so on when there are several; delete them if you do not need them. Files that were created at the AI client's request stay where they were saved.
 
 ## 5. Delete the data folder
 

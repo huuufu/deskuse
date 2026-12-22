@@ -19,6 +19,8 @@ sidebar:
   C:\Tools\deskuse\deskuse.exe connect --remove --all
   ```
 
+  如果这个名字的条目是一个地址或另一个程序，命令会保留它并告诉你。请写上客户端的名字来移除它，例如 `connect --remove cursor`。
+
   对于其他客户端、单个项目中的设置，或者程序已经被你删掉的情况，请手动删除这一项。每个[客户端页面](../clients/index.md)都写明了它在哪里。然后重新启动客户端。
 - **Gemini 应用：** 在 Gemini 设置的 Connected Apps 中删除这个自定义应用。如果你上传过技能，也把它从你的技能中删掉。见 [Gemini 应用](../clients/gemini-app.md)和 [Gemini 技能](../guides/gemini-skill.md)。
 - **claude.ai 或 Claude Desktop 的自定义连接器：** 删除这个连接器。见 [Claude Desktop 和 claude.ai](../clients/claude-desktop.md)。
@@ -63,7 +65,7 @@ C:\Tools\deskuse\deskuse.exe chrome-uninstall
 
 ## 4. 删除程序目录
 
-删除你解压出来的文件夹，例如 `C:\Tools\deskuse`。除了数据目录、启动项，以及 Chrome 扩展的文件夹和注册项（如果你安装过扩展，见第 3 步）之外，服务器不保留任何自己的文件。如果你用过 `connect`，客户端的配置文件旁边会有一份添加 DeskUse 之前的副本，文件名以 `.before-deskuse` 结尾；不需要就删掉它。应 AI 客户端请求创建的文件会留在原来保存的位置。
+删除你解压出来的文件夹，例如 `C:\Tools\deskuse`。除了数据目录、启动项，以及 Chrome 扩展的文件夹和注册项（如果你安装过扩展，见第 3 步）之外，服务器不保留任何自己的文件。如果你用过 `connect`，客户端的配置文件旁边会有一份添加 DeskUse 之前的副本，文件名以 `.before-deskuse` 结尾，有多份时依次是 `.before-deskuse-2` 等；不需要就删掉它们。应 AI 客户端请求创建的文件会留在原来保存的位置。
 
 ## 5. 删除数据目录
 

@@ -357,7 +357,7 @@ message when the pull request is squashed.
 All user-facing text (the Console, its lock screen, the OAuth pages, tray menu,
 approval dialog, live overlay, tunnel status and localized CLI lines) lives in
 one flat JSON catalog per language in `locales/`: `en.json` (English, the source
-of truth and fallback), `ja.json` and `zh-CN.json`, 727 keys each today. Text
+of truth and fallback), `ja.json` and `zh-CN.json`, all with the same keys. Text
 sent to the AI model (tool names, descriptions, results and errors) is English
 only and is not translated.
 

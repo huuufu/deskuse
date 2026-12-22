@@ -335,8 +335,8 @@ starts this `deskuse.exe` with `serve --stdio`. It knows eight clients and their
 files, and changes no others. Nothing is written when the result differs from
 the file in more than that entry. The file as it was before DeskUse came into it
 stays next to it, with `.before-deskuse` at the end of its name, and so does each
-file whose entry had something of yours in it; such a copy holds whatever the
-file held, also keys of other servers. Claude Code is told with its
+file whose entry had something of yours in it, with `.before-deskuse-2` and so
+on; such a copy holds whatever the file held, also keys of other servers. Claude Code is told with its
 own command instead, and there is such a copy only when Claude Code refuses the
 new entry and does not take the old one back.
 

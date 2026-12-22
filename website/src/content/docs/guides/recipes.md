@@ -63,7 +63,7 @@ The `status` action lists the recipes with the number of their steps and the nam
 
 ## Read, run or delete one yourself
 
-Open the [console](./autostart-and-tray.md#the-local-console) and go to **Recipes**. It lists what the AI has kept, the newest first, each with the window it is for, the number of its steps, whether it runs in the background, and its age.
+Open the [console](./autostart-and-tray.md#the-local-console) and go to **Recipes**. It lists what the AI has kept, the newest first, each with the window it is for, the number of its steps, whether it runs in the background, and its age. While the view is open, the list stays in its order, so that nothing moves under the pointer; a new recipe comes at the end until you open the view again. A step that does not run where the recipe does says so, for example "in front, with your mouse and keyboard".
 
 - **Read it:** a click on the name shows the steps in words. **What the file says** has the file, word by word.
 - **Run it:** fill in the gaps, for example the month, and choose **Run**. No AI is needed. The console goes to **Live**, where you see what happens and can stop it. The steps are checked and rated as if the AI had sent them, and with `--strict-approvals` a high-risk step asks you. While the AI is stopped, paused or may only look, a recipe does not start. Only the steps that the page shows are run: when an AI has changed or deleted the recipe in the meantime, nothing happens, and the page says so and shows the new ones.

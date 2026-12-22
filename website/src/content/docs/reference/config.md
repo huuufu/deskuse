@@ -248,8 +248,8 @@ Variables the program reads:
 | `DESKUSE_LANG` | UI language, for example `ja`. Used when `--lang` is not given; takes precedence over `language` in `config.json`. Empty or `auto` means not set. Legacy `GEMINI_WINUSE_LANG` is also accepted as a fallback. See [UI language](./cli.md#ui-language). |
 | `DESKUSE_PRINT_CONSOLE_KEY` | When `1`, `serve` prints the console key (kept only in memory) in its start-up summary. Legacy `WINUSE_PRINT_CONSOLE_KEY` is also accepted. Guide: [run a second instance](../guides/dev-instance.md). |
 | `RUST_LOG` | Log filter; overrides `log_level`. |
-| `APPDATA`, `CODEX_HOME`, `COPILOT_HOME` | Where [`connect`](./cli.md#connect) and the console look for the files of AI clients. |
-| `LOCALAPPDATA` | Location of the default data folder, which the policy also protects, and of the Chrome extension's folders. |
+| `APPDATA`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME`, `GEMINI_CLI_HOME`, `CLINE_MCP_SETTINGS_PATH` | Where [`connect`](./cli.md#connect) and the console look for the files of AI clients. The policy also asks about the files that `CODEX_HOME` and `CLINE_MCP_SETTINGS_PATH` name; see [the configuration of an AI client](./policy.md). |
+| `LOCALAPPDATA` | Location of the default data folder, which the policy also protects, of the Chrome extension's folders, and of the files of a Claude Desktop that came as an app package. |
 | `DESKUSE_CHROME_BRIDGE_DIR` | For tests: another folder for the Chrome bridge's discovery files instead of `%LOCALAPPDATA%\DeskUse\chrome-bridge`. The server and the host that Chrome starts must both see it. The policy protects that folder too. |
 | `USERPROFILE` | The folder in which `connect` looks for the files of AI clients. Working folder for shell commands when the server's own folder is inside its data folder. |
 | `TMP`, `TEMP` | Read indirectly through the Windows temp folder: the second choice for that working folder. |

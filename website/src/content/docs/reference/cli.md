@@ -150,12 +150,13 @@ After a client was added, start it again: most clients read their configuration 
 `~` is your user profile folder. For any other client, add the entry [by hand](../clients/index.md#the-same-block-everywhere).
 
 - **What is written:** one entry with the name `deskuse`, the same that the page of the client shows for the setup by hand. It starts the `deskuse.exe` that ran the command, with `serve --stdio`. If the command was given `--config`, the entry has it too, with the full path.
-- **What stays:** everything else in the file, down to the comments and line ends in the `config.toml` of Codex. The first time DeskUse changes a file, and whenever it replaces an entry of yours, the file is kept next to it as `<file>.before-deskuse`. For Claude Code there is no such copy; if it refuses the new entry, the one from before is put back.
+- **What stays:** everything else in the file, down to the comments and line ends in the `config.toml` of Codex. The first time DeskUse changes a file, the file is kept next to it as `<file>.before-deskuse`. The same happens whenever an entry goes that has something of yours in it, a comment included. Where there is such a copy already, the next one is called `<file>.before-deskuse-2`, and so on; none is written over. For Claude Code there is no such copy; if it refuses the new entry, the one from before is put back.
 - **An entry that is there already:**
 
   | The list says | It is | `connect` with its name | `connect --all` |
   | --- | --- | --- | --- |
-  | `has DeskUse` | This program with `serve --stdio`, whatever other options it has, such as `--strict-approvals` | Nothing changes. With `--config`, that file is put into the entry | The same |
+  | `has DeskUse` | This program with `serve --stdio`, whatever other options it has, such as `--strict-approvals` | Nothing changes | The same |
+  | `has DeskUse, but not with this configuration file` | The same, and the command was given a `--config` that the entry does not have | That file is put into the entry | The same |
   | `its entry is out of date: …` | A `deskuse.exe` in another place, or an entry without `serve --stdio` | It gets the new place, or the words that are missing. Its other options, `env` and timeouts stay | The same |
   | `its entry 'deskuse' is something else: …` | A remote address, another program, or a script | It is replaced as a whole | It is left alone, also with `--remove` |
 
