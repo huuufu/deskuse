@@ -1815,6 +1815,12 @@ impl ToolRegistry {
                     path.display()
                 )));
             }
+            if path.is_dir() {
+                let (policy, folder) = (Arc::clone(&self.policy), path.clone());
+                tokio::task::spawn_blocking(move || ensure_folder_may_be_read(&policy, &folder))
+                    .await
+                    .map_err(|e| WinUseError::Internal(e.to_string()))??;
+            }
         }
         self.runtime.ensure_may_touch()?;
         self.runtime.ensure_can_act()?;
@@ -2002,6 +2008,44 @@ pub(super) fn window_control_subjects(
     Ok(subjects)
 }
 
+/// A folder is pasted with everything in it, and in its new place no rule protects a file any
+/// more: DeskUse's own secrets would be ordinary files there. So everything in it is checked.
+fn ensure_folder_may_be_read(policy: &PolicyEngine, folder: &Path) -> WinUseResult<()> {
+    const MOST: usize = 5_000;
+    let refuse = |path: &Path, why: &str| {
+        Err(WinUseError::PolicyDenied(format!(
+            "The folder '{}' cannot be copied: '{}' {why}. Copy single files instead.",
+            folder.display(),
+            path.display()
+        )))
+    };
+    let mut folders = vec![folder.to_path_buf()];
+    let mut seen = 0;
+    while let Some(next) = folders.pop() {
+        for entry in std::fs::read_dir(&next)? {
+            let entry = entry?;
+            let (path, kind) = (entry.path(), entry.file_type()?);
+            seen += 1;
+            if seen > MOST {
+                return Err(WinUseError::InvalidParams(format!(
+                    "The folder '{}' contains more than {MOST} files, too many to check. Copy single files, or pack them into one first.",
+                    folder.display()
+                )));
+            }
+            if kind.is_symlink() {
+                return refuse(&path, "is a link to another place");
+            }
+            if policy.evaluate_fs_read(&path).action != PolicyAction::Allow {
+                return refuse(&path, "must not be read");
+            }
+            if kind.is_dir() {
+                folders.push(path);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Which window `observe` captures: an explicit `hwnd`, else the window pinned with
 /// `lock_target`, else none, which means the whole monitor selected by `monitor_index`.
 /// `target_window` is deliberately not an input: it only brings a window to the foreground.
@@ -2011,4 +2055,34 @@ pub(super) fn observe_capture_hwnd(
     locked_hwnd: Option<isize>,
 ) -> Option<isize> {
     explicit_hwnd.or(locked_hwnd)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// DeskUse's own secrets cannot be read. Their folder could be put on the clipboard and
+    /// pasted somewhere else, where they were files like any other.
+    #[test]
+    fn a_folder_is_only_copied_when_everything_in_it_may_be_read() {
+        let name = format!("deskuse-copy-test-{}", std::process::id());
+        let around = std::env::temp_dir().join(name);
+        let (own, photos) = (around.join("own"), around.join("photos"));
+        std::fs::create_dir_all(own.join("logs")).unwrap();
+        std::fs::create_dir_all(photos.join("2026")).unwrap();
+        std::fs::write(photos.join("2026").join("a.jpg"), "a").unwrap();
+        let policy = PolicyEngine::from_default();
+        policy.set_own_data_dir(&own);
+        let may = |folder: &Path| ensure_folder_may_be_read(&policy, folder);
+        assert!(may(&around).is_ok(), "no secret yet");
+        std::fs::write(own.join("config.json"), "{}").unwrap();
+        for folder in [&own, &around] {
+            let why = may(folder).unwrap_err();
+            assert_eq!(why.code(), "POLICY_DENIED");
+            assert!(why.to_string().contains("config.json"), "{why}");
+        }
+        assert!(may(&photos).is_ok());
+        assert!(may(&photos.join("nothing")).is_err());
+        std::fs::remove_dir_all(&around).unwrap();
+    }
 }
