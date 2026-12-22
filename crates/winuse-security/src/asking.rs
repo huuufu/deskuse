@@ -77,6 +77,7 @@ pub fn rule_in_words(rule: &str) -> LocalizedText {
         "non_whitelisted_app_launch" => "ask.why.app",
         "shell_input_control" => "ask.why.input",
         "high_risk_shell_command" => "ask.why.shell",
+        "client_config_write" => "ask.why.client",
         "activation_key_unverified" | "chrome_frame_unresolved" => "ask.why.blind",
         "chrome_upload" => "ask.why.upload",
         "chrome_javascript" => "ask.why.js",
@@ -260,6 +261,12 @@ fn forms() -> &'static [Form] {
         add(r"^cwd: (.+)$", None, |w, m| {
             w.say("ask.folder", &[("what", &&m[1])])
         });
+        add(r"^write(?: xlsx| docx)? '(.+)'$", None, |w, m| {
+            w.say("ask.write", &[("what", &&m[1])])
+        });
+        add(r"^edit '(.+)'$", None, |w, m| {
+            w.say("ask.edit", &[("what", &&m[1])])
+        });
         add(
             r"^(?:open|navigate Chrome to) '(.+?)'(?: in Chrome)?$",
             None,
@@ -386,6 +393,11 @@ mod tests {
             ("launch 'C:\\a.exe'", "Start C:\\a.exe"),
             ("launch 'cmd' /c dir", "Start 'cmd' /c dir"),
             ("cwd: D:\\x", "Run a command in the folder D:\\x"),
+            (
+                "write 'D:\\it's\\mcp.json'",
+                "Write the file D:\\it's\\mcp.json",
+            ),
+            ("edit 'D:\\x\\mcp.json'", "Change the file D:\\x\\mcp.json"),
             (
                 "navigate Chrome to 'https://a.b'",
                 "Open https://a.b in Chrome",

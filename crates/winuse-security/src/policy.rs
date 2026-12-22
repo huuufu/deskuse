@@ -264,6 +264,9 @@ pub struct PolicyEngine {
     /// `%LOCALAPPDATA%\DeskUse` (normalized). Read once, from the same environment the bridge
     /// client of this process reads it from.
     chrome_bridge_dir_override: Option<String>,
+    /// Files with the servers of an AI client that the person has moved elsewhere
+    /// (normalized). Read once, like the clients do.
+    moved_client_configs: Vec<String>,
 }
 
 impl PolicyEngine {
@@ -306,6 +309,7 @@ impl PolicyEngine {
                 })
                 .collect(),
             chrome_bridge_dir_override: chrome_bridge_dir_override_from_env(),
+            moved_client_configs: moved_client_configs_from_env(),
         })
     }
 
@@ -324,6 +328,7 @@ impl PolicyEngine {
             action_timestamps: RwLock::new(VecDeque::with_capacity(128)),
             allowed_roots: Vec::new(),
             chrome_bridge_dir_override: chrome_bridge_dir_override_from_env(),
+            moved_client_configs: moved_client_configs_from_env(),
         }
     }
 
@@ -1421,6 +1426,23 @@ impl PolicyEngine {
                     "Path '{}' is outside configured allowed_roots.",
                     target_path.display()
                 ),
+            );
+        }
+        // A link to such a file is asked about under its own name as well.
+        let named = normalize_win_path_lexically(&target_path.to_string_lossy());
+        if deny_forms
+            .iter()
+            .chain([&named])
+            .any(|form| is_client_config_file(form) || self.moved_client_configs.contains(form))
+        {
+            // What is written decides what will be started, so each one is asked on its own.
+            return PolicyDecision::approve(
+                "client_config_write",
+                format!(
+                    "Changing '{}', which tells an AI client which programs to start.",
+                    target_path.display()
+                ),
+                None,
             );
         }
         PolicyDecision::allow(
@@ -2571,6 +2593,42 @@ fn chrome_bridge_dir_override_from_env() -> Option<String> {
     canonicalize_for_policy(Path::new(&dir))
         .ok()
         .filter(|dir| !dir.is_empty())
+}
+
+/// Names under which the AI clients keep the MCP servers they start, for a person or for a
+/// project.
+const CLIENT_CONFIG_FILES: &[&str] = &[
+    ".claude.json",
+    ".mcp.json",
+    "mcp.json",
+    "mcp-config.json",
+    "mcp_config.json",
+    "claude_desktop_config.json",
+    "cline_mcp_settings.json",
+    // These names say something in the folder of the client only.
+    r".codex\config.toml",
+    r".gemini\settings.json",
+];
+
+/// Whether an AI client reads from this file (a normalized path) what programs it starts.
+/// Whoever writes it has a program started later, like with autostart.
+fn is_client_config_file(normalized_lower: &str) -> bool {
+    CLIENT_CONFIG_FILES.iter().any(|name| {
+        let folder = normalized_lower.strip_suffix(name);
+        folder.is_some_and(|folder| folder.ends_with('\\'))
+    })
+}
+
+/// The files of clients whose place the person has changed so that their name does not tell
+/// what they are; normalized.
+fn moved_client_configs_from_env() -> Vec<String> {
+    let place = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
+    let codex = place("CODEX_HOME").map(|folder| Path::new(&folder).join("config.toml"));
+    let cline = place("CLINE_MCP_SETTINGS_PATH").map(PathBuf::from);
+    let files = codex.into_iter().chain(cline);
+    files
+        .filter_map(|file| canonicalize_for_policy(&file).ok())
+        .collect()
 }
 
 fn is_protected_winuse_self_file(
@@ -6137,6 +6195,52 @@ pii_regex_rules:
         ] {
             assert_eq!(shell(cmd).action, PolicyAction::Allow, "{cmd}");
         }
+    }
+
+    /// What stands in these files is started by an AI client later on. That is asked about when
+    /// approvals are on, and not refused: to set up a server is work that a person may ask for.
+    #[test]
+    fn a_write_to_the_configuration_of_an_ai_client_needs_an_approval() {
+        let dir = std::env::temp_dir().join(format!("winuse_clients_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(dir.join(".codex")).unwrap();
+        fs::write(dir.join(r".codex\config.toml"), "").unwrap();
+        let mut engine = PolicyEngine::from_default();
+        engine.moved_client_configs =
+            vec![canonicalize_for_policy(&dir.join(r"own\config.toml")).unwrap()];
+        let write = |file: &str| engine.evaluate_fs_write(&dir.join(file));
+        for file in [
+            ".claude.json",
+            r"project\.mcp.json",
+            r".cursor\mcp.json",
+            r".CURSOR\MCP.JSON",
+            ".cursor/mcp.json",
+            r".codex\..\.codex\config.toml",
+            r".copilot\mcp-config.json",
+            r".gemini\settings.json",
+            r".gemini\config\mcp_config.json",
+            r"Claude\claude_desktop_config.json",
+            r"settings\cline_mcp_settings.json",
+            r"own\config.toml",
+        ] {
+            let d = write(file);
+            assert_eq!(d.action, PolicyAction::Approve, "{file}");
+            assert_eq!(d.rule, "client_config_write", "{file}");
+            assert_eq!(d.grant_scope_key, None, "{file}");
+            assert!(crate::asking::rule_in_words(&d.rule).english().is_some());
+        }
+        for file in [
+            "config.toml",
+            r"app\config.toml",
+            r".vscode\settings.json",
+            "my-mcp.json",
+            "mcp.json.txt",
+            r"mcp.json\notes.txt",
+        ] {
+            assert_eq!(write(file).action, PolicyAction::Allow, "{file}");
+        }
+        let read = engine.evaluate_fs_read(&dir.join(".claude.json"));
+        assert_eq!(read.action, PolicyAction::Allow);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// An invalid pattern in the policy file is logged and dropped when the policy is
