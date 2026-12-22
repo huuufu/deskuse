@@ -1463,6 +1463,7 @@ impl ToolRegistry {
             .map_err(|e| WinUseError::Internal(format!("screenshot is not base64: {e}")))?;
         let css_w = res["css_width"].as_f64().unwrap_or(0.0);
         let css_h = res["css_height"].as_f64().unwrap_or(0.0);
+        let device_pixels = res["device_pixel_ratio"].as_f64().unwrap_or(1.0);
         let rect_of = |r: &Value| -> Option<[f64; 4]> {
             let a = r.as_array()?;
             Some([
@@ -1502,7 +1503,7 @@ impl ToolRegistry {
             }
         }
         let (data, width, height, scale) = tokio::task::spawn_blocking(move || {
-            let shot = prepare_chrome_screenshot(&bytes, css_w, css_h, &rects)?;
+            let shot = prepare_chrome_screenshot(&bytes, css_w, css_h, device_pixels, &rects)?;
             // Unchanged: the very text that came from the extension.
             let data = shot.jpeg.map(|jpeg| B64.encode(jpeg)).unwrap_or(data);
             Ok::<_, WinUseError>((data, shot.width, shot.height, shot.scale))
@@ -2431,10 +2432,16 @@ struct PreparedScreenshot {
 /// Black out password fields and hidden frames in the extension's JPEG, and scale it to CSS
 /// pixels (at most MAX_SCREENSHOT_WIDTH wide). A picture with nothing to hide that has that size
 /// already is not decoded: it stays as Chrome made it.
+///
+/// Chrome makes it either at that size or with every device pixel, `device_pixels` to a CSS pixel.
+/// A picture of any other size does not show the page as it was measured (the person has zoomed it
+/// or changed the size of the window since), and what has to be hidden is not where it should be:
+/// such a picture is refused.
 fn prepare_chrome_screenshot(
     bytes: &[u8],
     css_w: f64,
     css_h: f64,
+    device_pixels: f64,
     hidden_rects: &[[f64; 4]],
 ) -> WinUseResult<PreparedScreenshot> {
     let unreadable =
@@ -2450,6 +2457,14 @@ fn prepare_chrome_screenshot(
     let target_h = (css_h / scale).round().max(1.0) as u32;
     // Chrome rounds the size of a scaled capture its own way.
     let fits = iw.abs_diff(target_w) <= 1 && ih.abs_diff(target_h) <= 1;
+    // The page reports whole CSS pixels, so with every device pixel it can be off by one of those.
+    let off = |pixels: u32, css: f64| (f64::from(pixels) - css * device_pixels).abs();
+    let slack = device_pixels.max(1.0).ceil() + 1.0;
+    if !fits && (off(iw, css_w) > slack || off(ih, css_h) > slack) {
+        return Err(WinUseError::StaleElement(
+            "the page changed its size while the screenshot was taken; take it again".into(),
+        ));
+    }
     if fits && hidden_rects.is_empty() {
         return Ok(PreparedScreenshot {
             jpeg: None,
@@ -2705,8 +2720,8 @@ mod tests {
             .encode_image(&small)
             .unwrap();
         for bytes in [bytes, small_bytes] {
-            let shot = prepare_chrome_screenshot(&bytes, 200.0, 100.0, &[[50.0, 20.0, 40.0, 10.0]])
-                .unwrap();
+            let hidden = [[50.0, 20.0, 40.0, 10.0]];
+            let shot = prepare_chrome_screenshot(&bytes, 200.0, 100.0, 2.0, &hidden).unwrap();
             assert_eq!((shot.width, shot.height), (200, 100));
             assert!((shot.scale - 1.0).abs() < 1e-9);
             let out = image::load_from_memory(&shot.jpeg.expect("a new picture"))
@@ -2737,22 +2752,54 @@ mod tests {
         };
         // At a scale of 125 % Chrome's picture can be a pixel off: its real size is reported.
         for (w, h) in [(1229, 700), (1228, 701)] {
-            let shot = prepare_chrome_screenshot(&jpeg(w, h), 1229.0, 700.0, &[]).unwrap();
+            let shot = prepare_chrome_screenshot(&jpeg(w, h), 1229.0, 700.0, 1.25, &[]).unwrap();
             assert!(shot.jpeg.is_none(), "{w}x{h}");
             assert_eq!((shot.width, shot.height), (w, h));
         }
-        let wide = prepare_chrome_screenshot(&jpeg(1600, 500), 3200.0, 1000.0, &[]).unwrap();
+        let wide = prepare_chrome_screenshot(&jpeg(1600, 500), 3200.0, 1000.0, 1.0, &[]).unwrap();
         assert!(wide.jpeg.is_none());
         assert!((wide.scale - 2.0).abs() < 1e-9);
         // Too large, or something to hide, however small.
-        let large = prepare_chrome_screenshot(&jpeg(1300, 700), 1229.0, 700.0, &[]).unwrap();
+        let large = prepare_chrome_screenshot(&jpeg(1536, 875), 1229.0, 700.0, 1.25, &[]).unwrap();
         assert!(large.jpeg.is_some());
+        let hidden = [[5.0, 5.0, 1.0, 1.0]];
         let hidden =
-            prepare_chrome_screenshot(&jpeg(1229, 700), 1229.0, 700.0, &[[5.0, 5.0, 1.0, 1.0]])
-                .unwrap();
+            prepare_chrome_screenshot(&jpeg(1229, 700), 1229.0, 700.0, 1.25, &hidden).unwrap();
         assert!(hidden.jpeg.is_some());
         // No picture at all is an error, not something to pass on.
-        assert!(prepare_chrome_screenshot(b"<html>", 10.0, 10.0, &[]).is_err());
+        assert!(prepare_chrome_screenshot(b"<html>", 10.0, 10.0, 1.0, &[]).is_err());
+    }
+
+    /// From a security review: at a page zoom of 125 % Chrome had drawn the page at another size
+    /// than it was asked for, and the black boxes lay beside the password fields.
+    #[test]
+    fn a_screenshot_of_another_size_than_the_page_is_refused() {
+        let shot = |w, h, css_w, css_h, device_pixels| {
+            let mut bytes = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 80)
+                .encode_image(&image::RgbImage::new(w, h))
+                .unwrap();
+            prepare_chrome_screenshot(&bytes, css_w, css_h, device_pixels, &[])
+                .map(|_| ())
+                .map_err(|e| e.code())
+        };
+        for zoomed in [
+            shot(809, 415, 1011.0, 519.0, 1.25),
+            shot(1975, 1014, 1580.0, 811.0, 1.6),
+            shot(561, 288, 842.0, 432.0, 3.0),
+            shot(1264, 700, 1264.0, 649.0, 1.0),
+        ] {
+            assert_eq!(zoomed, Err("STALE_ELEMENT"));
+        }
+        // As measured in Chrome at these zooms: the page rounds its own size.
+        for (w, h, css_w, css_h, device_pixels) in [
+            (1264, 649, 1580.0, 811.0, 0.8),
+            (1264, 649, 1149.0, 590.0, 1.1),
+            (2528, 1298, 842.0, 432.0, 3.0),
+            (2528, 1298, 1011.0, 519.0, 2.5),
+        ] {
+            assert_eq!(shot(w, h, css_w, css_h, device_pixels), Ok(()), "{css_w}");
+        }
     }
 
     #[test]
@@ -2762,7 +2809,7 @@ mod tests {
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 80)
             .encode_image(&src)
             .unwrap();
-        let shot = prepare_chrome_screenshot(&bytes, 3200.0, 1000.0, &[]).unwrap();
+        let shot = prepare_chrome_screenshot(&bytes, 3200.0, 1000.0, 1.0, &[]).unwrap();
         assert_eq!(shot.width, MAX_SCREENSHOT_WIDTH);
         assert_eq!(shot.height, 500);
         assert!((shot.scale - 2.0).abs() < 1e-9);

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 
-import { needsBrowser, sleep, start } from './harness.mjs';
+import { needsBrowser, sleep, start, until } from './harness.mjs';
 
 const page = (frame) => `<title>Colours</title><style>body { margin: 0; height: 4000px }
   div, iframe { position: fixed; border: 0 } #top { left: 0; top: 0; width: 400px; height: 200px; background: rgb(200, 0, 0) }</style>
@@ -19,9 +19,15 @@ describe('screenshots', needsBrowser, () => {
       '/': page(''),
       '/framed': page(`<iframe src="${other}/" style="left:600px;top:100px;width:300px;height:200px"></iframe>`),
       '/login': page(`<iframe src="${other}/login" style="left:600px;top:100px;width:300px;height:200px"></iframe>`),
+      // Only the password fields are red.
+      '/red': `<title>Red</title><style>input { position: absolute; border: 0; padding: 0; background: rgb(200, 0, 0); color: rgb(200, 0, 0) }</style>
+        <body style="margin:0;width:3000px;height:3000px"><input type="password" value="x" style="left:120px;top:140px;width:200px;height:40px">
+        <iframe src="${other}/red" style="position:absolute;left:400px;top:100px;width:200px;height:200px;border:0"></iframe>
+        <script>window.presses = []; addEventListener('mousedown', (e) => presses.push([e.clientX, e.clientY]));</script>`,
+      '/plain': '<title>Red</title><body style="margin:0;height:3000px"><input type="password" value="x" style="position:absolute;left:120px;top:140px;width:200px;height:40px;border:0;padding:0;background:rgb(200,0,0);color:rgb(200,0,0)">',
     }), {
       deviceScaleFactor: 2,
-      framePages: { '/login': '<input type="password" value="x" style="position:absolute;left:20px;top:180px;width:200px;height:40px;border:0;padding:0">', '/': '<body style="background:rgb(250,250,0)"><script>onclick = () => { document.body.style.background = "rgb(0, 200, 200)"; }</script>' },
+      framePages: { '/red': '<body style="margin:0"><input type="password" value="x" style="position:absolute;left:20px;top:120px;width:100px;height:40px;border:0;padding:0;background:rgb(200,0,0);color:rgb(200,0,0)">', '/login': '<input type="password" value="x" style="position:absolute;left:20px;top:180px;width:200px;height:40px;border:0;padding:0">', '/': '<body style="background:rgb(250,250,0)"><script>onclick = () => { document.body.style.background = "rgb(0, 200, 200)"; }</script>' },
     });
   });
   after(() => browser?.close());
@@ -60,6 +66,59 @@ describe('screenshots', needsBrowser, () => {
     const tab = await browser.open('/login');
     const { rects } = await shoot(tab, []);
     assert.deepEqual(rects, [[100, 300, 200, 40], [620, 280, 200, 20]]);
+  });
+
+  // How many red pixels the picture has, and how many are left outside of the places that are
+  // reported as password fields. DeskUse blacks those out by the size of the picture.
+  const redOutside = (tab) => browser.inWorker(async (request) => {
+    const shot = await handle('screenshot', request);
+    const picture = await createImageBitmap(await (await fetch(`data:${shot.mime_type};base64,${shot.data}`)).blob());
+    const canvas = new OffscreenCanvas(picture.width, picture.height).getContext('2d');
+    canvas.drawImage(picture, 0, 0);
+    const [sx, sy] = [picture.width / shot.css_width, picture.height / shot.css_height];
+    const { data } = canvas.getImageData(0, 0, picture.width, picture.height);
+    let red = 0;
+    let outside = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] < 150 || data[i + 1] > 80 || data[i + 2] > 80) continue;
+      red++;
+      const [x, y] = [(i / 4) % picture.width / sx, Math.floor(i / 4 / picture.width) / sy];
+      if (!shot.password_rects.some(([l, t, w, h]) => x >= l - 2 && x <= l + w + 2 && y >= t - 2 && y <= t + h + 2)) outside++;
+    }
+    return { red: Math.round(red / sx / sy), outside, rects: shot.password_rects.length };
+  }, { tab_id: tab, expect_origin: browser.origin, max_width: 1600 });
+
+  test('password fields are where they are reported, however the page is zoomed and scrolled', async () => {
+    for (const front of [true, false]) {
+      for (const path of ['/plain', '/red']) {
+        const tab = await browser.open(path, { front });
+        const [fields, area] = path === '/red' ? [2, 12000] : [1, 8000];
+        const check = async (what) => {
+          const { red, outside, rects } = await redOutside(tab);
+          assert.deepEqual([outside, rects], [0, fields], `${path} ${what}, front: ${front}`);
+          assert.ok(Math.abs(red - area) < area / 20, `${path} ${what}, front: ${front}: ${red} of ${area} red`);
+          if (path !== '/red') return;
+          // And a point of the picture is where the click goes. (Chrome counts in whole pixels.)
+          await browser.inPage(tab, () => { window.presses = []; });
+          await click(tab, 700, 400);
+          const [[x, y], ...more] = await browser.inPage(tab, () => window.presses);
+          assert.deepEqual([Math.abs(x - 700) <= 1, Math.abs(y - 400) <= 1, more.length], [true, true, 0], `${what}: ${x}, ${y}`);
+        };
+        for (const zoom of [1.25, 1.5, 0.8, 1]) {
+          await browser.inWorker((id, z) => chrome.tabs.setZoom(id, z), tab, zoom);
+          await until(() => browser.inPage(tab, (z) => Math.abs(devicePixelRatio - 2 * z) < 0.01, zoom), 'the zoom');
+          await check(`at ${zoom}`);
+        }
+        // Zoomed in with two fingers, after the session is there that this stands on.
+        await click(tab, 700, 400);
+        await browser.inWorker((id) => cdp(id, 'Emulation.setPageScaleFactor', { pageScaleFactor: 2 }), tab);
+        await until(() => browser.inPage(tab, () => visualViewport.scale === 2), 'the pinch');
+        await check('pinched');
+        await browser.inPage(tab, () => scrollTo(60, 80));
+        await check('pinched and scrolled');
+        await browser.call('tab_close', { tab_id: tab });
+      }
+    }
   });
 
   test('scrolled down, it is the part in view', async () => {

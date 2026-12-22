@@ -225,6 +225,30 @@ describe('the layer in the page', needsBrowser, () => {
     await until(() => seen(me), 'the light', 2500);
   });
 
+  test('it comes back when a dialog that interrupted a screenshot is closed', async () => {
+    const { tab, me } = await opened('/');
+    await click(tab);
+    await until(() => seen(me), 'the light');
+    const code = await browser.inWorker(async (request) => {
+      const real = globalThis.cdp;
+      globalThis.cdp = async (tabId, method, params) => {
+        if (method !== 'Page.captureScreenshot') return real(tabId, method, params);
+        real(tabId, 'Runtime.evaluate', { expression: 'alert(1)' }).catch(() => {});
+        while (!sessions.get(tabId).dialog) await new Promise((resolve) => { setTimeout(resolve, 5); });
+        // Chrome takes no picture now, and DeskUse gives up after ten seconds.
+        throw new BridgeError('SCREENSHOT_TIMEOUT', 'Chrome did not draw the tab in time.');
+      };
+      try {
+        return await handle('screenshot', request).then(() => 'done', (e) => e.code);
+      } finally {
+        globalThis.cdp = real;
+      }
+    }, pin(tab));
+    assert.equal(code, 'SCREENSHOT_TIMEOUT');
+    await browser.call('dialog', pin(tab, { accept: true }));
+    await until(() => seen(me), 'the light', 2000);
+  });
+
   test('it leaves by itself when no cue comes any more', async () => {
     const { tab } = await opened('/');
     await hurry(tab, 25);

@@ -296,7 +296,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Chrome screenshot with nothing to black out, taken at the size it is returned
   in, goes to the AI as Chrome made it. It used to be decoded and encoded again
   every time. On a screen scaled above 100% Chrome scales the picture itself when
-  the tab is behind another one.
+  the tab is behind another one and the page is not zoomed.
 - A screenshot of a tab behind another one no longer waits for frames that come
   once a second.
 - `chrome_scroll` returns when the page has come to rest instead of after 0.3
@@ -474,6 +474,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Ctrl+Enter) are rated in Chrome like Enter and Space alone.
 - Chrome extension: `chrome_dialog` answers the dialog that was rated, or none.
   The page could have opened its next one in the meantime.
+- Chrome extension: a password field is blacked out at its place also in a page
+  that the person has zoomed in with two fingers. The black box lay beside the
+  field. A screenshot whose size does not fit the page any more is refused.
 - Chrome extension: `chrome_javascript` runs in the page that was checked, or not
   at all. The tab could have gone to another site while the debugger was being
   attached.

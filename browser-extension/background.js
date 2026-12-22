@@ -982,6 +982,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   }
   if (method === 'Page.javascriptDialogClosed') {
     session.dialog = null;
+    releaseHolds(source.tabId);
     return;
   }
   if (method === 'Page.frameNavigated') {
@@ -1054,7 +1055,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 
 // VERSION of the dom.js that belongs to this file. A page keeps the copy it was given for as long
 // as it lives, also when the extension is reloaded with new files.
-const DOM_VERSION = 4;
+const DOM_VERSION = 5;
 
 // Run dom.js's `op` in the extension's world of the main frame. The file is sent only to a page
 // that does not have it yet. `until`: do nothing after that time.
@@ -1109,15 +1110,16 @@ const BYE = new Set(['end', 'stopped']);
 // How long a page that DeskUse only reads counts as one it works in.
 const READING_MS = 12000;
 
-// tabId -> { cues, sending, shown, captures, at, acted, told }: the cues to send, the sending under
-// way, whether the page has a layer, the screenshots under way, where the pointer is, whether
-// DeskUse has acted there or only looked, and when the last cue came.
+// tabId -> { cues, sending, shown, captures, holds, at, acted, told }: the cues to send, the sending
+// under way, whether the page has a layer, the screenshots under way, the holds of screenshots that
+// are over, where the pointer is, whether DeskUse has acted there or only looked, and when the last
+// cue came.
 const layers = new Map();
 
 function layerOf(tabId) {
   let layer = layers.get(tabId);
   if (!layer) {
-    layer = { cues: [], sending: null, shown: false, captures: 0, at: null, acted: false, told: 0 };
+    layer = { cues: [], sending: null, shown: false, captures: 0, holds: new Set(), at: null, acted: false, told: 0 };
     layers.set(tabId, layer);
   }
   return layer;
@@ -1221,8 +1223,9 @@ function showAgain(tabId) {
   tell(tabId, { do: 'show', at, acted });
 }
 
-// Another page in the tab: the layer went with the old one.
+// Another page in the tab: the layer went with the old one, and so did its holds.
 chrome.tabs.onUpdated.addListener((tabId, change) => {
+  if (change.status === 'loading' && layers.has(tabId)) layers.get(tabId).holds.clear();
   if (change.status !== undefined) showAgain(tabId);
 });
 
@@ -1265,8 +1268,19 @@ async function withoutLayer(tabId, fn) {
     return result;
   } finally {
     layer.captures--;
-    inPage(tabId, 'releaseLayer', { token }).catch(() => {});
+    layer.holds.add(token);
+    releaseHolds(tabId);
     sendCues(tabId, layer);
+  }
+}
+
+// The layer comes back once the page has let go of every hold. A page cannot be reached while it
+// shows a dialog, which may be what ended the screenshot: then it is told when the dialog closes.
+function releaseHolds(tabId) {
+  const layer = layers.get(tabId);
+  if (!layer) return;
+  for (const token of layer.holds) {
+    inPage(tabId, 'releaseLayer', { token }).then(() => layer.holds.delete(token), () => {});
   }
 }
 
@@ -2223,14 +2237,21 @@ const FRAME_GLIDE_MS = 250;
 // tab nor the same capture again helped. A capture of another size did, every time. One row less
 // is enough, and it leaves everything at its place. With another scale, the page was once still
 // smaller in the capture after it, and what DeskUse blacks out would not have covered the frame.
+//
+// A `clip` is in pixels of the page at a zoom of 100%, unlike all the page's own numbers.
 const WAKE_AFTER_MS = 250;
 const WAKE_STEP_MS = 60;
 const CAPTURE_AGAIN_AFTER_MS = 1000;
 const OTHER_SIZE_AFTER_MS = 600;
 
+function clipOf({ x, y, width, height }, zoom, scale = 1) {
+  return { x: x * zoom, y: y * zoom, width: width * zoom, height: height * zoom, scale };
+}
+
 async function oneRowLess(tabId, params) {
   const { cssLayoutViewport: view } = await cdp(tabId, 'Page.getLayoutMetrics');
-  return { ...params, clip: { x: view.pageX, y: view.pageY, width: view.clientWidth, height: view.clientHeight - 1, scale: 1 } };
+  const box = { x: view.pageX, y: view.pageY, width: view.clientWidth, height: view.clientHeight - 1 };
+  return { ...params, clip: clipOf(box, await chrome.tabs.getZoom(tabId)) };
 }
 
 async function captureScreenshot(tabId, params, { alone = false, behind = false, timeoutMs = SCREENSHOT_TIMEOUT_MS } = {}) {
@@ -2264,18 +2285,28 @@ async function captureScreenshot(tabId, params, { alone = false, behind = false,
   }
 }
 
-// The part of the capture request that has Chrome scale the picture to the size DeskUse returns:
-// one pixel per CSS pixel, and at most `maxWidth` wide. A screen with a scale of 200% otherwise
-// sends four times the pixels, which DeskUse then has to scale.
+// The part of the page that a capture is to show, if it is not simply what the person sees, and how
+// large.
+//
+// Where the person has zoomed in with two fingers, Chrome would capture only the part they see. The
+// password fields and the points of a click are places in the whole viewport, so that is captured.
+//
+// Otherwise Chrome is to scale the picture to the size DeskUse returns: one pixel per CSS pixel, and
+// at most `maxWidth` wide. A screen with a scale of 200% sends four times the pixels without that,
+// which DeskUse then has to scale.
 //
 // Only for a tab that nobody sees: for a scaled capture Chrome really draws the page at that size
 // for a moment, and in a tab in front it would shrink into a corner before the person's eyes. And
-// only for a page without frames of other processes, which are drawn on their own.
-function scaledCapture(tab, info, maxWidth) {
-  const wanted = Math.min(info.width, Number(maxWidth) || Infinity) / (info.width * info.dpr);
-  const [x, y] = info.scroll;
-  if (!maxWidth || tab.active || info.frames.length || x !== 0 || wanted > 0.99) return {};
-  return { clip: { x, y, width: info.width, height: info.height, scale: wanted } };
+// only for a page without frames of other processes, which are drawn on their own. Nor for a page
+// that is zoomed: what Chrome draws then is neither the page as it was nor the size asked for, and
+// the password fields would not be where DeskUse blacks them out.
+async function partToCapture(tab, info, maxWidth) {
+  const zoom = await chrome.tabs.getZoom(tab.id);
+  const { width, height, scroll: [x, y] } = info;
+  if (info.pinch !== 1) return { clip: clipOf({ x, y, width, height }, zoom) };
+  const wanted = Math.min(width, Number(maxWidth) || Infinity) / (width * info.dpr);
+  if (!maxWidth || tab.active || info.frames.length || x !== 0 || zoom !== 1 || wanted > 0.99) return {};
+  return { clip: { x, y, width, height, scale: wanted } };
 }
 
 // For an answer that comes with a picture (`picture_follows`): let the page show what the input
@@ -2475,7 +2506,7 @@ const HANDLERS = {
       // where they are and what they show (it blacks out the ones it must not show).
       const info = quick.frames && quick.frames.length ? await screenThroughFrames(tab.id, quick) : quick;
       const t0 = Date.now();
-      const shot = await captureScreenshot(tab.id, { ...capture, ...scaledCapture(tab, quick, params.max_width) }, { behind });
+      const shot = await captureScreenshot(tab.id, { ...capture, ...await partToCapture(tab, quick, params.max_width) }, { behind });
       const captureMs = Date.now() - t0;
       const fresh = await chrome.tabs.get(tab.id);
       return {

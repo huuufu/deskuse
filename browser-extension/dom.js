@@ -13,7 +13,7 @@
   'use strict';
   // Raise this, and DOM_VERSION in background.js with it, when this file changes: a page that is
   // open keeps the copy it has otherwise.
-  const VERSION = 4;
+  const VERSION = 5;
   if (globalThis.__deskuseDom && globalThis.__deskuseDom.version === VERSION) return;
 
   const refs = new Map(); // "e12" -> WeakRef(element)
@@ -937,6 +937,8 @@
       width: window.innerWidth,
       height: window.innerHeight,
       dpr: window.devicePixelRatio || 1,
+      // How far the person has zoomed in with two fingers.
+      pinch: window.visualViewport ? visualViewport.scale : 1,
       scroll: [window.scrollX, window.scrollY],
       password_rects: rects,
       frames,

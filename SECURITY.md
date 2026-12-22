@@ -792,8 +792,8 @@ item is removed when its fix is merged, and the fix is recorded in
   Chromium 145, by calling the extension's request handlers in a browser
   started for the test, and once on Chrome 158 through the whole path (a
   DeskUse server, the host that Chrome started, the installed extension) with
-  a script that is not part of this repository. Fenced frames, embedded PDF
-  documents and a page zoom other than 100% were not tested. The tests in
+  a script that is not part of this repository. Fenced frames and embedded PDF
+  documents were not tested. The tests in
   `scripts/extension-tests` call the request handlers in a test browser; no
   test in this repository covers the whole path from an AI client through a
   host that Chrome started to a page.
