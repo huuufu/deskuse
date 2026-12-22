@@ -189,6 +189,31 @@ fn emergency_stop_banner_text(status: winuse_common::GuardStatus) -> String {
     }
 }
 
+/// In the data folder: the address of the console of the server that runs.
+const CONSOLE_ADDRESS_FILE: &str = "console-address.txt";
+
+/// The console of the server that runs already. It may listen on another port than this start
+/// would, so the server has left its address; without that, `own` is the best guess.
+fn console_of_the_running_server(data_dir: &std::path::Path, own: &str) -> String {
+    std::fs::read_to_string(data_dir.join(CONSOLE_ADDRESS_FILE))
+        .ok()
+        .map(|address| address.trim().to_string())
+        .filter(|address| is_console_of_this_pc(address))
+        .unwrap_or_else(|| own.to_string())
+}
+
+/// The address is opened in the browser, so nothing else than a console of this PC may be in
+/// the file.
+fn is_console_of_this_pc(address: &str) -> bool {
+    let host_and_port = address
+        .strip_prefix("http://")
+        .and_then(|rest| rest.strip_suffix("/ui"))
+        .and_then(|rest| rest.rsplit_once(':'));
+    host_and_port.is_some_and(|(host, port)| {
+        matches!(host, "127.0.0.1" | "localhost" | "[::1]") && port.parse::<u16>().is_ok()
+    })
+}
+
 fn custom_config_mutex_scope(
     config_arg: Option<&std::path::Path>,
     cfg: &AppConfig,
@@ -356,14 +381,22 @@ async fn main() -> Result<()> {
             let _single_instance_guard = if !(stdio || is_stdio) {
                 let scope = custom_config_mutex_scope(cli.config.as_deref(), &cfg);
                 match try_acquire_single_instance(scope.as_deref()) {
-                    Ok(Some(guard)) => Some(guard),
+                    Ok(Some(guard)) => {
+                        let file = cfg.data_dir_path().join(CONSOLE_ADDRESS_FILE);
+                        if let Err(e) = std::fs::write(&file, &local_ui) {
+                            tracing::debug!("a second start will not find this console: {e}");
+                        }
+                        Some(guard)
+                    }
                     Ok(None) => {
                         tracing::info!(
                             "Another DeskUse instance is already running; exiting cleanly"
                         );
                         if !silent {
-                            eprintln!("{} ({local_ui})", locale.t("cli.already_running"));
-                            let _ = winuse_win32::launch_app_smart(&local_ui, &[]);
+                            let console =
+                                console_of_the_running_server(&cfg.data_dir_path(), &local_ui);
+                            eprintln!("{} ({console})", locale.t("cli.already_running"));
+                            let _ = winuse_win32::launch_app_smart(&console, &[]);
                         }
                         return Ok(());
                     }
@@ -906,6 +939,34 @@ async fn main() -> Result<()> {
 mod tests {
     use super::*;
     use winuse_common::GuardStatus;
+
+    /// `deskuse serve --port 9000`, started a second time without the option, opened the page
+    /// of a port nobody listens on.
+    #[test]
+    fn a_second_start_opens_the_console_that_is_there() {
+        let dir = std::env::temp_dir().join(format!("deskuse-address-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let own = "http://127.0.0.1:8787/ui";
+        assert_eq!(console_of_the_running_server(&dir, own), own);
+        let file = dir.join(CONSOLE_ADDRESS_FILE);
+        for running in ["http://127.0.0.1:9000/ui", "http://[::1]:9000/ui"] {
+            std::fs::write(&file, format!("{running}\n")).unwrap();
+            assert_eq!(console_of_the_running_server(&dir, own), running);
+        }
+        // Whatever else is written there is not opened.
+        for other in [
+            "https://example.com/ui",
+            "http://example.com:80/ui",
+            "http://127.0.0.1:9000@example.com:80/ui",
+            "http://127.0.0.1:99999/ui",
+            "file:///C:/Windows/notepad.exe",
+            "",
+        ] {
+            std::fs::write(&file, other).unwrap();
+            assert_eq!(console_of_the_running_server(&dir, own), own, "{other}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// The banner printed "Emergency Stop: Ctrl+Alt+F12 / Ctrl+Alt+Pause" also with --no-guards
     /// and when Windows had refused the hotkeys. It names a key only when it is registered.

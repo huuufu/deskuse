@@ -201,6 +201,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `deskuse.exe` has an icon, a name and a version. Task Manager, the list of
   startup apps and the dialogs of Windows showed a nameless program, and its own
   dialogs looked like those of an old Windows version.
+- Starting DeskUse a second time opens the console of the one that is running
+  also when that one listens on another port.
 - The emergency-stop hotkey could fail while an action was running. The keyboard
   hook answered every key press of the person by releasing the modifier keys, and
   so took Ctrl and Alt out of Ctrl+Alt+F12.
