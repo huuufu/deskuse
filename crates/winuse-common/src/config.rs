@@ -697,12 +697,20 @@ impl AppConfig {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let body = serde_json::to_string_pretty(self)?;
-        let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, body)?;
-        fs::rename(&tmp, path)?;
-        Ok(())
+        replace_config_file(path, &serde_json::to_string_pretty(self)?)
     }
+}
+
+/// Write the file as a whole, so that nobody ever reads half of it. The copy that is written
+/// first holds every secret of the configuration, so it does not stay when it cannot take the
+/// place of the file (another program has it open, or it is read-only).
+pub fn replace_config_file(path: &Path, body: &str) -> Result<()> {
+    let tmp = path.with_extension("json.tmp");
+    let done = fs::write(&tmp, body).and_then(|()| fs::rename(&tmp, path));
+    if done.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    done.with_context(|| format!("failed writing config at {}", path.display()))
 }
 
 pub fn default_data_dir() -> PathBuf {
@@ -758,6 +766,23 @@ mod tests {
         assert_eq!(cfg.language, "auto");
         let with_lang: AppConfig = serde_json::from_str(r#"{ "language": "ja" }"#).unwrap();
         assert_eq!(with_lang.language, "ja");
+    }
+
+    /// The copy that is written before the file is replaced has the bearer token in it.
+    #[test]
+    fn a_failed_save_leaves_no_copy_of_the_secrets() {
+        let dir = std::env::temp_dir().join(format!("deskuse-save-{}", random_hex(16)));
+        let path = dir.join("config.json");
+        let copy = dir.join("config.json.tmp");
+        let cfg = AppConfig::default();
+        cfg.save_to(&path).unwrap();
+        assert!(path.is_file() && !copy.exists());
+        // A folder cannot be replaced by a file.
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(cfg.save_to(&path).is_err());
+        assert!(!copy.exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
