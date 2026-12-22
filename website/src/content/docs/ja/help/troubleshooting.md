@@ -165,7 +165,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 **対処法：** コロンの後に書かれた理由を読みます。正当な操作で、ルールが組み込みのものでなければ、`policy.yaml` または `config.json` を変更します。**原因：** 操作が常に拒否されるルールか固定のガードに該当し、実行されませんでした。設定で解決できるメッセージは次の 3 つです。
 
-- `Exceeded action rate limit (120 actions/min).`：1 分間に、ポリシーチェックの対象となる操作が `max_actions_per_minute` を超えました。しばらく待つか、`policy.yaml` で上限を変更します。
+- `Exceeded action rate limit (300 actions/min).`：1 分間に、ポリシーチェックの対象となる操作が `max_actions_per_minute` を超えました。しばらく待つか、`policy.yaml` で上限を変更します。
 - `tool group '<group>' is disabled in config.json`：対応する `system_tools.enable_*` キーを `true` にして、再起動します。
 - `Switching to '<mode>' is refused: no guest agent has been configured by the person at the PC (…)`：`switch_mode` で `sandbox` または `hyperv` に切り替えるには、あなたが用意したゲストエージェントが必要です。`isolation.guest_agent_host` にゲストエージェントを動かしている VM のアドレスを設定し（または `isolation.default_mode` にゲストのモードを設定し）、再起動します。[仮想マシンで実行する](../guides/run-in-a-vm.md#option-3-gui-actions-only-through-the-guest-agent)を参照してください。
 

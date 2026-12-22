@@ -1126,13 +1126,9 @@ impl ToolRegistry {
         let mut aimed = self.aim(&spot, Care::Pointer, LABEL, &shown).await?;
 
         let window = aimed.window.as_ref();
-        let decision = aimed
-            .live
-            .iter()
-            .chain(&aimed.known)
-            .map(|el| self.policy.evaluate_click(window, Some(el)))
-            .reduce(stricter_decision)
-            .unwrap_or_else(|| self.policy.evaluate_click(window, None));
+        let decision = self
+            .policy
+            .evaluate_click(window, aimed.live.iter().chain(&aimed.known));
         let summary = format!(
             "click {} x{} on {}",
             input.button.as_str(),
@@ -1223,7 +1219,7 @@ impl ToolRegistry {
         if let Some((x, y)) = clicks_first {
             let decision = self
                 .policy
-                .evaluate_click(aimed.window.as_ref(), aimed.live.as_ref());
+                .rate_click(aimed.window.as_ref(), aimed.live.as_ref());
             let summary = format!("click-to-focus ({x}, {y}) before typing");
             asked = self
                 .permit(decision, LABEL, &summary, reason, aimed.window.as_ref())
@@ -1231,16 +1227,8 @@ impl ToolRegistry {
                 .asked;
         }
         let window = aimed.window.as_ref();
-        let decision = aimed
-            .live
-            .iter()
-            .chain(&aimed.known)
-            .map(|el| {
-                self.policy
-                    .evaluate_type(window, Some(el), text, press_enter)
-            })
-            .reduce(stricter_decision)
-            .unwrap_or_else(|| self.policy.evaluate_type(window, None, text, press_enter));
+        let target = aimed.live.iter().chain(&aimed.known);
+        let decision = self.policy.evaluate_type(window, target, text, press_enter);
         // A `type` call can activate a control in two more ways than by its text.
         // It can press Enter (`press_enter`, or a line break in `text`, which is sent
         // as the Enter key), and when it cannot set the text of its target directly
@@ -1326,8 +1314,7 @@ impl ToolRegistry {
                 let probe = tokio::task::spawn_blocking(uia_focused_element_checked)
                     .await
                     .unwrap_or_else(|e| Err(format!("UIA focus probe task failed: {e}")));
-                decision =
-                    stricter_decision(decision, activation_key_decision(&self.policy, key, probe));
+                decision = decision.stricter(activation_key_decision(&self.policy, key, probe));
             }
         }
         let summary = format!("hotkey {}", input.keys.join("+"));
@@ -1515,10 +1502,10 @@ impl ToolRegistry {
 
         let mut risk = RiskLevel::L2Medium;
         if self.is_host_desktop() {
-            let decision = stricter_decision(
-                self.policy.evaluate_click(from.window.as_ref(), None),
-                self.policy.evaluate_click(to.window.as_ref(), None),
-            );
+            let decision = self
+                .policy
+                .evaluate_click(from.window.as_ref(), None)
+                .stricter(self.policy.rate_click(to.window.as_ref(), None));
             let summary = format!("drag ({},{}) -> ({},{})", first.0, first.1, last.0, last.1);
             let reason = arg_str(args, "reason").unwrap_or("drag");
             let permit = self
@@ -1843,7 +1830,7 @@ pub(super) fn with_activation_rating(
         .flatten()
         .filter(|el| presses_enter || !is_text_field(el))
         .filter_map(|el| policy.evaluate_activation_key(el))
-        .fold(decision, stricter_decision)
+        .fold(decision, PolicyDecision::stricter)
 }
 
 /// Ask UI Automation what is at a point of the screen.

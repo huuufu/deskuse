@@ -9,7 +9,7 @@
 version: 2
 default_approval_timeout_sec: 60
 session_grant_ttl_sec: 600
-max_actions_per_minute: 120
+max_actions_per_minute: 300
 restore_cursor_after_fallback: true
 enable_pii_redaction: true
 enable_human_yield: true

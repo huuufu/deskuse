@@ -108,6 +108,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   around it used to count, so two windows next to each other had a gap.
 - `--full-tools` lists 40 tools: `desktop_find`, `desktop_move`, `desktop_read`,
   `desktop_zoom` and `desktop_notify` are new.
+- The default of `max_actions_per_minute` is 300 instead of 120. It is there to
+  stop a model that runs in circles, and batches of 50 steps reach 120 in normal
+  work. A `policy.yaml` that already exists keeps its number.
 - `control_guard.enable_amber_border` now switches the lit screen edges. The old
   border was on the main screen only, and so late that short actions ended before
   it appeared.
@@ -137,6 +140,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   action ends too.
 - A line that is not valid UTF-8 no longer ends a server in stdio mode, and
   neither does an internal error in one tool call.
+- A click on a numbered control and a drag counted twice for
+  `max_actions_per_minute`.
 - The emergency-stop hotkey could fail while an action was running. The keyboard
   hook answered every key press of the person by releasing the modifier keys, and
   so took Ctrl and Alt out of Ctrl+Alt+F12.

@@ -165,7 +165,7 @@ If the command starts, it prints log lines and waits; end it with <kbd>Ctrl</kbd
 
 **Fix:** read the reason after the colon; if the action was legitimate and the rule is not built in, change `policy.yaml` or `config.json`. **Why:** the action hit an always-denied rule or a fixed guard and was not executed. Three messages you can fix in configuration:
 
-- `Exceeded action rate limit (120 actions/min).`: more than `max_actions_per_minute` policy-checked actions in one minute. Wait, or change the limit in `policy.yaml`.
+- `Exceeded action rate limit (300 actions/min).`: more than `max_actions_per_minute` policy-checked actions in one minute. Wait, or change the limit in `policy.yaml`.
 - `tool group '<group>' is disabled in config.json`: set the matching `system_tools.enable_*` key to `true` and restart.
 - `Switching to '<mode>' is refused: no guest agent has been configured by the person at the PC (…)`: `switch_mode` to `sandbox` or `hyperv` needs a guest agent that you set up. Set `isolation.guest_agent_host` to the address of the VM that runs it (or `isolation.default_mode` to the guest mode) and restart; see [run it in a VM](../guides/run-in-a-vm.md#option-3-gui-actions-only-through-the-guest-agent).
 

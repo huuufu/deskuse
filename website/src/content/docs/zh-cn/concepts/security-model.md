@@ -45,7 +45,7 @@ sidebar:
 | 打开不带命令的交互式 Shell 或解释器（`cmd`、`powershell`、`python`、`node`、`bash`、`wsl`） | 拒绝 | 拒绝 |
 | 用文件工具向 `C:\Windows`、`C:\Program Files`、`C:\Program Files (x86)`、`C:\ProgramData\Microsoft\Windows`、`C:\Boot` 或 `C:\Recovery` 下写入；设置了 `allowed_roots` 时，向其范围之外写入 | 拒绝 | 拒绝 |
 | 修改服务器自己的 `policy.yaml`、`config.json`、OAuth 存储或 Tailscale 状态，或读取其中含有密钥的文件（文件工具检查解析后的路径；Shell 和启动操作检查命令文本）；打开本地控制台或它的 API；通过 Shell 或启动工具以服务器或 Guest Agent 身份启动本程序；在你没有配置 Guest Agent 时切换到 `sandbox` 或 `hyperv` 模式 | 拒绝 | 拒绝 |
-| 一分钟内超过 120 次经策略检查的操作 | 拒绝 | 拒绝 |
+| 一分钟内超过 300 次经策略检查的操作 | 拒绝 | 拒绝 |
 
 “询问你”是指在原生对话框或本地控制台中弹出提示。你有 60 秒时间答复，超时则拒绝该操作。stdio 模式下既没有对话框也没有控制台，所以“询问你”各行中的每个操作都会超时并被拒绝（参见 [stdio 模式的限制](../clients/index.md#limits-of-stdio-mode)）。
 

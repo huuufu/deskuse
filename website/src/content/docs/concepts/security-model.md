@@ -45,7 +45,7 @@ This table is the default configuration of version 2.1.1: a new `config.json` an
 | Open an interactive shell or interpreter with no command (`cmd`, `powershell`, `python`, `node`, `bash`, `wsl`) | Denied | Denied |
 | Write with the file tools under `C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`, `C:\ProgramData\Microsoft\Windows`, `C:\Boot` or `C:\Recovery`, or outside `allowed_roots` when you set it | Denied | Denied |
 | Change the server's own `policy.yaml`, `config.json`, OAuth store or Tailscale state, or read the secret ones (file tools check the resolved path; shell and launch check the command text); open the local console or its API; start this program as a server or guest agent from the shell or launch tools; switch to `sandbox` or `hyperv` mode when you have not configured a guest agent | Denied | Denied |
-| More than 120 policy-checked actions within one minute | Denied | Denied |
+| More than 300 policy-checked actions within one minute | Denied | Denied |
 
 "Asks you" means a prompt in a native dialog or in the local console. You have 60 seconds to answer; then the action is denied. In stdio mode there is no dialog and no console, so every action in an "Asks you" row times out and is denied (see [stdio limits](../clients/index.md#limits-of-stdio-mode)).
 

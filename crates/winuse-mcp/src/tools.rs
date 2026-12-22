@@ -1594,19 +1594,6 @@ fn route_unified_clipboard_action(obj: &mut serde_json::Map<String, Value>) {
     }
 }
 
-fn stricter_decision(a: PolicyDecision, b: PolicyDecision) -> PolicyDecision {
-    let rank = |act: &PolicyAction| match act {
-        PolicyAction::Deny => 3,
-        PolicyAction::Approve => 2,
-        PolicyAction::Allow => 1,
-    };
-    if rank(&a.action) >= rank(&b.action) {
-        a
-    } else {
-        b
-    }
-}
-
 fn needs_gui_lock(mapped_tool: &str) -> bool {
     matches!(
         mapped_tool,
@@ -3873,13 +3860,10 @@ mod tests {
         // The stricter of the two ratings wins, whichever it is.
         let hotkey = policy.evaluate_hotkey(None, &keys(&["enter"]));
         assert_eq!(hotkey.action, PolicyAction::Allow);
-        let combined = stricter_decision(
-            hotkey,
-            rate(
-                ChordActivation::Enter,
-                Ok(Some(control("Delete", "Button"))),
-            ),
-        );
+        let combined = hotkey.stricter(rate(
+            ChordActivation::Enter,
+            Ok(Some(control("Delete", "Button"))),
+        ));
         assert_eq!(combined.rule, "high_risk_element_key");
     }
 

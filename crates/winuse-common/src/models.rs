@@ -319,6 +319,20 @@ impl PolicyDecision {
             grant_scope_key: None,
         }
     }
+
+    /// The one that lets less through; the first one when both let through the same.
+    pub fn stricter(self, other: Self) -> Self {
+        let rank = |decision: &Self| match decision.action {
+            PolicyAction::Deny => 3,
+            PolicyAction::Approve => 2,
+            PolicyAction::Allow => 1,
+        };
+        if rank(&self) >= rank(&other) {
+            self
+        } else {
+            other
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

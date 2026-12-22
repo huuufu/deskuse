@@ -57,7 +57,7 @@ impl Default for PolicyFile {
             version: 2,
             default_approval_timeout_sec: 60,
             session_grant_ttl_sec: 600,
-            max_actions_per_minute: 120,
+            max_actions_per_minute: 300,
             restore_cursor_after_fallback: true,
             enable_pii_redaction: true,
             enable_human_yield: true,
@@ -544,22 +544,46 @@ impl PolicyEngine {
         if q.len() >= max_per_min {
             return Some(PolicyDecision::deny(
                 "rate_limit_exceeded",
-                format!("Exceeded action rate limit ({max_per_min} actions/min)."),
+                format!("Exceeded action rate limit ({max_per_min} actions/min). Wait a minute before the next action."),
             ));
         }
         q.push_back(now);
         None
     }
 
-    pub fn evaluate_click(
+    /// Rate a click. `target` is what is known about its target: the control as it was
+    /// observed, the one that is there now, both, or nothing. It is one action, whatever is
+    /// known, and the strictest rating counts.
+    pub fn evaluate_click<'a>(
         &self,
         window: Option<&WindowInfo>,
-        element: Option<&ElementNode>,
+        target: impl IntoIterator<Item = &'a ElementNode>,
     ) -> PolicyDecision {
         self.reload_if_changed();
         if let Some(denied) = self.check_rate_limit() {
             return denied;
         }
+        self.rate_click(window, target)
+    }
+
+    /// The same for a click that is a part of an action which has been counted already.
+    pub fn rate_click<'a>(
+        &self,
+        window: Option<&WindowInfo>,
+        target: impl IntoIterator<Item = &'a ElementNode>,
+    ) -> PolicyDecision {
+        target
+            .into_iter()
+            .map(|element| self.rate_click_on(window, Some(element)))
+            .reduce(PolicyDecision::stricter)
+            .unwrap_or_else(|| self.rate_click_on(window, None))
+    }
+
+    fn rate_click_on(
+        &self,
+        window: Option<&WindowInfo>,
+        element: Option<&ElementNode>,
+    ) -> PolicyDecision {
         let g = self.compiled.read();
 
         if let Some(w) = window {
@@ -612,10 +636,11 @@ impl PolicyEngine {
         )
     }
 
-    pub fn evaluate_type(
+    /// Rate typing; `target` as for [`Self::evaluate_click`].
+    pub fn evaluate_type<'a>(
         &self,
         window: Option<&WindowInfo>,
-        element: Option<&ElementNode>,
+        target: impl IntoIterator<Item = &'a ElementNode>,
         text: &str,
         press_enter: bool,
     ) -> PolicyDecision {
@@ -623,6 +648,21 @@ impl PolicyEngine {
         if let Some(denied) = self.check_rate_limit() {
             return denied;
         }
+        let rate = |element| self.rate_type_into(window, element, text, press_enter);
+        target
+            .into_iter()
+            .map(|element| rate(Some(element)))
+            .reduce(PolicyDecision::stricter)
+            .unwrap_or_else(|| rate(None))
+    }
+
+    fn rate_type_into(
+        &self,
+        window: Option<&WindowInfo>,
+        element: Option<&ElementNode>,
+        text: &str,
+        press_enter: bool,
+    ) -> PolicyDecision {
         let g = self.compiled.read();
 
         if let Some(denied) = check_l4_text_or_command(&g.deny_text_re, text, false) {
@@ -4671,6 +4711,31 @@ pii_regex_rules:
         assert_eq!(over.rule, "rate_limit_exceeded");
     }
 
+    /// A click on a numbered control was counted twice, once for the control as it was
+    /// observed and once for the one that is there now, so the limit came after half as many.
+    #[test]
+    fn an_action_counts_once_whatever_is_known_about_its_target() {
+        let engine = PolicyEngine::from_default();
+        let counted = || engine.action_timestamps.read().len();
+        let named = |name: &str| ElementNode {
+            name: name.into(),
+            ..Default::default()
+        };
+        let (observed, live) = (named("Next"), named("Delete account"));
+        let decision = engine.evaluate_click(None, [&observed, &live]);
+        assert_eq!(decision.action, PolicyAction::Approve, "the stricter one");
+        assert_eq!(counted(), 1);
+        let decision = engine.evaluate_click(None, [&observed, &observed]);
+        assert_eq!(decision.action, PolicyAction::Allow);
+        engine.evaluate_type(None, [&observed, &live], "text", false);
+        engine.evaluate_type(None, None, "text", false);
+        assert_eq!(counted(), 4);
+        // A part of an action that was counted already.
+        let decision = engine.rate_click(None, [&live]);
+        assert_eq!(decision.action, PolicyAction::Approve);
+        assert_eq!(counted(), 4);
+    }
+
     #[test]
     fn runtime_secret_redaction_control_titles_shell_self_secret_and_loopback_variants() {
         let engine = PolicyEngine::from_default();
@@ -5406,15 +5471,13 @@ pii_regex_rules:
                     "default allowlist entry '{app}' was not allowed by the old {lang} policy"
                 );
             }
-            // Switches and limits are unchanged.
+            // Switches and limits are unchanged, but for the number of actions per minute:
+            // it catches a model that runs in circles, not one that works in batches.
             assert_eq!(default.version, legacy.version);
             assert_eq!(default.enable_pii_redaction, legacy.enable_pii_redaction);
             assert_eq!(default.enable_human_yield, legacy.enable_human_yield);
             assert_eq!(default.enable_amber_border, legacy.enable_amber_border);
-            assert_eq!(
-                default.max_actions_per_minute,
-                legacy.max_actions_per_minute
-            );
+            assert!(default.max_actions_per_minute >= legacy.max_actions_per_minute);
             assert_eq!(
                 default.default_approval_timeout_sec,
                 legacy.default_approval_timeout_sec

@@ -165,7 +165,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 **解决**：读一下冒号后面的原因；如果操作是正当的，而且该规则不是内置规则，就修改 `policy.yaml` 或 `config.json`。**原因**：该操作命中了始终拒绝的规则或固定的防护，没有执行。有三条信息可以通过修改配置解决：
 
-- `Exceeded action rate limit (120 actions/min).`：一分钟内需要策略检查的操作超过了 `max_actions_per_minute`。等一会儿，或者在 `policy.yaml` 中修改这个上限。
+- `Exceeded action rate limit (300 actions/min).`：一分钟内需要策略检查的操作超过了 `max_actions_per_minute`。等一会儿，或者在 `policy.yaml` 中修改这个上限。
 - `tool group '<group>' is disabled in config.json`：把对应的 `system_tools.enable_*` 键设为 `true`，然后重启。
 - `Switching to '<mode>' is refused: no guest agent has been configured by the person at the PC (…)`：`switch_mode` 切换到 `sandbox` 或 `hyperv` 需要一个由你自己搭建的 Guest Agent（来宾代理）。把 `isolation.guest_agent_host` 设为运行它的虚拟机的地址（或者把 `isolation.default_mode` 设为来宾模式），然后重启；见[在虚拟机中运行](../guides/run-in-a-vm.md#option-3-gui-actions-only-through-the-guest-agent)。
 

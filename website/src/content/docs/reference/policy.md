@@ -35,7 +35,7 @@ All keys are optional. "If absent" is the value the program uses when the key is
 | `version` | integer | `2` | `2` | Informational; not checked | |
 | `default_approval_timeout_sec` | integer | `60` | `60` | Seconds an approval prompt waits before the action is denied (strict mode) | |
 | `session_grant_ttl_sec` | integer | `600` | `600` | Lifetime of an "allow similar" grant (strict mode) | |
-| `max_actions_per_minute` | integer | `120` | `120` | Rate limit over policy checks; `0` turns it off | |
+| `max_actions_per_minute` | integer | `300` | `300` | Rate limit over policy checks; `0` turns it off | |
 | `restore_cursor_after_fallback` | bool | `true` | `true` | Put your cursor back after a click that had to use the real mouse | |
 | `enable_pii_redaction` | bool | `true` | `true` | Turns the `pii_regex_rules` on or off. The server's own secrets are scrubbed either way. | |
 | `enable_human_yield` | bool | `true` | `true` | Parsed but not used. The setting that works is `control_guard.enable_human_yield` in `config.json`. | |
@@ -290,7 +290,7 @@ Grants live in memory. They end when they expire, when the server exits, and at 
 
 ## Rate limit
 
-`max_actions_per_minute` (120) counts policy checks in a sliding 60-second window: clicks, typing, hotkeys, launches, browser navigation, clipboard writes, shell commands, file writes and isolation mode switches. Reads, scrolling and window control are not counted. Some actions are checked, and counted, more than once: a drag always, a click or `type` on a numbered element when the live control under it is also found, and a `type` at `x`, `y` (the focusing click and the typing). When the limit is reached the next checked action is denied with `rate_limit_exceeded`.
+`max_actions_per_minute` (300) counts actions in a sliding 60-second window: clicks, typing, hotkeys, launches, browser navigation, clipboard writes, shell commands, file writes and isolation mode switches. Reads, scrolling and window control are not counted. An action counts once, whatever is checked for it. When the limit is reached the next checked action is denied with `rate_limit_exceeded`. The limit stops a model that runs in circles; versions up to 2.1.1 allowed 120 and counted a click on a numbered element twice. A `policy.yaml` that already exists keeps its own number.
 
 ## Related
 
