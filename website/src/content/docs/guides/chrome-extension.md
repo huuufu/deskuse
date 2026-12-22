@@ -70,7 +70,7 @@ It removes the native messaging host registration and the extension folder, and 
 
 Clicks and keys reach the page as real input through Chrome's debugger. While the debugger is attached, Chrome shows the bar "DeskUse Browser Bridge started debugging this browser". DeskUse detaches 20 seconds after its last action, and the bar goes away.
 
-A click goes to the element DeskUse checked, where that element is at that moment, and so do text and keys. If the page has put another element in its place, or given it another text, nothing is pressed and the AI is told to look again.
+A click goes to the element DeskUse checked, where that element is at that moment, and so do text and keys. If the page has put another element in its place, or given it another text, nothing is pressed and the AI is told to look again. A button that only shows more text when the mouse arrives, such as its shortcut, is rated once more with that text. When Enter or Space is to be pressed several times, DeskUse stops as soon as another element has the focus.
 
 When a page opens a dialog while text is being typed, the rest of that call (for example the Enter after the text) is dropped, and the result reports the dialog. A tab that a page opens is named in the answer to the click that opened it, or, if it takes longer, in the next answer about the same tab.
 
