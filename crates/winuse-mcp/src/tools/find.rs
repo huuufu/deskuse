@@ -92,6 +92,19 @@ impl Wanted {
         }))
     }
 
+    /// An entry of a list that says this.
+    pub fn entry(text: &str) -> Self {
+        Self {
+            text: text.to_string(),
+            role: vec!["ListItem"],
+            exact: false,
+            nth: None,
+            near: None,
+            for_text: false,
+            prefix: String::new(),
+        }
+    }
+
     /// The same, for typing.
     pub fn for_text(mut self) -> Self {
         self.for_text = true;

@@ -59,6 +59,7 @@ use winuse_win32::{
 mod aim;
 mod batch;
 mod behind;
+mod choose;
 mod chrome_ext;
 mod desktop;
 mod find;

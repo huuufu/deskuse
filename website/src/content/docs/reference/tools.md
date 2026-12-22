@@ -740,6 +740,7 @@ Types Unicode text into a field named by what it says, into an element, at a poi
 - **Where the text goes:** into the control named with `element_id` or `find`; else the server first clicks at `x`, `y`; else into the focused control of the foreground window. With `find`, fields go before labels and buttons. Without `target_window` or `hwnd`, typing into a browser window whose title shows an AI chat (Gemini, AI Studio, Claude, ChatGPT) is refused with `FOCUS_FAILED`.
 - **As from the keyboard:** the field is clicked, and the program gets one character after the other. So it can check them, fill in a mask or look something up, and it hears when the field is left. Longer texts go in faster: those with more than 500 characters as a whole, where the field takes that.
 - **What is in the field already:** `clear_first: true` replaces it. Otherwise the text is added at the end of the field. At a point given with `x` and `y` it goes to where the click put the cursor, and without a target to where the cursor is.
+- **A drop-down list** takes the text of one of its entries: the list is opened and the entry is clicked. When no entry says the text, or more than one fits, nothing is chosen, and the call fails with `ELEMENT_NOT_FOUND` or `AMBIGUOUS` and names the entries.
 - **When the text would go somewhere else,** nothing is typed: the field is read-only or disabled, or the click did not put the cursor into a field. The call fails with `NOT_SUPPORTED`.
 - **Password fields** are refused with `POLICY_DENIED`, however they are reached: by name, number or point, through a label that passes the focus on to them, or because they have the keyboard focus. Before typing without a target, the server asks UI Automation which control has the keyboard focus and waits at most 400 ms. If it cannot be told whether the control takes a password, the call fails with `STALE_ELEMENT` and types nothing. If UI Automation answers that no control has the focus, the text is typed unchecked. Hotkeys and clipboard writes are not checked this way, so Ctrl+V into a focused password field is not stopped.
 - **When the person interrupts a long text**, typing stops and the message says how much was typed.
@@ -748,7 +749,7 @@ Types Unicode text into a field named by what it says, into an element, at a poi
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `text` | string | yes | | Text to type. A line break is sent as Enter. |
+| `text` | string | yes | | Text to type, or the entry of a drop-down list. A line break is sent as Enter. |
 | `find`, `role`, `near`, `nth`, `exact` | | no | | The field by what it says; see [Naming a target](#naming-a-target). |
 | `element_id` | integer | no | | Element to type into. |
 | `x`, `y` | number | no | | Click here first, then type. |

@@ -5,6 +5,7 @@
 //! really under a point, and the picture that answers an action.
 
 use super::aim::{arg_hwnd, changed_meanwhile, is_same_control, Aimed, At, Care, Spot};
+use super::choose::Wants;
 use super::find::Wanted;
 use super::*;
 
@@ -1667,6 +1668,10 @@ impl ToolRegistry {
             aimed = self
                 .aim_again(&aimed, &spot, Care::Text, LABEL, &shown)
                 .await?;
+        }
+        if let Wants::Entry(list) = self.what_takes_text(&mut aimed).await? {
+            shown.done();
+            return self.choose_entry(args, &aimed, *list, text).await;
         }
 
         let input = TypeInput {

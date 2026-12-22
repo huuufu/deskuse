@@ -4,15 +4,18 @@
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use windows::core::VARIANT;
 use windows::Win32::UI::Accessibility::{
-    ExpandCollapseState_Expanded, IUIAutomation, IUIAutomationExpandCollapsePattern,
-    IUIAutomationLegacyIAccessiblePattern, IUIAutomationValuePattern, UIA_DocumentControlTypeId,
-    UIA_ExpandCollapsePatternId, UIA_HeaderItemControlTypeId, UIA_LegacyIAccessiblePatternId,
-    UIA_ValuePatternId, UIA_WindowControlTypeId,
+    ExpandCollapseState_Expanded, IUIAutomation, IUIAutomationElement,
+    IUIAutomationExpandCollapsePattern, IUIAutomationLegacyIAccessiblePattern,
+    IUIAutomationValuePattern, TreeScope_Descendants, UIA_ComboBoxControlTypeId,
+    UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
+    UIA_ExpandCollapsePatternId, UIA_HeaderItemControlTypeId, UIA_IsTextPatternAvailablePropertyId,
+    UIA_LegacyIAccessiblePatternId, UIA_ValuePatternId, UIA_WindowControlTypeId,
 };
 use winuse_common::ElementNode;
 
-use super::collect::{describe_live, is_interactive_control_type, Questions};
+use super::collect::{describe, describe_live, is_interactive_control_type, Questions};
 use super::{find_control, pattern, worker, ControlAt, UiaCommand, PROBE_LIMIT};
 
 /// What a control does with text that is typed into it.
@@ -20,15 +23,19 @@ use super::{find_control, pattern, worker, ControlAt, UiaCommand, PROBE_LIMIT};
 pub enum ForText {
     /// It takes it, or nobody can tell.
     Takes,
+    /// This field inside of it does.
+    In(Box<ElementNode>),
     /// Nobody can change what it says.
     ReadOnly,
+    /// It is a list, and takes only one of its entries.
+    Choose,
 }
 
 /// Ask what a control does with text.
 pub fn uia_for_text(control: ControlAt) -> ForText {
-    let answer = ask(move |uia, _| unsafe {
+    let answer = ask(move |uia, questions| unsafe {
         // SAFETY: this runs on the thread that made `uia`.
-        for_text(uia, control)
+        for_text(uia, questions, control)
     });
     answer.flatten().unwrap_or(ForText::Takes)
 }
@@ -120,8 +127,25 @@ fn ask<T: Send + 'static>(
         .ok()
 }
 
-unsafe fn for_text(uia: &IUIAutomation, control: ControlAt) -> Option<ForText> {
+unsafe fn for_text(
+    uia: &IUIAutomation,
+    questions: &Questions,
+    control: ControlAt,
+) -> Option<ForText> {
     let el = find_control(uia, control).ok()?;
+    if let Some(inside) = field_in(uia, questions, &el) {
+        let node = describe(&inside, Some(control.hwnd))?;
+        return Some(ForText::In(Box::new(node)));
+    }
+    if el.CurrentControlType().ok()? == UIA_ComboBoxControlTypeId {
+        let takes = el.GetCurrentPropertyValue(UIA_IsTextPatternAvailablePropertyId);
+        let takes = takes.ok().and_then(|it| bool::try_from(&it).ok());
+        // A date is one for Windows Forms, and has neither text nor entries to tell of.
+        let opens = pattern::<IUIAutomationExpandCollapsePattern>(&el, UIA_ExpandCollapsePatternId);
+        if takes != Some(true) && opens.is_some() {
+            return Some(ForText::Choose);
+        }
+    }
     let value = pattern::<IUIAutomationValuePattern>(&el, UIA_ValuePatternId);
     let is_read_only =
         value.is_some_and(|value| value.CurrentIsReadOnly().is_ok_and(|it| it.as_bool()));
@@ -129,4 +153,16 @@ unsafe fn for_text(uia: &IUIAutomation, control: ControlAt) -> Option<ForText> {
         true => ForText::ReadOnly,
         false => ForText::Takes,
     })
+}
+
+/// The field inside of a control that is more than that: a combo box, a number with arrows.
+unsafe fn field_in(
+    uia: &IUIAutomation,
+    questions: &Questions,
+    el: &IUIAutomationElement,
+) -> Option<IUIAutomationElement> {
+    let is_field = VARIANT::from(UIA_EditControlTypeId.0);
+    let is_field = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &is_field);
+    let found = el.FindFirstBuildCache(TreeScope_Descendants, &is_field.ok()?, &questions.details);
+    found.ok()
 }
