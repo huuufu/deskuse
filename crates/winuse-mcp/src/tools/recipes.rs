@@ -161,6 +161,8 @@ impl Recipes {
 pub(crate) struct Kept {
     name: String,
     target_window: Option<String>,
+    /// The steps run in a window behind that of the person.
+    background: bool,
     /// What has to be filled in for a run.
     values: Vec<String>,
     steps: Vec<KeptStep>,
@@ -309,6 +311,7 @@ impl Recipes {
             text,
             name: recipe.name,
             target_window: recipe.target_window,
+            background: recipe.background == Some(true),
         })
     }
 
@@ -735,6 +738,12 @@ mod tests {
         // What the batch had left open stays open, also in a recipe from an older version.
         assert_eq!(runs(kept("open")), None);
         assert_eq!(runs(json!({"recipe": "open"})), None);
+        // The person reads it before they press Run.
+        let told = json!(reg.recipes().kept());
+        assert_eq!(told.as_array().unwrap().len(), 2);
+        for recipe in told.as_array().unwrap() {
+            assert_eq!(recipe["background"], recipe["name"] == "behind", "{recipe}");
+        }
         assert!(!json!(reg.recipes().load("open").unwrap())
             .to_string()
             .contains("background"));

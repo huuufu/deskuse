@@ -112,7 +112,7 @@ function renderRecipes() {
   const at = Array.from(list.children).findIndex((row) => row.contains(document.activeElement));
   // While a value is typed in, the row stays as it is. Only its age goes on.
   syncList(list, recipes, (r) => r.name, (r) => r.text, recipeCard);
-  for (const r of recipes) setText(list.rowsByKey.get(r.name).querySelector('.recipe-head .muted'), visible([r.target_window, stepsText(r.steps.length), agoText(r.age_sec)].filter(Boolean).join(' · ')));
+  for (const r of recipes) setText(list.rowsByKey.get(r.name).querySelector('.recipe-head .muted'), visible([r.target_window, stepsText(r.steps.length), r.background ? t('web.recipes.behind') : '', agoText(r.age_sec)].filter(Boolean).join(' · ')));
   show(list, recipes.length > 0);
   show($('recipesNone'), !recipes.length);
   // The card with the focus is gone. It goes on where that was, or to the view.
