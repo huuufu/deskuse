@@ -48,7 +48,8 @@ sidebar:
 | --- | --- | --- |
 | `--full-tools` | `--stdio` 之后 | 列出 41 个工具（`deskuse` 加上 40 个细分工具），而不是只有 `deskuse`。见[工具参考](../reference/tools.md) |
 | `--config <path>` | `serve` 之前 | 使用另一个 `config.json`。除非文件里另有设置，`policy.yaml` 和其他状态文件也会放在它所在的文件夹里 |
-| `--strict-approvals` | `--stdio` 之后 | 开启审批，但在 stdio 模式下没有任何界面能显示询问：每个高风险操作都会在 60 秒后以 `APPROVAL_TIMEOUT` 失败 |
+| `--strict-approvals` | `--stdio` 之后 | 开启审批：每次执行高风险操作之前，电脑上会弹出 Windows 对话框询问你。没有答复时，该操作在 60 秒后以 `APPROVAL_TIMEOUT` 失败 |
+| `--no-native-dialog` | `--stdio` 之后 | 不显示 Windows 对话框。与 `--strict-approvals` 同时使用时，每个高风险操作到时间后都会被拒绝 |
 | `--no-guards` | `--stdio` 之后 | 关闭紧急停止快捷键、你碰鼠标或键盘时的暂停，以及实时浮层。不建议使用 |
 
 加上 `--config` 后，参数是这样的：
@@ -59,7 +60,7 @@ sidebar:
 }
 ```
 
-依赖 stdio 之前，请先读 [stdio 模式的限制](./index.md#limits-of-stdio-mode)：没有控制台，没有托盘，也没有办法回应审批提示；只能在屏幕顶部的状态条里恢复。完整的参数列表：[命令行参考](../reference/cli.md)。
+依赖 stdio 之前，请先读 [stdio 模式的限制](./index.md#limits-of-stdio-mode)：没有控制台，也没有托盘；恢复要在屏幕顶部的状态条里进行，审批询问要在 Windows 对话框中答复。完整的参数列表：[命令行参考](../reference/cli.md)。
 
 ## Streamable HTTP
 
@@ -106,7 +107,7 @@ WWW-Authenticate: Bearer resource_metadata="https://<name>.<tailnet>.ts.net/.wel
 
 只有直接的环回连接才接受这个令牌：来自 `127.0.0.1`、`localhost` 或 `::1`，`Host` 头为环回地址，并且没有 `X-Forwarded-For` 之类的代理头。经过随包附带的 Tailscale 边车程序时，它不起作用；经过其他隧道时是否同样会被拒绝，尚未测试（[详情](../guides/remote-access.md#what-gets-exposed)）。
 
-与 stdio 不同，这种模式有控制台和托盘，所以紧急停止后可以恢复；如果用 `--strict-approvals` 启动服务器，也可以回应审批提示。令牌以明文保存，在你的 Windows 账户下运行的任何程序都能读取它并调用服务器。见[安全模型](../concepts/security-model.md)。
+与 stdio 不同，这种模式有控制台和托盘，所以你也可以在那里恢复 AI 控制、答复审批提示、查看 AI 在做什么，以及更改设置。令牌以明文保存，在你的 Windows 账户下运行的任何程序都能读取它并调用服务器。见[安全模型](../concepts/security-model.md)。
 
 ## 客户端必须支持什么
 

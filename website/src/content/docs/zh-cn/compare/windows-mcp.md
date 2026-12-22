@@ -37,10 +37,10 @@ Windows-MCP 和 DeskUse 都是开源 MCP 服务器，都能让 AI 客户端操�
 | 浏览器 | 基于 UI Automation 的 DOM 模式，支持 Chrome、Edge 和 Firefox；`Scrape` 工具 | 通过 Chrome DevTools Protocol 操作标签页、导航和读取页面文本，仅限你自己用调试端口启动的 Chrome；普通 HTTP 抓取 | README |
 | 其他工具 | Registry、Notification、Process、Clipboard、multi-select 和 multi-edit 工具 | 剪贴板、进程列表、窗口控制 | README |
 | 工具数量 | 列出 21 个工具；用 `--tools` 或 `--exclude-tools` 选择 | 默认 1 个统一工具（`deskuse`），加 `--full-tools` 为 41 个；可在配置中关闭工具组 | README “Tool Selection” |
-| 执行前询问 | 每次 AI 开始一段新的控制前，弹出带倒计时的同意对话框：**Allow now** 或 **Deny**；倒计时无人应答则开始控制，设为 `0` 可关闭该提示。门控策略（`relaxed`、`balanced`、`strict`）决定哪些工具需要取得桌面控制权。 | 高风险操作的审批提示**默认关闭**；用 `--strict-approvals` 开启，仅限 HTTP 模式，60 秒内没有答复则拒绝 | README “Desktop control” |
+| 执行前询问 | 每次 AI 开始一段新的控制前，弹出带倒计时的同意对话框：**Allow now** 或 **Deny**；倒计时无人应答则开始控制，设为 `0` 可关闭该提示。门控策略（`relaxed`、`balanced`、`strict`）决定哪些工具需要取得桌面控制权。 | 高风险操作的审批提示**默认关闭**；用 `--strict-approvals` 开启，60 秒内没有答复则拒绝 | README “Desktop control” |
 | 始终拒绝的规则 | 工具的允许列表和排除列表；`Scrape` 中的 SSRF 检查 | 基于模式匹配的破坏性命令和受保护路径清单，编辑策略文件也无法删除；不是沙箱 | README |
 | 收回控制权 | 移动鼠标或按 `Ctrl+Alt+Shift+Backspace` 会把桌面交还给你；无输入 10 秒后（可配置）AI 可能再次接手 | AI 执行输入操作期间出现物理输入，这个操作就会结束；无输入 10 秒后（可配置），或者你在屏幕上的状态条、控制台或托盘里按下**恢复**后，AI 继续。30 秒内再次打断，AI 就会一直等到你按**恢复** | README “Desktop control” |
-| 停止 | 接管快捷键或移动鼠标；README 提到，接管后已在运行的 PowerShell 命令或应用启动可能会继续 | 紧急停止快捷键 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd>，另有状态条里的按钮，HTTP 模式下还有控制台和托盘里的按钮；如果其他程序占用了这个组合键，快捷键会失效 | README |
+| 停止 | 接管快捷键或移动鼠标；README 提到，接管后已在运行的 PowerShell 命令或应用启动可能会继续 | 紧急停止快捷键 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd>，另有状态条里的按钮，HTTP 模式下还有控制台和托盘里的按钮；如果其他程序占用了这个组合键，快捷键只在 AI 工作期间有效 | README |
 | 敏感数据 | 未找到 | 在截图中遮蔽密码管理器窗口；在观测中遮蔽密码框，UI Automation 及时响应时，操作后的截图中也会遮蔽；拒绝点击密码框，拒绝向调用指定的密码框输入，也拒绝在密码框拥有键盘焦点时进行未指定目标的输入；对文本中已知格式的密钥做脱敏；其他像素不做扫描 | README |
 | 遥测 | 匿名使用遥测默认开启；用 `ANONYMIZED_TELEMETRY=false` 关闭。README 说明不收集个人信息、工具参数或输出。 | 在源码中没有找到它自己的遥测、崩溃报告或更新检查（2026-12-03 审计）。随附的 Tailscale 辅助程序只要运行，就会把 Tailscale 自己的客户端日志上传给 Tailscale；启动时不加 `--stdio` 或 `--tunnel none`，就可能启动它。 | README “Telemetry” |
 | 文档覆盖的客户端 | Claude Desktop（包括 Microsoft Store 版）、Claude Code（包括 WSL）、Codex、Gemini CLI、Perplexity Desktop、Qwen Code、Autohand Code | Claude Code、Claude Desktop 和 claude.ai、Cursor、VS Code、Codex 和 ChatGPT 桌面应用、Gemini CLI、Antigravity、Cline、Gemini 应用；全部据厂商文档推导，都没有做过端到端测试 | README “Installation” |

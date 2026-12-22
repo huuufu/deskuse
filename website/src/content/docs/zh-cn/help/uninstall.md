@@ -84,6 +84,7 @@ Remove-Item -Recurse -Force "$env:LOCALAPPDATA\DeskUse"
 | `recipes\` | AI 保存的[配方](../guides/recipes.md)，每个配方一个文件 |
 | `tsnet_state\` | 随包附带的 Tailscale 节点的登录状态 |
 | `cf_quick_home\` | 仅在你用过 Cloudflare 快速隧道时存在 |
+| `console-address.txt` | 本地控制台的地址，供第二次启动时查找 |
 | `exports\`、`logs\`、`sandbox_share\` | 技能 ZIP（如果你在那里构建过）；HTTP 请求日志 `mcp-http.log`；一个空文件夹 |
 
 如果想保留你对 `policy.yaml` 的修改，请先备份它。

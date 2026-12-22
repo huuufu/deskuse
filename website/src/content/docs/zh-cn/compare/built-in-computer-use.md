@@ -45,7 +45,7 @@ Anthropic 的 [Computer Use 工具](https://platform.claude.com/docs/en/agents-a
 
 ## MCP 服务器多了什么
 
-- **一个服务器，多个客户端。** 同一份 DeskUse 安装可以用于 Claude Code、Cursor、Codex、VS Code、Gemini CLI、Antigravity、Cline 和其他 MCP 客户端。换 AI 客户端时，控制电脑的方式不用变。这些配置都还没有做过端到端测试，每一份都依据厂商文档整理。
+- **一个程序，多个客户端。** 同一份 DeskUse 安装可以用于 Claude Code、Cursor、Codex、VS Code、Gemini CLI、Antigravity、Cline 和其他 MCP 客户端。换 AI 客户端时，控制电脑的方式不用变。这些配置都还没有做过端到端测试，每一份都依据厂商文档整理。
 - **远程端点。** 接受自定义 MCP 服务器的云端应用（Gemini 应用的自定义应用、claude.ai 的自定义连接器）可以通过 HTTPS 访问你的电脑。DeskUse 随包提供了通过 Tailscale Funnel 获取公网地址的途径（需要 Tailscale 账号），并用 OAuth 和配对码保护新客户端的接入。这两种云端流程都还没有做过端到端测试，而且 Gemini 应用对谁能添加自定义应用有限制。
 - **一个工具里不只有 GUI。** Shell 会话、文件工具、Excel/Word/PDF/CSV 读取，以及新建 `.xlsx` 和 `.docx` 文件，都和鼠标键盘放在一起，模型不必每一步都在 GUI 里点来点去。
 - **能读、能改的规则。** 策略是你电脑上的一个文件。你可以看到哪些操作被评为高风险，加入你自己的关键词和应用，也能看到哪些规则始终生效。这些规则是文本模式匹配，不是沙箱。

@@ -54,7 +54,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### 本地控制台显示锁定界面
 
-**解决**：从托盘图标打开控制台（双击图标，或在它的菜单中选择**打开控制台**）。**原因**：控制台密钥只存在于服务器的内存中，每次启动都会变；托盘打开的是一个一次性链接，会让浏览器标签页完成登录，而上次启动时遗留的标签页或手动输入的地址都没有密钥。没有托盘时，用 `DESKUSE_PRINT_CONSOLE_KEY=1` 启动服务器，再输入启动信息中打印出的密钥。**详见**：[登录控制台](../guides/autostart-and-tray.md#signing-in-to-the-console)。
+**解决**：从托盘图标打开控制台（双击图标，或在它的菜单中选择**打开控制台**）。**原因**：控制台密钥只存在于服务器的内存中，每次启动都会变；托盘打开的是一个一次性链接，会让浏览器标签页完成登录，而上次启动时遗留的标签页或手动输入的地址都没有密钥。没有托盘时，用 `DESKUSE_PRINT_CONSOLE_KEY=1` 启动服务器，再输入启动横幅中打印出的密钥。**详见**：[登录控制台](../guides/autostart-and-tray.md#signing-in-to-the-console)。
 
 ## 连接 AI 客户端
 
@@ -75,7 +75,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### 客户端里工具调用超时
 
-**解决**：检查 AI 是否已停止或暂停（见[已停止、已暂停或被拒绝](#stopped-paused-or-refused)），以及是否在 stdio 模式下开启了严格审批模式；如果耗时较长的 Shell 命令需要，再调高客户端自己的超时时间。**原因**：在 stdio 模式下开启 `--strict-approvals` 时，每个高风险操作都会等 60 秒后失败；Shell 命令最多等待其 `timeout_ms`（默认 30 秒）才返回；`wait` 最长可能需要 30 秒；被你用鼠标打断的调用，最多会等 45 秒，等控制权交还；在 stdio 模式下，后面的每个工具调用都要等这样的调用结束（[stdio 模式的限制](../clients/index.md#limits-of-stdio-mode)）；而且每个客户端都有自己的限制。**详见**：[Cursor MCP 超时](../clients/cursor.md#cursor-mcp-timeout-or-failed-tool-call)、[Codex](../clients/codex.md#tool-calls-time-out)、[Claude Code 的限制](../clients/claude-code.md#claude-code-limits-that-matter-here)。
+**解决**：检查 AI 是否已停止或暂停（见[已停止、已暂停或被拒绝](#stopped-paused-or-refused)），电脑上是否有尚未答复的审批询问，以及是否有另一个应用正在使用桌面；如果耗时较长的 Shell 命令需要，再调高客户端自己的超时时间。**原因**：开启 `--strict-approvals` 时，高风险操作最多等 60 秒，等你答复；当另一个使用 DeskUse 的应用正在操作桌面时，使用鼠标、键盘或窗口的操作最多等 45 秒；Shell 命令最多等待其 `timeout_ms`（默认 30 秒）才返回；`wait` 最长可能需要 30 秒；被你用鼠标打断的调用，最多会等 45 秒，等控制权交还；在 stdio 模式下，后面的每个工具调用都要等这样的调用结束（[stdio 模式的限制](../clients/index.md#limits-of-stdio-mode)）；而且每个客户端都有自己的限制。**详见**：[Cursor MCP 超时](../clients/cursor.md#cursor-mcp-timeout-or-failed-tool-call)、[Codex](../clients/codex.md#tool-calls-time-out)、[Claude Code 的限制](../clients/claude-code.md#claude-code-limits-that-matter-here)。
 
 ### 客户端只列出一个工具 `deskuse`
 
@@ -143,7 +143,9 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### `TIMEOUT: Waited … s: …`
 
-**解决**：模型应当查看屏幕上现在是什么；只有程序仍在工作时，才等得更久一些（`timeout_ms`，最多 30 秒）。**原因**：`wait` 结束时，没有等到它要等的东西。在 2.1.1 及更早版本中，这样的调用算作成功，并带有 `matched: false`；现在它是一个错误，这样批量步骤就会停在那里。如果信息后面接着 `The program did not answer, or its window is behind others …`，就要先把那个窗口切到最前面。视频永远不会稳定下来，所以 `until: "rest"` 在那里等不到结果。**详见**：[`TIMEOUT`](../reference/error-codes.md#timeout)。
+**解决**：模型应当查看屏幕上现在是什么；只有程序仍在工作时，才等得更久一些（`timeout_ms`，最多 30 秒）。**原因**：`wait` 结束时，没有等到它要等的东西。在 2.1.1 及更早版本中，这样的调用算作成功，并带有 `matched: false`；现在它是一个错误，这样批量步骤就会停在那里。如果信息后面接着 `The program did not answer, or its window is behind others …`，就要先把那个窗口切到最前面。视频永远不会稳定下来，所以 `until: "rest"` 在那里等不到结果。
+
+`TIMEOUT: Another AI app has been using this desktop for 45 s, so nothing was done. …` 是另一种情况：有多个应用在使用 DeskUse，而同一时间只有一个能使用鼠标和键盘。请等另一个应用完成，或者停止它的任务。如果另一个应用在等你审批，请先答复那个询问。**详见**：[`TIMEOUT`](../reference/error-codes.md#timeout)。
 
 ### AI 看得见某个程序，却点击不了
 
@@ -163,33 +165,33 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 **解决**：无需处理；模型应当重新查看屏幕，然后继续。**原因**：你打断了一个操作，之后停了下来，所以控制权已经交还给 AI。这个操作没有执行，或者没有执行完。**详见**：[`CONTROL_RETURNED`](../reference/error-codes.md#control_returned)。
 
-### `LOOK_ONLY: The person lets the AI look at the desktop but not touch it …`
+### `LOOK_ONLY: The person lets the AI look, but not change anything …`
 
-**解决**：如果要让 AI 操作，在 `config.json` 中把 `control_guard.look_only` 设为 `false`，然后重启服务器。**原因**：开启这项设置后，AI 可以看到桌面，但所有点击、按键、窗口改动和启动程序都会被拒绝。**详见**：[只看不动](../concepts/human-control.md#look-only)、[`LOOK_ONLY`](../reference/error-codes.md#look_only)。
+**解决**：如果要让 AI 操作，请在托盘菜单或控制台的**设置**视图中关闭**只看不动**。如果没有托盘图标，请在 `config.json` 中把 `control_guard.look_only` 设为 `false`，然后重启服务器。**原因**：开启这项设置后，AI 可以看到屏幕，读取文件、文档和网页，但所有会做出改动的操作都会被拒绝：鼠标、键盘、窗口、程序、命令、文件、剪贴板和浏览器。开启时，它对桌面上的每个 DeskUse 都生效。关闭时，只对从同一个 `deskuse.exe` 文件运行的服务器有效；如果某个应用仍然收到这个错误，请重启该应用。**详见**：[只看不动](../concepts/human-control.md#look-only)、[`LOOK_ONLY`](../reference/error-codes.md#look_only)。
 
 ### AI 没有察觉我在用鼠标
 
-**解决**：如果你通过远程控制软件或辅助输入工具使用这台电脑，在 `config.json` 中把 `control_guard.count_remote_input` 设为 `true`，然后重启服务器。**原因**：默认情况下，其他程序发送的输入不算你的输入。AI 只是在查看或运行 Shell 命令时，你的输入同样不起作用；<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 可以连这些一起停下。使用 `--no-guards` 时，没有任何机制会察觉到你。**详见**：[远程控制软件](../concepts/human-control.md#remote-control-software-and-input-aids)。
+**解决**：如果你通过远程控制软件或辅助输入工具使用这台电脑，在控制台的**设置**视图中开启**远程输入也算我的**，它立即生效。如果没有控制台，请在 `config.json` 中把 `control_guard.count_remote_input` 设为 `true`，然后重启服务器。**原因**：默认情况下，其他程序发送的输入不算你的输入。AI 只是在查看或运行 Shell 命令时，你的输入同样不起作用；<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 可以连这些一起停下。使用 `--no-guards` 时，没有任何机制会察觉到你。**详见**：[远程控制软件](../concepts/human-control.md#remote-control-software-and-input-aids)。
 
 ### 看不到指针、发光的边缘或状态条
 
-**解决**：检查 `config.json` 中 `control_guard.overlay` 下的键和 `enable_amber_border`，并确认服务器不是用 `--no-guards` 启动的。**原因**：只有 AI 操作桌面期间以及之后的 12 秒内，才会画出浮层。它不显示 Shell、文件或 `browser_*` 操作；在来宾模式下，也不显示来宾系统里发生的事。录屏或共享的屏幕中没有它，这是有意为之，除非开启了 `control_guard.overlay.show_in_recordings`。**详见**：[实时浮层](../concepts/human-control.md#the-live-overlay)。
+**解决**：检查控制台**设置**视图中的**桌面上的显示**，或者 `config.json` 中 `control_guard.overlay` 下的键和 `enable_amber_border`，并确认服务器不是用 `--no-guards` 启动的。**原因**：只有 AI 操作桌面期间以及之后的 12 秒内，才会画出浮层。它不显示 Shell、文件或 `browser_*` 操作；在来宾模式下，也不显示来宾系统里发生的事。录屏或共享的屏幕中没有它，这是有意为之，除非开启了 `control_guard.overlay.show_in_recordings`。**详见**：[实时浮层](../concepts/human-control.md#the-live-overlay)。
 
 ### `EMERGENCY_STOPPED: Global kill switch is active. Reset emergency stop before resuming.`
 
-**解决**：想让 AI 继续时，按状态条里的**恢复**，或者在本地控制台或托盘菜单中选择**恢复 AI 控制**。状态条 30 秒后会消失；AI 再次尝试做什么时，它又会出现。如果在 stdio 模式下关闭了状态条，请从客户端重启服务器。**原因**：有人按了 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 或 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>，点了状态条里的**停止**，或者点了控制台或托盘中的**紧急停止**。除 `desktop_status`（即 `status` 操作）以外的所有工具都会被拒绝，AI 的 Shell 会话也已被结束。没有用于恢复的快捷键。**详见**：[紧急停止](../concepts/human-control.md#emergency-stop)。
+**解决**：想让 AI 继续时，按状态条里或本地控制台中的**恢复**，或者在托盘菜单中选择**恢复 AI 控制**。只需按其中一个，一起被停止的每个应用就都会继续。状态条 30 秒后会消失；AI 再次尝试做什么时，它又会出现。如果关闭了状态条，又没有托盘图标，请启动 `deskuse.exe serve --tunnel none`，并在它的托盘菜单中选择**恢复 AI 控制**；只要还有另一个已停止的 DeskUse 在运行，只重启客户端是不够的。**原因**：有人按了 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 或 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>，或者点了控制台中的**停止**或托盘中的**紧急停止**，这些会停下桌面上的每个 DeskUse；也可能是点了状态条里的**停止**，它只停下这一个。在这样的停止期间启动的服务器也会处于停止状态。除 `desktop_status`（即 `status` 操作）以外的所有工具都会被拒绝，AI 的 Shell 会话也已被结束。没有用于恢复的快捷键。**详见**：[紧急停止](../concepts/human-control.md#emergency-stop)。
 
 ### `HUMAN_TAKEOVER: User manually took over desktop control.`
 
-**解决**：完成手动步骤，然后按状态条里的**恢复**，或者在本地控制台或托盘菜单中选择**恢复 AI 控制**。**原因**：你在控制台或托盘中选择了**暂停 AI**，或者 AI 通过 `request_human` 把控制权交给了你（为了输入密码、验证码或付款）。**详见**：[人工接管](../concepts/human-control.md#human-takeover)。
+**解决**：完成手动步骤，然后按状态条里或本地控制台中的**恢复**，或者在托盘菜单中选择**恢复 AI 控制**。**原因**：你在控制台中选择了**暂停**，或在托盘中选择了**暂停 AI**，或者 AI 通过 `request_human` 把控制权交给了你（为了输入密码、验证码或付款）。**详见**：[人工接管](../concepts/human-control.md#human-takeover)。
 
 ### 按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 没有反应
 
-**解决**：改用控制台或托盘中的停止按钮，或者在 AI 点击或输入时动一下鼠标，再按随即出现的状态条里的**停止**；然后找出是哪个程序占用了这个快捷键；如果还有另一份 DeskUse 在运行，退出你不需要的那一份。**原因**：快捷键在服务器启动时注册。如果另一个程序或另一份 DeskUse（例如一份托盘中的副本，加上一份由客户端启动的 stdio 副本）已经占用了这个组合键，注册就会失败，日志中会记录 `Global emergency stop hotkeys registered: F12=false, Pause=false`。在 HTTP 模式下，控制台随后会显示“紧急停止热键 Ctrl+Alt+F12 没有生效”，启动信息的 `Emergency Stop` 一行也可能给出同样的提示；stdio 副本只会记在日志里，它的状态条上也不会写出这个快捷键。这时按快捷键停下的是另一份，而不是这一份。使用 `--no-guards` 或 `control_guard.enable_global_hotkey: false` 时，快捷键也会关闭。**详见**：[紧急停止的限制](../concepts/human-control.md#emergency-stop)、[stdio 模式的限制](../clients/index.md#limits-of-stdio-mode)。
+**解决**：使用控制台中的**停止**或托盘中的**紧急停止**，或者在 AI 点击或输入时动一下鼠标，再按随即出现的状态条里的**停止**；然后找出是哪个程序占用了这个快捷键，关闭它，或者给它换一个快捷键。DeskUse 每 5 秒重新向 Windows 申请一次快捷键，所以不需要重启。**原因**：Windows 只把一个快捷键分配给一个程序。多份 DeskUse 共用它：由其中一份持有，并转达停止。如果它被其他类型的程序占用，或者被 2.1.1 及更早版本的 DeskUse 占用，这个组合键就只在 AI 工作期间以及之后的一分钟内能让 AI 停下（设置了 `control_guard.enable_human_yield: false` 时则完全无效）。这时控制台会显示“另一个程序占用了 Ctrl+Alt+F12，在这里它只在 AI 工作时能停止 AI。”，启动横幅的 `Emergency Stop` 一行也会说明这一点。设置 `control_guard.enable_global_hotkey: false` 会关闭快捷键；用 `--no-guards` 启动的服务器则不会被任何快捷键停下。**详见**：[紧急停止的限制](../concepts/human-control.md#emergency-stop)、[stdio 模式的限制](../clients/index.md#limits-of-stdio-mode)。
 
 ### `APPROVAL_TIMEOUT: User approval timed out after 60s (fail-closed).`
 
-**解决**：在 60 秒内回应对话框或控制台卡片；在 stdio 模式下，去掉 `--strict-approvals`，或者改用 HTTP 连接客户端，这样才能回应提示。**原因**：开启严格审批模式后，高风险操作会等人确认，超过 `default_approval_timeout_sec`（60 秒）就被拒绝。stdio 模式下既没有对话框也没有控制台，所以每个这样的操作都会以超时告终。**详见**：[严格审批模式](../guides/strict-approvals.md#how-you-answer)、[`APPROVAL_TIMEOUT`](../reference/error-codes.md#approval_timeout)。
+**解决**：在 60 秒内回应 Windows 对话框或控制台卡片；如果通过 stdio 启动 DeskUse 的客户端从不显示对话框，请从它的参数中去掉 `--no-native-dialog`。**原因**：开启严格审批模式后，高风险操作会等人确认，超过 `default_approval_timeout_sec`（60 秒）就被拒绝。通过 stdio 启动的服务器没有控制台，所以加上 `--no-native-dialog` 时，每个这样的操作都会以超时告终。**详见**：[严格审批模式](../guides/strict-approvals.md#how-you-answer)、[`APPROVAL_TIMEOUT`](../reference/error-codes.md#approval_timeout)。
 
 ### 开了严格审批模式，却什么都没问
 
@@ -214,15 +216,15 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### 修改 `policy.yaml` 或 `config.json` 后不生效
 
-**解决**：修改 `config.json` 后要重启服务器；对于 `policy.yaml`，检查文件是否是有效的 YAML，以及你改的是否是 `doctor` 中 `policy_path` 指向的那个文件。**原因**：`config.json` 只在启动时读取一次。`policy.yaml` 在修改时间变化时会重新加载，但解析失败的文件会被忽略且不报错，之前的策略继续生效；只有重启时才会报告，信息为 `failed parsing policy YAML at …`。无效的正则表达式会被跳过，并在日志中留下一条警告。某些列表中的内置条目每次加载时都会重新加回去，所以删除它们没有效果。**详见**：[修改如何生效](../guides/customize-policy.md#how-changes-are-picked-up)、[哪些内容无法删除](../guides/customize-policy.md#what-you-cannot-remove)。
+**解决**：修改 `config.json` 后要重启服务器，或者在控制台中更改设置，控制台会注明是否需要重启；对于 `policy.yaml`，检查文件是否是有效的 YAML，以及你改的是否是 `doctor` 中 `policy_path` 指向的那个文件。**原因**：服务器不监视 `config.json` 的变化，只在启动时读取它。`policy.yaml` 在修改时间变化时会重新加载，但解析失败的文件会被忽略且不报错，之前的策略继续生效；只有重启时才会报告，信息为 `failed parsing policy YAML at …`。无效的正则表达式会被跳过，并在日志中留下一条警告。某些列表中的内置条目每次加载时都会重新加回去，所以删除它们没有效果。**详见**：[修改如何生效](../guides/customize-policy.md#how-changes-are-picked-up)、[哪些内容无法删除](../guides/customize-policy.md#what-you-cannot-remove)。
 
 ## 隧道与远程访问
 
-下面各标题中的阶段名，是启动信息中 `Tunnel Status` 一行以及状态 API 里的值。控制台用文字显示同样的状态：在这三个阶段，**连接**视图分别显示“设置：第 1 步，共 3 步”“设置：第 2 步，共 3 步”或“设置：第 3 步，共 3 步”；**设置**和**诊断**视图中的**公网地址**则显示类似“Tailscale Funnel（随附的边车程序） · 等待登录”的内容。
+下面各标题中的阶段名，是启动横幅中 `Tunnel Status` 一行以及状态 API 里的值。控制台用文字显示同样的状态：在这三个阶段，**连接**视图分别显示“设置：第 1 步，共 3 步”“设置：第 2 步，共 3 步”或“设置：第 3 步，共 3 步”；**设置**和**诊断**视图中的**公网地址**则显示类似“Tailscale Funnel（随附的边车程序） · 等待登录”的内容。
 
 ### 隧道一直在等待登录 Tailscale（`needs_login`）
 
-**解决**：在控制台的“设置公网地址”下选择**登录 Tailscale**，或者打开启动信息中 `Action Link` 那一行的链接，登录 Tailscale。**原因**：随包附带的边车程序是一个新的 Tailscale 节点，需要用你的 Tailscale 账号登录一次。加了 `--silent` 或 `--no-auto-open-login` 时，不会自动为你打开浏览器。已安装但没有运行的 Tailscale 客户端也会报告需要登录。**详见**：[用随包附带的边车程序设置](../guides/remote-access.md#set-it-up-with-the-bundled-sidecar)。
+**解决**：在控制台的“设置公网地址”下选择**登录 Tailscale**，或者打开启动横幅中 `Action Link` 那一行的链接，登录 Tailscale。**原因**：随包附带的边车程序是一个新的 Tailscale 节点，需要用你的 Tailscale 账号登录一次。加了 `--silent` 或 `--no-auto-open-login` 时，不会自动为你打开浏览器。已安装但没有运行的 Tailscale 客户端也会报告需要登录。**详见**：[用随包附带的边车程序设置](../guides/remote-access.md#set-it-up-with-the-bundled-sidecar)。
 
 ### 隧道一直在等待开启 Funnel（`needs_funnel_enable`）
 

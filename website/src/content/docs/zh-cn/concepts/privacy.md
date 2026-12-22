@@ -24,7 +24,7 @@ your screen, files, shell ──► DeskUse (on your PC) ──► your AI clien
 
 ## 截图
 
-一次 `observe` 调用会返回一个显示器或一个窗口的 JPEG（或 PNG）图像，缩放到最长边不超过 1280 像素。默认情况下，`click`、`move`、`type`、`hotkey`、`scroll`、`drag`、`focus_window`、`launch_app` 和 `batch` 操作，等待某个控件、窗口或变化的 `wait`，以及 `window_control` 的 `focus`、`maximize`、`restore` 和 `move_resize` 操作，也会返回一张新截图（可以在单次调用中用 `return_screenshot: false` 关闭）。`zoom` 返回屏幕一小部分的全分辨率图像，所以能看到缩放后的截图中看不清的细节。即使 `batch` 中没有任何一步是屏幕操作（例如一批文件读取），它也会返回截图，而且它的结果还会按程序和标题写明位于前台的窗口。等待固定时间的 `wait` 和其他 `window_control` 操作，只有在设置了 `return_screenshot: true` 时才返回截图。如果剪贴板上复制的是图片，读取剪贴板会返回这张图片。
+一次 `observe` 调用会返回一个显示器或一个窗口的 JPEG（或 PNG）图像，缩放到最长边不超过 1280 像素。默认情况下，`click`、`move`、`type`、`hotkey`、`scroll`、`drag`、`focus_window`、`launch_app` 和 `batch` 操作，等待某个控件、窗口或变化的 `wait`，以及除 `lock_target` 和 `unlock_target` 以外的 `window_control` 操作，也会返回一张新截图（可以在单次调用中用 `return_screenshot: false` 关闭）。`zoom` 返回屏幕一小部分的全分辨率图像，所以能看到缩放后的截图中看不清的细节。即使 `batch` 中没有任何一步是屏幕操作（例如一批文件读取），它也会返回截图，而且它的结果还会按程序和标题写明位于前台的窗口。等待固定时间或等待文件的 `wait`，只有在设置了 `return_screenshot: true` 时才返回截图。如果剪贴板上复制的是图片，读取剪贴板会返回这张图片。
 
 **在图像离开服务器之前遮蔽：**
 
@@ -99,11 +99,12 @@ your screen, files, shell ──► DeskUse (on your PC) ──► your AI clien
 | `config.json` | 所有设置和密钥：本地 Bearer 令牌、OAuth 客户端密钥、隧道密钥、Guest Agent 令牌 | 明文 |
 | `oauth\store.json` | 已授权的 OAuth 客户端、访问令牌和刷新令牌 | 明文 |
 | `policy.yaml` | 你的策略 | 明文 |
+| `recipes\` | AI 保存的每个[配方](../guides/recipes.md)一个文件：名称、窗口和各个步骤，包括其中的文本 | 明文；包含疑似密钥的步骤不会被保存。AI 可以用文件工具读取这些文件 |
 | `tsnet_state\` | 随附边车程序的 Tailscale 节点身份 | Tailscale 自己的文件 |
 | `logs\mcp-http.log` | HTTP 模式下，发往 MCP 和 OAuth 端点的每个请求一行：方法、路径、JSON-RPC 方法和工具动作、状态码、User-Agent。不含参数、结果和令牌 | 明文；AI 可以用文件工具读取 |
-| `recipes\` | AI 保存的每个[配方](../guides/recipes.md)一个文件：名称、窗口和各个步骤，包括其中的文本 | 明文；包含疑似密钥的步骤不会被保存。AI 可以用文件工具读取这些文件 |
+| `console-address.txt` | 在 HTTP 模式下保存本地控制台的地址，供第二次启动时打开。不含密钥 | 明文 |
 
-AI 无法通过它的文件工具读取 `config.json`（以及保存它时写入的副本 `config.json.tmp`）、OAuth 存储或 Tailscale 状态，`fs_search` 会不打开它们就直接跳过；`fs_list` 仍会显示它们的名称和大小。这些文件按路径识别，所以通过硬链接或自定义网络共享以另一个路径暴露出来时，它们不会被拒绝。以你的 Windows 用户身份运行的其他任何程序都可以读取它们。这样的程序还可以用 `config.json` 中的 Bearer 令牌，从本地控制台 API 获取最新的截图。服务器从不把截图本身写入磁盘。
+AI 无法通过它的文件工具读取 `config.json`（以及保存它时写入的副本 `config.json.tmp`）、OAuth 存储或 Tailscale 状态，`fs_search` 会不打开它们就直接跳过；`fs_list` 仍会显示它们的名称和大小。这些文件按路径识别，所以通过硬链接或自定义网络共享以另一个路径暴露出来时，它们不会被拒绝。以你的 Windows 用户身份运行的其他任何程序都可以读取它们。这样的程序还可以用 `config.json` 中的 Bearer 令牌，从本地控制台 API 获取最近 24 张截图和操作日志。服务器从不把截图本身写入磁盘。
 
 请不要让数据目录（默认为 `%LOCALAPPDATA%\DeskUse`）进入云同步、你会分享给别人的备份或错误报告。
 
@@ -116,8 +117,8 @@ AI 可以把文件放到剪贴板上（`clipboard` 加 `paths`）再粘贴，例
 1. 在让 AI 观测屏幕之前，关闭或最小化你不想让模型提供商看到的内容。
 2. 为 AI 任务单独使用一个浏览器配置文件，里面不要保存你的登录信息。
 3. 如果截取一个窗口就够用，请让 AI 只截取这个窗口，而不是整个显示器。只用 `target_window` 做不到这一点：它只会把窗口切到前台，截图仍然显示整个显示器。带上窗口 `hwnd` 的 `observe` 调用会截取该窗口的区域，而不是整个显示器；如果希望每次操作后的截图也只包含这个窗口，请用 `window_control` 操作 `lock_target` 锁定它。
-4. 如果只想让 AI 看到桌面而不能操作，请设置 `control_guard.look_only`（[只看不动](./human-control.md#look-only)）。截图仍然会发送。
-5. 输入密码或一次性验证码时，请使用人工接管，或者让 AI 调用 `request_human` 操作：接管期间 AI 无法截图（参见[保持掌控](./human-control.md)）。不要指望密码框规则能把 AI 挡在登录表单之外：它管得住点击和输入，但管不住快捷键，例如用 <kbd>Ctrl</kbd>+<kbd>V</kbd> 粘贴到拥有焦点的密码框；而且在 `sandbox` 和 `hyperv` 模式下，不检查拥有焦点的控件（[详情](./security-model.md#what-the-table-does-not-say)）。
+4. 如果只想让 AI 查看而不改动任何东西，请开启**只看不动**（[只看不动](./human-control.md#look-only)）。截图仍然会发送，AI 也仍然可以读取文件。
+5. 输入密码或一次性验证码时，请使用人工接管，或者让 AI 调用 `request_human` 操作：接管期间 AI 无法截图（参见[保持掌控](./human-control.md)）。人工接管只对一个服务器有效：如果另一个应用有自己的 DeskUse 服务器，它的 AI 仍然可以查看屏幕，除非你使用紧急停止。不要指望密码框规则能把 AI 挡在登录表单之外：它管得住点击和输入，但管不住快捷键，例如用 <kbd>Ctrl</kbd>+<kbd>V</kbd> 粘贴到拥有焦点的密码框；而且在 `sandbox` 和 `hyperv` 模式下，不检查拥有焦点的控件（[详情](./security-model.md#what-the-table-does-not-say)）。
 6. 阅读你的 AI 客户端和模型提供商的数据政策。它们的保留规则适用于每一张截图。
 
 ## 相关页面

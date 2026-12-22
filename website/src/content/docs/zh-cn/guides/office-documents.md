@@ -87,7 +87,7 @@ DeskUse 为你的 AI 客户端提供六个文档操作，可以直接读取 Exce
 - **这是文本脱敏，不是隐私过滤器。** 单元格值、文档文本以及 CSV 的表头和单元格，在返回之前会按策略的脱敏规则清除其中列出的密钥格式（例如私钥、API 密钥和银行卡号）。文件中的其余内容都会到达你的 AI 客户端。见[隐私](../concepts/privacy.md)。
 - **没有标记为不可信内容。** 与屏幕文本不同，文档内容以普通 JSON 返回，不带 `<UNTRUSTED_DESKTOP_OBSERVATION>` 标记。文档中可能含有试图指挥模型的文字。AI 读取来历不明的文件之后做的事情，请谨慎对待。
 - **受保护的位置。** 服务器自身的密钥文件（例如数据目录中的 `config.json`、保存它时写入的副本 `config.json.tmp`，以及 `oauth` 文件夹）拒绝读取。Windows 系统文件夹之下、服务器自身的策略和配置文件，以及设置了 `system_tools.allowed_roots` 时其范围以外的位置，都拒绝写入。见[策略参考](../reference/policy.md)。
-- **可以关闭。** 在 `config.json` 中设置 `"system_tools": { "enable_documents": false }` 会移除全部六个操作；之后的调用会以 `POLICY_DENIED` 失败。见[配置参考](../reference/config.md)。
+- **可以关闭。** 在 `config.json` 中设置 `"system_tools": { "enable_documents": false }` 会移除全部六个操作；之后的调用会以 `POLICY_DENIED` 失败。开启[只看不动](../concepts/human-control.md#look-only)期间，两个写入操作会以 `LOOK_ONLY` 失败，读取仍然可用。见[配置参考](../reference/config.md)。
 
 ## 什么时候改为操作真实的 Excel 或 Word 窗口
 

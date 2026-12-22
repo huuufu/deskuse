@@ -1,6 +1,6 @@
 ---
 title: "已知限制"
-description: "DeskUse 的已知限制：哪些还没实现、哪些有条件才能用，包括隔离、stdio 模式下的审批、未签名程序、OCR 语言等。"
+description: "DeskUse 的已知限制：哪些还没实现、哪些有条件才能用，包括隔离、同一桌面上的多个 AI 应用、未签名程序、OCR 语言等。"
 sidebar:
   order: 40
 ---
@@ -19,7 +19,7 @@ DeskUse 2.2.0 确实存在不足：审批提示默认关闭，隔离模式能力
 
 **日志文件。** 服务器的日志输出到标准错误，操作日志只在内存中保留最近 300 条。唯一写入磁盘的是数据目录中的 `logs\mcp-http.log`（HTTP 模式）：发往 MCP 和 OAuth 端点的每个请求一行，有 JSON-RPC 方法和工具动作，没有参数和结果，所以看不出 AI 具体做了什么。
 
-**审批对话框中的截图。** Windows 对话框显示的是摘要、触发的规则和模型自己给出的理由，没有目标的图片。控制台会在 AI 最近截取的画面上标出位置，这张画面可能比屏幕上的内容旧。对于输入操作，摘要只给出字符数和 `press_enter` 标志，不显示文字内容；文本中间的换行也会按下 Enter，而且不会显示出来。控制台卡片会倒数到自动拒绝为止；原生对话框没有倒计时。见[严格审批模式](../guides/strict-approvals.md#limits)。
+**审批对话框中的截图。** Windows 对话框会说明将要做什么、在哪个窗口中、DeskUse 为什么询问，以及模型自己给出的理由，但没有目标的图片。控制台会在 AI 最近截取的画面上标出位置，这张画面可能比屏幕上的内容旧。对于输入操作，询问中给出字符数、输入框以及最后是否按 Enter，不显示文字内容；文本中间的换行也会按下 Enter，而且不会显示出来。见[严格审批模式](../guides/strict-approvals.md#limits)。
 
 **MCP 资源、提示词模板和服务器主动推送的事件流。** 服务器只提供工具；`GET /mcp` 返回 `405`。见 [HTTP 端点](../reference/http-api.md)。
 
@@ -27,7 +27,7 @@ DeskUse 2.2.0 确实存在不足：审批提示默认关闭，隔离模式能力
 
 **更多界面语言。** 控制台、托盘和审批对话框提供英文、简体中文和日文；Windows 显示语言为其他任何语言（包括繁体中文）时，一律显示英文。发给模型的消息始终是英文。
 
-**安装程序、包管理器和自定义图标。** 没有安装程序，winget、Scoop、Chocolatey、crates.io 和 MCP Registry 上也都还没有收录；其中几种渠道所需的发布文件已经准备好，但还没有提交。托盘显示的是 Windows 默认的应用程序图标。见[安装](../start/install.md#package-managers)。
+**安装程序和包管理器。** 没有安装程序，winget、Scoop、Chocolatey、crates.io 和 MCP Registry 上也都还没有收录；其中几种渠道所需的发布文件已经准备好，但还没有提交。见[安装](../start/install.md#package-managers)。
 
 ## 有条件才能用
 
@@ -51,19 +51,21 @@ DeskUse 2.2.0 确实存在不足：审批提示默认关闭，隔离模式能力
 
 **你已登录的 Chrome。** 通过调试端口的 Chrome 相关操作（`browser_*`）需要你自己带远程调试端口启动的 Chrome，而从 Chrome 136 起，这个端口只对单独的 `--user-data-dir` 配置文件有效，不能用你日常使用的那个。所以用这种方式时，“使用我已登录的 Chrome”实际上指的是你为 AI 另外登录的第二个配置文件。点击和填写表单走的是普通的屏幕操作，不经过调试端口。见[通过调试端口使用 Chrome](../guides/chrome-cdp.md)。Chrome 扩展（`chrome_*`，2.1.0 新增，默认关闭）则在你日常使用的 Chrome 里、“DeskUse”标签页组中的标签页上工作，但有它自己的限制，见 [Chrome 扩展](../guides/chrome-extension.md#limits)。
 
-**紧急停止快捷键。** 只有在 Windows 允许服务器注册时，<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 才有效。如果它已被其他程序或另一个 DeskUse 副本占用，注册会失败。在 HTTP 模式下，控制台会提示这一点，这时可以改用控制台和托盘里的按钮来停止 AI；stdio 副本只会记一条日志。在两种模式下，你也可以在 AI 点击或输入时动一下鼠标，然后按状态条里的**停止**。使用 `--no-guards` 时没有任何快捷键。见[紧急停止](../concepts/human-control.md#emergency-stop)。
+**紧急停止快捷键。** Windows 只把 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 分配给一个程序。由其中一个 DeskUse 持有它，并把停止转达给桌面上的其他所有 DeskUse。如果它被其他类型的程序占用，这个组合键只在 AI 工作期间以及之后的一分钟内能让 AI 停下；控制台和启动横幅会说明这一点，DeskUse 每 5 秒重新向 Windows 申请一次。控制台和托盘中的按钮始终有效。你也可以在 AI 点击或输入时动一下鼠标，然后按状态条里的**停止**。用 `--no-guards` 启动的服务器没有快捷键，也不会被快捷键或其他服务器的托盘、控制台停下。见[紧急停止](../concepts/human-control.md#emergency-stop)。
+
+**同一桌面上的多个 AI 应用。** 每个通过 stdio 使用 DeskUse 的应用都会启动自己的服务器，它们共用一套鼠标和键盘。同一时间只有其中一个使用鼠标、键盘、窗口或剪贴板。其他的要等待，最多 45 秒；之后调用以 `TIMEOUT` 失败，什么都不会执行。较长的批量调用，或者没有人答复的审批询问，都可能占用这么久。停止对每个 DeskUse 都有效，但**恢复**和关闭“只看不动”只对从同一个 `deskuse.exe` 文件运行的服务器有效：如果两个文件夹里各有一份，请在两边各做一次，或者重启应用。控制台中的**暂停**和托盘中的**暂停 AI** 只暂停这个服务器的客户端：其他应用的 AI 可以继续，也能看到屏幕。如果不希望其中任何一个看到屏幕，请使用紧急停止。见 [stdio 模式的限制](../clients/index.md#limits-of-stdio-mode)。
 
 **你的输入引起的暂停。** 只有在 AI 正在点击、输入、按键、滚动、拖拽或移动指针时，你使用鼠标或键盘才会打断它。查看、Shell、文件和浏览器操作不会被打断。默认情况下，你无输入满 10 秒后，AI 会自行继续；把 `control_guard.resume_after_idle_sec` 设为 `0`，暂停就只能按**恢复**结束。远程控制软件或辅助输入工具发送的输入不计入，除非你开启 `control_guard.count_remote_input`；开启之后，任何发送输入的程序都会打断 AI。见[人工让位](../concepts/human-control.md#human-yield)。
 
-**实时浮层。** 它显示桌面上的操作，不显示 Shell、文件、文档或 `browser_*` 操作，所以屏幕上什么都没画时，也可能有任务正在运行。AI 操作期间，状态条上没有**停止**按钮，只写出快捷键。状态条里来自 AI 的消息是模型写的。见[实时浮层](../concepts/human-control.md#the-live-overlay)。
+**实时浮层。** 它显示桌面上的操作，不显示 Shell、文件、文档或 `browser_*` 操作，所以屏幕上什么都没画时，也可能有任务正在运行。AI 操作期间，状态条上没有**停止**按钮，只写出快捷键。状态条里的**停止**只停下这个状态条所属的服务器。状态条里来自 AI 的消息是模型写的。见[实时浮层](../concepts/human-control.md#the-live-overlay)。
 
-**只看不动。** `control_guard.look_only` 只管桌面。Shell、文件、文档和浏览器操作仍会执行。见[只看不动](../concepts/human-control.md#look-only)。
+**只看不动。** 开启**只看不动**（`control_guard.look_only`）后，AI 不会改动任何东西，但仍然能看到屏幕，读取文件、文档和网页，而且读到的内容会发送给 AI 客户端。此前启动的命令或程序会继续运行。用 `--no-guards` 启动的服务器收不到在其他服务器上开启“只看不动”的消息。见[只看不动](../concepts/human-control.md#look-only)。
 
 **撤回调用。** 这需要客户端发送 `notifications/cancelled`。已经点击、输入或写入的内容不会撤销。见[撤回调用](../concepts/human-control.md#taking-a-call-back)。
 
-**stdio 模式。** 没有控制台也没有托盘。审批提示无法回应（加上 `--strict-approvals` 时，每个高风险操作都会在 60 秒后失败），而且只能在状态条里恢复：使用 `--no-guards` 或关闭了状态条时，停止或接管之后必须由客户端重新启动服务器。见 [stdio 模式的限制](../clients/index.md#limits-of-stdio-mode)。
+**stdio 模式。** 没有控制台也没有托盘。加上 `--strict-approvals` 时，由 Windows 对话框询问；如果同时使用 `--no-native-dialog`，就没有地方可以答复，每个高风险操作都会在 60 秒后失败。恢复在状态条里进行：使用 `--no-guards` 或关闭了状态条时，暂停或接管之后必须由客户端重新启动服务器。见 [stdio 模式的限制](../clients/index.md#limits-of-stdio-mode)。
 
-**原生审批对话框。** 它只在 HTTP 模式下开启严格审批模式时出现，而且只能允许一次或拒绝；10 分钟的临时许可只能在控制台中给出。见[如何回应](../guides/strict-approvals.md#how-you-answer)。
+**Windows 审批对话框。** 它只能允许这一次或拒绝；10 分钟的临时许可只能在控制台中给出，所以 stdio 模式下没有。见[如何回应](../guides/strict-approvals.md#how-you-answer)。
 
 **隧道。** 内置的公网地址需要 Tailscale 账号、一次性登录，并为你的 tailnet 启用 Funnel；使用 Cloudflare 隧道则需要 `cloudflared`。Tailscale Funnel 是测试版功能，有带宽限制；Cloudflare 快速隧道每次启动都会换一个新地址。见[远程访问](../guides/remote-access.md#limits)。
 
@@ -115,7 +117,7 @@ DeskUse 2.2.0 确实存在不足：审批提示默认关闭，隔离模式能力
 
 **风险关键词。** Enter 或 Space 按拥有键盘焦点的控件来评定风险，但在文本框里按 Enter 可能会触发一个默认按钮，而这个按钮的名称不会被检查；访问键，以及 UI Automation 没有描述的控件，都不会被评定。关键词只有英语、日语和中文三种，会被脱敏的身份证件号码也只有日本的个人编号（My Number）和中国居民身份证号。在其他语言的 Windows 上，用该语言标注的按钮不会触发风险关键词规则，即使加上 `--strict-approvals` 也一样。见[这张表没有说明的内容](../concepts/security-model.md#what-the-table-does-not-say)。
 
-**托盘图标与控制台密钥。** 在服务器发送输入期间以及之后的 1.5 秒内，托盘会忽略双击、**打开控制台**和**恢复 AI 控制**，但其他进程直接投递给托盘窗口的窗口消息，仍然可以打开一个已登录的控制台；浏览器中控制台的批准和恢复按钮靠标题检查来保护，在同样的 1.5 秒内也会被拒绝，但 AI 启动的程序仍然可以在此之后按下它们；标签页打开期间，控制台密钥保存在浏览器的 `sessionStorage` 中。见[你应该知道的限制](../concepts/security-model.md#limits-you-should-know)。
+**托盘图标与控制台密钥。** 在服务器发送输入期间以及之后的 1.5 秒内，托盘会忽略双击、**打开控制台**、**恢复 AI 控制**和关闭**只看不动**，但其他进程直接投递给托盘窗口的窗口消息，仍然可以打开一个已登录的控制台；浏览器中控制台的批准和恢复按钮靠标题检查来保护，在同样的 1.5 秒内也会被拒绝，但 AI 启动的程序仍然可以在此之后按下它们；标签页打开期间，控制台密钥保存在浏览器的 `sessionStorage` 中。见[你应该知道的限制](../concepts/security-model.md#limits-you-should-know)。
 
 **遮蔽覆盖不到的地方。** 实时缩略图（任务视图、Alt+Tab、任务栏预览）可能让受保护的窗口在截图中未经遮蔽地显示出来；敏感标签页的 URL 仍会被列出；不理会应用程序所设标题的终端不受保护。见[你应该知道的限制](../concepts/security-model.md#limits-you-should-know)。
 

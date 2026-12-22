@@ -76,7 +76,7 @@ DeskUse 把程序和数据放在两个不同的地方。
 | 文件夹 | 里面有什么 | 谁来写入 |
 |---|---|---|
 | 程序目录，例如 `C:\Tools\deskuse` | zip 里的文件 | 你。服务器不会往这里写东西。 |
-| 数据目录，默认为 `%LOCALAPPDATA%\DeskUse` | `config.json`（设置和密钥，明文保存）、`policy.yaml`（生效中的策略）、`oauth\store.json`（远程客户端及其令牌，明文保存）、`tsnet_state\`（随包附带的 Tailscale 节点的登录状态），以及 `exports\`、`logs\` 和 `sandbox_share\`；之后还可能有 `recipes\` | 服务器，首次启动时创建 |
+| 数据目录，默认为 `%LOCALAPPDATA%\DeskUse` | `config.json`（设置和密钥，明文保存）、`policy.yaml`（生效中的策略）、`oauth\store.json`（远程客户端及其令牌，明文保存）、`tsnet_state\`（随包附带的 Tailscale 节点的登录状态），以及 `exports\`、`logs\` 和 `sandbox_share\`；之后还可能有 `recipes\`，以及保存本地控制台地址的 `console-address.txt` | 服务器，首次启动时创建 |
 
 - 不要把程序解压到数据目录里。服务器会保护这个目录不让 AI 碰，而且里面存着密钥。
 - 把数据目录当作机密对待。不要把它同步到云盘，也不要附在 issue 里。

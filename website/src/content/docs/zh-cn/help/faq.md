@@ -31,11 +31,11 @@ DeskUse 本身不收费：它是 MIT 许可证下的开源软件。你连接的 
 
 ### Gemini 能控制我的 Windows 电脑吗？
 
-能，通过 Gemini 应用的自定义 MCP 应用——Google 官方自带的 Gemini Computer Use 目前仅支持 Mac，DeskUse 通过标准 MCP 把 Windows 桌面接进 Gemini。Google 文档标注的资格条件为年满 18 岁、身在美国、个人 Google 账号、开启历史记录且语言为英语，但截至 2026 年 12 月，部分美国以外地区的个人账号在 Gemini 网页版中也已陆续可见 `+ Custom` 入口。Gemini 从 Google 服务器发起连接，因此需要公网 HTTPS 地址并用电脑上的 6 位配对码批准连接。服务端完整的 OAuth 2.1 + `/mcp` + 桌面操作与审批链路已于 2026-12-07 在 Windows 11 上完成本机端到端实测，不过云端 Gemini 应用本身尚未完成端到端实测。Gemini CLI 和 Antigravity 也可以通过 stdio 在本地启动服务器。参见[用 Gemini 控制 Windows 电脑](../clients/gemini-app.md)。
+能，通过 Gemini 应用的自定义 MCP 应用——Google 官方自带的 Gemini Computer Use 目前仅支持 Mac，DeskUse 通过标准 MCP 把 Windows 桌面接进 Gemini。Google 文档标注的资格条件为年满 18 岁、身在美国、个人 Google 账号、开启历史记录且语言为英语，但截至 2026 年 12 月，部分美国以外地区的个人账号在 Gemini 网页版中也已陆续可见 `+ Custom` 入口。Gemini 从 Google 服务器发起连接，因此需要公网 HTTPS 地址并用电脑上的 6 位配对码批准连接。服务端完整的 OAuth 2.1 + `/mcp` + 桌面操作链路已于 2026-12-07 在 Windows 11 上完成本机端到端实测，不过云端 Gemini 应用本身尚未完成端到端实测。Gemini CLI 和 Antigravity 也可以通过 stdio 在本地启动服务器。参见[用 Gemini 控制 Windows 电脑](../clients/gemini-app.md)。
 
 ### Claude、Cursor 或 Codex 能控制我的 Windows 电脑吗？
 
-能：把 DeskUse 加进客户端的 MCP 配置，客户端就会通过 stdio 在你的电脑上启动它。这种方式不需要账号、隧道，也不开放端口。服务端的 stdio JSON-RPC 2.0 握手与工具列表已于 2026-12-07 在 Windows 11 上完成本机实测；各第三方客户端的具体配置片段遵循厂商文档格式，在有人记录下实际运行之前仍标为“未测试”。参见[快速开始](../start/quickstart.md)和[连接你的 AI 客户端](../clients/index.md)。
+能：把 DeskUse 加进客户端的 MCP 配置，客户端就会通过 stdio 在你的电脑上启动它。这种方式不需要账号、隧道，也不开放端口。多个客户端可以同时使用 DeskUse；同一时间只有其中一个使用鼠标和键盘。服务端的 stdio JSON-RPC 2.0 握手与工具列表已于 2026-12-07 在 Windows 11 上完成本机实测；各第三方客户端的具体配置片段遵循厂商文档格式，在有人记录下实际运行之前仍标为“未测试”。参见[快速开始](../start/quickstart.md)和[连接你的 AI 客户端](../clients/index.md)。
 
 ### 为什么 AI 客户端里只看到一个工具？
 
@@ -57,15 +57,15 @@ DeskUse 本身不收费：它是 MIT 许可证下的开源软件。你连接的 
 
 ### 让 AI 控制电脑安全吗？
 
-它会以你 Windows 账户的权限，在你真实的电脑上执行真实的操作，而且审批提示默认关闭，所以风险取决于你选择的配置。一小份破坏性操作清单始终拒绝，但这些规则匹配的是文本模式，不是沙箱。熟悉这个工具期间，请在 HTTP 模式下开启严格审批模式，关闭敏感窗口；如果需要真正的隔离边界，请在虚拟机或单独的 Windows 账户里运行它。参见[安全模型](../concepts/security-model.md)。
+它会以你 Windows 账户的权限，在你真实的电脑上执行真实的操作，而且审批提示默认关闭，所以风险取决于你选择的配置。一小份破坏性操作清单始终拒绝，但这些规则匹配的是文本模式，不是沙箱。熟悉这个工具期间，请开启严格审批模式，关闭敏感窗口；如果需要真正的隔离边界，请在虚拟机或单独的 Windows 账户里运行它。参见[安全模型](../concepts/security-model.md)。
 
 ### 哪些操作它不问我就直接执行？
 
-默认情况下，除了一小份始终拒绝的清单，它执行任何操作都不会问你，包括高风险操作，比如点击“删除”、向终端输入或运行 `Remove-Item`。用 `--strict-approvals` 启动服务器后，高风险操作前会先询问你；文件写入和普通 Shell 命令仍然从不询问。格式化磁盘、用文件工具向 `C:\Windows` 写入、操作密码管理器，都始终拒绝。参见[哪些操作无需确认直接执行](../concepts/security-model.md#what-runs-without-asking)。
+默认情况下，除了一小份始终拒绝的清单，它执行任何操作都不会问你，包括高风险操作，比如点击“删除”、向终端输入或运行 `Remove-Item`。用 `--strict-approvals` 启动服务器后，高风险操作前会先在 Windows 对话框或控制台中询问你；文件写入和普通 Shell 命令仍然从不询问。格式化磁盘、用文件工具向 `C:\Windows` 写入、操作密码管理器，都始终拒绝。参见[哪些操作无需确认直接执行](../concepts/security-model.md#what-runs-without-asking)。
 
 ### 怎么让它停下来？
 
-按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 或 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>，或者使用本地控制台或托盘菜单里的**紧急停止**，之后除状态查询外的所有操作都会被拒绝，直到你按下**恢复**。如果只想临时打断一下，就在它点击或输入时动一下鼠标：它会立即让出控制权，屏幕顶部的状态条上会出现**恢复**和**停止**。如果其他程序已经占用了这个快捷键，快捷键可能失效，所以请先测试一次。参见[保持掌控](../concepts/human-control.md)。
+按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 或 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>，或者选择本地控制台中的**停止**，或托盘菜单中的**紧急停止**。这个桌面上每个使用 DeskUse 的应用都会停下，除状态查询外的所有操作都会被拒绝，直到你按下**恢复**。如果只想临时打断一下，就在它点击或输入时动一下鼠标：它会立即让出控制权，屏幕顶部的状态条上会出现**恢复**和**停止**。如果其他程序占用了这个快捷键，它就只在 AI 工作期间才能让 AI 停下，所以请先测试一次。参见[保持掌控](../concepts/human-control.md)。
 
 ### AI 操作时我碰了鼠标会怎样？
 
@@ -77,7 +77,7 @@ AI 会让出鼠标和键盘，控制权归你。如果之后 10 秒内你什么�
 
 ### 能让 AI 只看屏幕、什么都不碰吗？
 
-能：在 `config.json` 的 `control_guard` 部分把 `look_only` 设为 `true`，然后重启服务器。之后 AI 可以查看、读取，也可以给你指出某个位置，但所有点击、按键、窗口改动和启动程序都会被拒绝。Shell、文件和浏览器操作不在此列；如果都不想要，请分别关闭。参见[只看不动](../concepts/human-control.md#look-only)。
+能：在托盘菜单或控制台的**设置**视图中开启**只看不动**。之后 AI 可以查看屏幕，读取文件、文档和网页，也可以给你指出某样东西，但不会改动任何东西：不用鼠标，不用键盘，不动窗口，不启动程序，不运行命令，不写文件，也不操作浏览器。它立即生效，对这个桌面上每个使用 DeskUse 的应用都有效。如果没有托盘图标，请在 `config.json` 的 `control_guard` 部分把 `look_only` 设为 `true`，然后重启使用 DeskUse 的应用。参见[只看不动](../concepts/human-control.md#look-only)。
 
 ### 哪些数据会发给 AI 服务商？
 
