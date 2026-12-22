@@ -711,11 +711,11 @@ impl ToolRegistry {
         match name {
             // ======================== DESKTOP GUI TOOLS ========================
             "desktop_status" => {
-                let recent_limit = args
-                    .get("recent_limit")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(STATUS_RECENT_ACTIONS_DEFAULT)
-                    .clamp(1, STATUS_RECENT_ACTIONS_MAX) as usize;
+                let recent_limit =
+                    args.get("recent_limit")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(STATUS_RECENT_ACTIONS_DEFAULT)
+                        .clamp(1, STATUS_RECENT_ACTIONS_MAX) as usize;
                 let mut snap = self.runtime.snapshot(recent_limit);
                 // Model-facing output is never localized: report the tunnel status in English
                 // whatever the UI locale is, and drop the per-locale map.
@@ -806,7 +806,11 @@ impl ToolRegistry {
                     "vdesktop" => IsolationMode::VDesktop,
                     "sandbox" => IsolationMode::Sandbox,
                     "hyperv" => IsolationMode::HyperV,
-                    _ => return Err(WinUseError::InvalidParams(format!("unknown mode '{mode_str}'"))),
+                    _ => {
+                        return Err(WinUseError::InvalidParams(format!(
+                            "unknown mode '{mode_str}'"
+                        )))
+                    }
                 };
                 let current = self.runtime.isolation_mode();
                 if mode == current {
@@ -827,7 +831,10 @@ impl ToolRegistry {
                         current.as_str()
                     )));
                 }
-                let reason = args.get("reason").and_then(|v| v.as_str()).unwrap_or("switch isolation mode");
+                let reason = args
+                    .get("reason")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("switch isolation mode");
                 let decision = self
                     .policy
                     .evaluate_switch_mode(current.as_str(), mode.as_str());
@@ -871,7 +878,10 @@ impl ToolRegistry {
                     .get("timeout_ms")
                     .and_then(|v| v.as_u64())
                     .unwrap_or(self.cfg.system_tools.shell_default_timeout_sec * 1000);
-                let reason = args.get("reason").and_then(|v| v.as_str()).unwrap_or("run shell command");
+                let reason = args
+                    .get("reason")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("run shell command");
 
                 // Validate explicit `cwd` so a shell cannot anchor inside GeminiWinUse's
                 // data/config/policy directory and read/edit `config.json` / `policy.yaml` /
@@ -928,7 +938,13 @@ impl ToolRegistry {
                     dec.grant_scope_key = None;
                 }
                 let risk = self
-                    .enforce_policy(dec, "shell_start", &format!("run: {shown_command}"), reason, None)
+                    .enforce_policy(
+                        dec,
+                        "shell_start",
+                        &format!("run: {shown_command}"),
+                        reason,
+                        None,
+                    )
                     .await?;
                 // Subscribe BEFORE checking state so an emergency stop or human takeover firing
                 // between the check and process spawn can never be missed.
@@ -938,7 +954,8 @@ impl ToolRegistry {
                     loop {
                         match rx.recv().await {
                             Ok(RuntimeEvent::StateChanged {
-                                state: state @ (EngineState::EmergencyStopped | EngineState::HumanTakeover),
+                                state:
+                                    state @ (EngineState::EmergencyStopped | EngineState::HumanTakeover),
                                 ..
                             }) => break state,
                             Ok(_) => {}
@@ -995,7 +1012,9 @@ impl ToolRegistry {
                         fallback
                     });
                 let mut payload = serde_json::to_value(&res).unwrap_or_else(|_| json!({}));
-                if let (Some(reloc), Some(obj)) = (fallback_cwd_owned.as_deref(), payload.as_object_mut()) {
+                if let (Some(reloc), Some(obj)) =
+                    (fallback_cwd_owned.as_deref(), payload.as_object_mut())
+                {
                     obj.insert("relocated_cwd".into(), json!(reloc));
                 }
                 if CALL.try_with(|call| call.is_off()).unwrap_or(false) {
@@ -1019,9 +1038,11 @@ impl ToolRegistry {
                 let length = args.get("length").and_then(|v| v.as_u64()).unwrap_or(16384) as usize;
                 // Redact full accumulated buffer BEFORE slicing so paginated reads with crafted
                 // offsets can NEVER reconstruct a split runtime secret or PII token.
-                let res = self.shell.read_output_redacted(sid, offset, length, |full| {
-                    self.policy.redact_text(full)
-                })?;
+                let res = self
+                    .shell
+                    .read_output_redacted(sid, offset, length, |full| {
+                        self.policy.redact_text(full)
+                    })?;
                 Ok((
                     vec![text_content(res)],
                     format!("shell_read {sid}"),
@@ -1038,7 +1059,10 @@ impl ToolRegistry {
                     .get("input")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| WinUseError::InvalidParams("missing 'input'".into()))?;
-                let reason = args.get("reason").and_then(|v| v.as_str()).unwrap_or("shell stdin input");
+                let reason = args
+                    .get("reason")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("shell stdin input");
 
                 // Evaluate both the new input and the accumulated pending stdin line to block chunked bypasses.
                 let combined_line = self.shell.preview_stdin_with(sid, input)?;
@@ -1101,9 +1125,16 @@ impl ToolRegistry {
                     .get("path")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| WinUseError::InvalidParams("missing 'path'".into()))?;
-                let max_depth = args.get("max_depth").and_then(|v| v.as_u64()).unwrap_or(3) as usize;
-                let show_hidden = args.get("show_hidden").and_then(|v| v.as_bool()).unwrap_or(false);
-                let max_entries = args.get("max_entries").and_then(|v| v.as_u64()).unwrap_or(200) as usize;
+                let max_depth =
+                    args.get("max_depth").and_then(|v| v.as_u64()).unwrap_or(3) as usize;
+                let show_hidden = args
+                    .get("show_hidden")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let max_entries = args
+                    .get("max_entries")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(200) as usize;
                 let res = fs_list(Path::new(path), max_depth, show_hidden, max_entries)?;
                 Ok((
                     vec![text_content(res)],
@@ -1117,8 +1148,14 @@ impl ToolRegistry {
                     .get("path")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| WinUseError::InvalidParams("missing 'path'".into()))?;
-                let offset_line = args.get("offset_line").and_then(|v| v.as_i64()).unwrap_or(1);
-                let limit_lines = args.get("limit_lines").and_then(|v| v.as_u64()).unwrap_or(300) as usize;
+                let offset_line = args
+                    .get("offset_line")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(1);
+                let limit_lines = args
+                    .get("limit_lines")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(300) as usize;
                 let dec = self.policy.evaluate_fs_read(Path::new(path));
                 self.enforce_policy(dec, "fs_read", &format!("read '{path}'"), "read file", None)
                     .await?;
@@ -1145,16 +1182,30 @@ impl ToolRegistry {
                     .get("content")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| WinUseError::InvalidParams("missing 'content'".into()))?;
-                let append = args.get("append").and_then(|v| v.as_bool()).unwrap_or(false);
-                let reason = args.get("reason").and_then(|v| v.as_str()).unwrap_or("write file");
+                let append = args
+                    .get("append")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let reason = args
+                    .get("reason")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("write file");
                 let target = Path::new(path_str);
                 let dec = self.policy.evaluate_fs_write(target);
                 let risk = self
-                    .enforce_policy(dec, "fs_write", &format!("write '{path_str}'"), reason, None)
+                    .enforce_policy(
+                        dec,
+                        "fs_write",
+                        &format!("write '{path_str}'"),
+                        reason,
+                        None,
+                    )
                     .await?;
                 let bytes = fs_write(target, content, append)?;
                 Ok((
-                    vec![text_content(json!({ "ok": true, "path": path_str, "bytes_written": bytes, "append": append }))],
+                    vec![text_content(
+                        json!({ "ok": true, "path": path_str, "bytes_written": bytes, "append": append }),
+                    )],
                     format!("fs_write '{path_str}' ({bytes}B)"),
                     risk,
                 ))
@@ -1173,8 +1224,14 @@ impl ToolRegistry {
                     .get("new_text")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| WinUseError::InvalidParams("missing 'new_text'".into()))?;
-                let replace_all = args.get("replace_all").and_then(|v| v.as_bool()).unwrap_or(false);
-                let reason = args.get("reason").and_then(|v| v.as_str()).unwrap_or("edit file");
+                let replace_all = args
+                    .get("replace_all")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let reason = args
+                    .get("reason")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("edit file");
                 let target = Path::new(path_str);
                 let dec = self.policy.evaluate_fs_write(target);
                 let risk = self
@@ -1201,7 +1258,10 @@ impl ToolRegistry {
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| WinUseError::InvalidParams("missing 'pattern'".into()))?;
                 let file_glob = args.get("file_glob").and_then(|v| v.as_str());
-                let is_regex = args.get("is_regex").and_then(|v| v.as_bool()).unwrap_or(false);
+                let is_regex = args
+                    .get("is_regex")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
                 let case_insensitive = args
                     .get("case_insensitive")
                     .and_then(|v| v.as_bool())
@@ -1212,8 +1272,14 @@ impl ToolRegistry {
                     .map(|v| v as usize)
                     .unwrap_or_else(|| fs_search_default_max_results(&self.cfg));
                 let dec = self.policy.evaluate_fs_read(Path::new(root));
-                self.enforce_policy(dec, "fs_search", &format!("search '{root}'"), "search files", None)
-                    .await?;
+                self.enforce_policy(
+                    dec,
+                    "fs_search",
+                    &format!("search '{root}'"),
+                    "search files",
+                    None,
+                )
+                .await?;
                 // The server's own secret files (the set `fs_read` refuses) are left out of the
                 // walk before they are opened. A search rooted above them used to read and
                 // match them and only drop the hits afterwards, which left `truncated` as a
@@ -1249,13 +1315,23 @@ impl ToolRegistry {
             // ======================== NATIVE OFFICE & PDF TOOLS ========================
             "doc_excel_read" => {
                 ensure_enabled(self.cfg.system_tools.enable_documents, "documents")?;
-                let path = args.get("path").and_then(|v| v.as_str()).ok_or_else(|| WinUseError::InvalidParams("missing 'path'".into()))?;
+                let path = args
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| WinUseError::InvalidParams("missing 'path'".into()))?;
                 let sheet = args.get("sheet").and_then(|v| v.as_str());
-                let max_rows = args.get("max_rows").and_then(|v| v.as_u64()).unwrap_or(100) as usize;
+                let max_rows =
+                    args.get("max_rows").and_then(|v| v.as_u64()).unwrap_or(100) as usize;
                 let filter = args.get("filter_contains").and_then(|v| v.as_str());
                 let dec = self.policy.evaluate_fs_read(Path::new(path));
-                self.enforce_policy(dec, "doc_excel_read", &format!("read xlsx '{path}'"), "read excel", None)
-                    .await?;
+                self.enforce_policy(
+                    dec,
+                    "doc_excel_read",
+                    &format!("read xlsx '{path}'"),
+                    "read excel",
+                    None,
+                )
+                .await?;
                 let mut res = doc_excel_read(Path::new(path), sheet, max_rows, filter)?;
                 for row in &mut res.rows {
                     for cell in row {
@@ -1270,12 +1346,22 @@ impl ToolRegistry {
             }
             "doc_excel_write" => {
                 ensure_enabled(self.cfg.system_tools.enable_documents, "documents")?;
-                let path = args.get("path").and_then(|v| v.as_str()).ok_or_else(|| WinUseError::InvalidParams("missing 'path'".into()))?;
-                let sheet = args.get("sheet_name").and_then(|v| v.as_str()).unwrap_or("Sheet1");
+                let path = args
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| WinUseError::InvalidParams("missing 'path'".into()))?;
+                let sheet = args
+                    .get("sheet_name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Sheet1");
                 let headers: Vec<String> = args
                     .get("headers")
                     .and_then(|v| v.as_array())
-                    .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_str().map(String::from))
+                            .collect()
+                    })
                     .unwrap_or_default();
                 let rows: Vec<Vec<String>> = args
                     .get("rows")
@@ -1287,7 +1373,11 @@ impl ToolRegistry {
                             .map(|cells| {
                                 cells
                                     .iter()
-                                    .map(|c| c.as_str().map(String::from).unwrap_or_else(|| c.to_string()))
+                                    .map(|c| {
+                                        c.as_str()
+                                            .map(String::from)
+                                            .unwrap_or_else(|| c.to_string())
+                                    })
                                     .collect()
                             })
                             .unwrap_or_default()
@@ -1295,22 +1385,42 @@ impl ToolRegistry {
                     .collect();
                 let dec = self.policy.evaluate_fs_write(Path::new(path));
                 let risk = self
-                    .enforce_policy(dec, "doc_excel_write", &format!("write xlsx '{path}'"), "create excel", None)
+                    .enforce_policy(
+                        dec,
+                        "doc_excel_write",
+                        &format!("write xlsx '{path}'"),
+                        "create excel",
+                        None,
+                    )
                     .await?;
                 let count = doc_excel_write(Path::new(path), sheet, &headers, &rows)?;
                 Ok((
-                    vec![text_content(json!({ "ok": true, "path": path, "rows_written": count }))],
+                    vec![text_content(
+                        json!({ "ok": true, "path": path, "rows_written": count }),
+                    )],
                     format!("doc_excel_write '{path}' ({count} rows)"),
                     risk,
                 ))
             }
             "doc_word_read" => {
                 ensure_enabled(self.cfg.system_tools.enable_documents, "documents")?;
-                let path = args.get("path").and_then(|v| v.as_str()).ok_or_else(|| WinUseError::InvalidParams("missing 'path'".into()))?;
-                let max_chars = args.get("max_chars").and_then(|v| v.as_u64()).unwrap_or(40_000) as usize;
+                let path = args
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| WinUseError::InvalidParams("missing 'path'".into()))?;
+                let max_chars = args
+                    .get("max_chars")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(40_000) as usize;
                 let dec = self.policy.evaluate_fs_read(Path::new(path));
-                self.enforce_policy(dec, "doc_word_read", &format!("read docx '{path}'"), "read word doc", None)
-                    .await?;
+                self.enforce_policy(
+                    dec,
+                    "doc_word_read",
+                    &format!("read docx '{path}'"),
+                    "read word doc",
+                    None,
+                )
+                .await?;
                 let mut res = doc_word_read(Path::new(path), max_chars)?;
                 res.text = self.policy.redact_text(&res.text);
                 Ok((
@@ -1321,7 +1431,10 @@ impl ToolRegistry {
             }
             "doc_word_write" => {
                 ensure_enabled(self.cfg.system_tools.enable_documents, "documents")?;
-                let path = args.get("path").and_then(|v| v.as_str()).ok_or_else(|| WinUseError::InvalidParams("missing 'path'".into()))?;
+                let path = args
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| WinUseError::InvalidParams("missing 'path'".into()))?;
                 let title = args.get("title").and_then(|v| v.as_str());
                 let paragraphs: Vec<String> = args
                     .get("paragraphs")
@@ -1332,24 +1445,48 @@ impl ToolRegistry {
                     .collect();
                 let dec = self.policy.evaluate_fs_write(Path::new(path));
                 let risk = self
-                    .enforce_policy(dec, "doc_word_write", &format!("write docx '{path}'"), "create word doc", None)
+                    .enforce_policy(
+                        dec,
+                        "doc_word_write",
+                        &format!("write docx '{path}'"),
+                        "create word doc",
+                        None,
+                    )
                     .await?;
                 let count = doc_word_write(Path::new(path), title, &paragraphs)?;
                 Ok((
-                    vec![text_content(json!({ "ok": true, "path": path, "paragraphs_written": count }))],
+                    vec![text_content(
+                        json!({ "ok": true, "path": path, "paragraphs_written": count }),
+                    )],
                     format!("doc_word_write '{path}' ({count} paragraphs)"),
                     risk,
                 ))
             }
             "doc_pdf_read" => {
                 ensure_enabled(self.cfg.system_tools.enable_documents, "documents")?;
-                let path = args.get("path").and_then(|v| v.as_str()).ok_or_else(|| WinUseError::InvalidParams("missing 'path'".into()))?;
-                let start_page = args.get("start_page").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
-                let end_page = args.get("end_page").and_then(|v| v.as_u64()).map(|v| v as u32);
-                let max_chars = args.get("max_chars").and_then(|v| v.as_u64()).unwrap_or(40_000) as usize;
+                let path = args
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| WinUseError::InvalidParams("missing 'path'".into()))?;
+                let start_page =
+                    args.get("start_page").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
+                let end_page = args
+                    .get("end_page")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| v as u32);
+                let max_chars = args
+                    .get("max_chars")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(40_000) as usize;
                 let dec = self.policy.evaluate_fs_read(Path::new(path));
-                self.enforce_policy(dec, "doc_pdf_read", &format!("read pdf '{path}'"), "read pdf", None)
-                    .await?;
+                self.enforce_policy(
+                    dec,
+                    "doc_pdf_read",
+                    &format!("read pdf '{path}'"),
+                    "read pdf",
+                    None,
+                )
+                .await?;
                 let mut res = doc_pdf_read(Path::new(path), start_page, end_page, max_chars)?;
                 res.text = self.policy.redact_text(&res.text);
                 Ok((
@@ -1360,14 +1497,24 @@ impl ToolRegistry {
             }
             "doc_csv_query" => {
                 ensure_enabled(self.cfg.system_tools.enable_documents, "documents")?;
-                let path = args.get("path").and_then(|v| v.as_str()).ok_or_else(|| WinUseError::InvalidParams("missing 'path'".into()))?;
+                let path = args
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| WinUseError::InvalidParams("missing 'path'".into()))?;
                 let filter_column = args.get("filter_column").and_then(|v| v.as_str());
                 let filter_contains = args.get("filter_contains").and_then(|v| v.as_str());
                 let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(100) as usize;
                 let dec = self.policy.evaluate_fs_read(Path::new(path));
-                self.enforce_policy(dec, "doc_csv_query", &format!("read csv '{path}'"), "query csv", None)
-                    .await?;
-                let mut res = doc_csv_query(Path::new(path), filter_column, filter_contains, limit)?;
+                self.enforce_policy(
+                    dec,
+                    "doc_csv_query",
+                    &format!("read csv '{path}'"),
+                    "query csv",
+                    None,
+                )
+                .await?;
+                let mut res =
+                    doc_csv_query(Path::new(path), filter_column, filter_contains, limit)?;
                 for h in &mut res.headers {
                     *h = self.policy.redact_text(h);
                 }
@@ -1387,7 +1534,11 @@ impl ToolRegistry {
             "browser_list_tabs" => {
                 ensure_enabled(self.cfg.system_tools.enable_browser, "browser")?;
                 let filter = SubstringFilter::from_args(args)?;
-                let tabs = self.browser.list_tabs().await.map_err(|e| self.cdp_hint(e))?;
+                let tabs = self
+                    .browser
+                    .list_tabs()
+                    .await
+                    .map_err(|e| self.cdp_hint(e))?;
                 let (payload, count) = self.tab_list_payload(&tabs, filter.as_ref());
                 // Tab titles and URLs are chosen by web pages: scrubbed, and marked as
                 // untrusted content like every other text that comes from the screen.
@@ -1402,7 +1553,10 @@ impl ToolRegistry {
             }
             "browser_navigate" => {
                 ensure_enabled(self.cfg.system_tools.enable_browser, "browser")?;
-                let url = args.get("url").and_then(|v| v.as_str()).ok_or_else(|| WinUseError::InvalidParams("missing 'url'".into()))?;
+                let url = args
+                    .get("url")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| WinUseError::InvalidParams("missing 'url'".into()))?;
                 if !is_allowed_browser_url(url) {
                     return Err(WinUseError::PolicyDenied(
                         "Only http:// and https:// URLs are allowed for browser_navigate (javascript:/data:/file: are forbidden).".into(),
@@ -1410,13 +1564,17 @@ impl ToolRegistry {
                 }
                 if is_local_control_url_for_port(url, self.cfg.server.port) {
                     return Err(WinUseError::PolicyDenied(
-                        "Navigating Chrome to the local WinUse control console/API is forbidden.".into(),
+                        "Navigating Chrome to the local WinUse control console/API is forbidden."
+                            .into(),
                     ));
                 }
                 // Same rating as opening the URL with launch_app: rate limit, and approval in
                 // strict mode for a loopback address. (The two checks above stay as they are:
                 // they give the model the more specific message.)
-                let reason = args.get("reason").and_then(|v| v.as_str()).unwrap_or("navigate browser");
+                let reason = args
+                    .get("reason")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("navigate browser");
                 // A DNS name can point at this PC. Ask the resolver (briefly) and rate such a
                 // name like the loopback address it stands for. A name that does not resolve
                 // in time is rated by its text, as before: Chrome will report the failure.
@@ -1431,16 +1589,26 @@ impl ToolRegistry {
                     .enforce_policy(
                         decision,
                         "browser_navigate",
-                        &format!("navigate Chrome to '{}'", truncate(&self.policy.redact_text(url), 200)),
+                        &format!(
+                            "navigate Chrome to '{}'",
+                            truncate(&self.policy.redact_text(url), 200)
+                        ),
                         reason,
                         None,
                     )
                     .await?;
-                let new_tab = args.get("new_tab").and_then(|v| v.as_bool()).unwrap_or(false);
+                let new_tab = args
+                    .get("new_tab")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
                 let tab_id = args.get("tab_id").and_then(|v| v.as_str());
                 let content = if new_tab {
                     // The new tab's title and URL come from the page that was opened.
-                    let tab = self.browser.open_tab(url).await.map_err(|e| self.cdp_hint(e))?;
+                    let tab = self
+                        .browser
+                        .open_tab(url)
+                        .await
+                        .map_err(|e| self.cdp_hint(e))?;
                     let payload = json!({ "ok": true, "result": self.tab_for_model(&tab) });
                     raw_text_content(wrap_untrusted_screen_text(
                         &serde_json::to_string(&payload).unwrap_or_default(),
@@ -1453,21 +1621,24 @@ impl ToolRegistry {
                         .map_err(|e| self.cdp_hint(e))?;
                     text_content(json!({ "ok": true, "result": val }))
                 };
-                Ok((
-                    vec![content],
-                    format!("browser_navigate '{url}'"),
-                    risk,
-                ))
+                Ok((vec![content], format!("browser_navigate '{url}'"), risk))
             }
             "browser_dom_snapshot" => {
                 ensure_enabled(self.cfg.system_tools.enable_browser, "browser")?;
                 let tab_id = args.get("tab_id").and_then(|v| v.as_str());
-                let max_chars = args.get("max_chars").and_then(|v| v.as_u64()).unwrap_or(12_000) as usize;
+                let max_chars = args
+                    .get("max_chars")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(12_000) as usize;
                 // A tab with a sensitive title is blacked out in screenshots while it is in
                 // front; its text must not be readable through the DOM instead. The tab is
                 // chosen here (the named one, else the first that is not the server's own)
                 // so that its title can be judged before anything is read...
-                let tabs = self.browser.list_tabs().await.map_err(|e| self.cdp_hint(e))?;
+                let tabs = self
+                    .browser
+                    .list_tabs()
+                    .await
+                    .map_err(|e| self.cdp_hint(e))?;
                 let chosen = match tab_id {
                     Some(id) => tabs.iter().find(|t| t.id == id),
                     None => tabs.first(),
@@ -1492,9 +1663,8 @@ impl ToolRegistry {
                     return Err(WinUseError::PolicyDenied(SENSITIVE_TAB.into()));
                 }
                 redact_json_strings(&mut snap, &self.policy);
-                let safe = wrap_untrusted_screen_text(
-                    &serde_json::to_string(&snap).unwrap_or_default(),
-                );
+                let safe =
+                    wrap_untrusted_screen_text(&serde_json::to_string(&snap).unwrap_or_default());
                 Ok((
                     vec![raw_text_content(safe)],
                     "captured Chrome DOM snapshot".into(),
@@ -1503,23 +1673,30 @@ impl ToolRegistry {
             }
             "browser_scrape" => {
                 ensure_enabled(self.cfg.system_tools.enable_browser, "browser")?;
-                let url = args.get("url").and_then(|v| v.as_str()).ok_or_else(|| WinUseError::InvalidParams("missing 'url'".into()))?;
+                let url = args
+                    .get("url")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| WinUseError::InvalidParams("missing 'url'".into()))?;
                 if !is_allowed_browser_url(url) {
                     return Err(WinUseError::PolicyDenied(
                         "Only http:// and https:// URLs are allowed for browser_scrape.".into(),
                     ));
                 }
-                if is_loopback_http_url(url) || is_local_control_url_for_port(url, self.cfg.server.port) {
+                if is_loopback_http_url(url)
+                    || is_local_control_url_for_port(url, self.cfg.server.port)
+                {
                     return Err(WinUseError::PolicyDenied(
                         "Scraping local loopback addresses (including local CDP/control ports) is forbidden.".into(),
                     ));
                 }
-                let max_chars = args.get("max_chars").and_then(|v| v.as_u64()).unwrap_or(16_000) as usize;
+                let max_chars = args
+                    .get("max_chars")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(16_000) as usize;
                 let mut res = scrape_webpage(url, max_chars).await?;
                 res.text = self.policy.redact_text(&res.text);
-                let safe = wrap_untrusted_screen_text(
-                    &serde_json::to_string(&res).unwrap_or_default(),
-                );
+                let safe =
+                    wrap_untrusted_screen_text(&serde_json::to_string(&res).unwrap_or_default());
                 Ok((
                     vec![raw_text_content(safe)],
                     format!("scraped '{url}' (HTTP {})", res.status),
@@ -1528,7 +1705,9 @@ impl ToolRegistry {
             }
 
             other => Err(WinUseError::InvalidParams(format!(
-                "unknown tool or action '{other}'. Valid GUI actions: observe, list_windows, focus_window, click, type, hotkey, scroll, drag, window_control, launch_app, clipboard, wait, batch, status, switch_mode, request_human (plus shell_*, fs_*, doc_*, browser_*, chrome_*)."
+                "unknown tool or action '{}'. The actions are: {}.",
+                truncate(other, 60),
+                allowed_actions(&self.cfg).join(", ")
             ))),
         }
     }
@@ -3840,7 +4019,7 @@ mod tests {
         assert!(unknown_res["content"][0]["text"]
             .as_str()
             .unwrap()
-            .contains("Valid GUI actions"));
+            .contains("'nonexistent_super_action'. The actions are: observe, list_windows, find,"));
     }
 
     /// Security review S-05: Enter or Space on a focused "Pay" / "Delete" / "Submit" button
