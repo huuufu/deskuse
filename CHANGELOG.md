@@ -254,6 +254,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `read` with `find` or `element_id` returns what the control says when it has
   no text document, for example a label. It tried to read the pixels, which
   fails for small letters.
+- With strict approvals the question says everything that is being approved: the
+  folder and the shell of a command, the button that Enter or Space presses, the
+  field that a text goes into, the keys that are held during a click, and the
+  name that a control has now when it is not the one the AI has seen. Characters
+  that cannot be seen are shown. A NUL cut off the rest of the text in the
+  Windows dialog, and marks for the writing direction could turn a file name
+  around.
+- The list of actions shows what a program was started with, not only its name.
+  A key that cannot be pressed is no longer quoted in the log.
 - Stopping and resuming between two steps of a batch ends the batch.
 - `INPUT_BLOCKED` while a program that runs as administrator is in front: Windows
   drops all input then, and every action reported success.
@@ -267,8 +276,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Text that was read from pixels can be clicked in programs that draw everything
   themselves. It was compared with the name of the window behind it and refused
   with `STALE_ELEMENT`.
-- An approval question goes away when the client has given up on the call. It
-  stayed on the screen, and approving it had no effect.
 - In stdio mode the server answers while an action runs. A client that asked
   whether it was still there got no answer until the action was over.
 - When the app that started the server is closed in the middle of an action, the
@@ -338,9 +345,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The pointer returns to the person 60 ms after a click instead of at once:
   programs read its position while they handle the click.
 - Scrolling sends one wheel event per notch.
-- A request for approval stayed open for ever when its client had closed the
-  connection, and "Allow similar" on it allowed such actions for ten minutes
-  though none was waiting. It is closed with its call now.
+- A request for approval stayed open when its client had given up on the call or
+  closed the connection. Approving it had no effect, but "Allow similar" on it
+  allowed such actions for ten minutes though none was waiting. It is closed with
+  its call now.
 - When `config.json` could not be replaced, for example because an editor had it
   open, `config.json.tmp` stayed next to it with the tokens and secrets in it.
 
