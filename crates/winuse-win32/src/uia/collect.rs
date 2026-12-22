@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use winuse_common::{ElementNode, Rect};
 
 use super::{UiaCollectRequest, UiaCollectResponse};
-use crate::dpi::read_window_class;
+use crate::dpi::{read_window_class, read_window_rect};
 
 /// How long the big question may take before the walk takes over.
 const BULK_LIMIT: Duration = Duration::from_millis(1_200);
@@ -94,6 +94,8 @@ pub(super) struct Questions {
     pub details: IUIAutomationCacheRequest,
     /// On the screen, and either usable, a text, or a password field.
     wanted: IUIAutomationCondition,
+    /// The same, and every entry of a menu, whatever it says about being on the screen.
+    wanted_in_menus: IUIAutomationCondition,
     /// The same outside of the visible part of a list or a page.
     out_of_sight: IUIAutomationCondition,
 }
@@ -109,6 +111,7 @@ impl Questions {
             UIA_BoundingRectanglePropertyId,
             UIA_IsPasswordPropertyId,
             UIA_IsEnabledPropertyId,
+            UIA_IsOffscreenPropertyId,
             UIA_AutomationIdPropertyId,
             UIA_ClassNamePropertyId,
             UIA_NativeWindowHandlePropertyId,
@@ -143,10 +146,17 @@ impl Questions {
                 Some(kinds.clone()),
             ])
         };
+        let wanted = hidden_or_not(false)?;
+        let entry = is(
+            UIA_ControlTypePropertyId,
+            VARIANT::from(UIA_MenuItemControlTypeId.0),
+        )?;
+        let entry = uia.CreateAndCondition(&control_view, &entry)?;
         Ok(Self {
             limits: uia.cast().ok(),
             details,
-            wanted: hidden_or_not(false)?,
+            wanted_in_menus: uia.CreateOrCondition(&wanted, &entry)?,
+            wanted,
             out_of_sight: hidden_or_not(true)?,
         })
     }
@@ -333,9 +343,21 @@ unsafe fn ask(
     deadline: Instant,
     found: &mut Found,
 ) -> bool {
+    // Windows Forms puts the entries of an open menu under the menu bar, and only the first of
+    // them says that it is on the screen. Where the menu is tells it better.
+    let menus: Vec<Rect> = req
+        .popups
+        .iter()
+        .filter(|&&popup| popup != hwnd)
+        .map(|&popup| read_window_rect(HWND(popup as *mut std::ffi::c_void)))
+        .collect();
+    let question = match menus.is_empty() {
+        true => &questions.wanted,
+        false => &questions.wanted_in_menus,
+    };
     let question = match &req.only {
-        None => Ok(questions.wanted.clone()),
-        Some(text) => Questions::only(uia, &questions.wanted, text),
+        None => Ok(question.clone()),
+        Some(text) => Questions::only(uia, question, text),
     };
     let Ok(question) = question else {
         return false;
@@ -359,7 +381,14 @@ unsafe fn ask(
             }
         };
         let nodes: Vec<ElementNode> = (0..count)
-            .filter_map(|n| describe(&all.GetElement(n).ok()?, req.hwnd))
+            .filter_map(|n| {
+                let el = all.GetElement(n).ok()?;
+                let node = describe(&el, req.hwnd)?;
+                let (x, y) = node.rect.center();
+                let seen = el.CachedIsOffscreen().is_ok_and(|off| !off.as_bool())
+                    || menus.iter().any(|menu| menu.contains(x, y));
+                seen.then_some(node)
+            })
             .collect();
         // One control with the right name is an answer.
         let ready = match req.only {

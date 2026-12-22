@@ -335,6 +335,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Automation opened it, closed it and mostly, but not always, opened it again.
   For a menu that Windows draws it pressed Alt and a letter for that, twice, so
   such a menu gets the mouse now.
+- All entries of an open menu are found in programs made with Windows Forms. All
+  but the first say that they are not on the screen.
 - `read` with `find` or `element_id` returns what the control says when it has
   no text document, for example a label. It tried to read the pixels, which
   fails for small letters.
