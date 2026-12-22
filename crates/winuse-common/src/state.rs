@@ -1342,5 +1342,18 @@ mod tests {
         let o = rt.observation_by_id("som-001").unwrap();
         assert_eq!(o.image_to_screen(-50, -20), (0, 0));
         assert_eq!(o.image_to_screen(99999, 99999), (1919, 1079));
+        // A pixel of a smaller picture stands for a block of the screen: its middle is meant.
+        let o = rt.observation_by_id("vis-002").unwrap();
+        assert_eq!(o.image_to_screen(0, 0), (0, 0));
+        assert_eq!(o.image_to_screen(1, 1), (2, 2));
+        assert_eq!(o.image_to_screen(1279, 719), (1919, 1079));
+        // Three pixels of an enlarged picture show one of the screen.
+        let mut large = (*o).clone();
+        large.capture_rect = Rect::new(300, 200, 400, 300);
+        (large.image_width, large.image_height) = (300, 300);
+        (large.scale_x, large.scale_y) = (1.0 / 3.0, 1.0 / 3.0);
+        for (x, on_screen) in [(0, 300), (2, 300), (3, 301), (299, 399)] {
+            assert_eq!(large.image_to_screen(x, 0), (on_screen, 200), "{x}");
+        }
     }
 }

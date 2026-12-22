@@ -85,6 +85,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recognition.
 - Typing at a point is refused when the control there cannot be read, because it
   may be a password field.
+- Coordinates from a screenshot that was scaled down hit the middle of what the
+  pixel stands for, no longer its corner.
 - The emergency-stop hotkey could fail while an action was running. The keyboard
   hook answered every key press of the person by releasing the modifier keys, and
   so took Ctrl and Alt out of Ctrl+Alt+F12.

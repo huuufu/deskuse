@@ -193,6 +193,9 @@ impl ObservationResult {
 
     /// Convert floating-point screenshot coordinates (x, y) back to physical desktop pixels
     /// with clamping inside `[0, image_width - 1]` x `[0, image_height - 1]`.
+    ///
+    /// A pixel of a picture that was scaled down stands for a block of the screen, and one of
+    /// an enlarged picture for a part of a pixel. The middle of it is what was meant.
     pub fn image_to_screen_f64(&self, x: f64, y: f64) -> (i32, i32) {
         let cx = if self.image_width > 0 {
             x.clamp(0.0, (self.image_width.saturating_sub(1)) as f64)
@@ -204,8 +207,8 @@ impl ObservationResult {
         } else {
             y
         };
-        let sx = self.capture_rect.left + (cx * self.scale_x).round() as i32;
-        let sy = self.capture_rect.top + (cy * self.scale_y).round() as i32;
+        let sx = self.capture_rect.left + ((cx + 0.5) * self.scale_x).floor() as i32;
+        let sy = self.capture_rect.top + ((cy + 0.5) * self.scale_y).floor() as i32;
         let clamped_sx = if self.capture_rect.is_valid() {
             sx.clamp(
                 self.capture_rect.left,
