@@ -18,16 +18,21 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use winuse_common::{Checked, ControlState, ElementNode, Rect};
 
+use super::circle::{go_downwards, LONGEST};
 use super::lists::{List, Rows};
 use super::parts::{find_all, remember_slow, Care, Part};
 use super::{Only, UiaCollectRequest, UiaCollectResponse};
 use crate::behind::is_held_by_a_dialog;
 use crate::dpi::{has_title_bar, is_window_answering, read_window_class, read_window_rect};
+use crate::hidden::has_stopped_drawing;
 use crate::observe::is_of_the_frame;
 use crate::page::is_page;
 
 /// How long the big question may take before the walk takes over.
 const BULK_LIMIT: Duration = Duration::from_millis(1_200);
+/// The same for a page. Nothing in its window can be asked by itself, and one with some ten
+/// thousand controls needs a second.
+const PAGE_LIMIT: Duration = Duration::from_millis(2_500);
 /// How long one part of a window that is taken apart may take.
 const PART_LIMIT: Duration = Duration::from_millis(600);
 /// The same for one that did not answer in time before: a few of its controls are better than
@@ -37,8 +42,11 @@ const SLOW_LIMIT: Duration = Duration::from_millis(300);
 const LIST_LIMIT: Duration = Duration::from_millis(900);
 /// Browsers and programs built on them prepare the tree of a page when somebody asks for the
 /// first time. So often, and so long each time, they are asked again until the page is there.
-pub(super) const BROWSER_TRIES: u32 = 6;
+pub(super) const BROWSER_TRIES: u32 = 12;
 pub(super) const BROWSER_NEEDS: Duration = Duration::from_millis(90);
+/// For so long after the first question the page may still come: a table with thousands of rows
+/// takes some seconds. What has none until then has no page.
+const PAGE_MAY_COME: Duration = Duration::from_secs(10);
 /// UI Automation takes no shorter limit than this.
 const SHORTEST_MS: u32 = 50;
 /// Longest text of a control that is passed on.
@@ -138,7 +146,7 @@ pub(super) struct Questions {
     /// The same, with the controls themselves.
     pub with_controls: IUIAutomationCacheRequest,
     /// On the screen, and either usable, a text, or a password field.
-    wanted: IUIAutomationCondition,
+    pub wanted: IUIAutomationCondition,
     /// The entries of menus, whatever they say about being on the screen.
     entries: IUIAutomationCondition,
     /// All that is wanted, and these entries.
@@ -295,23 +303,50 @@ impl Questions {
 
 thread_local! {
     /// Browser windows that were asked before.
-    static ASKED: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
+    static BROWSERS: RefCell<Vec<Browser>> = const { RefCell::new(Vec::new()) };
 }
 
-pub(super) fn is_new_browser_window(hwnd: isize) -> bool {
+struct Browser {
+    hwnd: isize,
+    since: Instant,
+    has_shown_a_page: bool,
+}
+
+impl Browser {
+    fn may_be_preparing(&self) -> bool {
+        !self.has_shown_a_page && self.since.elapsed() < PAGE_MAY_COME
+    }
+}
+
+/// Whether a window belongs to a browser that may still be preparing the tree of its page.
+pub(super) fn is_preparing_its_page(hwnd: isize) -> bool {
     // SAFETY: reads the class name of a window that may be gone.
     let class = unsafe { read_window_class(HWND(hwnd as *mut std::ffi::c_void)) };
     class.starts_with("Chrome_WidgetWin")
-        && ASKED.with_borrow_mut(|asked| {
-            let new = !asked.contains(&hwnd);
-            if new {
-                if asked.len() >= 64 {
-                    asked.remove(0);
-                }
-                asked.push(hwnd);
+        && BROWSERS.with_borrow_mut(|known| {
+            if let Some(browser) = known.iter().find(|browser| browser.hwnd == hwnd) {
+                return browser.may_be_preparing();
             }
-            new
+            if known.len() >= 64 {
+                known.remove(0);
+            }
+            known.push(Browser {
+                hwnd,
+                since: Instant::now(),
+                has_shown_a_page: false,
+            });
+            true
         })
+}
+
+/// The tree of the page is there, and nothing in this window is waited for any more.
+pub(super) fn has_shown_its_page(hwnd: isize) {
+    BROWSERS.with_borrow_mut(|known| {
+        let browser = known.iter_mut().find(|browser| browser.hwnd == hwnd);
+        if let Some(browser) = browser {
+            browser.has_shown_a_page = true;
+        }
+    });
 }
 
 /// The controls of the requested windows.
@@ -369,6 +404,12 @@ pub(super) unsafe fn collect(
         let look = questions.filter(|_| hwnd != 0);
         let look = look.map(|questions| Look::at(uia, questions, req, hwnd, deadline, cancel));
         let told_all = match look {
+            Some(Ok(look)) if found.picker.is_some() && is_page(hwnd) => {
+                look.look_downwards(&root, &mut found) || {
+                    found.elements.truncate(found.before);
+                    look.look_into(&root, &mut found)
+                }
+            }
             Some(Ok(look)) => look.look_into(&root, &mut found),
             Some(Err(_)) => false,
             None => walk(uia, root.clone(), hwnd, req, deadline, cancel, &mut found),
@@ -386,6 +427,10 @@ pub(super) unsafe fn collect(
         }
         leave_out_heads_of_rows(&mut found.elements, found.before);
         let told_nothing = told_all && found.elements.len() == found.before;
+        if hwnd != main && told_nothing && is_page(hwnd) {
+            let place = read_window_rect(HWND(hwnd as *mut std::ffi::c_void));
+            found.picker = Some((hwnd, place));
+        }
         if hwnd != main && told_nothing && has_nothing_in_it(uia, &root, hwnd) {
             let place = read_window_rect(HWND(hwnd as *mut std::ffi::c_void));
             found.silent.push((hwnd, place));
@@ -417,6 +462,9 @@ struct Found {
     asked: isize,
     /// Those before it that have nothing in them, with their places.
     silent: Vec<(isize, Rect)>,
+    /// The one of those before it that belongs to a browser and tells nothing, with its place:
+    /// the picker of a date or a colour.
+    picker: Option<(isize, Rect)>,
     /// So many of the elements were told by the windows before this one.
     before: usize,
     /// So many times something is said about what is in the windows, also by controls that are
@@ -439,6 +487,20 @@ impl Found {
     fn add_all(&mut self, nodes: impl IntoIterator<Item = ElementNode>, capture: Rect) {
         for node in nodes {
             self.add(node, capture);
+        }
+    }
+
+    /// The controls from `begin` on are those of the picker, whose window tells nothing. What is
+    /// sent to the page at their place does not reach them, and closes the picker.
+    fn put_into_picker(&mut self, begin: usize) {
+        let Some((picker, place)) = self.picker else {
+            return;
+        };
+        for control in &mut self.elements[begin..] {
+            let (x, y) = control.rect.center();
+            if place.contains(x, y) {
+                control.told_by = picker;
+            }
         }
     }
 
@@ -648,6 +710,8 @@ struct Look<'a> {
     menus: Vec<Rect>,
     deadline: Instant,
     cancel: &'a AtomicBool,
+    /// A browser has told what is around its page, and is still preparing the page itself.
+    misses_the_page: Cell<bool>,
 }
 
 impl<'a> Look<'a> {
@@ -683,6 +747,7 @@ impl<'a> Look<'a> {
             menus,
             deadline,
             cancel,
+            misses_the_page: Cell::new(false),
         })
     }
 
@@ -697,6 +762,27 @@ impl<'a> Look<'a> {
         self.ask_parts(root, found)
             .or_else(|| self.ask_parts(root, found))
             .unwrap_or(false)
+    }
+
+    /// The same for a browser with the picker of a date or a colour open. Nothing is found when it
+    /// takes too long.
+    unsafe fn look_downwards(&self, root: &IUIAutomationElement, found: &mut Found) -> bool {
+        self.questions.limit_until(self.deadline, PART_LIMIT);
+        let details = &self.questions.with_controls;
+        let started = Instant::now();
+        let is_too_late = || self.time_is_up() || started.elapsed() >= LONGEST;
+        let told = go_downwards(self.uia, root, details, &is_too_late);
+        if !told.complete {
+            return false;
+        }
+        for (n, control) in told.controls.iter().enumerate() {
+            let begin = found.elements.len();
+            found.add_all(self.described(control), self.req.capture_rect);
+            if told.is_in_a_picker(n) {
+                found.put_into_picker(begin);
+            }
+        }
+        told.complete
     }
 
     /// The same for each part of it. `None` when it was asked as a whole and did not answer.
@@ -728,7 +814,7 @@ impl<'a> Look<'a> {
                 Part::Whole(control, window) => match self.ask(&control, window) {
                     Some(nodes) => {
                         found.add_all(nodes, self.req.capture_rect);
-                        true
+                        !self.misses_the_page.get()
                     }
                     None if window == self.hwnd => return None,
                     None => false,
@@ -845,14 +931,19 @@ impl<'a> Look<'a> {
         // What floats above a window, the list of a field for example, comes from a browser that
         // has been asked before, or its window is asked next.
         let is_main = !self.req.popups.contains(&self.hwnd);
-        let mut tries = match is_whole_window && is_main && is_new_browser_window(window) {
+        // One that nobody can see prepares nothing.
+        let is_preparing = is_whole_window
+            && is_main
+            && is_preparing_its_page(window)
+            && !has_stopped_drawing(window);
+        let mut tries = match is_preparing {
             true => BROWSER_TRIES,
             false => 0,
         };
         loop {
             let left = self.deadline.saturating_duration_since(Instant::now());
             let most = match is_whole_window {
-                true => BULK_LIMIT,
+                true => bulk_limit(window),
                 false => PART_LIMIT,
             };
             self.questions.limit_until(self.deadline, most);
@@ -899,8 +990,20 @@ impl<'a> Look<'a> {
                 std::thread::sleep(BROWSER_NEEDS);
                 continue;
             }
+            if ready && self.req.only.is_none() {
+                has_shown_its_page(window);
+            }
+            self.misses_the_page.set(is_preparing && !ready);
             return Some(nodes);
         }
+    }
+}
+
+/// How long the question about everything in a window may take.
+fn bulk_limit(hwnd: isize) -> Duration {
+    match is_page(hwnd) {
+        true => PAGE_LIMIT,
+        false => BULK_LIMIT,
     }
 }
 
@@ -939,7 +1042,7 @@ pub(super) unsafe fn reveal(
     rows: Vec<ElementNode>,
     pick: &dyn Fn(&[ElementNode]) -> Option<usize>,
 ) -> windows::core::Result<Revealed> {
-    questions.limit(BULK_LIMIT);
+    questions.limit(bulk_limit(hwnd));
     let question = Questions::only(uia, &questions.out_of_sight, text)?;
     // This time the controls themselves are needed, not only what is known about them.
     let details = &questions.with_controls;
@@ -1587,6 +1690,42 @@ mod tests {
         let mut told = [button(MAIN, 0)];
         gray_out_what_is_held(&mut told, DIALOG, |window| window == MAIN);
         assert!(told[0].is_enabled);
+    }
+
+    /// A page with 3000 rows needed two seconds for its tree. The first look was over after one,
+    /// and all later ones took it for a browser without a page.
+    #[test]
+    fn a_page_may_come_some_seconds_after_the_first_question() {
+        let browser = |asked: Duration, has_shown_a_page: bool| Browser {
+            hwnd: 7,
+            since: Instant::now() - asked,
+            has_shown_a_page,
+        };
+        assert!(browser(Duration::from_secs(3), false).may_be_preparing());
+        assert!(!browser(Duration::from_secs(3), true).may_be_preparing());
+        assert!(!browser(PAGE_MAY_COME, false).may_be_preparing());
+    }
+
+    /// The channel of a colour was clicked in the page under the picker, which closed the picker.
+    #[test]
+    fn what_is_in_a_picker_is_reached_through_its_window() {
+        const PAGE: isize = 1;
+        const PICKER: isize = 2;
+        let screen = Rect::new(0, 0, 1920, 1080);
+        let field = |left: i32| node("Red", "Edit", Rect::new(left, 100, left + 40, 120));
+        let mut found = Found {
+            asked: PAGE,
+            picker: Some((PICKER, Rect::new(300, 50, 500, 250))),
+            ..Default::default()
+        };
+        // One of the page under the picker, one in the picker, and one that is told with it but
+        // stands somewhere else.
+        found.add_all([field(310)], screen);
+        let begin = found.elements.len();
+        found.add_all([field(400), field(700)], screen);
+        found.put_into_picker(begin);
+        let told_by: Vec<isize> = found.elements.iter().map(|el| el.told_by).collect();
+        assert_eq!(told_by, [PAGE, PICKER, PAGE]);
     }
 
     #[test]

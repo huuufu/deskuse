@@ -381,6 +381,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of sight is found by its name among all of them, and the list scrolls to it.
 - Of a text field with more than 200 characters `observe` tells the beginning. It
   looked like an empty one.
+- While the picker of a date or a colour is open in a browser, every control is
+  listed once, and what stands behind the field is listed at all. A click on
+  something in the picker goes to the picker and no longer to the page under it.
+- The first look at a page with thousands of rows has the page in it.
 - A command that had ended was looked after until DeskUse itself ended when its
   console took a moment longer: the handle was kept, and an emergency stop
   counted it as one more command that it had stopped.

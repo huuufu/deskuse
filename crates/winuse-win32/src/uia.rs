@@ -6,6 +6,8 @@ use parking_lot::Mutex;
 use winuse_common::{spawn_vital, ElementNode, Rect};
 
 #[cfg(windows)]
+mod circle;
+#[cfg(windows)]
 mod collect;
 #[cfg(windows)]
 mod fields;
@@ -133,6 +135,8 @@ use windows::Win32::UI::Accessibility::{
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
 
+#[cfg(windows)]
+use crate::hidden::has_stopped_drawing;
 #[cfg(windows)]
 use crate::page::{find_in_page, is_page, page_at, InPage, LOOKS_FOR};
 #[cfg(windows)]
@@ -2141,7 +2145,10 @@ unsafe fn read_window_impl(
         return Err("it cannot be told whether this is a password field".into());
     }
     let is_browser = is_page(hwnd);
-    let mut tries = match is_browser && collect::is_new_browser_window(hwnd) {
+    // One that nobody can see prepares nothing.
+    let is_preparing =
+        is_browser && collect::is_preparing_its_page(hwnd) && !has_stopped_drawing(hwnd);
+    let mut tries = match is_preparing {
         true => collect::BROWSER_TRIES,
         false => 0,
     };
@@ -2151,6 +2158,7 @@ unsafe fn read_window_impl(
         let (parts, controls) = texts_in(uia, questions, &root, whole).map_err(failed)?;
         let main = documents(&parts, whole, is_browser);
         if let Some(text) = first_text(&main, &controls, max_chars) {
+            collect::has_shown_its_page(hwnd);
             return Ok(WindowText {
                 document: Some(text),
                 ..WindowText::default()
@@ -2488,7 +2496,10 @@ unsafe fn password_rects_impl(
         .ok()?;
     // Without the rows of long lists: going through them would hold up the program, and there
     // are no fields in them. One that is open for editing is a window of its own.
-    let found = parts::find_all(uia, questions, hwnd, &condition, &questions.details).ok()?;
+    let found = match password_fields_around_a_picker(uia, questions, hwnd) {
+        Some(fields) => fields,
+        None => parts::find_all(uia, questions, hwnd, &condition, &questions.details).ok()?,
+    };
     let rects = found.iter().take(MAX_PASSWORD_RECTS).filter_map(|el| {
         let hidden = el.CachedIsOffscreen().is_ok_and(|off| off.as_bool());
         let at = el.CachedBoundingRectangle().ok()?;
@@ -2496,6 +2507,28 @@ unsafe fn password_rects_impl(
         (!hidden && rect.is_valid() && rect.intersects(&capture_rect)).then_some(rect)
     });
     Some(rects.collect())
+}
+
+/// The password fields of a browser with an open picker: the usual question does not find those
+/// that stand behind it. `None` when there is no picker, or not everything was told.
+#[cfg(windows)]
+unsafe fn password_fields_around_a_picker(
+    uia: &IUIAutomation,
+    questions: &collect::Questions,
+    hwnd: isize,
+) -> Option<Vec<IUIAutomationElement>> {
+    if !circle::has_open_picker(uia, questions, hwnd) {
+        return None;
+    }
+    let started = Instant::now();
+    let root = uia
+        .ElementFromHandle(HWND(hwnd as *mut std::ffi::c_void))
+        .ok()?;
+    let is_too_late = || started.elapsed() >= circle::LONGEST;
+    let mut told = circle::go_downwards(uia, &root, &questions.with_controls, &is_too_late);
+    told.controls
+        .retain(|el| el.CachedIsPassword().is_ok_and(|is| is.as_bool()));
+    told.complete.then_some(told.controls)
 }
 
 #[cfg(test)]

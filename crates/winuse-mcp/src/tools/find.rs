@@ -813,7 +813,8 @@ impl ToolRegistry {
             capture_rect: with_popups(window, &floating.open),
             max_elements: LOOKED_AT_MAX,
             max_depth: self.cfg.capture.uia_max_depth,
-            timeout_ms: 1_500,
+            // A page with some ten thousand controls needs longer than other windows.
+            timeout_ms: if is_page(window.hwnd) { 2_500 } else { 1_500 },
             only,
         };
         let found = tokio::task::spawn_blocking(move || collect_uia_elements(request)).await;
