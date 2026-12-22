@@ -11,10 +11,14 @@ use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex};
-use windows::Win32::Foundation::{BOOL, HANDLE, HWND, POINT};
-use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::Foundation::{CloseHandle, BOOL, HANDLE, HWND, POINT};
+use windows::Win32::Graphics::Dwm::{DwmFlush, DwmGetCompositionTimingInfo, DWM_TIMING_INFO};
+use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
-use windows::Win32::System::Threading::{CreateEventW, SetEvent};
+use windows::Win32::System::Threading::{
+    CreateEventW, CreateWaitableTimerExW, SetEvent, SetWaitableTimer,
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE, TIMER_ALL_ACCESS,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetCursorPos, GetSystemMetrics, MsgWaitForMultipleObjectsEx, PeekMessageW,
     SystemParametersInfoW, TranslateMessage, MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT,
@@ -40,6 +44,11 @@ const SLOW_FRAME: Duration = Duration::from_millis(50);
 /// connection transmits.
 const FRAME_LOCAL: Duration = Duration::from_millis(7);
 const FRAME_REMOTE: Duration = Duration::from_millis(33);
+/// Frame time when nothing says how often the display shows a picture.
+const FRAME_UNKNOWN: Duration = Duration::from_millis(16);
+/// The display takes what is there when it begins with a picture. A frame that comes this much
+/// later is sure to be in the next one, and never in the one before.
+const AFTER_THE_DISPLAY: Duration = Duration::from_millis(1);
 /// The monitors and the animation setting are read again after this long.
 const REFRESH_MS: f64 = 2_000.0;
 /// Windows and bitmaps are given back after this long without anything to show.
@@ -271,6 +280,7 @@ fn run(shared: &Arc<Shared>) {
         around.options.calm,
     );
     let mut windows = Windows::new(config.overlay.show_in_recordings);
+    let alarm = Alarm::new();
     let mut pace = Pace::Smooth;
     let mut frame_at = Instant::now();
     let mut rest = Rest::No;
@@ -353,7 +363,7 @@ fn run(shared: &Arc<Shared>) {
         *shared.covered.lock() = windows.covered();
 
         if pace == Pace::Smooth {
-            next_frame(&mut frame_at, around.remote);
+            next_frame(&mut frame_at, &alarm, around.remote);
         }
     }
 }
@@ -401,21 +411,98 @@ fn pump() {
     }
 }
 
-/// Wait for the display. `DwmFlush` returns after the next composition; when nothing is
-/// composed (a locked or disconnected session) it returns at once, and a timer takes over.
-fn next_frame(last: &mut Instant, remote: bool) {
-    // SAFETY: only waits.
-    let composed = unsafe { DwmFlush() }.is_ok();
-    let shortest = if remote {
-        FRAME_REMOTE
-    } else if composed {
-        FRAME_LOCAL
-    } else {
-        Duration::from_millis(16)
-    };
-    if let Some(rest) = shortest.checked_sub(last.elapsed()) {
-        std::thread::sleep(rest);
+/// Wakes this thread at an exact moment. The timeouts of Windows are up to 16 ms late.
+struct Alarm(Option<HANDLE>);
+
+impl Alarm {
+    fn new() -> Self {
+        // SAFETY: makes a timer without a name; it is closed when this is dropped.
+        let timer = unsafe {
+            CreateWaitableTimerExW(
+                None,
+                None,
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_ALL_ACCESS.0,
+            )
+        };
+        Self(timer.ok())
     }
+
+    /// Answer messages until then. Whoever asks Windows what is at a point of the screen waits
+    /// for each window that is drawn there, and the AI asks before every click.
+    fn answer_until(&self, then: Instant) {
+        loop {
+            let left = then.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            // Counted in steps of 100 ns; a time from now on is negative.
+            let due = -((left.as_nanos() / 100).max(1) as i64);
+            // SAFETY: the timer is this thread's own, and the time is read before the call ends.
+            let set = self.0.filter(|&timer| {
+                unsafe { SetWaitableTimer(timer, &due, 0, None, None, false) }.is_ok()
+            });
+            let timeout = match set {
+                Some(_) => INFINITE,
+                None => left.as_millis().max(1) as u32,
+            };
+            // SAFETY: only waits.
+            unsafe {
+                MsgWaitForMultipleObjectsEx(
+                    set.as_ref().map(std::slice::from_ref),
+                    timeout,
+                    QS_ALLINPUT,
+                    MWMO_INPUTAVAILABLE,
+                );
+            }
+            pump();
+        }
+    }
+}
+
+impl Drop for Alarm {
+    fn drop(&mut self) {
+        if let Some(timer) = self.0.take() {
+            // SAFETY: made in `new`, and not used any more.
+            unsafe {
+                let _ = CloseHandle(timer);
+            }
+        }
+    }
+}
+
+/// How long it is until the display begins with its next picture. `None` when nothing is shown,
+/// for example while the session is locked.
+fn next_picture() -> Option<Duration> {
+    let mut info = DWM_TIMING_INFO {
+        cbSize: std::mem::size_of::<DWM_TIMING_INFO>() as u32,
+        ..Default::default()
+    };
+    let (mut now, mut a_second) = (0, 0);
+    // SAFETY: fills in the structure and the numbers.
+    unsafe {
+        DwmGetCompositionTimingInfo(HWND::default(), &mut info).ok()?;
+        QueryPerformanceCounter(&mut now).ok()?;
+        QueryPerformanceFrequency(&mut a_second).ok()?;
+    }
+    let (period, last) = (info.qpcRefreshPeriod as i64, info.qpcVBlank as i64);
+    if period <= 0 || a_second <= 0 {
+        return None;
+    }
+    let left = period - (now - last).rem_euclid(period);
+    Some(Duration::from_secs_f64(left as f64 / a_second as f64))
+}
+
+/// Wait until it is time for the next frame.
+fn next_frame(last: &mut Instant, alarm: &Alarm, remote: bool) {
+    let next = match remote {
+        true => *last + FRAME_REMOTE,
+        false => {
+            let picture = next_picture().unwrap_or(FRAME_UNKNOWN);
+            (*last + FRAME_LOCAL).max(Instant::now() + picture + AFTER_THE_DISPLAY)
+        }
+    };
+    alarm.answer_until(next);
     *last = Instant::now();
 }
 
@@ -441,5 +528,75 @@ fn press(runtime: &RuntimeState, button: Button) {
                 _ => runtime.clear_user_yield(),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use windows::core::w;
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, SendMessageTimeoutW, HWND_MESSAGE, SMTO_ABORTIFHUNG,
+        WINDOW_EX_STYLE, WINDOW_STYLE, WM_NULL,
+    };
+
+    use super::*;
+
+    /// UI Automation asks each window at a point several times. When the pointer slept between
+    /// two of its frames, every click waited a tenth of a second for it.
+    #[test]
+    fn a_question_is_answered_between_two_frames() {
+        let (tell, told) = mpsc::channel();
+        let drawing = std::thread::spawn(move || {
+            // SAFETY: a window without a picture, made and destroyed on this thread.
+            let window = unsafe {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("STATIC"),
+                    None,
+                    WINDOW_STYLE(0),
+                    0,
+                    0,
+                    0,
+                    0,
+                    HWND_MESSAGE,
+                    None,
+                    None,
+                    None,
+                )
+            }
+            .unwrap();
+            tell.send(window.0 as isize).unwrap();
+            Alarm::new().answer_until(Instant::now() + Duration::from_secs(2));
+            // SAFETY: as above.
+            unsafe { DestroyWindow(window) }.unwrap();
+        });
+        let window = HWND(told.recv().unwrap() as *mut std::ffi::c_void);
+        let asked = Instant::now();
+        // SAFETY: a message that means nothing.
+        let answer = unsafe {
+            let (w, l) = (WPARAM(0), LPARAM(0));
+            SendMessageTimeoutW(window, WM_NULL, w, l, SMTO_ABORTIFHUNG, 5_000, None)
+        };
+        assert_ne!(answer.0, 0);
+        assert!(asked.elapsed() < Duration::from_secs(1));
+        drawing.join().unwrap();
+    }
+
+    /// With the ordinary timeouts these frames would take more than twice as long.
+    #[test]
+    fn frames_come_on_time() {
+        let alarm = Alarm::new();
+        let start = Instant::now();
+        let mut last = start;
+        for _ in 0..20 {
+            last += Duration::from_millis(7);
+            alarm.answer_until(last);
+        }
+        let took = start.elapsed();
+        assert!(took >= Duration::from_millis(140), "{took:?}");
+        assert!(took < Duration::from_millis(280), "{took:?}");
     }
 }
