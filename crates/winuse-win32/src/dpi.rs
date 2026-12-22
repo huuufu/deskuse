@@ -39,8 +39,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
     GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, IsWindowVisible,
     IsZoomed, MoveWindow, PostMessageW, SendMessageTimeoutW, SetForegroundWindow, SetWindowPos,
-    ShowWindowAsync, WindowFromPoint, GA_ROOT, GA_ROOTOWNER, GWL_EXSTYLE, GWL_STYLE, GW_OWNER,
-    HWND_TOP, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+    ShowWindow, ShowWindowAsync, WindowFromPoint, GA_ROOT, GA_ROOTOWNER, GWL_EXSTYLE, GWL_STYLE,
+    GW_OWNER, HWND_TOP, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
     SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOSIZE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, WM_CLOSE, WM_NULL, WS_CAPTION,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
@@ -1333,15 +1333,88 @@ pub fn control_window(
             "close" => PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok(),
             "move_resize" => {
                 let cur = read_window_rect(hwnd);
-                let nx = x.unwrap_or(cur.left);
-                let ny = y.unwrap_or(cur.top);
-                let nw = width.unwrap_or(cur.width()).max(80);
-                let nh = height.unwrap_or(cur.height()).max(60);
-                MoveWindow(hwnd, nx, ny, nw, nh, true).is_ok()
+                let left = x.unwrap_or(cur.left);
+                let top = y.unwrap_or(cur.top);
+                let right = left + width.unwrap_or(cur.width()).max(80);
+                let bottom = top + height.unwrap_or(cur.height()).max(60);
+                place_window(hwnd, Rect::new(left, top, right, bottom))
             }
-            _ => false,
+            _ => {
+                let monitors = list_monitors();
+                let on = monitor_index_for_hwnd(hwnd_val) as usize;
+                let place = tile(action, read_window_rect(hwnd), on, &monitors);
+                place.is_some_and(|place| place_window(hwnd, place))
+            }
         }
     }
+}
+
+/// Names of the places a window can be put in, for `window_control`.
+pub const WINDOW_PLACES: [&str; 10] = [
+    "left_half",
+    "right_half",
+    "top_half",
+    "bottom_half",
+    "top_left",
+    "top_right",
+    "bottom_left",
+    "bottom_right",
+    "center",
+    "next_monitor",
+];
+
+/// Where a window goes that is put in a place by name. `on` is the monitor it is on now.
+/// `None` for a name that is not one of [`WINDOW_PLACES`].
+fn tile(name: &str, window: Rect, on: usize, monitors: &[MonitorInfo]) -> Option<Rect> {
+    let here = monitors.get(on).or_else(|| monitors.first())?.work_rect;
+    let (cx, cy) = here.center();
+    let mut place = here;
+    match name {
+        "left_half" => place.right = cx,
+        "right_half" => place.left = cx,
+        "top_half" => place.bottom = cy,
+        "bottom_half" => place.top = cy,
+        "top_left" => (place.right, place.bottom) = (cx, cy),
+        "top_right" => (place.left, place.bottom) = (cx, cy),
+        "bottom_left" => (place.right, place.top) = (cx, cy),
+        "bottom_right" => (place.left, place.top) = (cx, cy),
+        "center" | "next_monitor" => {
+            if name == "next_monitor" {
+                let there = &monitors[(on + 1) % monitors.len()];
+                place = there.work_rect;
+            }
+            let (x, y) = place.center();
+            let width = window.width().min(place.width());
+            let height = window.height().min(place.height());
+            let (left, top) = (x - width / 2, y - height / 2);
+            place = Rect::new(left, top, left + width, top + height);
+        }
+        _ => return None,
+    }
+    Some(place)
+}
+
+/// Move a window so that what can be seen of it fills `place`. Around a window there is an
+/// invisible border, which the mouse can grab; it is left out of account here, so windows
+/// that are put side by side touch each other.
+#[cfg(windows)]
+unsafe fn place_window(hwnd: HWND, place: Rect) -> bool {
+    if IsHungAppWindow(hwnd).as_bool() {
+        return false;
+    }
+    if IsZoomed(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+        let _ = ShowWindow(hwnd, SW_RESTORE);
+    }
+    let mut outer = RECT::default();
+    if GetWindowRect(hwnd, &mut outer).is_err() {
+        return false;
+    }
+    let seen = read_window_rect(hwnd);
+    let left = place.left - (seen.left - outer.left);
+    let top = place.top - (seen.top - outer.top);
+    let right = place.right + (outer.right - seen.right);
+    let bottom = place.bottom + (outer.bottom - seen.bottom);
+    MoveWindow(hwnd, left, top, right - left, bottom - top, true).is_ok()
 }
 
 #[cfg(not(windows))]
@@ -1402,6 +1475,35 @@ unsafe fn read_window_rect(hwnd: HWND) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_is_put_in_a_place_by_name() {
+        let monitor = |left: i32, width: i32, height: i32| MonitorInfo {
+            rect: Rect::new(left, 0, left + width, height),
+            work_rect: Rect::new(left, 0, left + width, height - 48),
+            ..MonitorInfo::default()
+        };
+        let monitors = [monitor(0, 1920, 1080), monitor(1920, 1280, 720)];
+        let window = Rect::new(300, 200, 1100, 800);
+        let at = |name: &str, on: usize| tile(name, window, on, &monitors);
+        assert_eq!(at("left_half", 0), Some(Rect::new(0, 0, 960, 1032)));
+        assert_eq!(at("right_half", 0), Some(Rect::new(960, 0, 1920, 1032)));
+        assert_eq!(at("bottom_left", 1), Some(Rect::new(1920, 336, 2560, 672)));
+        assert_eq!(at("center", 0), Some(Rect::new(560, 216, 1360, 816)));
+        // The next monitor is lower than the window with its taskbar left out? It fits.
+        assert_eq!(at("next_monitor", 0), Some(Rect::new(2160, 36, 2960, 636)));
+        assert_eq!(at("next_monitor", 1), at("center", 0));
+        assert_eq!(at("somewhere", 0), None);
+        for name in WINDOW_PLACES {
+            assert!(at(name, 0).is_some_and(|r| r.is_valid()), "{name}");
+        }
+        // A window larger than the monitor is made to fit.
+        let huge = Rect::new(0, 0, 4000, 3000);
+        assert_eq!(
+            tile("center", huge, 0, &monitors),
+            Some(monitors[0].work_rect)
+        );
+    }
 
     fn mk_win(hwnd: isize, title: &str, proc_name: &str, minimized: bool) -> WindowInfo {
         WindowInfo {

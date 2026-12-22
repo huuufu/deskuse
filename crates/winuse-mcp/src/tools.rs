@@ -35,11 +35,11 @@ use winuse_win32::{
     find_window_candidates_hiding_titles, find_window_candidates_in_list, floating_popups,
     get_foreground_window_info, get_root_owner_window_hwnd, get_root_window_hwnd, get_window_info,
     is_ai_host_browser_window, is_hwnd_owned_by_or_same, is_point_on_any_monitor, is_window_busy,
-    is_window_same_app_foreground, list_monitors, monitor_index_for_hwnd, observe_place,
-    read_place, uia_element_at_point_checked, uia_focused_element_checked, uia_read_text,
-    uia_scroll_into_view, virtual_screen_rect, wait_for_change, wait_until_settled, watch_from_now,
-    window_from_point, ChordActivation, Patience, PointProbe, ProbeError, Settled, TextLine,
-    TextOf, UiaCollectRequest,
+    is_window_same_app_foreground, list_monitors, list_windows, monitor_index_for_hwnd,
+    observe_place, read_place, uia_element_at_point_checked, uia_focused_element_checked,
+    uia_read_text, uia_scroll_into_view, virtual_screen_rect, wait_for_change, wait_until_settled,
+    watch_from_now, window_from_point, ChordActivation, Patience, PointProbe, ProbeError, Settled,
+    TextLine, TextOf, UiaCollectRequest, WINDOW_PLACES,
 };
 
 mod aim;
@@ -48,6 +48,7 @@ mod chrome_ext;
 mod desktop;
 mod find;
 mod live;
+mod programs;
 mod read;
 mod schema;
 mod trace;
@@ -572,7 +573,7 @@ impl ToolRegistry {
                     obj.insert("action".into(), wa);
                 } else {
                     return Err(WinUseError::InvalidParams(
-                        "window_control requires 'window_action' (one of: focus, minimize, maximize, restore, close, move_resize, lock_target, unlock_target)".into(),
+                        "window_control requires 'window_action' (one of: focus, minimize, maximize, restore, close, move_resize, left_half, right_half, top_half, bottom_half, top_left, top_right, bottom_left, bottom_right, center, next_monitor, lock_target, unlock_target)".into(),
                     ));
                 }
             } else if mapped == "desktop_clipboard" {
@@ -1865,22 +1866,6 @@ mod tests {
                 resumes_after_idle_sec: None
             }]
         );
-    }
-
-    #[test]
-    fn a_launched_program_is_shown_by_its_plain_name() {
-        for (target, shown) in [
-            ("notepad", "notepad"),
-            (r"C:\Program Files\App\App.EXE", "App"),
-            (r#""C:\Tools\run.cmd""#, "run.cmd"),
-            ("https://user:secret@example.com/a?token=1", "example.com"),
-            ("https://example.com?token=1", "example.com"),
-            ("ms-settings:display", "ms-settings:display"),
-            (".exe", ".exe"),
-            ("\u{8bb0}\u{4e8b}\u{672c}", "\u{8bb0}\u{4e8b}\u{672c}"),
-        ] {
-            assert_eq!(launch_name(target), shown, "{target}");
-        }
     }
 
     /// The description of the unified tool said "zero internal confirmation dialogs" in every

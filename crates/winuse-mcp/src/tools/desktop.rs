@@ -1,5 +1,5 @@
 //! The actions on the desktop: look, click, type, press keys, scroll, drag, and work with
-//! windows, programs and the clipboard.
+//! windows and the clipboard.
 //!
 //! What they have in common comes first: who is in control, which window is meant, what is
 //! really under a point, and the picture that answers an action.
@@ -1726,89 +1726,6 @@ impl ToolRegistry {
         Ok((content, out.detail, risk))
     }
 
-    /// Start a program or open a file or an address.
-    pub(super) async fn launch_app(&self, args: &Value) -> WinUseResult<Done> {
-        self.runtime.ensure_can_act()?;
-        let target = args
-            .get("target")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| WinUseError::InvalidParams("missing 'target'".into()))?;
-        let cli_args: Vec<String> = args
-            .get("args")
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let shown =
-            Shown::start_named(&self.runtime, LiveAction::Launch, Some(launch_name(target)));
-        let reason = args
-            .get("reason")
-            .and_then(|v| v.as_str())
-            .unwrap_or("launch app");
-        let decision = self.policy.evaluate_launch_app_with_args(target, &cli_args);
-        let launch_summary = if cli_args.is_empty() {
-            format!("launch '{target}'")
-        } else {
-            let redacted_args = self.policy.redact_text(&cli_args.join(" "));
-            format!("launch '{}' {}", target, approval_text(&redacted_args).0)
-        };
-        let risk = self
-            .enforce_policy(
-                decision,
-                "desktop_launch_app",
-                &launch_summary,
-                reason,
-                None,
-            )
-            .await?;
-        self.runtime.ensure_can_act()?;
-        // Bind EVERY script interpreter, direct script/executable file, non-whitelisted
-        // executable (e.g. `ffmpeg`/`curl`), or whitelisted launcher invoked with risky
-        // executable/script/loopback arguments into a kill-on-close Job Object so BOTH
-        // EmergencyStopped and HumanTakeover terminate them immediately. Only benign
-        // whitelisted GUI apps (e.g. Notepad/Excel opening a document) and standard web
-        // URLs stay outside Job tracking so user apps are never unexpectedly closed.
-        let should_track_job = should_track_launch_in_job(&self.policy, target, &cli_args);
-        let out = self
-            .isolation
-            .active()
-            .launch_app(target, &cli_args, should_track_job)
-            .await?;
-        if should_track_job {
-            if let Some(pid) = out.spawned_pid {
-                let _ = self.shell.track_launched_pid(pid, &launch_summary);
-                match self.runtime.state() {
-                    EngineState::EmergencyStopped => {
-                        self.shell.kill_all_sessions().await;
-                        return Err(WinUseError::EmergencyStopped);
-                    }
-                    EngineState::HumanTakeover => {
-                        self.shell.kill_all_sessions().await;
-                        return Err(WinUseError::HumanTakeoverActive);
-                    }
-                    _ => {}
-                }
-            }
-        }
-        let content = self
-            .finalize_gui_result(
-                args,
-                json!({ "ok": true, "method": out.method, "detail": out.detail }),
-                None,
-                None,
-                Some(Patience::AfterClick),
-                args.get("return_screenshot")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false),
-            )
-            .await;
-        shown.done();
-        Ok((content, out.detail, risk))
-    }
-
     /// Read or write the clipboard.
     pub(super) async fn clipboard(&self, args: &Value) -> WinUseResult<Done> {
         // The schema requires `action` and allows only "read" and "write". A missing
@@ -1995,25 +1912,4 @@ pub(super) fn observe_capture_hwnd(
     locked_hwnd: Option<isize>,
 ) -> Option<isize> {
     explicit_hwnd.or(locked_hwnd)
-}
-
-/// What the person sees of a launch target: the site of a web address, or the name of the
-/// program or file without its folder and without `.exe`.
-pub(super) fn launch_name(target: &str) -> &str {
-    let target = target.trim().trim_matches('"');
-    if let Some((_, rest)) = target.split_once("://") {
-        let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-        return host.rsplit('@').next().unwrap_or(host);
-    }
-    let file = target.rsplit(['\\', '/']).next().unwrap_or(target);
-    match file.len().checked_sub(4) {
-        Some(stem)
-            if stem > 0
-                && file.is_char_boundary(stem)
-                && file[stem..].eq_ignore_ascii_case(".exe") =>
-        {
-            &file[..stem]
-        }
-        _ => file,
-    }
 }

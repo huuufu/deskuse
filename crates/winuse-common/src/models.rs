@@ -89,7 +89,7 @@ impl Rect {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MonitorInfo {
     pub index: usize,
     pub name: String,

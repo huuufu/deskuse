@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `zoom` returns a small part of the screen enlarged, for what is too small to
   read in a screenshot. Coordinates in that picture can be used in the next
   call.
+- `window_control` puts a window into a half or a quarter of the screen, in the
+  middle, or on the next monitor.
 - Live overlay: while the AI works, DeskUse draws a pointer of its own that flies
   to where the AI acts, with a soft light around it and the words "Controlling
   the pointer". Clicks, drags, scrolling, typing and shortcuts each have their
@@ -93,6 +95,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   character.
 - A `wait` that ends without what it waited for fails with `TIMEOUT`, so a batch
   stops there. It used to answer `matched: false` and to count as a success.
+- `launch_app` waits for the window of the program, at most five seconds, and
+  returns its handle and a screenshot. `timeout_ms` changes the wait.
+- `move_resize` places the visible edges of a window. The invisible border
+  around it used to count, so two windows next to each other had a gap.
 - `control_guard.enable_amber_border` now switches the lit screen edges. The old
   border was on the main screen only, and so late that short actions ended before
   it appeared.

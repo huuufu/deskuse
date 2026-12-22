@@ -30,6 +30,21 @@ pub(super) fn approval_mode_description(cfg: &AppConfig) -> &'static str {
     }
 }
 
+/// What a window can be made to do.
+fn window_actions() -> Vec<&'static str> {
+    let mut all = vec![
+        "focus",
+        "minimize",
+        "maximize",
+        "restore",
+        "close",
+        "move_resize",
+    ];
+    all.extend(WINDOW_PLACES);
+    all.extend(["lock_target", "unlock_target"]);
+    all
+}
+
 /// Kinds of control a call can ask for. More names are understood, these are enough.
 const ROLES: [&str; 11] = [
     "button", "link", "field", "checkbox", "radio", "combobox", "tab", "menuitem", "item",
@@ -235,7 +250,7 @@ Key rules for reliable GUI control: \
             "duration_ms": { "type": "integer", "minimum": DRAG_DURATION_MS_MIN, "maximum": DRAG_DURATION_MS_MAX },
             "width": { "type": "integer" },
             "height": { "type": "integer" },
-            "window_action": { "type": "string", "enum": ["focus", "minimize", "maximize", "restore", "close", "move_resize", "lock_target", "unlock_target"] },
+            "window_action": { "type": "string", "enum": window_actions() },
             "clipboard_action": { "type": "string", "enum": ["read", "write"] },
             "target": { "type": "string" },
             "args": { "type": "array", "items": { "type": "string" } },
@@ -325,7 +340,7 @@ Key rules for reliable GUI control: \
             "duration_ms": { "type": "integer", "minimum": DRAG_DURATION_MS_MIN, "maximum": DRAG_DURATION_MS_MAX, "default": DRAG_DURATION_MS_DEFAULT, "description": "Drag duration in ms; values outside the range are clamped." },
             "width": { "type": "integer" },
             "height": { "type": "integer" },
-            "window_action": { "type": "string", "enum": ["focus", "minimize", "maximize", "restore", "close", "move_resize", "lock_target", "unlock_target"] },
+            "window_action": { "type": "string", "enum": window_actions() },
             "clipboard_action": { "type": "string", "enum": ["read", "write"], "description": "For clipboard: read or write. When omitted, the call writes if text is given and reads otherwise." },
             "target": { "type": "string", "description": "App name, executable path, or https:// URL for launch_app." },
             "args": { "type": "array", "items": { "type": "string" } },
@@ -339,7 +354,7 @@ Key rules for reliable GUI control: \
             "wait_for_window_title": { "type": "string", "description": "For wait: until a window with this in its title is open." },
             "until": { "type": "string", "enum": ["change", "rest"], "description": "For wait: until something on the screen changes, or until nothing does any more." },
             "gone": { "type": "boolean", "default": false, "description": "For wait: until what find or wait_for_window_title names is no longer there." },
-            "timeout_ms": { "type": "integer", "description": "For wait: give up with TIMEOUT after this (default 8000, at most 30000). For shell_start: how long to wait for output." },
+            "timeout_ms": { "type": "integer", "description": "For wait: give up with TIMEOUT after this (default 8000, at most 30000). For launch_app: how long to wait for its window (default 5000). For shell_start: how long to wait for output." },
             "region": { "type": "array", "items": { "type": "number" }, "description": "For zoom: [left, top, right, bottom] in the pixels of the last picture." },
             "selection": { "type": "boolean", "default": false, "description": "For read: only what is selected in the control with the keyboard focus." },
             "mode": { "type": "string", "enum": ["host", "vdesktop", "sandbox", "hyperv"] },
@@ -508,8 +523,12 @@ pub(super) fn build_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
             "button": { "type": "string", "enum": ["left", "right", "middle"], "default": "left" },
             "duration_ms": { "type": "integer", "minimum": DRAG_DURATION_MS_MIN, "maximum": DRAG_DURATION_MS_MAX, "default": DRAG_DURATION_MS_DEFAULT, "description": "Drag duration in ms; values outside the range are clamped." }
         }), window_args(), modifier_args(), answer_args()], &[]), false, false),
-        tool_def("desktop_window_control", "Control a window by hwnd or target_window: focus, minimize, maximize, restore, close, move_resize, lock_target, unlock_target.", json!({"type":"object","properties":{"hwnd":{"type":"integer"},"target_window":{"type":"string"},"action":{"type":"string","enum":["focus","minimize","maximize","restore","close","move_resize","lock_target","unlock_target"]},"x":{"type":"integer"},"y":{"type":"integer"},"width":{"type":"integer"},"height":{"type":"integer"},"return_screenshot":{"type":"boolean"},"wait_after_ms":{"type":"integer"},"reason":{"type":"string"}},"required":["action"],"additionalProperties":false}), false, false),
-        tool_def("desktop_launch_app", "Launch a Windows app (MSIX-safe de-elevated launch via explorer.exe when needed) or open an https:// URL.", json!({"type":"object","properties":{"target":{"type":"string"},"args":{"type":"array","items":{"type":"string"}},"return_screenshot":{"type":"boolean","default":false},"wait_after_ms":{"type":"integer"},"reason":{"type":"string"}},"required":["target"],"additionalProperties":false}), false, false),
+        tool_def("desktop_window_control", "Control a window by hwnd or target_window: focus, minimize, maximize, restore, close, move_resize, put it into a half or a quarter of the screen, in the middle or on the next monitor, lock_target, unlock_target.", json!({"type":"object","properties":{"hwnd":{"type":"integer"},"target_window":{"type":"string"},"action":{"type":"string","enum":window_actions()},"x":{"type":"integer"},"y":{"type":"integer"},"width":{"type":"integer"},"height":{"type":"integer"},"return_screenshot":{"type":"boolean"},"wait_after_ms":{"type":"integer"},"reason":{"type":"string"}},"required":["action"],"additionalProperties":false}), false, false),
+        tool_def("desktop_launch_app", "Launch a Windows app (MSIX-safe de-elevated launch via explorer.exe when needed) or open an https:// URL. Waits for its window and returns it with a screenshot.", takes(&[json!({
+            "target": { "type": "string" },
+            "args": { "type": "array", "items": { "type": "string" } },
+            "timeout_ms": { "type": "integer", "default": 5000, "maximum": 30000, "description": "How long to wait for the window; 0 returns at once." }
+        }), answer_args()], &["target"]), false, false),
         tool_def("desktop_clipboard", "Read (PII-redacted) or write text to the Windows clipboard.", json!({"type":"object","properties":{"action":{"type":"string","enum":["read","write"]},"text":{"type":"string"},"reason":{"type":"string"}},"required":["action"],"additionalProperties":false}), false, false),
         tool_def("desktop_wait", "Wait until something is there (find), until a window is open (wait_for_window_title), until the screen changes or is at rest (until), or for a fixed time (ms). With gone, until it is no longer there. Ends with TIMEOUT when it does not happen.", takes(&[target_args(), window_args(), json!({
             "wait_for_window_title": { "type": "string" },
