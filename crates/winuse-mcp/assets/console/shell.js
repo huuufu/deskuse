@@ -22,6 +22,7 @@ function applyRoute() {
   view = route.view;
   viewDetail = route.detail;
   if (changed) {
+    settle(press, press.at);
     app.dataset.view = view;
     for (const node of document.querySelectorAll('[data-view-id]')) show(node, node.dataset.viewId === view);
     for (const link of document.querySelectorAll('[data-nav]')) {

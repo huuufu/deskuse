@@ -1040,6 +1040,45 @@ mod tests {
         assert!(function_of(api, "getJson").contains("AbortSignal.timeout(ANSWER_MS)"));
     }
 
+    /// The answer to a click often comes before the second half of a double click, and that half
+    /// met what was in the place of the button by then: "Add" added DeskUse to a client and took
+    /// it out again, and two clicks on Pause let the AI go on.
+    #[test]
+    fn one_press_has_one_effect() {
+        let core = console_js("core.js");
+        let guard = core
+            .split("document.addEventListener('click', (e) => {")
+            .nth(1)
+            .expect("the guard");
+        // It hears of a click before anything else does.
+        let end = guard.split("\n}").nth(1).unwrap();
+        assert!(end.starts_with(", true);"), "{end}");
+        assert!(guard.contains("Date.now() < press.until && !node.matches(HOLDS_BACK)"));
+        // What holds the AI back always works at once.
+        for button in ["#btnPause", "#btnStop", "[data-decision=\"deny\"]"] {
+            let line = core.lines().find(|l| l.starts_with("const HOLDS_BACK = "));
+            assert!(line.unwrap().contains(button), "{button}");
+        }
+        let post = function_of(console_js("api.js"), "post");
+        let busy = "getAttribute('aria-busy') === 'true' && !busyBtn.matches(HOLDS_BACK)";
+        assert!(post.find(busy).unwrap() < post.find("await fetch(").unwrap());
+        assert_eq!(post.matches("settle(own);").count(), 2);
+        // Nor does it reach another view, or what was under a dialog.
+        assert!(
+            function_of(console_js("shell.js"), "applyRoute").contains("settle(press, press.at);")
+        );
+        assert!(function_of(console_js("main.js"), "wire")
+            .contains("'close', () => settle(press, press.at)"));
+        // Whatever changes something goes that way. The other one is the sign-in.
+        let requests = CONSOLE_JS
+            .iter()
+            .map(|(_, s)| s.matches("method: 'POST'").count());
+        assert_eq!(requests.sum::<usize>(), 2);
+        // The focus does not go to the button that undoes it either.
+        assert!(function_of(console_js("connect.js"), "clientRow").contains("dataset.focus"));
+        assert!(function_of(console_js("live.js"), "syncList").contains("[data-focus]"));
+    }
+
     /// The body of a function at the top level of a script.
     fn function_of<'a>(script: &'a str, name: &str) -> &'a str {
         script

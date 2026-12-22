@@ -108,7 +108,10 @@ function wire() {
   $('paletteInput').addEventListener('input', renderPalette);
   $('paletteInput').addEventListener('keydown', paletteKeys);
   document.addEventListener('keydown', onKey);
-  for (const dlg of document.querySelectorAll('dialog')) dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close('cancel'); }); // click on the backdrop
+  for (const dlg of document.querySelectorAll('dialog')) {
+    dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close('cancel'); }); // click on the backdrop
+    dlg.addEventListener('close', () => settle(press, press.at));
+  }
   addEventListener('hashchange', () => { chosenByPerson = chosenByPerson || firstViewDone; applyRoute(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadPictures(); soon(renderAll); beat(); } });
 }

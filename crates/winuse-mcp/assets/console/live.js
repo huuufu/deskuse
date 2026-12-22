@@ -1,6 +1,7 @@
 // ---------------------------------------------------------------- lists that change in place
 // Brings the children of a list in line with its items: rows are kept by key, so focus, scroll
-// position and running animations survive, and a row is written again only when it changed.
+// position and running animations survive, and a row is written again only when it changed. A
+// row whose button undoes what was just done says with data-focus where the focus goes instead.
 function syncList(list, items, keyOf, stampOf, build) {
   const known = list.rowsByKey || (list.rowsByKey = new Map());
   const seen = new Set();
@@ -19,7 +20,7 @@ function syncList(list, items, keyOf, stampOf, build) {
         const focused = row.contains(document.activeElement);
         if (anchor === row) anchor = next;
         row.replaceWith(next);
-        if (focused) { const f = next.matches('button') ? next : next.querySelector('button'); if (f) f.focus({ preventScroll: true }); }
+        if (focused) { const f = next.matches('button') ? next : next.querySelector('[data-focus]') || next.querySelector('button'); if (f) f.focus({ preventScroll: true }); }
       }
       known.set(key, next);
       row = next;

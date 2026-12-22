@@ -36,10 +36,16 @@ async function getJson(path) {
 }
 // POST to a local control endpoint. Returns the answer, or null when it did not work; the
 // person has been told then. An answer that says what was wrong with each part of the request
-// ("errors") is for the caller to show where it belongs.
+// ("errors") is for the caller to show where it belongs. A button that waits for its answer
+// sends no second request; that is null as well, and there is nothing to tell.
 async function post(path, body, busyBtn) {
   if (!getToken()) { showLock(); return null; }
-  if (busyBtn) busyBtn.setAttribute('aria-busy', 'true');
+  const own = press;
+  if (busyBtn) {
+    if (busyBtn.getAttribute('aria-busy') === 'true' && !busyBtn.matches(HOLDS_BACK)) return null;
+    busyBtn.setAttribute('aria-busy', 'true');
+    settle(own);
+  }
   let answer = null;
   let failure = 'web.toast.failed';
   try {
@@ -58,7 +64,7 @@ async function post(path, body, busyBtn) {
   } catch (e) {
     failure = e.name === 'TimeoutError' ? 'web.toast.no_answer' : 'web.lock.err_unreachable';
   } finally {
-    if (busyBtn) busyBtn.removeAttribute('aria-busy');
+    if (busyBtn) { busyBtn.removeAttribute('aria-busy'); settle(own); }
   }
   if (!answer) toast(failure, 'error');
   await refreshStatus();

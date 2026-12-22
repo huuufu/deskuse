@@ -193,6 +193,8 @@ function clientRow(c) {
   const mark = el('span', 'kind-ico');
   mark.appendChild(icon(c.state === 'added' ? 'i-check' : 'i-terminal'));
   const text = el('span', 'grant-text');
+  text.tabIndex = -1;
+  text.dataset.focus = '';
   const state = { not_added: t('web.clients.none'), added: t(clientsNew.has(c.id) ? 'web.clients.restart' : 'web.clients.added'), other: t('web.clients.other', { command: visible(c.command || '') }), unreadable: t('web.clients.unreadable') }[c.state] || '';
   const about = el('span', 'small muted', clientErrors.get(c.id) || state);
   about.title = c.file || '';

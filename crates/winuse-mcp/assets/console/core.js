@@ -91,6 +91,36 @@ function soon(work) {
   if (document.hidden) setTimeout(run, 250); else requestAnimationFrame(run);
 }
 
+// ---------------------------------------------------------------- one press, one effect
+// What a press leads to is often there before the second half of a double click, and then
+// something else is in that place: the button that undoes it, another view, what was under a
+// dialog. For a moment a click there still belongs to the first one and does nothing. So does a
+// second Enter on the same button, and a held Enter is one press. What holds the AI back is
+// never held back itself.
+const SETTLE_MS = 800;
+const HOLDS_BACK = '#btnPause, #btnStop, [data-decision="deny"]';
+const SAME_PLACE_PX = 24;
+let press = { node: null, x: 0, y: 0, at: 0, until: 0 }; // the last click that did something
+// An answer can come long after the click, and changes the page then. A view or a dialog that
+// the click itself has opened or closed is there at once.
+function settle(one, since) {
+  one.until = Math.max(one.until, (since === undefined ? Date.now() : since) + SETTLE_MS);
+}
+document.addEventListener('click', (e) => {
+  const node = e.target.closest('button') || e.target;
+  // A click that comes from a key has no place.
+  const again = e.detail ? Math.hypot(e.clientX - press.x, e.clientY - press.y) < SAME_PLACE_PX : node === press.node;
+  if (again && Date.now() < press.until && !node.matches(HOLDS_BACK)) {
+    e.preventDefault();
+    e.stopPropagation();
+    return;
+  }
+  press = { node: node, x: e.clientX, y: e.clientY, at: Date.now(), until: 0 };
+}, true);
+document.addEventListener('keydown', (e) => {
+  if (e.repeat && e.key === 'Enter' && e.target.closest('button, input')) e.preventDefault();
+}, true);
+
 // ---------------------------------------------------------------- numbers and times
 // Locale-aware, without catalog keys.
 const fmtCache = {};
@@ -190,6 +220,7 @@ function confirmFirst(title, text, okText, onYes) {
   setText($('confirmText'), text);
   setText($('confirmOk'), okText);
   dlg.returnValue = 'cancel';
+  settle(press, press.at);
   dlg.onclose = () => {
     const yes = dlg.returnValue === 'ok';
     dlg.returnValue = 'cancel';
