@@ -1,11 +1,16 @@
 // ---------------------------------------------------------------- recipes: steps that the AI has kept
-let recipes = null;
+// An agent on this PC has a DeskUse of its own. When it keeps a recipe, no event comes here, so
+// the list is read again while it is open.
+const RECIPES_EVERY_MS = 3000;
+let recipes = null; // null: not known
+let recipesAt = 0; // when they were asked for
 const openRecipes = new Set();
 
 async function loadRecipes() {
+  recipesAt = Date.now();
   try {
     const d = await getJson('/api/local/recipes');
-    recipes = (d && d.recipes) || [];
+    if (d) recipes = d.recipes || [];
   } catch (_) {}
   renderRecipes();
 }
@@ -58,8 +63,7 @@ function recipeCard(r, old) {
   });
   head.setAttribute('aria-expanded', open ? 'true' : 'false');
   head.setAttribute('aria-controls', id);
-  const about = [r.target_window, stepsText(r.steps.length), agoText(r.age_sec)].filter(Boolean).join(' · ');
-  head.append(icon('i-chev', 'icon recipe-chev'), el('b', '', visible(r.name)), el('span', 'muted', visible(about)));
+  head.append(icon('i-chev', 'icon recipe-chev'), el('b', '', visible(r.name)), el('span', 'muted'));
 
   const run = el('form', 'recipe-run');
   li.inputs = r.values.map((name) => {
@@ -99,11 +103,13 @@ function recipeCard(r, old) {
   li.append(top, more);
   return li;
 }
-function renderRecipes(force) {
+function renderRecipes() {
   if (view !== 'recipes' || !recipes) return;
-  // While a value is typed in, the row stays as it is.
-  syncList($('recipeList'), recipes, (r) => r.name, (r) => r.text + (force ? Math.random() : ''), recipeCard);
-  show($('recipeList'), recipes.length > 0);
+  const list = $('recipeList');
+  // While a value is typed in, the row stays as it is. Only its age goes on.
+  syncList(list, recipes, (r) => r.name, (r) => r.text, recipeCard);
+  for (const r of recipes) setText(list.rowsByKey.get(r.name).querySelector('.recipe-head .muted'), visible([r.target_window, stepsText(r.steps.length), agoText(r.age_sec)].filter(Boolean).join(' · ')));
+  show(list, recipes.length > 0);
   show($('recipesNone'), !recipes.length);
 }
 // The text goes along: what runs is what the person has read, or nothing.

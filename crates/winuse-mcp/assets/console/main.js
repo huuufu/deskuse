@@ -15,6 +15,14 @@ function renderAll() {
   if (view === 'settings') renderSettingsStatic();
   if (view === 'diagnostics') renderDiagnostics();
   firstView();
+  if (viewIsEmpty) { viewIsEmpty = false; onView(true); }
+}
+// The person comes back to the page. What they, or an agent, have done meanwhile makes no event
+// here when it was done without this server.
+function lookAgain() {
+  if (document.hidden) return;
+  if (view === 'recipes') loadRecipes();
+  if (view === 'connect') loadClients();
 }
 // The page opens on Connect until a client has been here, and on Live after that. An address
 // with a view in it, or a person who has gone somewhere, decides instead.
@@ -113,7 +121,8 @@ function wire() {
     dlg.addEventListener('close', () => settle(press, press.at));
   }
   addEventListener('hashchange', () => { chosenByPerson = chosenByPerson || firstViewDone; applyRoute(); });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadPictures(); soon(renderAll); beat(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadPictures(); soon(renderAll); beat(); lookAgain(); } });
+  addEventListener('focus', lookAgain);
 }
 // Language switched in the browser: static texts were applied again by i18n.js already; redo
 // everything these scripts wrote from catalog keys.

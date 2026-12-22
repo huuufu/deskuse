@@ -1193,6 +1193,33 @@ mod tests {
         assert_eq!(actions.matches("S.clientSeen = true").count(), 3);
     }
 
+    /// An agent on this PC has a DeskUse of its own, and what it keeps makes no event here.
+    #[test]
+    fn an_open_list_of_recipes_is_read_again() {
+        let main = console_js("main.js");
+        let again = function_of(main, "lookAgain");
+        assert!(again.contains("if (view === 'recipes') loadRecipes();"));
+        assert!(main.contains("addEventListener('focus', lookAgain);"));
+        assert!(main.contains("beat(); lookAgain(); }"));
+        let beat = function_of(console_js("shell.js"), "beat");
+        assert!(beat.contains("recipesAt >= RECIPES_EVERY_MS) loadRecipes();"));
+        // The age is written again, and the card with what is typed into it stays.
+        let render = function_of(console_js("recipes.js"), "renderRecipes");
+        assert!(render.contains("(r) => r.text, recipeCard);"));
+        assert!(render.contains("agoText(r.age_sec)"));
+    }
+
+    /// What a view asks for without a key it asks for again when there is one.
+    #[test]
+    fn an_unlocked_view_is_loaded_again() {
+        let get = function_of(console_js("api.js"), "getJson");
+        let no_key = get.find("if (!getToken()) return null;").unwrap();
+        assert!(no_key < get.find("await fetch(").unwrap());
+        assert!(function_of(console_js("shell.js"), "showLock").contains("viewIsEmpty = true;"));
+        let loads = "if (viewIsEmpty) { viewIsEmpty = false; onView(true); }";
+        assert!(function_of(console_js("main.js"), "renderAll").contains(loads));
+    }
+
     /// The body of a function at the top level of a script.
     fn function_of<'a>(script: &'a str, name: &str) -> &'a str {
         script

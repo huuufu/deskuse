@@ -30,6 +30,7 @@ function lockedOut() {
 // GET a JSON document. null when it is not there (an older server); throws when the server
 // cannot be reached.
 async function getJson(path) {
+  if (!getToken()) return null; // nobody has signed in yet
   const r = await fetch(path, { headers: authHeaders(), signal: AbortSignal.timeout(ANSWER_MS) });
   if (r.status === 403) { lockedOut(); return null; }
   if (!r.ok) return null;

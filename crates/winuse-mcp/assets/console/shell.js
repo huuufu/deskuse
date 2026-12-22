@@ -39,9 +39,11 @@ function renderViewTitle() {
 
 // ---------------------------------------------------------------- lock screen
 let lockErrKey = '';
+let viewIsEmpty = false; // the view was opened, or emptied, without a key
 // errKey: optional catalog key of the message shown on the lock screen.
 function showLock(errKey) {
   lockErrKey = errKey || lockErrKey;
+  viewIsEmpty = true;
   disconnect();
   root.classList.remove('has-session');
   app.inert = true;
@@ -193,6 +195,7 @@ function beat() {
   else if (shownState === 'ai') wait = S.now && !S.now.over ? 300 : 1000;
   else if (view === 'live' && S.frames.length && now - S.frames[S.frames.length - 1].at < 60000) wait = 1000;
   else if (view === 'connect' || view === 'diagnostics') wait = 1000;
+  else if (view === 'recipes') wait = RECIPES_EVERY_MS;
   beatTimer = setTimeout(() => {
     // The server says something every 15 seconds at least. A stream that is silent for longer
     // is dead, for example after the PC was asleep.
@@ -202,6 +205,7 @@ function beat() {
     if (S.approvals.length) tickApprovals();
     if (view === 'connect') { renderPairTtl(); renderWaiting(); }
     if (view === 'diagnostics') tickDiagnostics();
+    if (view === 'recipes' && Date.now() - recipesAt >= RECIPES_EVERY_MS) loadRecipes();
     if (S.running.size) tickRunning();
   }, wait);
 }
