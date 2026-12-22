@@ -68,7 +68,7 @@ fn surroundings(place: Rect, monitor: Rect) -> Option<Rect> {
 
 impl ToolRegistry {
     /// These two look at the desktop of this PC with its own means.
-    fn only_on_this_desktop(&self, action: &str) -> WinUseResult<()> {
+    pub(super) fn only_on_this_desktop(&self, action: &str) -> WinUseResult<()> {
         if self.is_host_desktop() {
             return Ok(());
         }
@@ -79,7 +79,7 @@ impl ToolRegistry {
 
     /// Where a call points, without touching anything: no window is brought to the front, and
     /// nothing is scrolled. The control is `None` for a mere place.
-    async fn place_of(
+    pub(super) async fn place_of(
         &self,
         spot: &Spot<'_>,
         window: Option<&WindowInfo>,

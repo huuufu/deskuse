@@ -331,10 +331,12 @@
   "tray.menu.autostart": "登录 Windows 时启动",
   "tray.menu.exit": "退出 DeskUse",
 
+  "overlay.here": "看这里",
   "overlay.pointer": "正在操控鼠标指针",
   "overlay.typing": "正在输入文字",
   "overlay.status.notice": "AI：{text}",
   "overlay.status.thinking": "等待 AI 的下一步",
+  "overlay.status.point": "正在给你指位置",
   "overlay.status.resumed": "已恢复 AI 控制",
   "overlay.status.look": "正在查看屏幕",
   "overlay.status.click": "正在点击",

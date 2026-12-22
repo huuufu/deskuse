@@ -21,6 +21,7 @@ fn activity(locale: Locale, activity: &Activity) -> String {
     let (action, name) = match activity {
         Activity::Thinking => return locale.t("overlay.status.thinking").to_string(),
         Activity::Resumed => return locale.t("overlay.status.resumed").to_string(),
+        Activity::Pointing => return locale.t("overlay.status.point").to_string(),
         // Whose words these are is always said: nobody may take them for DeskUse's own.
         Activity::Notice { text, .. } => {
             return locale.tf("overlay.status.notice", &[("text", text)])
@@ -47,12 +48,15 @@ fn activity(locale: Locale, activity: &Activity) -> String {
 }
 
 /// The words next to the pointer; `None` for a key chord, which is drawn as keys.
-pub(crate) fn label(locale: Locale, text: &LabelText) -> Option<&'static str> {
-    match text {
-        LabelText::Pointer => Some(locale.t("overlay.pointer")),
-        LabelText::Typing => Some(locale.t("overlay.typing")),
-        LabelText::Keys(_) => None,
-    }
+pub(crate) fn label(locale: Locale, text: &LabelText) -> Option<String> {
+    let words = match text {
+        LabelText::Pointer => locale.t("overlay.pointer"),
+        LabelText::Typing => locale.t("overlay.typing"),
+        LabelText::Here(None) => locale.t("overlay.here"),
+        LabelText::Here(Some(text)) => text,
+        LabelText::Keys(_) => return None,
+    };
+    Some(words.to_string())
 }
 
 #[cfg(test)]
@@ -87,10 +91,13 @@ mod tests {
                     }
                 }
             }
-            for other in [Activity::Thinking, Activity::Resumed] {
+            for other in [Activity::Thinking, Activity::Resumed, Activity::Pointing] {
                 assert!(!activity(locale, &other).is_empty());
             }
             assert!(label(locale, &LabelText::Pointer).is_some_and(|t| !t.is_empty()));
+            assert!(label(locale, &LabelText::Here(None)).is_some_and(|t| !t.is_empty()));
+            let own = label(locale, &LabelText::Here(Some("Click here".into())));
+            assert_eq!(own.as_deref(), Some("Click here"));
             assert!(label(locale, &LabelText::Keys("Ctrl + F".into())).is_none());
         }
     }

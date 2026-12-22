@@ -54,6 +54,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is a gap that `values` fills. `status` lists the recipes. Steps that hold only
   for one screenshot, numbers and coordinates, are refused, and so are texts
   that look like a secret.
+- `point` shows the person where something is: the drawn pointer goes there and
+  a frame marks it, with a few words of the AI. Nothing is clicked or moved, so
+  it also works while the AI may only look.
 - Live overlay: while the AI works, DeskUse draws a pointer of its own that flies
   to where the AI acts, with a soft light around it and the words "Controlling
   the pointer". Clicks, drags, scrolling, typing and shortcuts each have their
@@ -124,8 +127,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returns its handle and a screenshot. `timeout_ms` changes the wait.
 - `move_resize` places the visible edges of a window. The invisible border
   around it used to count, so two windows next to each other had a gap.
-- `--full-tools` lists 40 tools: `desktop_find`, `desktop_move`, `desktop_read`,
-  `desktop_zoom` and `desktop_notify` are new.
+- `--full-tools` lists 41 tools: `desktop_find`, `desktop_move`, `desktop_read`,
+  `desktop_zoom`, `desktop_point` and `desktop_notify` are new.
 - The default of `max_actions_per_minute` is 300 instead of 120. It is there to
   stop a model that runs in circles, and batches of 50 steps reach 120 in normal
   work. A `policy.yaml` that already exists keeps its number.

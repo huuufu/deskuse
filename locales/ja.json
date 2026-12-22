@@ -331,10 +331,12 @@
   "tray.menu.autostart": "Windows へのサインイン時に起動",
   "tray.menu.exit": "DeskUse を終了",
 
+  "overlay.here": "ここです",
   "overlay.pointer": "マウスポインターを操作中",
   "overlay.typing": "文字を入力中",
   "overlay.status.notice": "AI：{text}",
   "overlay.status.thinking": "AI の次の操作を待っています",
+  "overlay.status.point": "場所を示しています",
   "overlay.status.resumed": "AI 制御を再開しました",
   "overlay.status.look": "画面を確認しています",
   "overlay.status.click": "クリックしています",

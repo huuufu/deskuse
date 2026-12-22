@@ -323,6 +323,11 @@ impl RuntimeState {
         self.live.subscribe()
     }
 
+    /// Whether something is drawn on this desktop at all.
+    pub fn has_live_overlay(&self) -> bool {
+        self.live.has_sink()
+    }
+
     /// Install the overlay's queue. `sink` runs on the thread that sends the cue, so it must
     /// return at once. False when one is already installed.
     pub fn install_live_sink(&self, sink: impl Fn(&LiveCue) + Send + Sync + 'static) -> bool {

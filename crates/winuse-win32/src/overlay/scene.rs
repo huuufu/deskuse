@@ -98,6 +98,8 @@ pub(crate) enum Activity {
         level: NoticeLevel,
         text: String,
     },
+    /// It shows the person where something is.
+    Pointing,
 }
 
 /// The words next to the drawn pointer.
@@ -106,6 +108,8 @@ pub(crate) enum LabelText {
     Pointer,
     Typing,
     Keys(String),
+    /// Here is what the person looks for, with the words of the AI if it has any.
+    Here(Option<String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -268,6 +272,8 @@ pub(crate) struct Scene {
     target_alpha: Fade,
     /// When the frame around the target starts to go.
     target_until: f64,
+    /// What is pointed out stays until then.
+    hold_until: f64,
     edges: Fade,
     status_alpha: Fade,
 }
@@ -298,6 +304,7 @@ impl Scene {
             target: None,
             target_alpha: Fade::at(0.0),
             target_until: f64::MAX,
+            hold_until: f64::MIN,
             edges: Fade::at(0.0),
             status_alpha: Fade::at(0.0),
         }
@@ -337,6 +344,22 @@ impl Scene {
             }
             // The person is in control: what an interrupted action still reports is not shown.
             _ if !matches!(self.mode, Mode::Working | Mode::Approval) => {}
+            LiveCue::Point {
+                point,
+                target,
+                text,
+                duration_ms,
+            } => {
+                self.touch(now);
+                self.busy = false;
+                self.acted = false;
+                self.activity = Activity::Pointing;
+                self.fly_to((point.0 as f32, point.1 as f32), now, mouse);
+                self.say(LabelText::Here(text.clone()), now);
+                self.hold_until = now + *duration_ms as f64;
+                self.frame_target(*target, now);
+                self.target_until = self.hold_until;
+            }
             LiveCue::Aim {
                 action,
                 point,
@@ -345,6 +368,7 @@ impl Scene {
             } => {
                 self.touch(now);
                 self.busy = true;
+                self.hold_until = f64::MIN;
                 self.activity = Activity::Doing {
                     action: *action,
                     name: name.clone(),
@@ -361,17 +385,7 @@ impl Scene {
                     | LiveAction::Drag => self.say(LabelText::Pointer, now),
                     _ => {}
                 }
-                match target {
-                    Some(rect) if rect.is_valid() => {
-                        if self.target != Some(*rect) {
-                            self.target = Some(*rect);
-                            self.target_alpha = Fade::at(0.0);
-                        }
-                        self.target_alpha.go(1.0, 110.0, now);
-                        self.target_until = f64::MAX;
-                    }
-                    _ => self.target_alpha.go(0.0, 160.0, now),
-                }
+                self.frame_target(*target, now);
             }
             LiveCue::Press {
                 point,
@@ -477,6 +491,16 @@ impl Scene {
         }
     }
 
+    /// How long the pill stays while the person is in control.
+    fn shown_ms(&self) -> f64 {
+        match self.mode {
+            Mode::HandedOver if self.asks() => ASKED_MS,
+            Mode::HandedOver => HANDED_OVER_MS,
+            Mode::Stopped => STOPPED_MS,
+            _ => PAUSED_MS,
+        }
+    }
+
     /// The AI has handed control over and said what for.
     fn asks(&self) -> bool {
         self.mode == Mode::HandedOver && matches!(self.activity, Activity::Notice { .. })
@@ -491,6 +515,21 @@ impl Scene {
         self.touched = now;
         if self.mode == Mode::Approval {
             self.set_mode(Mode::Working, now);
+        }
+    }
+
+    /// Put the frame around `target`, or take it away.
+    fn frame_target(&mut self, target: Option<Rect>, now: f64) {
+        match target {
+            Some(rect) if rect.is_valid() => {
+                if self.target != Some(rect) {
+                    self.target = Some(rect);
+                    self.target_alpha = Fade::at(0.0);
+                }
+                self.target_alpha.go(1.0, 110.0, now);
+                self.target_until = f64::MAX;
+            }
+            _ => self.target_alpha.go(0.0, 160.0, now),
         }
     }
 
@@ -528,8 +567,11 @@ impl Scene {
         self.wheel = self.wheel.filter(|(_, _, at)| now - at < WHEEL_MS);
         let working = matches!(self.mode, Mode::Working | Mode::Approval);
         let quiet = now - self.touched;
-        let lit =
-            working && (self.busy || self.mode == Mode::Approval || quiet < self.options.linger_ms);
+        let lit = working
+            && (self.busy
+                || self.mode == Mode::Approval
+                || now < self.hold_until
+                || quiet < self.options.linger_ms);
 
         self.time_fades(now, lit, quiet);
         let shown = self.options.pointer;
@@ -574,7 +616,7 @@ impl Scene {
                 (_, false) => 0.45,
             };
             self.edges.go(level, 240.0, now);
-            if !self.busy && quiet > LABEL_REST_MS {
+            if !self.busy && quiet > LABEL_REST_MS && now >= self.hold_until {
                 self.label_alpha.go(0.0, 240.0, now);
             }
         }
@@ -583,6 +625,7 @@ impl Scene {
         }
         if !self.busy && self.mode == Mode::Working {
             let keep = match self.activity {
+                Activity::Pointing => self.hold_until - self.touched,
                 Activity::Notice { .. } => NOTICE_MS,
                 Activity::Resumed => 1_200.0,
                 _ => THINKING_AFTER_MS,
@@ -594,10 +637,7 @@ impl Scene {
         let shown_for = now - self.mode_since;
         let status = match self.mode {
             Mode::Working | Mode::Approval => lit,
-            Mode::Paused => shown_for < PAUSED_MS,
-            Mode::HandedOver if self.asks() => shown_for < ASKED_MS,
-            Mode::HandedOver => shown_for < HANDED_OVER_MS,
-            Mode::Stopped => shown_for < STOPPED_MS,
+            _ => shown_for < self.shown_ms(),
         };
         let (to, length) = if status { (1.0, 180.0) } else { (0.0, 320.0) };
         self.status_alpha.go(to, length, now);
@@ -749,7 +789,8 @@ impl Scene {
         let flying = pointer
             .as_ref()
             .is_some_and(|p| (p.x, p.y) != self.goal || (self.size.value - 1.0).abs() > 0.004);
-        let framed = self.target_alpha.target() > 0.0 && self.target_until < f64::MAX;
+        // The frame goes soon: that moment must not be missed.
+        let framed = self.target_alpha.target() > 0.0 && self.target_until - now < 400.0;
         if flying
             || framed
             || self.track.as_ref().is_some_and(|t| !t.over(now))
@@ -773,10 +814,9 @@ impl Scene {
         // The next moment at which something starts to fade.
         let next = match self.mode {
             Mode::Working | Mode::Approval if self.busy => self.touched + LOST_ACTION_MS,
+            Mode::Working | Mode::Approval if now < self.hold_until => self.hold_until - 399.0,
             Mode::Working | Mode::Approval => self.touched + self.options.linger_ms,
-            Mode::Paused => self.mode_since + PAUSED_MS,
-            Mode::HandedOver => self.mode_since + HANDED_OVER_MS,
-            Mode::Stopped => self.mode_since + STOPPED_MS,
+            _ => self.mode_since + self.shown_ms(),
         };
         Pace::Rest(Some(next + 1.0))
     }
@@ -828,6 +868,72 @@ mod tests {
             frame = scene.frame(now, None);
         }
         frame
+    }
+
+    /// Pointing something out: the frame and the words stay for the time that was asked for,
+    /// also when that is longer than everything else stays, and nothing looks like an action.
+    #[test]
+    fn what_is_pointed_out_stays_and_then_goes() {
+        let mut scene = Scene::new(Options {
+            linger_ms: 2_000.0,
+            ..Options::default()
+        });
+        let cue = LiveCue::Point {
+            point: (600, 400),
+            target: Some(Rect::new(560, 388, 640, 412)),
+            text: Some("Click here to export".into()),
+            duration_ms: 6_000,
+        };
+        scene.handle(&cue, 0.0, MOUSE);
+        scene.frame(1.0, None);
+        for at in [300.0, 3_000.0, 5_500.0] {
+            let f = scene.frame(at, None);
+            assert!(f.target.is_some_and(|t| t.alpha > 0.9), "{at}");
+            let words = LabelText::Here(Some("Click here to export".into()));
+            assert_eq!(f.label.unwrap().text, words, "{at}");
+            assert_eq!(f.status.unwrap().activity, Activity::Pointing, "{at}");
+            assert!(f.presses.iter().all(Option::is_none));
+        }
+        // Nothing is drawn again and again meanwhile, and the end is not missed.
+        let calm = scene.frame(5_550.0, None).pace;
+        assert!(matches!(calm, Pace::Slow | Pace::Rest(Some(_))), "{calm:?}");
+        let mut now = 5_550.0;
+        while now < 7_500.0 {
+            now += 16.0;
+            scene.frame(now, None);
+        }
+        let f = scene.frame(now, None);
+        assert!(f.target.is_none() && f.label.is_none() && f.status.is_none());
+        assert_eq!(f.pace, Pace::Rest(None));
+    }
+
+    /// The person is asked to do something and takes a while. The pill waits for them without
+    /// drawing itself over and over.
+    #[test]
+    fn a_request_stays_on_the_screen_and_costs_nothing() {
+        let mut scene = Scene::new(Options::default());
+        let state = LiveCue::State {
+            state: EngineState::HumanTakeover,
+            resumes_after_idle_sec: None,
+        };
+        scene.handle(&state, 0.0, MOUSE);
+        let ask = LiveCue::Notice {
+            level: NoticeLevel::Attention,
+            text: "Please sign in".into(),
+        };
+        scene.handle(&ask, 1.0, MOUSE);
+        for at in [1_000.0, 60_000.0, 300_000.0] {
+            for more in 0..40 {
+                scene.frame(at + f64::from(more) * 16.0, None);
+            }
+            let f = scene.frame(at + 700.0, None);
+            assert!(f.status.is_some_and(|s| s.alpha > 0.9), "{at}");
+            assert!(
+                matches!(f.pace, Pace::Rest(Some(t)) if t > at + 700.0),
+                "{:?}",
+                f.pace
+            );
+        }
     }
 
     #[test]

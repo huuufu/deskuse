@@ -1,7 +1,8 @@
 //! What the AI says to the person at the PC, and what it asks them to do.
 
-use winuse_common::{live_notice, LiveCue, NoticeLevel};
+use winuse_common::{live_name, live_notice, LiveCue, NoticeLevel};
 
+use super::aim::Spot;
 use super::desktop::Done;
 use super::*;
 
@@ -31,6 +32,38 @@ impl ToolRegistry {
         Ok((
             vec![text_content(json!({ "ok": true }))],
             summary,
+            RiskLevel::L0ReadOnly,
+        ))
+    }
+
+    /// Show the person where something is: the drawn pointer goes there and a frame marks it.
+    /// Nothing is touched, and no window comes to the front.
+    pub(super) async fn point(&self, args: &Value) -> WinUseResult<Done> {
+        const SECONDS: std::ops::RangeInclusive<u64> = 1..=30;
+        self.only_on_this_desktop("point")?;
+        if !self.runtime.has_live_overlay() {
+            return Err(WinUseError::NotSupported(
+                "The live overlay is off, so nothing can be shown. Describe the place instead."
+                    .into(),
+            ));
+        }
+        let asked = self.window_of_call(args).await?;
+        let place = self.place_of(&Spot::of(args)?, asked.as_ref()).await?;
+        let place = place.ok_or_else(|| {
+            WinUseError::InvalidParams("point needs 'find', 'element_id' or (x, y)".into())
+        })?;
+        let seconds = args.get("seconds").and_then(Value::as_u64).unwrap_or(8);
+        let seconds = seconds.clamp(*SECONDS.start(), *SECONDS.end());
+        let text = args.get("text").and_then(Value::as_str);
+        self.runtime.cue(LiveCue::Point {
+            point: place.center(),
+            target: Some(place).filter(|p| p.width() > 1),
+            text: text.and_then(live_name),
+            duration_ms: seconds * 1_000,
+        });
+        Ok((
+            vec![text_content(json!({ "ok": true, "shown_sec": seconds }))],
+            "pointed something out to the person".into(),
             RiskLevel::L0ReadOnly,
         ))
     }

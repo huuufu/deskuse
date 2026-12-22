@@ -751,6 +751,7 @@ impl ToolRegistry {
             "desktop_read" => self.read(args).await,
             "desktop_zoom" => self.zoom(args).await,
             "desktop_notify" => self.notify(args),
+            "desktop_point" => self.point(args).await,
             "desktop_switch_mode" => {
                 let mode_str = args
                     .get("mode")
@@ -1623,6 +1624,7 @@ fn needs_gui_lock(mapped_tool: &str) -> bool {
             | "desktop_find"
             | "desktop_read"
             | "desktop_zoom"
+            | "desktop_point"
             // Not an input action itself, but it decides where the next ones go and which
             // window checks they get: it must never change under a GUI action that has
             // passed its checks and not acted yet (for example while it waits for approval).
@@ -1797,6 +1799,7 @@ fn map_unified_action_name(action: &str) -> &str {
         "read" | "read_text" | "get_text" | "desktop_read" => "desktop_read",
         "zoom" | "desktop_zoom" => "desktop_zoom",
         "notify" | "say" | "desktop_notify" => "desktop_notify",
+        "point" | "show" | "desktop_point" => "desktop_point",
         "switch_mode" | "desktop_switch_mode" => "desktop_switch_mode",
         "request_human" | "desktop_request_human" => "desktop_request_human",
         "shell" | "run" | "cmd" | "powershell" | "shell_start" => "shell_start",
@@ -1998,7 +2001,7 @@ mod tests {
             compact_tool_mode: false,
             ..Default::default()
         });
-        assert_eq!(defs.len(), 40);
+        assert_eq!(defs.len(), 41);
         let banned = [
             "high-speed",
             "ripgrep-speed",
@@ -2161,7 +2164,7 @@ mod tests {
             compact_tool_mode: false,
             ..on.clone()
         });
-        assert_eq!(full.len(), 40 + chrome_ext::CHROME_ACTIONS.len());
+        assert_eq!(full.len(), 41 + chrome_ext::CHROME_ACTIONS.len());
         for d in full
             .iter()
             .filter(|d| d["name"].as_str().unwrap_or("").starts_with("chrome_"))
@@ -2204,7 +2207,7 @@ mod tests {
             compact_tool_mode: false,
             ..on.clone()
         });
-        assert_eq!(full.len(), 40 + chrome_ext::CHROME_ACTIONS.len() - 1);
+        assert_eq!(full.len(), 41 + chrome_ext::CHROME_ACTIONS.len() - 1);
 
         let mut no_files = on.clone();
         no_files.system_tools.chrome_allow_javascript = true;

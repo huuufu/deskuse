@@ -303,7 +303,7 @@ impl Stage {
             (_, Some(words)) => {
                 let mask = self
                     .text
-                    .line(face, words, 12.5 * s, Weight::Semibold, 420.0 * s);
+                    .line(face, &words, 12.5 * s, Weight::Semibold, 420.0 * s);
                 let pieces = vec![
                     Piece::Live(pulse),
                     Piece::Gap(8.0),
@@ -313,7 +313,7 @@ impl Stage {
                         color: PAPER,
                     },
                 ];
-                (pieces, 11.0, words.to_string())
+                (pieces, 11.0, words)
             }
             _ => return false,
         };

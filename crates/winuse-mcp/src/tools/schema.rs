@@ -113,7 +113,7 @@ fn hold_arg() -> Value {
 }
 
 pub(super) fn winuse_super_tool_def(cfg: &AppConfig) -> Value {
-    let mut groups = vec!["GUI Computer Use (observe/find/focus_window/click/move/type/hotkey/scroll/drag/window_control/launch_app/clipboard/wait/read/zoom/notify/batch)"];
+    let mut groups = vec!["GUI Computer Use (observe/find/focus_window/click/move/type/hotkey/scroll/drag/window_control/launch_app/clipboard/wait/read/zoom/point/notify/batch)"];
     let mut allowed_actions: Vec<&'static str> = vec![
         "observe",
         "list_windows",
@@ -131,6 +131,7 @@ pub(super) fn winuse_super_tool_def(cfg: &AppConfig) -> Value {
         "wait",
         "read",
         "zoom",
+        "point",
         "notify",
         "batch",
         "status",
@@ -329,7 +330,7 @@ Key rules for reliable GUI control: \
             "prefer_cursorless": { "type": "boolean", "default": true },
             "modifiers": { "type": "array", "items": { "type": "string" }, "description": "Keys held during click, scroll and drag: ctrl, shift, alt, win." },
             "hold_ms": { "type": "integer", "minimum": 0, "maximum": HOLD_MS_MAX, "description": "For click and hotkey: hold the button or the keys this long." },
-            "text": { "type": "string", "description": "Unicode text to type, to write to the clipboard, or to show to the person (notify)." },
+            "text": { "type": "string", "description": "Unicode text to type, to write to the clipboard, or to show to the person (notify, point)." },
             "clear_first": { "type": "boolean", "default": false, "description": "For type: replace what is in the field. Otherwise the text is added at the end." },
             "press_enter": { "type": "boolean", "default": false },
             "keys": { "type": "array", "items": { "type": "string" }, "description": "Shortcut keys, e.g. ['ctrl','f'] or ['enter']." },
@@ -352,6 +353,7 @@ Key rules for reliable GUI control: \
             "height": { "type": "integer" },
             "window_action": { "type": "string", "enum": window_actions() },
             "clipboard_action": { "type": "string", "enum": ["read", "write"], "description": "For clipboard: read or write. When omitted, the call writes if text or paths is given and reads otherwise. Reading also returns the names of copied files and a copied picture." },
+            "seconds": { "type": "integer", "minimum": 1, "maximum": 30, "description": "For point: how long it stays (default 8)." },
             "target": { "type": "string", "description": "App name, executable path, or https:// URL for launch_app." },
             "args": { "type": "array", "items": { "type": "string" } },
             "monitor_index": { "type": "integer", "default": 0, "description": "For observe without hwnd: the monitor to capture (see status for the monitor list)." },
@@ -492,7 +494,7 @@ pub(super) fn build_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
 
     let mut defs = vec![
         winuse_super_tool_def(cfg),
-        // 19 GUI Computer Use tools
+        // 20 GUI Computer Use tools
         tool_def("desktop_status", "Inspect DeskUse engine state, isolation backends, monitor topology, capture timings, and recent actions.", json!({"type":"object","properties":{"recent_limit":{"type":"integer","minimum":1,"maximum":STATUS_RECENT_ACTIONS_MAX,"default":STATUS_RECENT_ACTIONS_DEFAULT,"description":"How many of the most recent actions to return."}}}), true, false),
         tool_def("desktop_list_windows", "List visible top-level windows with hwnd, title, process name, bounding rect, and responsiveness.", json!({"type":"object","properties":{"filter":{"type":"string","description":"Optional case-insensitive substring: only windows whose title or process name contains it are listed."}}}), true, false),
         tool_def("desktop_observe", "Screen/window capture (including popup/dropdown overlays) + UIA controls + optional offline WinRT OCR + PII redaction + Set-of-Mark numbered screenshot. Captures the whole monitor selected by monitor_index unless hwnd is given or a window is pinned with lock_target; target_window only brings that window to the foreground before the capture.", json!({"type":"object","properties":{"hwnd":{"type":"integer","description":"Capture only this window."},"target_window":{"type":"string","description":"Window title or process name substring to bring to the foreground before capturing. The screenshot still covers the whole monitor (monitor_index), not just that window."},"monitor_index":{"type":"integer","default":0,"description":"Monitor to capture when no hwnd is given (see desktop_status for the monitor list)."},"include_som":{"type":"boolean","default":true},"include_ocr":{"type":"boolean","description":include_ocr_description(cfg)},"draw_grid":{"type":"boolean","default":false}},"additionalProperties":false}), true, false),
@@ -558,6 +560,10 @@ pub(super) fn build_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
             "ms": { "type": "integer", "description": "A fixed time (default 800, at most 15000). With until='rest': how long nothing may change (default 600)." },
             "timeout_ms": { "type": "integer", "default": 8000, "maximum": 30000 },
             "return_screenshot": { "type": "boolean", "description": "Default true, false for a fixed time." }
+        })], &[]), true, false),
+        tool_def("desktop_point", "Show the person at the PC where something is: the drawn pointer goes there and a frame marks it, with a few words if text is given. Nothing is clicked or moved.", takes(&[target_args(), window_args(), json!({
+            "text": { "type": "string", "description": "What to say about it, a few words." },
+            "seconds": { "type": "integer", "minimum": 1, "maximum": 30, "default": 8 }
         })], &[]), true, false),
         tool_def("desktop_notify", "Show the person at the PC one short line in the status pill, for example how far a longer task is.", takes(&[json!({
             "text": { "type": "string", "description": "One line, at most 90 characters are shown." },

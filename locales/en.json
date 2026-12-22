@@ -331,10 +331,12 @@
   "tray.menu.autostart": "Start at Windows sign-in",
   "tray.menu.exit": "Exit DeskUse",
 
+  "overlay.here": "Look here",
   "overlay.pointer": "Controlling the pointer",
   "overlay.typing": "Typing",
   "overlay.status.notice": "AI: {text}",
   "overlay.status.thinking": "Waiting for the next step",
+  "overlay.status.point": "Showing you where it is",
   "overlay.status.resumed": "AI control resumed",
   "overlay.status.look": "Looking at the screen",
   "overlay.status.click": "Clicking",

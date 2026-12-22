@@ -132,6 +132,16 @@ pub enum LiveCue {
     Approval { waiting: bool },
     /// A short message from the AI to the person.
     Notice { level: NoticeLevel, text: String },
+    /// The AI shows the person where something is. Nothing is touched.
+    Point {
+        point: (i32, i32),
+        #[serde(skip_serializing_if = "Option::is_none")]
+        target: Option<Rect>,
+        /// What it says about it. See [`live_name`].
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        duration_ms: u64,
+    },
 }
 
 /// A control or program name as a cue may show it: one line, trimmed, at most
@@ -252,6 +262,10 @@ impl LiveHub {
 
     pub(crate) fn subscribe(&self) -> broadcast::Receiver<LiveCue> {
         self.tx.subscribe()
+    }
+
+    pub(crate) fn has_sink(&self) -> bool {
+        self.sink.get().is_some()
     }
 
     /// False when a sink is already installed (one overlay per process).
