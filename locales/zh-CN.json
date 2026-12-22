@@ -411,6 +411,7 @@
   "web.clients.by_hand": "手动添加",
   "web.clients.none": "还没有添加 DeskUse",
   "web.clients.added": "已添加 DeskUse",
+  "web.clients.other_settings": "已添加 DeskUse，但没有使用这个配置文件",
   "web.clients.restart": "已添加。重新启动这个客户端后就能使用 DeskUse。",
   "web.clients.moved": "它的条目已过时：{command}",
   "web.clients.other": "它的“deskuse”一项指向别的程序或地址：{command}",

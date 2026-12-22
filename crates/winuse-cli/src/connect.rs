@@ -108,6 +108,9 @@ fn list(here: &[Found], temporary: bool) {
     for client in here {
         let state = match &client.state {
             State::NotAdded => "DeskUse is not in it".to_string(),
+            State::Added if client.other_settings => {
+                "has DeskUse, but not with this configuration file".to_string()
+            }
             State::Added => "has DeskUse".to_string(),
             State::Moved { command } => format!("its entry is out of date: {command}"),
             State::Other { command } => format!("its entry 'deskuse' is something else: {command}"),

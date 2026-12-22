@@ -195,7 +195,7 @@ function renderClients() {
   show($('temporaryNote'), temporary);
   show($('byHand'), !temporary);
   show($('byHandTitle'), clients.length > 0);
-  syncList($('clientList'), clients, (c) => c.id, (c) => JSON.stringify([c.state, c.command, clientTrouble.get(c.id), clientsNew.has(c.id), temporary]), clientRow);
+  syncList($('clientList'), clients, (c) => c.id, (c) => JSON.stringify([c.state, c.command, c.other_settings, clientTrouble.get(c.id), clientsNew.has(c.id), temporary]), clientRow);
 }
 function clientRow(c) {
   const li = el('li');
@@ -206,7 +206,7 @@ function clientRow(c) {
   text.tabIndex = -1;
   text.dataset.focus = '';
   const command = { command: visible(c.command || '') };
-  const state = { not_added: t('web.clients.none'), added: t(clientsNew.has(c.id) ? 'web.clients.restart' : 'web.clients.added'), moved: t('web.clients.moved', command), other: t('web.clients.other', command), unreadable: t('web.clients.unreadable') }[c.state] || '';
+  const state = { not_added: t('web.clients.none'), added: t(c.other_settings ? 'web.clients.other_settings' : clientsNew.has(c.id) ? 'web.clients.restart' : 'web.clients.added'), moved: t('web.clients.moved', command), other: t('web.clients.other', command), unreadable: t('web.clients.unreadable') }[c.state] || '';
   const trouble = clientTrouble.get(c.id);
   const about = el('span', 'small muted', trouble ? t(PROBLEM[trouble.problem] || 'web.clients.err_failed') : state);
   about.title = [c.file, trouble ? trouble.detail : c.why].filter(Boolean).join('\n');
@@ -218,7 +218,7 @@ function clientRow(c) {
   if (c.state === 'added') act(t('web.clients.remove'), true, false);
   if (temporary) return li;
   if (c.state === 'not_added') act(t('web.clients.add'), false, true);
-  if (c.state === 'moved') act(t('web.clients.use_this'), false, true);
+  if (c.state === 'moved' || c.other_settings) act(t('web.clients.use_this'), false, true);
   if (c.state === 'other') act(t('web.clients.replace'), false, false);
   return li;
 }

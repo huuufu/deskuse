@@ -411,6 +411,7 @@
   "web.clients.by_hand": "By hand",
   "web.clients.none": "DeskUse is not in it yet",
   "web.clients.added": "Has DeskUse",
+  "web.clients.other_settings": "Has DeskUse, but not with this configuration file",
   "web.clients.restart": "Added. Restart the client to use DeskUse.",
   "web.clients.moved": "Its entry is out of date: {command}",
   "web.clients.other": "Its entry “deskuse” leads to something else: {command}",

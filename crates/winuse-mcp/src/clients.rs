@@ -258,6 +258,9 @@ pub struct Found {
     pub file: PathBuf,
     #[serde(flatten)]
     pub state: State,
+    /// It starts this program, but not with the configuration file of this run.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub other_settings: bool,
 }
 
 /// Why a client was not changed.
@@ -331,8 +334,7 @@ impl Start {
 
     /// The file with the settings that it names, if it does.
     fn config(&self) -> Option<&str> {
-        let at = self.args.iter().position(|arg| arg == CONFIG)?;
-        self.args.get(at + 1).map(String::as_str)
+        config_in(&self.args)
     }
 
     /// The arguments of an entry with what they need for this: the words that make it a server,
@@ -405,6 +407,32 @@ impl Start {
     }
 }
 
+/// The file with settings that some arguments name, in the same one or in the next one.
+fn config_in(args: &[String]) -> Option<&str> {
+    let with_value =
+        |arg: &'_ String| arg.starts_with(CONFIG) && arg[CONFIG.len()..].starts_with('=');
+    let at = args
+        .iter()
+        .position(|arg| arg == CONFIG || with_value(arg))?;
+    match args[at].split_once('=') {
+        Some((_, file)) => Some(file),
+        None => args.get(at + 1).map(String::as_str),
+    }
+}
+
+/// Whether two paths name one file, however they are written.
+fn is_same_file(one: &str, other: &str) -> bool {
+    let plain = |path: &str| path.trim().replace('/', "\\").to_lowercase();
+    let (one, other) = (plain(one), plain(other));
+    if one == other {
+        return true;
+    }
+    // To look at a file on another PC can take a long time.
+    let is_here = |path: &str| !path.starts_with(r"\\");
+    let real = |path: &str| std::fs::canonicalize(path).ok();
+    is_here(&one) && is_here(&other) && real(&one).is_some_and(|one| Some(one) == real(&other))
+}
+
 /// What `deskuse.exe` is to do with these arguments.
 fn subcommand(args: &[String]) -> Option<&str> {
     let mut args = args.iter().map(String::as_str);
@@ -466,9 +494,12 @@ impl Client {
     /// Whether `start` names a file with settings, and the entry of this client another one or
     /// none.
     pub fn has_other_settings(&self, places: &Places, start: &Start) -> bool {
+        let Some(wanted) = start.config() else {
+            return false;
+        };
         let args = self.parsed(places);
         let args = args.map(|all| args_of(&all[self.kind.servers()][ENTRY]));
-        start.config().is_some() && args.is_ok_and(|args| start.on(&args) != args)
+        args.is_ok_and(|args| !config_in(&args).is_some_and(|it| is_same_file(it, wanted)))
     }
 
     pub fn state(&self, places: &Places, start: &Start) -> State {
@@ -598,30 +629,75 @@ impl Client {
         }
         // The file may be a link to one in another folder, and has to stay that.
         let file = std::fs::canonicalize(&file).unwrap_or(file);
-        if !old.trim().is_empty() && self.is_worth_a_copy(&file, old, before) {
-            keep(&file, &whole)?;
+        let mut goes = wanted == State::NotAdded || matches!(before, State::Other { .. });
+        if matches!(self.kind, Kind::Toml) {
+            // A list of arguments is written anew, without the comments in it.
+            let comments =
+                |text: &str| codex::written(text).map_or(0, |it| it.matches('#').count());
+            goes |= comments(&new) < comments(old);
+        }
+        if let Copy::To(copy) = self.copy_of(&file, old, start, goes) {
+            if !old.trim().is_empty() {
+                keep(&copy, &whole)?;
+            }
         }
         let mark = &whole[..whole.len() - old.len()];
         Ok(write(&file, &[mark, &new].concat())?)
     }
 
-    /// Whether what is in the file belongs into the copy next to it. The copy is there for what
-    /// a person has written, so it is from before DeskUse came into the file.
-    fn is_worth_a_copy(&self, file: &Path, text: &str, before: &State) -> bool {
-        let Ok(copy) = std::fs::read_to_string(beside(file, COPY)) else {
-            // An entry that somebody has written by hand, for example.
-            return true;
+    /// Whether a copy of the file is needed before it is changed, and where that goes. What a
+    /// person has written into the entry is in no other place, so it has to be in a copy before
+    /// the entry goes. No copy takes the place of another one that has something of theirs.
+    fn copy_of(&self, file: &Path, text: &str, start: &Start, goes: bool) -> Copy {
+        let entry = |text: &str| {
+            let text = without_mark(text);
+            let all = self.kind.parse(text).unwrap_or_default();
+            // Comments are only in what is written.
+            let written = match self.kind {
+                Kind::Toml => codex::written(text).unwrap_or_default(),
+                _ => String::new(),
+            };
+            (all[self.kind.servers()][ENTRY].clone(), written)
         };
-        let has_entry = |text: &str| {
-            let all = self.kind.parse(without_mark(text));
-            all.is_ok_and(|all| !all[self.kind.servers()][ENTRY].is_null())
-        };
-        match before {
-            // An entry that DeskUse has replaced is nowhere else.
-            State::NotAdded => has_entry(text) || !has_entry(&copy),
-            State::Other { .. } => true,
-            _ => false,
+        let theirs = entry(text);
+        let is_worth_it =
+            goes && !(self.is_as_written(&theirs.0, start) && !theirs.1.contains('#'));
+        for n in 1.. {
+            let place = match n {
+                1 => beside(file, COPY),
+                n => beside(file, &format!("{COPY}-{n}")),
+            };
+            let Ok(there) = std::fs::read_to_string(&place) else {
+                return match n == 1 || is_worth_it {
+                    true => Copy::To(place),
+                    false => Copy::NotNeeded,
+                };
+            };
+            let there = entry(&there);
+            if there == theirs && !theirs.0.is_null() {
+                return Copy::There(place);
+            }
+            // Only an entry is added, and the copy has something that may be nowhere else.
+            if theirs.0.is_null() {
+                return Copy::NotNeeded;
+            }
+            if !is_worth_it {
+                return Copy::NotNeeded;
+            }
         }
+        Copy::NotNeeded
+    }
+
+    /// Whether an entry has nothing in it but what `connect` writes itself.
+    fn is_as_written(&self, entry: &Value, start: &Start) -> bool {
+        let mut own = match self.kind {
+            Kind::Json(_, besides) => besides(),
+            Kind::Toml => json!({ "tool_timeout_sec": codex::TOOL_TIMEOUT_SEC }),
+            Kind::ClaudeCode => nothing(),
+        };
+        own["command"] = entry["command"].clone();
+        own["args"] = json!(start.args);
+        *entry == own
     }
 
     fn is_now(&self, wanted: State, places: &Places, start: &Start) -> Result<(), NotMade> {
@@ -685,8 +761,14 @@ impl Client {
             return Ok(());
         }
         if add_json(old).is_err() {
-            let copy = keep(&file, &text)?;
-            why.detail += &format!("; the entry from before is in {}", copy.display());
+            let copy = match self.copy_of(&file, without_mark(&text), start, true) {
+                Copy::To(place) => keep(&place, &text).map(|()| Some(place))?,
+                Copy::There(place) => Some(place),
+                Copy::NotNeeded => None,
+            };
+            if let Some(copy) = copy {
+                why.detail += &format!("; the entry from before is in {}", copy.display());
+            }
         }
         Err(why)
     }
@@ -756,11 +838,15 @@ fn run_claude(places: &Places, args: &[&str]) -> Result<(), NotMade> {
 /// The clients on this PC, and whether they know DeskUse.
 pub fn found(places: &Places, start: &Start) -> Vec<Found> {
     let here = CLIENTS.iter().filter(|client| (client.is_here)(places));
-    here.map(|client| Found {
-        id: client.id,
-        name: client.name,
-        file: client.file(places),
-        state: client.state(places, start),
+    here.map(|client| {
+        let state = client.state(places, start);
+        Found {
+            id: client.id,
+            name: client.name,
+            file: client.file(places),
+            other_settings: state == State::Added && client.has_other_settings(places, start),
+            state,
+        }
     })
     .collect()
 }
@@ -811,11 +897,16 @@ fn beside(file: &Path, end: &str) -> PathBuf {
     file.with_file_name(format!("{name}.{end}"))
 }
 
-/// Keep what is in a file next to it.
-fn keep(file: &Path, text: &str) -> Result<PathBuf> {
-    let copy = beside(file, COPY);
-    std::fs::write(&copy, text).with_context(|| format!("writing {}", copy.display()))?;
-    Ok(copy)
+/// What becomes of a file before it is changed, see [`Client::copy_of`].
+enum Copy {
+    To(PathBuf),
+    /// This one says the same about the entry.
+    There(PathBuf),
+    NotNeeded,
+}
+
+fn keep(copy: &Path, text: &str) -> Result<()> {
+    std::fs::write(copy, text).with_context(|| format!("writing {}", copy.display()))
 }
 
 /// Nobody ever reads half of the new text.
@@ -841,6 +932,8 @@ mod codex {
     use super::*;
 
     const SERVERS: &str = "mcp_servers";
+    /// A batch, or a call that waits for the person, can take longer than a minute.
+    pub const TOOL_TIMEOUT_SEC: u32 = 120;
 
     fn document(text: &str) -> Result<Document<&str>> {
         Document::parse(text).map_err(|why| {
@@ -923,8 +1016,7 @@ mod codex {
             format!("[{SERVERS}.{ENTRY}]"),
             format!("command = {}", quoted(&start.command)),
             format!("args = {}", list(&start.args)),
-            // A batch, or a call that waits for the person, can take longer than a minute.
-            "tool_timeout_sec = 120".to_string(),
+            format!("tool_timeout_sec = {TOOL_TIMEOUT_SEC}"),
         ];
         Ok(ours.iter().fold(new, |new, line| new + line + end))
     }
@@ -966,9 +1058,9 @@ mod codex {
         Ok(new)
     }
 
-    /// Without the entry and every table below it, wherever they are. Comments stay, except for
-    /// those between the lines of a table that goes.
-    pub fn without(text: &str) -> Result<String> {
+    /// The lines of the entry and of every table below it, wherever they are, with the comments
+    /// between them.
+    fn lines_of_entry(text: &str) -> Result<Vec<Range<usize>>> {
         let document = document(text)?;
         let mut gone = Vec::new();
         if let Some(servers) = document.get(SERVERS).and_then(Item::as_table) {
@@ -986,7 +1078,18 @@ mod codex {
             }
             within
         });
+        Ok(gone)
+    }
 
+    /// What the entry says, as it is written.
+    pub fn written(text: &str) -> Result<String> {
+        let lines = lines_of_entry(text)?.into_iter();
+        Ok(lines.map(|part| &text[part]).collect())
+    }
+
+    /// Without the entry. Comments stay, except for those between the lines that go.
+    pub fn without(text: &str) -> Result<String> {
+        let gone = lines_of_entry(text)?;
         let blank = |line: &str| line.trim().is_empty();
         let mut new = String::new();
         let mut at = 0;
@@ -1455,14 +1558,29 @@ mod tests {
         home.codex("model = 'x'\n");
         assert_eq!(home.text(copy), theirs);
 
+        // Something they have taken out of the file since then is in the copy, and nowhere else.
         std::fs::remove_file(home.0.home.join(copy)).unwrap();
-        home.codex("model = 'x'\n");
+        let first = "[mcp_servers.notes]\nenv = { KEY = '1' }\n";
+        home.codex(first);
+        home.disconnect("codex").unwrap();
         home.codex("model = 'y'\n");
-        assert_eq!(
-            home.text(copy),
-            "model = 'y'\n",
-            "nothing of theirs is lost"
-        );
+        assert_eq!(home.text(copy), first);
+        assert!(!home.0.home.join(format!("{copy}-2")).exists());
+    }
+
+    /// The list of arguments is written anew when one is missing.
+    #[test]
+    fn a_comment_between_the_arguments_is_kept_in_a_copy() {
+        let home = Home::new("arguments");
+        home.codex("model = 'x'\n");
+        let line = "args = [\"serve\", \"--stdio\"]";
+        let theirs = "args = [\n  \"--stdio\",\n  # \"--strict-approvals\",  when Ann uses it\n]";
+        let theirs = home.text(CODEX).replace(line, theirs);
+        assert!(theirs.contains("Ann"));
+        home.file(CODEX, &theirs);
+        home.connect("codex").unwrap();
+        assert!(!home.text(CODEX).contains("Ann"));
+        assert_eq!(home.text(r".codex\config.toml.before-deskuse-2"), theirs);
     }
 
     /// Whoever has set it up by hand has an entry of their own, and no copy of it.
@@ -1475,6 +1593,62 @@ mod tests {
         assert_eq!(home.disconnect("codex").unwrap(), State::Added);
         assert_eq!(home.text(CODEX), "");
         assert_eq!(home.text(r".codex\config.toml.before-deskuse"), theirs);
+    }
+
+    /// What they have added to the entry later is nowhere else, and one copy is not enough when
+    /// they have had two entries of their own.
+    #[test]
+    fn nothing_that_a_person_has_written_into_the_entry_is_lost() {
+        let home = Home::new("later");
+        let copy = |n: usize| match n {
+            1 => r".codex\config.toml.before-deskuse".to_string(),
+            n => format!(r".codex\config.toml.before-deskuse-{n}"),
+        };
+        // The first copy is the only place that still has this server.
+        let first = "model = 'x'\n\n[mcp_servers.notes]\nenv = { KEY = '1' }\n";
+        home.codex(first);
+        let ours = home.text(CODEX).replace(first, "model = 'x'\n");
+        let theirs = ours.clone() + "enabled_tools = ['deskuse']\n";
+        home.file(CODEX, &theirs);
+        home.disconnect("codex").unwrap();
+        assert_eq!(home.text(&copy(1)), first);
+        assert_eq!(home.text(&copy(2)), theirs);
+        // Another one, which is an address.
+        let second = "[mcp_servers.deskuse]\nurl = 'https://pc.example/mcp'\n";
+        home.codex(second);
+        assert_eq!(home.text(&copy(2)), theirs);
+        assert_eq!(home.text(&copy(3)), second);
+        // It is there already, and what DeskUse writes itself needs no copy.
+        home.codex(second);
+        home.disconnect("codex").unwrap();
+        let is_there = |n: usize| home.0.home.join(copy(n)).exists();
+        assert!(!is_there(4));
+        // A comment of theirs is something of theirs.
+        let line = "command = ";
+        let commented = ours.replace(line, &format!("# off for now: enabled = false\n{line}"));
+        assert_ne!(commented, ours);
+        home.file(CODEX, &commented);
+        home.disconnect("codex").unwrap();
+        assert_eq!(home.text(&copy(4)), commented);
+        assert!(!is_there(5));
+    }
+
+    /// The same file, in other letters and in the form with "=".
+    #[test]
+    fn a_file_with_settings_is_known_however_it_is_written() {
+        let args = |text: &str| text.split(' ').map(String::from).collect::<Vec<_>>();
+        let named = |text: &str| config_in(&args(text)).map(String::from);
+        assert_eq!(
+            named(r"--config D:\a.json serve"),
+            Some(r"D:\a.json".into())
+        );
+        assert_eq!(
+            named(r"serve --config=D:\a.json"),
+            Some(r"D:\a.json".into())
+        );
+        assert_eq!(named("serve --configure x"), None);
+        assert!(is_same_file(r"D:\Strict.json", "d:/strict.JSON"));
+        assert!(!is_same_file(r"D:\strict.json", r"D:\other.json"));
     }
 
     #[test]

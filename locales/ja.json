@@ -411,6 +411,7 @@
   "web.clients.by_hand": "手動で追加する",
   "web.clients.none": "DeskUse は未追加です",
   "web.clients.added": "DeskUse を追加済みです",
+  "web.clients.other_settings": "DeskUse を追加済みですが、この設定ファイルを使っていません",
   "web.clients.restart": "追加しました。アプリを再起動すると DeskUse を使えます。",
   "web.clients.moved": "エントリーが古くなっています：{command}",
   "web.clients.other": "「deskuse」という名前で別のものが登録されています：{command}",
