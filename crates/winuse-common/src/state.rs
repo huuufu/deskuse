@@ -12,6 +12,7 @@ use crate::clock::UtcTimestamp;
 use crate::config::random_token;
 use crate::error::{WinUseError, WinUseResult};
 use crate::i18n::{Locale, LocalizedText};
+use crate::live::{LiveCue, LiveHub};
 use crate::models::{
     ActionLogEntry, EngineState, IsolationMode, ObservationResult, RuntimeEvent, WindowInfo,
 };
@@ -122,6 +123,8 @@ pub struct RuntimeState {
     console_token: String,
     console_boot_tickets: Mutex<HashMap<String, Instant>>,
     events_tx: broadcast::Sender<RuntimeEvent>,
+    /// Drawing hints for the overlay and the console; see `cue`.
+    live: LiveHub,
     active_control_sessions: AtomicU32,
     /// Counts emergency stops and human takeovers; see `stop_generation`.
     stop_generation: AtomicU64,
@@ -168,6 +171,7 @@ impl RuntimeState {
             console_token: random_token(32),
             console_boot_tickets: Mutex::new(HashMap::new()),
             events_tx,
+            live: LiveHub::new(),
             active_control_sessions: AtomicU32::new(0),
             stop_generation: AtomicU64::new(0),
             guards_enabled: AtomicBool::new(false),
@@ -237,7 +241,37 @@ impl RuntimeState {
     }
 
     pub fn emit(&self, event: RuntimeEvent) {
+        match &event {
+            RuntimeEvent::StateChanged { state, .. } => self.live.send(LiveCue::State {
+                state: *state,
+                resumes_after_idle_sec: None,
+            }),
+            RuntimeEvent::ApprovalRequested(_) => {
+                self.live.send(LiveCue::Approval { waiting: true })
+            }
+            RuntimeEvent::ApprovalResolved(_) => {
+                self.live.send(LiveCue::Approval { waiting: false })
+            }
+            _ => {}
+        }
         let _ = self.events_tx.send(event);
+    }
+
+    /// Tell the overlay and the console what the AI is doing. Never blocks, and nothing is
+    /// decided from it; see [`crate::live`].
+    pub fn cue(&self, cue: LiveCue) {
+        self.live.send(cue);
+    }
+
+    /// Live cues for a reader of its own pace (the console's event stream).
+    pub fn subscribe_live(&self) -> broadcast::Receiver<LiveCue> {
+        self.live.subscribe()
+    }
+
+    /// Install the overlay's queue. `sink` runs on the thread that sends the cue, so it must
+    /// return at once. False when one is already installed.
+    pub fn install_live_sink(&self, sink: impl Fn(&LiveCue) + Send + Sync + 'static) -> bool {
+        self.live.install_sink(Box::new(sink))
     }
 
     /// Fast hot-path check before executing any mutating desktop action.
