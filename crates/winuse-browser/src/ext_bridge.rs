@@ -861,7 +861,14 @@ async fn handle_request(line: &[u8], shared: &HostShared) -> BridgeReply {
         };
     }
     let id = shared.next_id.fetch_add(1, Ordering::Relaxed);
-    let msg = json!({ "id": id, "method": req.method, "params": req.params });
+    let timeout = Duration::from_millis(req.timeout_ms.clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS));
+    // The extension is told how long anybody waits: it must not act for a call that has failed.
+    let msg = json!({
+        "id": id,
+        "method": req.method,
+        "params": req.params,
+        "timeout_ms": timeout.as_millis() as u64,
+    });
     let Ok(bytes) = serde_json::to_vec(&msg) else {
         return BridgeReply::err("BAD_REQUEST", "request cannot be encoded");
     };
@@ -877,7 +884,6 @@ async fn handle_request(line: &[u8], shared: &HostShared) -> BridgeReply {
         shared.pending.lock().await.remove(&id);
         return BridgeReply::err("DISCONNECTED", "the extension is no longer connected");
     }
-    let timeout = Duration::from_millis(req.timeout_ms.clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS));
     match tokio::time::timeout(timeout, rx).await {
         Ok(Ok(reply)) => reply,
         Ok(Err(_)) => BridgeReply::err("DISCONNECTED", "the extension went away before answering"),
@@ -1433,6 +1439,8 @@ mod tests {
         assert_eq!(answer["method"], "hello");
         assert_eq!(host.next_outcome().await, ServeOutcome::Answered);
         assert_eq!(host.relayed_methods(), vec!["hello"]);
+        // The extension hears how long the answer is waited for.
+        assert_eq!(host.relayed.lock().unwrap()[0]["timeout_ms"], 5_000);
 
         // (b) Another program with the right token. `cmd.exe` writes the request line and
         // keeps the pipe open (`set /p` waits on the test) until the host has decided, so the

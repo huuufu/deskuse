@@ -223,6 +223,10 @@ struct CheckedTab {
     id: i64,
     title: String,
     pin: TabPin,
+    /// The extension's mark of the last stop when it described the tab. It changes with every
+    /// stop, and the extension does nothing for a request that names an old one: what was
+    /// checked before a stop is not done after it.
+    stops: Option<String>,
 }
 
 impl CheckedTab {
@@ -231,6 +235,9 @@ impl CheckedTab {
             obj.insert("tab_id".into(), json!(self.id));
             if let Value::Object(pin) = self.pin.params() {
                 obj.extend(pin);
+            }
+            if let Some(stops) = &self.stops {
+                obj.insert("expect_stops".into(), json!(stops));
             }
         }
         extra
@@ -935,13 +942,7 @@ impl ToolRegistry {
         args: &Value,
     ) -> WinUseResult<(Vec<Value>, String, RiskLevel)> {
         ensure_enabled(self.cfg.system_tools.enable_chrome_extension, "chrome")?;
-        // Emergency stop and human takeover stop these tools too. A yield after physical input
-        // does not: they do not use the person's mouse or keyboard.
-        match self.runtime.state() {
-            EngineState::EmergencyStopped => return Err(WinUseError::EmergencyStopped),
-            EngineState::HumanTakeover => return Err(WinUseError::HumanTakeoverActive),
-            _ => {}
-        }
+        self.chrome_ensure_not_stopped()?;
         // In a guest mode the desktop actions go to the guest, but the extension can only act
         // in the Chrome of this PC: what the AI would see and do there is not the guest's.
         if !self.is_host_desktop() {
@@ -1001,12 +1002,25 @@ impl ToolRegistry {
         }
     }
 
+    /// Emergency stop and human takeover stop these tools too. A yield after physical input does
+    /// not: they do not use the person's mouse or keyboard.
+    fn chrome_ensure_not_stopped(&self) -> WinUseResult<()> {
+        match self.runtime.state() {
+            EngineState::EmergencyStopped => Err(WinUseError::EmergencyStopped),
+            EngineState::HumanTakeover => Err(WinUseError::HumanTakeoverActive),
+            _ => Ok(()),
+        }
+    }
+
+    /// One request to the extension. A tool call takes several, and waits between them (for the
+    /// person's approval, for a page): a stop in the meantime ends it here.
     async fn chrome_call(
         &self,
         method: &str,
         params: Value,
         timeout: Duration,
     ) -> WinUseResult<Value> {
+        self.chrome_ensure_not_stopped()?;
         let reply = self.chrome.call_raw(method, params, timeout).await?;
         if reply.ok {
             return Ok(reply.result);
@@ -1015,17 +1029,14 @@ impl ToolRegistry {
             code: "ERROR".into(),
             message: "the extension reported an error without details".into(),
         });
-        // `stop_all` ended the call: say what stopped DeskUse, as the calls after it are told.
+        // A stop ended the call: say what stopped DeskUse, as the calls after it are told.
         if error.code == "STOPPED" {
-            return Err(match self.runtime.state() {
-                EngineState::EmergencyStopped => WinUseError::EmergencyStopped,
-                EngineState::HumanTakeover => WinUseError::HumanTakeoverActive,
-                // The person has let DeskUse go on in the meantime.
-                _ => WinUseError::StaleElement(format!(
-                    "{} Look at the page again before you go on.",
-                    error.message
-                )),
-            });
+            self.chrome_ensure_not_stopped()?;
+            // The person has let DeskUse go on in the meantime.
+            return Err(WinUseError::StaleElement(format!(
+                "{} Look at the page again before you go on.",
+                error.message
+            )));
         }
         Err(extension_error(&error))
     }
@@ -1092,6 +1103,7 @@ impl ToolRegistry {
             id,
             pin: tab_pin(url),
             title: title.to_string(),
+            stops: facts["stops"].as_str().map(str::to_string),
         })
     }
 
@@ -1108,32 +1120,26 @@ impl ToolRegistry {
         lookup: Value,
     ) -> WinUseResult<(CheckedTab, Value)> {
         let id = parse_tab_id(args)?;
-        let ask = |pin: Value| {
-            let mut params = lookup.clone();
-            if let (Some(params), Value::Object(pin)) = (params.as_object_mut(), pin) {
-                params.insert("tab_id".into(), json!(id));
-                params.extend(pin);
-            }
-            self.chrome_call("resolve", params, CALL_TIMEOUT)
-        };
+        let ask = |params: Value| self.chrome_call("resolve", params, CALL_TIMEOUT);
         let known = self
             .chrome_seen
             .get(id)
             .filter(|tab| self.chrome_guard(&tab.url, &tab.title, Use::Act).is_ok());
-        let first = match &known {
-            Some(tab) => {
-                let mut pin = tab_pin(&tab.url).params();
-                pin["expect_title"] = json!(tab.title);
-                ask(pin).await?
+        let mut params = lookup.clone();
+        params["tab_id"] = json!(id);
+        if let (Some(tab), Some(params)) = (&known, params.as_object_mut()) {
+            if let Value::Object(pin) = tab_pin(&tab.url).params() {
+                params.extend(pin);
             }
-            None => ask(json!({})).await?,
-        };
+            params.insert("expect_title".into(), json!(tab.title));
+        }
+        let first = ask(params).await?;
         check_bridge_protocol(&first)?;
         let tab = self.chrome_judge_tab(id, &first, Use::Act)?;
         if first["looked"] == true {
             return Ok((tab, first));
         }
-        let second = ask(tab.pin.params()).await?;
+        let second = ask(tab.params(lookup)).await?;
         check_bridge_protocol(&second)?;
         let tab = self.chrome_judge_tab(id, &second, Use::Act)?;
         if second["looked"] == true {
@@ -1306,7 +1312,8 @@ impl ToolRegistry {
     async fn chrome_open(&self, args: &Value) -> WinUseResult<(Vec<Value>, String, RiskLevel)> {
         let wait = load_wait(args)?;
         // An old extension is refused before it opens anything.
-        check_bridge_protocol(&self.chrome_call("hello", json!({}), CALL_TIMEOUT).await?)?;
+        let hello = self.chrome_call("hello", json!({}), CALL_TIMEOUT).await?;
+        check_bridge_protocol(&hello)?;
         let new_window = args
             .get("new_window")
             .and_then(|v| v.as_bool())
@@ -1323,7 +1330,7 @@ impl ToolRegistry {
         let tab = self
             .chrome_call(
                 "tab_create",
-                json!({ "url": url, "new_window": new_window, "wait": wait }),
+                json!({ "url": url, "new_window": new_window, "wait": wait, "expect_stops": hello["stops"] }),
                 LOAD_TIMEOUT,
             )
             .await?;
@@ -3024,6 +3031,112 @@ mod tests {
         }
     }
 
+    /// A stop can come at any time, also between two requests of one call: then nothing more is
+    /// sent, neither another look nor the action.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn nothing_is_sent_after_a_stop() {
+        type Stop = fn(&RuntimeState);
+        let stops: [(&str, Stop); 2] = [
+            ("EMERGENCY_STOPPED", |r| {
+                r.trigger_emergency_stop("test");
+            }),
+            ("HUMAN_TAKEOVER", |r| r.set_human_takeover(true)),
+        ];
+        for (error, stop) in stops {
+            // The stop comes with the answer to the first request.
+            for (tool, looked) in [
+                ("chrome_click", true),
+                ("chrome_click", false),
+                ("chrome_type", true),
+                ("chrome_key", true),
+                ("chrome_scroll", true),
+                ("chrome_form_input", true),
+                ("chrome_navigate", true),
+                ("chrome_close", true),
+                ("chrome_dialog", true),
+                ("chrome_open", true),
+                ("chrome_read_page", true),
+            ] {
+                let (reg, runtime) = chrome_registry(|_| {});
+                let mut extension = FakeExtension::start(&reg, move |method, _| {
+                    if method != "stop_all" {
+                        stop(&runtime);
+                    }
+                    Ok(with(
+                        fake_tab("https://example.com/"),
+                        json!({ "looked": looked, "x": 1, "y": 1, "element": { "ref": "e1", "role": "textbox", "tag": "input", "name": "City" } }),
+                    ))
+                })
+                .await;
+                let args = json!({ "tab_id": 1, "ref": "e1", "text": "a", "value": "a", "keys": ["a"], "history": "reload", "accept": true });
+                let res = reg.call(tool, args).await;
+                assert_eq!(result_json(&res)["error"], error, "{tool}: {res}");
+                let asked = extension.asked();
+                let sent: Vec<&str> = methods(&asked)
+                    .into_iter()
+                    .filter(|m| *m != "stop_all")
+                    .collect();
+                assert_eq!(sent.len(), 1, "{tool}: {sent:?}");
+            }
+        }
+    }
+
+    /// A stop that the person has ended again since is known to the extension only: what it said
+    /// about its last stop goes along with every request that builds on that answer.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn an_action_names_the_stop_that_its_check_was_made_after() {
+        let (reg, _) = chrome_registry(|_| {});
+        let count = std::sync::atomic::AtomicUsize::new(0);
+        let mut extension = FakeExtension::start(&reg, move |method, params| {
+            // Every answer has a mark of its own, so that it can be told which one comes back.
+            let mark = count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(with(
+                fake_tab("https://example.com/"),
+                json!({
+                    "stops": format!("mark {mark}"),
+                    "looked": !params["expect_origin"].is_null(),
+                    "x": 1, "y": 1, "element": { "role": "button", "tag": "button", "name": "Go" },
+                    "dialog": if method == "dialog_info" { json!({ "type": "alert", "message": "Hello" }) } else { Value::Null },
+                    "data": tiny_jpeg(), "css_width": 8, "css_height": 8,
+                }),
+            ))
+        })
+        .await;
+        for (tool, args) in [
+            (
+                "chrome_click",
+                json!({ "x": 1, "y": 1, "return_screenshot": true }),
+            ),
+            ("chrome_open", json!({})),
+            ("chrome_dialog", json!({ "accept": true })),
+        ] {
+            let res = reg.call(tool, with(args, json!({ "tab_id": 1 }))).await;
+            assert_ne!(res["isError"], true, "{tool}: {res}");
+        }
+        let marks: Vec<(String, Value)> = extension
+            .asked()
+            .into_iter()
+            .map(|(method, params)| (method, params["expect_stops"].clone()))
+            .collect();
+        let named = |method: &str, mark: Value| (method.to_string(), mark);
+        assert_eq!(
+            marks,
+            [
+                named("resolve", Value::Null),
+                named("resolve", json!("mark 0")),
+                named("click", json!("mark 1")),
+                named("screenshot", json!("mark 2")),
+                named("hello", Value::Null),
+                named("tab_create", json!("mark 4")),
+                named("tab_info", Value::Null),
+                named("dialog_info", json!("mark 6")),
+                named("dialog", json!("mark 6")),
+            ]
+        );
+    }
+
     /// `wait` reaches the extension as given, and the answer says when the page still loads or
     /// asks something.
     #[cfg(windows)]
@@ -3522,6 +3635,7 @@ mod tests {
                 id: 7,
                 title: String::new(),
                 pin: tab_pin(url),
+                stops: None,
             }
             .params(json!({"x": 1}))
         };

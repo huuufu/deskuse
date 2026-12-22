@@ -448,12 +448,15 @@ the extension; that command sets `system_tools.enable_chrome_extension`, and
 
 - **Where the tools work.** Only in tabs of the tab group named "DeskUse".
   Cancel on Chrome's debugging bar, Stop in the extension's popup or Stop in
-  the page stops everything until you press Resume in the popup. Emergency stop and human takeover stop
-  the Chrome tools too and detach the debugger; a yield to physical input does
-  not, because these tools do not use the mouse or the keyboard. Each of these
-  stops also ends a call that is already running, before its next input.
-  Dragging a tab out of the group does the same for that tab. In `sandbox` and
-  `hyperv` mode the tools are refused.
+  the page stops everything until you press Resume in the popup. Emergency stop
+  and human takeover stop the Chrome tools too and detach the debugger; a yield
+  to physical input does not, because these tools do not use the mouse or the
+  keyboard. Each of these stops also ends a call that is already running, before
+  its next input, and what was checked before a stop is not done after it, even
+  if you let DeskUse go on in between. Dragging a tab out of the group, or
+  renaming the group, does the same for the tabs concerned. A call that has
+  timed out does nothing more either. In `sandbox` and `hyperv` mode the tools
+  are refused.
 - **Who decides.** The server, not the extension. Before each call it judges
   the tab's address and title and refuses DeskUse's own Console and sign-in
   pages, the hosts on `system_tools.chrome_blocked_sites` (banking, payment

@@ -65,6 +65,8 @@ class Call {
   constructor(tabId) {
     this.tabId = Number(tabId);
     this.over = null;
+    this.until = Infinity; // DeskUse gives up waiting then
+    this.stops = stopMark; // see there
     this.shown = false; // the person was shown something about it (show)
   }
 
@@ -81,12 +83,30 @@ function endCalls(error, tabId) {
   for (const call of running) if (tabId === undefined || call.tabId === tabId) call.end(error);
 }
 
+// Another value after every stop. DeskUse checks a page with one request and acts with the next: a
+// stop in between finds no call to end. So an answer that DeskUse acts on names the mark (`stops`),
+// the request that acts brings it back (`expect_stops`), and nothing is done when it has changed.
+// A new worker has a new mark: what was checked before it started is checked again.
+let stopMark = crypto.randomUUID();
+
+function checkNotStopped(params) {
+  if (typeof params.expect_stops === 'string' && params.expect_stops !== stopMark) {
+    throw new BridgeError('STOPPED', 'DeskUse was stopped, or its Chrome extension was restarted, after this call had begun. Nothing was done.');
+  }
+}
+
+// This storage says whether DeskUse is stopped. live.js and dom.js run inside of web pages and could
+// write to it as well: keep it to the extension's own pages, or a page that has broken out of its
+// world could resume.
+chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(() => {});
+
 let pausedCache = null;
 
 async function isPaused() {
   if (pausedCache === null) {
     const stored = await chrome.storage.local.get('paused');
-    pausedCache = !!stored.paused;
+    // The person may have pressed Stop or Resume while it was read: that counts.
+    if (pausedCache === null) pausedCache = !!stored.paused;
   }
   return pausedCache;
 }
@@ -94,6 +114,7 @@ async function isPaused() {
 async function setPaused(paused) {
   pausedCache = !!paused;
   if (pausedCache) {
+    stopMark = crypto.randomUUID();
     endCalls(pausedError());
     takeLayers('stopped');
   }
@@ -109,6 +130,10 @@ function pausedError() {
       "Chrome's debugging bar). Nothing can be done in the browser until they press Resume " +
       'in the DeskUse extension. Do not retry; tell the person.',
   );
+}
+
+function timeoutError() {
+  return new BridgeError('TIMEOUT', 'The page did not react in time. What this call had not done by then was not done.');
 }
 
 async function ensureNotPaused() {
@@ -145,6 +170,8 @@ function connect() {
   p.onDisconnect.addListener(() => {
     lastPortError = (chrome.runtime.lastError && chrome.runtime.lastError.message) || 'disconnected';
     if (port === p) port = null;
+    // Nobody waits for the answers any more, and nobody could tell what was done.
+    endCalls(new BridgeError('DISCONNECTED', 'DeskUse went away while this call was running.'));
     updateBadge();
     scheduleReconnect();
   });
@@ -162,10 +189,10 @@ function scheduleReconnect() {
 
 async function handleHostMessage(p, msg) {
   if (!msg || typeof msg !== 'object' || msg.id === undefined) return;
-  const { id, method, params } = msg;
+  const { id, method, params, timeout_ms: timeoutMs } = msg;
   let reply;
   try {
-    const result = await handle(method, params || {});
+    const result = await handle(method, params || {}, timeoutMs);
     reply = { id, ok: true, result: result === undefined ? null : result };
   } catch (e) {
     const code = (e && e.code) || 'ERROR';
@@ -193,12 +220,19 @@ function noteAction() {
   chrome.storage.session.set({ lastActionAt }).catch(() => {});
 }
 
-// Carry out one request.
-async function handle(method, params) {
+// Carry out one request. `timeoutMs`: how long DeskUse waits for the answer. By then it has told the
+// model that the call failed, so nothing may be done after that.
+async function handle(method, params, timeoutMs) {
   const handler = HANDLERS[method];
   if (!handler) throw new BridgeError('UNKNOWN_METHOD', `Unknown method "${method}".`);
+  checkNotStopped(params);
   const call = new Call(params.tab_id);
   running.add(call);
+  let timer;
+  if (timeoutMs > 0) {
+    call.until = Date.now() + timeoutMs;
+    timer = setTimeout(() => call.end(timeoutError()), timeoutMs);
+  }
   try {
     const result = await handler(params, call);
     if (NAMES_OPENED_TABS.has(method)) {
@@ -208,7 +242,9 @@ async function handle(method, params) {
     if (!LOOKUPS.has(method)) noteAction();
     return result;
   } finally {
-    if (call.shown && !LOOKUPS.has(method)) tell(call.tabId, { do: 'done' });
+    clearTimeout(timer);
+    // A call that was ended leaves nothing to show: the layer is on its way out.
+    if (call.shown && !call.over && !LOOKUPS.has(method)) tell(call.tabId, { do: 'done' });
     running.delete(call);
     call.end(new BridgeError('CALL_OVER', 'This request has been answered.'));
   }
@@ -286,7 +322,9 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
 });
 
 chrome.tabGroups.onUpdated.addListener(() => {
-  for (const tabId of new Set([...sessions.keys(), ...layers.keys()])) releaseIfOut(tabId);
+  // A call that is still attaching has no session yet.
+  const used = [...sessions.keys(), ...layers.keys(), ...[...running].map((call) => call.tabId)];
+  for (const tabId of new Set(used)) if (Number.isInteger(tabId)) releaseIfOut(tabId);
 });
 
 // The Rust side checks a tab's site before it acts; this refuses to act if the tab has
@@ -315,15 +353,10 @@ function showsJudgedPage(tab, params) {
   return named && !hasMoved(tab, params) && (params.expect_title === undefined || (tab.title || '') === params.expect_title);
 }
 
-// checkExpected again, with the tab as it is now: right before input is sent.
+// The same with the tab as it is now, and whether it is still in the group: right before input is
+// sent.
 async function recheckTab(tabId, params) {
-  let tab;
-  try {
-    tab = await chrome.tabs.get(tabId);
-  } catch (_) {
-    throw new BridgeError('NO_TAB', 'The tab was closed.');
-  }
-  checkExpected(tab, params);
+  checkExpected(await ownTab(tabId), params);
 }
 
 async function addToGroup(tab) {
@@ -634,11 +667,12 @@ async function act(call, method, params) {
   return cdp(call.tabId, method, params);
 }
 
-// The same for a script of dom.js that acts on the page.
+// The same for a script of dom.js that acts on the page. A page that is busy runs it when it gets to
+// it: too late, if DeskUse has given up by then.
 async function actInPage(call, op, args) {
   call.ensureLive();
   lastInput = { tabId: call.tabId, at: Date.now() };
-  return inPage(call.tabId, op, args);
+  return inPage(call.tabId, op, args, call.until);
 }
 
 // Chrome lets no extension debug a tab while the page shows a frame of another extension (a
@@ -670,76 +704,95 @@ function lostDebugger(e) {
   return LOST_DEBUGGER.test(String((e && e.message) || e));
 }
 
+// Is the debugger attached to the tab, and by this extension? (chrome.debugger.getTargets says of a
+// tab only that some debugger is.) Chrome itself answers this command, however busy the page is.
 async function attachedByUs(tabId) {
-  const targets = await chrome.debugger.getTargets();
-  return targets.some((t) => t.tabId === tabId && t.attached && t.extensionId === chrome.runtime.id);
+  return cdp(tabId, 'Target.getTargetInfo').then(() => true, () => false);
 }
 
+// Chrome keeps the debugger attached when this worker ends (an update, a crash), and a new worker
+// knows nothing of it: the bar would stay, and Stop would let go of nothing. Detaching what another
+// program is attached to fails, and changes nothing there.
+async function detachUnknown() {
+  const targets = await chrome.debugger.getTargets().catch(() => []);
+  const tabs = targets.filter((t) => t.attached && t.tabId !== undefined && !sessions.has(t.tabId));
+  await Promise.all(tabs.map((t) => chrome.debugger.detach({ tabId: t.tabId }).catch(() => {})));
+}
+
+const leftoversGone = detachUnknown();
+const attaching = new Map(); // tabId -> the attaching under way
+
 async function attach(call, tabId) {
+  await leftoversGone;
   await ensureNotPaused();
   call.ensureLive();
+  if (attaching.has(tabId)) {
+    await attaching.get(tabId).catch(() => {});
+    return attach(call, tabId);
+  }
   let session = sessions.get(tabId);
   if (!session) {
-    let fromBefore = false;
-    for (let attempt = 1; ; attempt++) {
-      try {
-        await chrome.debugger.attach({ tabId }, CDP_VERSION);
-        break;
-      } catch (e) {
-        // After the worker restarts, a tab can still be attached from before.
-        if (await attachedByUs(tabId)) {
-          fromBefore = true;
-          break;
-        }
-        const why = String((e && e.message) || e);
-        if (!OTHER_EXTENSION_FRAME.test(why)) throw new BridgeError('ATTACH_FAILED', `Could not attach to the tab: ${why}`);
-        if (attempt >= OTHER_FRAME_TRIES) throw new BridgeError('PAGE_UNREACHABLE', OTHER_EXTENSION_FRAME_HELP);
-        await sleep(OTHER_FRAME_WAIT_MS);
-        await ensureNotPaused();
-        call.ensureLive();
-        // Another call may have attached meanwhile.
-        if (sessions.get(tabId)) return attach(call, tabId);
-      }
-    }
-    // A stop that came while Chrome was attaching found no session to end.
-    if (call.over) {
-      if (!sessions.get(tabId)) await chrome.debugger.detach({ tabId }).catch(() => {});
-      throw call.over;
-    }
-    session = {
-      idleTimer: null, console: [], network: [], netIndex: new Map(),
-      tracking: { console: false, network: false }, dialog: null, dialogWaiters: [],
-      // frame id (= target id) of a frame in another process -> its debugger session id
-      frameSessions: new Map(),
-      // frame id of a frame in another process -> the id of the frame it is in
-      frameParents: new Map(),
-    };
-    sessions.set(tabId, session);
-    // Chrome reports the frames that already run in other processes before it answers. Frame
-    // sessions from before a worker restart are not reported again: let them go first.
+    const made = openSession(call, tabId);
+    attaching.set(tabId, made);
     try {
-      if (fromBefore) await cdp(tabId, 'Target.setAutoAttach', { ...AUTO_ATTACH, autoAttach: false });
-      await cdp(tabId, 'Target.setAutoAttach', AUTO_ATTACH);
-    } catch (_) {
-      // Frames in other processes are then reported as not looked into.
+      session = await made;
+    } finally {
+      attaching.delete(tabId);
     }
-    // Page events tell when the page opens an alert, confirm, prompt or "leave page?" dialog,
-    // which blocks the page until it is answered.
-    try {
-      await cdp(tabId, 'Page.enable');
-    } catch (_) {
-      // Without it, dialogs are not seen; actions then time out instead.
-    }
-    // Let a tab that is not in front behave as if it had the focus (focus events,
-    // document.hasFocus(), caret).
-    try {
-      await cdp(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: true });
-    } catch (_) {
-      // Not essential.
-    }
-    updateBadge();
   }
   touch(tabId);
+  return session;
+}
+
+async function openSession(call, tabId) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await chrome.debugger.attach({ tabId }, CDP_VERSION);
+      break;
+    } catch (e) {
+      const why = String((e && e.message) || e);
+      if (!OTHER_EXTENSION_FRAME.test(why)) throw new BridgeError('ATTACH_FAILED', `Could not attach to the tab: ${why}`);
+      if (attempt >= OTHER_FRAME_TRIES) throw new BridgeError('PAGE_UNREACHABLE', OTHER_EXTENSION_FRAME_HELP);
+      await sleep(OTHER_FRAME_WAIT_MS);
+      await ensureNotPaused();
+      call.ensureLive();
+    }
+  }
+  // A stop that came while Chrome was attaching found no session to end.
+  if (call.over) {
+    await chrome.debugger.detach({ tabId }).catch(() => {});
+    throw call.over;
+  }
+  const session = {
+    idleTimer: null, console: [], network: [], netIndex: new Map(),
+    tracking: { console: false, network: false }, dialog: null, dialogWaiters: [],
+    // frame id (= target id) of a frame in another process -> its debugger session id
+    frameSessions: new Map(),
+    // frame id of a frame in another process -> the id of the frame it is in
+    frameParents: new Map(),
+  };
+  sessions.set(tabId, session);
+  // Chrome reports the frames that already run in other processes before it answers.
+  try {
+    await cdp(tabId, 'Target.setAutoAttach', AUTO_ATTACH);
+  } catch (_) {
+    // Frames in other processes are then reported as not looked into.
+  }
+  // Page events tell when the page opens an alert, confirm, prompt or "leave page?" dialog,
+  // which blocks the page until it is answered.
+  try {
+    await cdp(tabId, 'Page.enable');
+  } catch (_) {
+    // Without it, dialogs are not seen; actions then time out instead.
+  }
+  // Let a tab that is not in front behave as if it had the focus (focus events,
+  // document.hasFocus(), caret).
+  try {
+    await cdp(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: true });
+  } catch (_) {
+    // Not essential.
+  }
+  updateBadge();
   return session;
 }
 
@@ -776,6 +829,7 @@ async function detach(tabId) {
 
 async function detachAll() {
   await Promise.all([...sessions.keys()].map((tabId) => detach(tabId)));
+  await detachUnknown();
 }
 
 // Forget a tab's session that Chrome ended (onDetach does the same when it is told).
@@ -988,17 +1042,18 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 const DOM_VERSION = 4;
 
 // Run dom.js's `op` in the extension's world of the main frame. The file is sent only to a page
-// that does not have it yet.
-async function inPage(tabId, op, args = {}) {
+// that does not have it yet. `until`: do nothing after that time.
+async function inPage(tabId, op, args = {}, until = Infinity) {
   checkNoDialogFor(tabId);
   const run = async () => {
     const [frame] = await chrome.scripting.executeScript({
       target: { tabId },
-      func: async (version, name, a) => {
+      func: async (version, name, a, limit) => {
         const dom = globalThis.__deskuseDom;
+        if (limit !== null && Date.now() >= limit) return { late: true };
         return dom && dom.version === version ? { result: await dom[name](a) } : { missing: true };
       },
-      args: [DOM_VERSION, op, args],
+      args: [DOM_VERSION, op, args, Number.isFinite(until) ? until : null],
     });
     return (frame && frame.result) || {};
   };
@@ -1009,6 +1064,7 @@ async function inPage(tabId, op, args = {}) {
       answer = await run();
       if (answer.missing) throw new Error('dom.js did not load');
     }
+    if (answer.late) throw timeoutError();
     const { result } = answer;
     if (result && result.error) throw new BridgeError(result.error, result.message || result.error);
     return result;
@@ -1063,6 +1119,7 @@ function tell(tabId, cue) {
 
 // A cue about a request, once the request has passed the checks of its page.
 function show(call, cue) {
+  if (call.over) return;
   call.shown = true;
   tell(call.tabId, cue);
 }
@@ -2219,7 +2276,7 @@ async function actOnTab(params, call, cue, action) {
     if (load && !result.dialog) await pageAtRest(tab.id, load);
     const now = await chrome.tabs.get(tab.id).catch(() => null);
     if (!now) throw new BridgeError('NO_TAB', 'The input was sent, and the tab is closed now.');
-    return { ...summary(now), ...result };
+    return { ...summary(now), stops: call.stops, ...result };
   } finally {
     if (load) load.stop();
   }
@@ -2245,11 +2302,12 @@ async function withTabNow(tabId, res) {
 // ---------------------------------------------------------------------------------------
 
 const HANDLERS = {
-  async hello() {
+  async hello(_params, call) {
     return {
       version: chrome.runtime.getManifest().version,
       bridge_protocol: BRIDGE_PROTOCOL,
       paused: await isPaused(),
+      stops: call.stops,
       user_agent: navigator.userAgent,
       attached_tabs: [...sessions.keys()],
       recent_events: debugLog.slice(-20),
@@ -2262,11 +2320,11 @@ const HANDLERS = {
     return { group: GROUP_TITLE, bridge_protocol: BRIDGE_PROTOCOL, tabs: (await groupTabs()).map(summary) };
   },
 
-  async tab_info(params) {
+  async tab_info(params, call) {
     await ensureNotPaused();
     const tab = await ownTab(params.tab_id);
     const win = await chrome.windows.get(tab.windowId);
-    return { ...summary(tab), window_state: win.state, window_focused: win.focused, bridge_protocol: BRIDGE_PROTOCOL };
+    return { ...summary(tab), window_state: win.state, window_focused: win.focused, bridge_protocol: BRIDGE_PROTOCOL, stops: call.stops };
   },
 
   async tab_create(params, call) {
@@ -2410,7 +2468,7 @@ const HANDLERS = {
   async resolve(params, call) {
     await ensureNotPaused();
     const tab = await ownTab(params.tab_id);
-    const facts = { ...summary(tab), bridge_protocol: BRIDGE_PROTOCOL, looked: false };
+    const facts = { ...summary(tab), bridge_protocol: BRIDGE_PROTOCOL, stops: call.stops, looked: false };
     if (!showsJudgedPage(tab, params)) return facts;
     const { use, ref } = params;
     let seen;
@@ -2825,6 +2883,7 @@ const HANDLERS = {
   // DeskUse's emergency stop, or the person took over there.
   async stop_all() {
     const count = sessions.size;
+    stopMark = crypto.randomUUID();
     endCalls(new BridgeError('STOPPED', 'DeskUse was stopped while this call was running. What it had not done yet was not done.'));
     takeLayers('end');
     await detachAll();

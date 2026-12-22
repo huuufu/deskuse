@@ -39,8 +39,9 @@ describe('resolve', needsBrowser, () => {
     for (const pin of [{}, { expect_origin: 'https://example.com' }, { expect_url: 'about:blank' }, { ...judged(), expect_title: 'Another' }]) {
       const answer = await resolve({ ...pin, use: 'click', ref: far });
       assert.deepEqual(
-        { ...answer, window_id: 0 },
-        { tab_id: tab, title: 'Look', url: `${browser.origin}/`, active: true, window_id: 0, status: 'complete', bridge_protocol: 3, looked: false },
+        // `stops` is the mark that the action has to name again (stop.test.mjs). It says nothing about the page.
+        { ...answer, window_id: 0, stops: typeof answer.stops },
+        { tab_id: tab, title: 'Look', url: `${browser.origin}/`, active: true, window_id: 0, status: 'complete', bridge_protocol: 3, stops: 'string', looked: false },
       );
     }
     assert.deepEqual(await page(), { log: [], scrolled: 0 });

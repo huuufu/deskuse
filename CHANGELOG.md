@@ -452,7 +452,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Chrome extension: an emergency stop, a takeover, and Stop in the extension's
   popup now also end a call that is already running there. A click into an
   embedded frame of another site used to attach the debugger again after the
-  stop and to go through.
+  stop and to go through. A stop between the check of a page and the action, for
+  example while you are asked for approval, ends the call as well.
+- Chrome extension: a call that has timed out does nothing more. An input for a
+  page that was busy for half a minute used to be carried out after the AI had
+  been told that it failed.
+- Chrome extension: when Chrome ended the extension's background process, its
+  debugger stayed attached to the tabs, Stop could not detach it, and every
+  action in such a tab failed with `ATTACH_FAILED`.
 - Chrome extension: a click, text or a key reaches the element that was rated, or
   nothing. If the page has put another element there, or given it another text,
   the call ends with `STALE_ELEMENT` and nothing is pressed. A click by reference

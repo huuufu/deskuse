@@ -137,8 +137,9 @@ export async function start(pages, { framePages = {}, deviceScaleFactor = 1, lan
   });
   const send = await connect(address);
 
-  let worker;
-  await until(async () => {
+  let worker; // the debugger session of the extension's service worker
+  let workerId;
+  const findWorker = () => until(async () => {
     const { targetInfos } = await send('Target.getTargets');
     for (const t of targetInfos) {
       if (t.type !== 'service_worker' || !t.url.endsWith('/background.js')) continue;
@@ -146,12 +147,14 @@ export async function start(pages, { framePages = {}, deviceScaleFactor = 1, lan
       const ready = await send('Runtime.evaluate', { expression: 'typeof HANDLERS', returnByValue: true }, sessionId);
       if (ready.result.value === 'object') {
         worker = sessionId;
+        workerId = t.targetId;
         return true;
       }
       await send('Target.detachFromTarget', { sessionId });
     }
     return false;
   }, 'the extension to start', 20000);
+  await findWorker();
 
   const evaluate = async (expression) => {
     const answer = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, worker);
@@ -218,6 +221,22 @@ export async function start(pages, { framePages = {}, deviceScaleFactor = 1, lan
     };
   };
 
+  /** End the extension's service worker, as Chrome can at any time, and go on with the next one. */
+  const restart = async () => {
+    // Service workers are ended through a page of the same origin.
+    const icon = await inWorker(() => chrome.runtime.getURL('icons/icon16.png'));
+    const { targetId } = await send('Target.createTarget', { url: icon, background: true });
+    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+    const loaded = () => send('Runtime.evaluate', { expression: `location.href === ${JSON.stringify(icon)} && document.readyState === 'complete'` }, sessionId);
+    await until(async () => (await loaded()).result.value, 'a page of the extension');
+    await send('ServiceWorker.enable', {}, sessionId);
+    await send('ServiceWorker.stopAllWorkers', {}, sessionId);
+    await until(async () => !(await send('Target.getTargets')).targetInfos.some((t) => t.targetId === workerId), 'the worker to end');
+    // A tab that is closed is an event the extension listens to: Chrome starts the worker again.
+    await send('Target.closeTarget', { targetId });
+    await findWorker();
+  };
+
   const close = async () => {
     process.off('exit', kill);
     const ended = new Promise((resolve) => browser.once('exit', resolve));
@@ -232,5 +251,5 @@ export async function start(pages, { framePages = {}, deviceScaleFactor = 1, lan
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   };
 
-  return { origin, other, call, open, inWorker, inPage, inFrame, person, send, close };
+  return { origin, other, call, open, inWorker, inPage, inFrame, person, send, restart, close };
 }

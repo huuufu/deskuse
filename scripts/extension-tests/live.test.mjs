@@ -385,6 +385,13 @@ describe('the layer in the page', needsBrowser, () => {
       assert.equal(await paused(), true);
       await say('resume');
       assert.equal(await paused(), true);
+      // Nor can it write to the storage that keeps the stop.
+      const write = await browser.inWorker(async (id) => (await chrome.scripting.executeScript({
+        target: { tabId: id },
+        func: async () => { try { await chrome.storage.local.set({ paused: false }); return 'written'; } catch (e) { return 'refused'; } },
+      }))[0].result, tab);
+      assert.equal(write, 'refused');
+      assert.equal(await browser.inWorker(async () => (await chrome.storage.local.get('paused')).paused), true);
       await browser.inWorker(() => { connect = globalThis.realConnect; });
     });
   });
