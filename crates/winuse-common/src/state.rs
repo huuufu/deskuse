@@ -400,7 +400,7 @@ impl RuntimeState {
             let used = self.desktop_used_ms.load(Ordering::SeqCst);
             self.now_ms().saturating_sub(used) >= rest.as_millis() as u64
         };
-        if !unused() || self.is_control_active() || self.state() == EngineState::UserYielded {
+        if !unused() || self.is_control_active() || self.resumes_in().is_some() {
             return false;
         }
         self.guards_awake.store(false, Ordering::SeqCst);
@@ -600,6 +600,13 @@ impl RuntimeState {
         self.last_remote_input_ms
             .store(self.now_ms(), Ordering::Release);
         self.yield_to_the_person(reason);
+    }
+
+    /// There was input `ago` that the guard could not see. It counts for the pause, which goes
+    /// on, but is no proof that a person is at the PC.
+    pub fn note_unseen_input(&self, ago: Duration) {
+        let at = self.now_ms().saturating_sub(ago.as_millis() as u64);
+        self.last_remote_input_ms.fetch_max(at, Ordering::AcqRel);
     }
 
     fn yield_to_the_person(&self, reason: &str) {
@@ -1406,7 +1413,23 @@ mod tests {
         rt.notify_physical_human_input("mouse_move");
         drop(working);
         unused_for(90_000);
+        assert!(
+            rt.resumes_in().is_none(),
+            "only the person can end this pause"
+        );
+        assert!(rt.guards_may_sleep(rest), "so nobody counts their hands");
+        rt.guards_woke_up(Duration::from_secs(90));
+        rt.set_resume_after_idle(Some(Duration::from_secs(10)));
         assert!(!rt.guards_may_sleep(rest), "the person's hands count now");
+        // They go on in a window with administrator rights, where nobody sees their hands.
+        rt.last_human_input_ms
+            .store(rt.now_ms() - 9_000, Ordering::SeqCst);
+        assert!(rt.resumes_in().unwrap().0 <= Duration::from_secs(1));
+        let person = rt.last_human_input_ms.load(Ordering::SeqCst);
+        rt.note_unseen_input(Duration::from_millis(200));
+        assert!(rt.resumes_in().unwrap().0 > Duration::from_secs(9));
+        let seen = rt.last_human_input_ms.load(Ordering::SeqCst);
+        assert_eq!(seen, person, "no proof of a person");
         rt.clear_user_yield();
         assert!(rt.guards_may_sleep(rest) && !rt.guards_are_awake());
         assert!(!rt.wake_guards());

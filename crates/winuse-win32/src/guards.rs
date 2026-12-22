@@ -2,12 +2,13 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use winuse_common::{ControlGuardConfig, RuntimeState};
+use winuse_common::{ControlGuardConfig, EngineState, RuntimeState};
 
 #[cfg(windows)]
 use {
     crate::input::{release_all_modifiers, release_held_input, INPUT_TAG},
     crate::overlay::start_live_overlay,
+    crate::rights::window_out_of_reach,
     crate::takeover::{Echoes, HandOnMouse},
     parking_lot::Mutex,
     std::cell::RefCell,
@@ -41,10 +42,13 @@ const HOTKEY_ID_PAUSE: i32 = 0x5702;
 const LLMHF_INJECTED: u32 = 0x0000_0001;
 #[cfg(windows)]
 const LLKHF_INJECTED: u32 = 0x0000_0010;
-/// How often the hooks are checked, and how much newer than their last event the last input
-/// of the desktop has to be before they count as gone.
+/// While the hooks are there, the guard looks whether control returns to the AI this often.
 #[cfg(windows)]
-const HOOK_CHECK_MS: u32 = 10_000;
+const TICK_MS: u32 = 1_000;
+/// So many ticks between two checks of the hooks, and how much newer than their last event the
+/// last input of the desktop has to be before they count as gone.
+#[cfg(windows)]
+const HOOK_CHECK_TICKS: u32 = 10;
 #[cfg(windows)]
 const HOOK_DEAF_MS: i32 = 2_000;
 
@@ -395,6 +399,11 @@ fn run_win32_guard_loop(
         // only while the AI works.
         let mut hooks: Option<Hooks> = None;
         let mut check = 0;
+        let mut ticks = 0u32;
+        let idle = || {
+            let last = last_input().map_or(0, |last| GetTickCount().wrapping_sub(last));
+            Duration::from_millis(u64::from(last))
+        };
         while !stop_flag.load(Ordering::Acquire) {
             if GetMessageW(&mut msg, HWND::default(), 0, 0).0 <= 0 {
                 break;
@@ -408,14 +417,26 @@ fn run_win32_guard_loop(
                 release_all_modifiers();
                 runtime.trigger_emergency_stop("Global hardware hotkey Ctrl+Alt+F12/Pause");
             } else if msg.message == WAKE {
-                let idle = last_input().map_or(0, |last| GetTickCount().wrapping_sub(last));
+                let idle = idle();
                 if hooks.is_none() {
                     hooks = Some(Hooks::install());
-                    check = SetTimer(HWND::default(), 0, HOOK_CHECK_MS, None);
+                    check = SetTimer(HWND::default(), 0, TICK_MS, None);
                 }
-                runtime.guards_woke_up(Duration::from_millis(u64::from(idle)));
+                runtime.guards_woke_up(idle);
             } else if msg.message == WM_TIMER && id == check && hooks.is_some() {
-                if runtime.guards_may_sleep(HOOKS_REST) {
+                ticks = ticks.wrapping_add(1);
+                let paused = runtime.state() == EngineState::UserYielded;
+                // Windows does not show the hooks what a person does in a window of a program
+                // with administrator rights.
+                let unseen = paused && window_out_of_reach().is_some();
+                if unseen {
+                    runtime.note_unseen_input(idle());
+                }
+                // The overlay does this too, but only as long as it shows something.
+                runtime.resume_if_idle();
+                if unseen || !ticks.is_multiple_of(HOOK_CHECK_TICKS) {
+                    // Nothing to check.
+                } else if runtime.guards_may_sleep(HOOKS_REST) {
                     hooks = None;
                     let _ = KillTimer(HWND::default(), check);
                 } else if hooks.as_ref().is_some_and(Hooks::deaf) {
