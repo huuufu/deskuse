@@ -5,11 +5,13 @@
 //! was chosen, so it works in a window behind others as well. Other programs draw theirs
 //! themselves, and there the entries are clicked one after the other.
 
-use super::aim::{Aimed, Spot};
+use super::aim::{Aimed, At, Care, Spot};
 use super::behind::{ensure_no_more_rights, held_by_a_dialog, needs_the_front};
-use super::desktop::{arg_bool, arg_str, Done};
+use super::desktop::{arg_bool, arg_str, Allowances, Done};
 use super::find::{likeness_of_text, plain, Wanted};
 use super::*;
+
+mod drawn;
 
 const LABEL: &str = "desktop_click";
 /// What stands between two names of a way in one text.
@@ -57,20 +59,25 @@ fn unmarked(name: &str) -> String {
         .to_string()
 }
 
-/// The one entry that a step means. Several that fit equally well are none.
-fn pick(step: &str, entries: &[MenuEntry]) -> Option<usize> {
+/// The one of these names that a step means. Several that fit equally well are none.
+fn pick_name<'a>(step: &str, names: impl Iterator<Item = &'a str>) -> Option<usize> {
     let wanted = plain(step);
-    let fits = |entry: &MenuEntry| match plain(&with_keys(&entry.text)) == wanted {
+    let fits = |name: &str| match plain(&with_keys(name)) == wanted {
         true => Some(0),
-        false => likeness_of_text(&wanted, &entry.text).filter(|how| *how <= WHOLE_WORDS),
+        false => likeness_of_text(&wanted, name).filter(|how| *how <= WHOLE_WORDS),
     };
-    let ranked = entries.iter().enumerate();
+    let ranked = names.enumerate();
     let ranked: Vec<(u8, usize)> = ranked
-        .filter_map(|(n, entry)| Some((fits(entry)?, n)))
+        .filter_map(|(n, name)| Some((fits(name)?, n)))
         .collect();
     let best = ranked.iter().min()?;
     let equals = ranked.iter().filter(|(how, _)| *how == best.0).count();
     (equals == 1).then_some(best.1)
+}
+
+/// The one entry that a step means.
+fn pick(step: &str, entries: &[MenuEntry]) -> Option<usize> {
+    pick_name(step, entries.iter().map(|entry| entry.text.as_str()))
 }
 
 /// The name of an entry and its shortcut: "Open... (Ctrl+O)".
@@ -137,29 +144,13 @@ fn rated_as<'a>(
     each.chain([whole.clone()]).collect()
 }
 
-/// Whether a menu lies where the one of this entry opens: below it, or beside it.
-fn hangs_from(menu: Rect, entry: Rect) -> bool {
-    let near = |a: i32, b: i32| (a - b).abs() <= 12;
-    let below = near(menu.top, entry.bottom)
-        && (near(menu.left, entry.left) || near(menu.right, entry.right));
-    let beside = (near(menu.left, entry.right) || near(menu.right, entry.left))
-        && menu.top <= entry.bottom
-        && menu.bottom >= entry.top;
-    below || beside
-}
-
-/// Whether an error means that nothing was done. Anything else may have had an effect.
-fn did_nothing(why: &WinUseError) -> bool {
-    const NOTHING: [&str; 7] = [
-        "ELEMENT_NOT_FOUND",
-        "AMBIGUOUS",
-        "STALE_ELEMENT",
-        "NOT_SUPPORTED",
-        "POLICY_DENIED",
-        "APPROVAL_DENIED",
-        "APPROVAL_TIMEOUT",
-    ];
-    NOTHING.contains(&why.code())
+/// The error for an entry that is gray.
+fn not_offered(way: &[String], gray: String) -> WinUseError {
+    let why = WinUseError::ElementNotFound(format!(
+        "The program does not offer '{}' now: the entry is gray. Nothing was chosen.",
+        way.join(" > ")
+    ));
+    why.with_screen_text(gray)
 }
 
 /// A way that leads to something.
@@ -301,102 +292,6 @@ impl ToolRegistry {
         Ok((content, out.detail, permit.risk))
     }
 
-    /// For a program that draws its menus itself: open each one, and click in it.
-    async fn click_one_by_one(
-        &self,
-        args: &Value,
-        window: &WindowInfo,
-        steps: &[String],
-    ) -> WinUseResult<Done> {
-        let step = |n: usize| {
-            let mut one = args.clone();
-            one["menu"] = Value::Null;
-            one["find"] = json!(steps[n]);
-            one["role"] = json!("menuitem");
-            if n + 1 < steps.len() {
-                one["return_screenshot"] = json!(false);
-            }
-            one
-        };
-        // Whoever has looked into the menu has left it open. Another click on its name would
-        // close it.
-        let something_open = self.is_host_desktop() && !floating_popups(window.hwnd).is_empty();
-        let mut begin = 0;
-        for n in (1..steps.len()).rev().filter(|_| something_open) {
-            if self.is_open(window, &steps[n - 1], &steps[n]).await {
-                begin = n;
-                break;
-            }
-        }
-        let mut allowed = None;
-        let mut again = true;
-        let mut n = begin;
-        loop {
-            let one = step(n);
-            let done = Box::pin(self.click_allowed(&one, &mut allowed)).await;
-            match done {
-                Ok(_) if n + 1 < steps.len() => n += 1,
-                // To ask the person takes the front away from the program, and its menus close.
-                // Or one was open that did not say so, and the click on its name has closed it.
-                Err(ref why)
-                    if again
-                        && n > 0
-                        && (allowed.is_some() || something_open)
-                        && why.code() == "ELEMENT_NOT_FOUND" =>
-                {
-                    again = false;
-                    (n, begin) = (0, 0);
-                }
-                Err(ref why) => {
-                    let held = is_held_by_a_dialog(window.hwnd);
-                    if n > begin && did_nothing(why) && !held {
-                        self.close_menus(&one, window, &steps[begin..n]).await;
-                    }
-                    return done;
-                }
-                Ok(_) => return done,
-            }
-        }
-    }
-
-    /// Whether the menu `name` is open and shows `entry`. Another one that is open may have an
-    /// entry of the same name.
-    async fn is_open(&self, window: &WindowInfo, name: &str, entry: &str) -> bool {
-        let find = async |text: &str| {
-            let wanted = json!({ "find": text, "role": "menuitem", "exact": true });
-            let wanted = Wanted::of(&wanted, "").ok().flatten()?;
-            let mut fits = self.look_for(window, &wanted).await.ok()?.all.into_iter();
-            fits.next()
-        };
-        let Some(entry) = find(entry).await else {
-            return false;
-        };
-        let Some(name) = find(name).await else {
-            return false;
-        };
-        let (x, y) = entry.rect.center();
-        let mut open = floating_popups(window.hwnd).into_iter();
-        name.patterns.iter().any(|p| p == IS_OPEN)
-            || open.any(|(_, menu)| menu.contains(x, y) && hangs_from(menu, name.rect))
-    }
-
-    /// Close the menus that a way has opened when it leads no further: nobody has use for them.
-    async fn close_menus(&self, args: &Value, window: &WindowInfo, open: &[String]) {
-        let mut one = args.clone();
-        one["return_screenshot"] = json!(false);
-        one["find"] = Value::Null;
-        one["keys"] = json!(["esc"]);
-        for _ in open {
-            let _ = Box::pin(self.hotkey(&one)).await;
-        }
-        // Behind other windows some programs hear no key. There the entry that has opened a
-        // menu closes it as well.
-        if self.stays_behind(args) && !floating_popups(window.hwnd).is_empty() {
-            one["find"] = json!(open[0]);
-            let _ = Box::pin(self.click(&one)).await;
-        }
-    }
-
     /// Follow a way. When it does not lead there yet, because the last action has not had all
     /// its effects, it is tried again.
     async fn reach(&self, window: &WindowInfo, steps: &[String]) -> WinUseResult<Reached> {
@@ -427,31 +322,55 @@ impl ToolRegistry {
         let names = way.steps.iter().map(|entry| entry.text.as_str());
         let name = self.policy.redact_text(&in_one_line(names));
         if way.steps.len() < steps.len() {
-            let missing = &steps[way.steps.len()];
             if !way.entries.is_empty() && way.entries.iter().all(|e| e.text.is_empty()) {
                 return Err(self.cannot_be_read(window, &steps[..way.steps.len()]));
             }
-            // Where it ends is said in the words of the call; those of the program go below.
-            let there = match way.steps.len() {
-                0 => "The menu bar".to_string(),
-                n => format!("'{}'", steps[..n].join(" > ")),
-            };
-            let why = WinUseError::ElementNotFound(format!(
-                "{there} of window '{}' ({}) has no entry '{missing}', or more than one. Nothing was chosen. What it has is listed below.",
-                self.safe_window_title(window),
-                window.process_name
-            ));
-            return Err(why.with_screen_text(self.listed_entries(&way.entries).join("; ")));
+            let listed = self.listed_entries(&way.entries);
+            return Err(self.has_no_such_entry(window, steps, way.steps.len(), &listed));
         }
         if let Some(gray) = way.steps.iter().find(|entry| !entry.enabled) {
-            let gray = self.policy.redact_text(&shown(gray));
-            let why = WinUseError::ElementNotFound(format!(
-                "The program does not offer '{}' now: the entry is gray. Nothing was chosen.",
-                steps.join(" > ")
-            ));
-            return Err(why.with_screen_text(gray));
+            return Err(not_offered(steps, self.policy.redact_text(&shown(gray))));
         }
         Ok(Reached { name, way })
+    }
+
+    /// The error for a way that ends before its entry `n`. Where it ends is said in the words
+    /// of the call; those of the program, `listed`, go below.
+    fn has_no_such_entry(
+        &self,
+        window: &WindowInfo,
+        steps: &[String],
+        n: usize,
+        listed: &[String],
+    ) -> WinUseError {
+        let there = match n {
+            0 => "The menu bar".to_string(),
+            n => format!("'{}'", steps[..n].join(" > ")),
+        };
+        let has = match listed.is_empty() {
+            true => "Nothing of it can be read; call observe to see what is there.",
+            false => "What it has is listed below.",
+        };
+        let why = WinUseError::ElementNotFound(format!(
+            "{there} of window '{}' ({}) has no entry '{}', or more than one. Nothing was chosen. {has}",
+            self.safe_window_title(window),
+            window.process_name,
+            steps[n]
+        ));
+        match listed.is_empty() {
+            true => why,
+            false => why.with_screen_text(listed.join("; ")),
+        }
+    }
+
+    /// The error for a way through an entry that was clicked and has opened no menu.
+    fn has_no_menu(&self, window: &WindowInfo, way: &[String]) -> WinUseError {
+        WinUseError::ElementNotFound(format!(
+            "'{}' of window '{}' ({}) was clicked, and no menu has opened there. It may have done something at once: call observe to see what is there now.",
+            way.join(" > "),
+            self.safe_window_title(window),
+            window.process_name
+        ))
     }
 
     fn listed_entries(&self, entries: &[MenuEntry]) -> Vec<String> {
@@ -605,18 +524,6 @@ mod tests {
         assert!(asks(&["&Edit", "C&lear\tDelete"]));
         assert!(asks(&["&Delete", "&All"]));
         assert!(!asks(&["&File", "&Save as...\tCtrl+Shift+S"]));
-    }
-
-    /// "File > Close" is not the "Close" of the menu "Window", which is open.
-    #[test]
-    fn an_open_menu_belongs_to_the_entry_that_it_hangs_from() {
-        let file = Rect::new(514, 333, 553, 354);
-        let window = Rect::new(560, 333, 620, 354);
-        let menu = Rect::new(514, 353, 681, 401);
-        assert!(hangs_from(menu, file) && !hangs_from(menu, window));
-        let recent = Rect::new(514, 377, 680, 399);
-        let branch = Rect::new(679, 375, 900, 460);
-        assert!(hangs_from(branch, recent) && !hangs_from(branch, file));
     }
 
     #[test]

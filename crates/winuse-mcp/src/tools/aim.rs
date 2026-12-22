@@ -17,6 +17,8 @@ pub(super) enum At {
     Element(u32),
     /// A control that is called by what it says.
     Named(Wanted),
+    /// A control that was looked up for this call just now.
+    Known(Box<ElementNode>),
     /// A place in the picture of an observation.
     Picture(f64, f64),
 }
@@ -186,8 +188,9 @@ impl ToolRegistry {
         // is touched.
         let elements = self.resolve_observation_for_element(spot.observation)?;
         let picture = self.resolve_observation_for_coords(spot.observation)?;
-        let mut known = match spot.at {
-            At::Element(id) => Some(
+        let mut known = match &spot.at {
+            At::Known(el) => Some((**el).clone()),
+            &At::Element(id) => Some(
                 elements
                     .as_ref()
                     .and_then(|o| o.find_element(id))
@@ -201,13 +204,12 @@ impl ToolRegistry {
             .ensure_target_window_foreground(spot.window, spot.hwnd, to_the_keyboard, true)
             .await?;
         let mut expected = spot.hwnd.or_else(|| asked.as_ref().map(|w| w.hwnd));
-        // A control that is called by its name was seen just now, not in an observation.
-        let mut observed = elements.filter(|_| known.is_some());
+        // Any other control was seen just now, not in an observation.
+        let observed = elements.filter(|_| matches!(spot.at, At::Element(_)));
         if let At::Named(wanted) = &spot.at {
             let (window, el) = self.find_one(asked.as_ref(), wanted, true).await?;
             known = Some(el);
             expected = expected.or(Some(window.hwnd).filter(|&h| h != 0));
-            observed = None;
         }
         let point = match (&known, &spot.at) {
             (Some(el), _) => Some(el.rect.center()),

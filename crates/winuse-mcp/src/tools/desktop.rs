@@ -52,6 +52,38 @@ impl Allowed {
     }
 }
 
+/// What the person has allowed in one call. They are not asked about it a second time.
+#[derive(Debug, Default)]
+pub(super) struct Allowances {
+    /// Each with the step of the call that it is about: "Delete" in the menu "Delete" is
+    /// another entry than that menu.
+    controls: Vec<(usize, Allowed)>,
+    /// The step that is done now.
+    pub step: usize,
+    /// What they were asked about last was gone when they had answered.
+    pub gone: bool,
+}
+
+impl Allowances {
+    pub fn len(&self) -> usize {
+        self.controls.len()
+    }
+
+    fn risk_of(&self, control: Option<&Allowed>) -> Option<RiskLevel> {
+        let control = control?;
+        let mut known = self.controls.iter().filter(|(step, _)| *step == self.step);
+        known
+            .find(|(_, it)| it.is_the_same(control))
+            .map(|(_, it)| it.risk)
+    }
+
+    fn add(&mut self, control: Option<Allowed>, risk: RiskLevel) {
+        let step = self.step;
+        let control = control.map(|it| (step, Allowed { risk, ..it }));
+        self.controls.extend(control);
+    }
+}
+
 /// A text argument that is not empty.
 pub(super) fn arg_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key)
@@ -1413,21 +1445,24 @@ impl ToolRegistry {
     pub(super) async fn click(&self, args: &Value) -> WinUseResult<Done> {
         match menus::way_of(args)? {
             Some(way) => self.click_menu(args, &way).await,
-            None => self.click_allowed(args, &mut None).await,
+            None => {
+                let mut allowed = Allowances::default();
+                self.click_allowed(args, Spot::of(args)?, &mut allowed)
+                    .await
+            }
         }
     }
 
-    /// The same. `allowed` is a control that the person has allowed in this call already: they
-    /// are not asked about it again. When it is no longer there after they were asked, it is
-    /// put there.
+    /// The same, at `spot`. What the person allows now goes into `allowed`, and about what is
+    /// there already they are not asked again.
     pub(super) async fn click_allowed(
         &self,
         args: &Value,
-        allowed: &mut Option<Allowed>,
+        spot: Spot<'_>,
+        allowed: &mut Allowances,
     ) -> WinUseResult<Done> {
         const LABEL: &str = "desktop_click";
         let shown = self.begin(args, LiveAction::Click).await?;
-        let spot = Spot::of(args)?;
         if spot.at == At::Nothing {
             return Err(WinUseError::InvalidParams(
                 "click requires 'find', 'element_id', 'menu' or both '(x, y)' coordinates".into(),
@@ -1456,29 +1491,19 @@ impl ToolRegistry {
         let summary = click_summary(&input, known, live, live_counts, aimed.point);
         let reason = arg_str(args, "reason").unwrap_or("UI click");
         let this = Allowed::of(&aimed);
-        let same = |it: &&Allowed| this.as_ref().is_some_and(|this| this.is_the_same(it));
-        let permit = match allowed.as_ref().filter(same).map(|it| it.risk) {
-            Some(risk) if decision.action == PolicyAction::Approve => {
-                *allowed = None;
-                Permit { risk, asked: false }
-            }
-            _ => {
+        let asks = decision.action == PolicyAction::Approve;
+        let known_risk = allowed.risk_of(this.as_ref()).filter(|_| asks);
+        let permit = match known_risk {
+            Some(risk) => Permit { risk, asked: false },
+            None => {
                 self.permit(decision, LABEL, &summary, reason, window)
                     .await?
             }
         };
         if permit.asked {
+            allowed.add(this, permit.risk);
             let again = self.aim_again(&aimed, &spot, Care::Pointer, LABEL, &shown);
-            aimed = match again.await {
-                Ok(aimed) => aimed,
-                Err(gone) => {
-                    *allowed = this.map(|it| Allowed {
-                        risk: permit.risk,
-                        ..it
-                    });
-                    return Err(gone);
-                }
-            };
+            aimed = again.await.inspect_err(|_| allowed.gone = true)?;
         }
 
         input.element = aimed.element();
@@ -1977,7 +2002,11 @@ impl ToolRegistry {
 
     /// Keys, wheel turns and pointer movements never go to a password manager, a credential
     /// prompt or another window the policy keeps out of reach.
-    fn refuse_sensitive(&self, window: Option<&WindowInfo>, doing: &str) -> WinUseResult<()> {
+    pub(super) fn refuse_sensitive(
+        &self,
+        window: Option<&WindowInfo>,
+        doing: &str,
+    ) -> WinUseResult<()> {
         match window {
             Some(w) if self.policy.is_sensitive_window(w) => {
                 Err(WinUseError::PolicyDenied(format!(

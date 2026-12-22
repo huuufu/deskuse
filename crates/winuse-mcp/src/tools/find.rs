@@ -450,7 +450,8 @@ impl ToolRegistry {
         }
         // What is asked for by its neighbour needs all of them.
         if wanted.near.is_none() {
-            let some = self.controls_of(window, Some(&wanted.text)).await;
+            let named = Only::Named(wanted.text.clone());
+            let some = self.controls_of(window, Some(named)).await;
             let fits = wanted.fits(&self.shown_names(some.all));
             if !fits.none() {
                 return Ok(fits);
@@ -513,9 +514,8 @@ impl ToolRegistry {
         )))
     }
 
-    /// The controls of a window and of what floats above it. With `only`: those with this in
-    /// their name.
-    pub(super) async fn controls_of(&self, window: &WindowInfo, only: Option<&str>) -> Controls {
+    /// The controls of a window and of what floats above it: all of them, or `only` some.
+    pub(super) async fn controls_of(&self, window: &WindowInfo, only: Option<Only>) -> Controls {
         let floating = self.floating_above(window);
         let request = UiaCollectRequest {
             hwnd: Some(window.hwnd),
@@ -524,7 +524,7 @@ impl ToolRegistry {
             max_elements: LOOKED_AT_MAX,
             max_depth: self.cfg.capture.uia_max_depth,
             timeout_ms: 1_500,
-            only: only.map(str::to_string),
+            only,
         };
         let found = tokio::task::spawn_blocking(move || collect_uia_elements(request)).await;
         let Ok(mut found) = found else {

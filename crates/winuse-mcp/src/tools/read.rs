@@ -130,6 +130,10 @@ impl ToolRegistry {
                 expected = Some(el.hwnd).filter(|&h| h != 0);
                 el.rect
             }
+            At::Known(el) => {
+                expected = Some(el.hwnd).filter(|&h| h != 0);
+                el.rect
+            }
             At::Named(wanted) => {
                 let (window, el) = self.find_one(window, wanted, false).await?;
                 expected = Some(window.hwnd);

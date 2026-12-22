@@ -18,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use winuse_common::{ElementNode, Rect};
 
-use super::{UiaCollectRequest, UiaCollectResponse};
+use super::{Only, UiaCollectRequest, UiaCollectResponse};
 use crate::dpi::{has_title_bar, read_window_class, read_window_rect};
 
 /// How long the big question may take before the walk takes over.
@@ -82,6 +82,8 @@ pub(super) fn control_type_id(name: &str) -> i32 {
 
 /// Said about a control with the things it can do: its menu, its list or its branch is open.
 pub const IS_OPEN: &str = "Expanded";
+/// It has one, and that is closed.
+pub const IS_CLOSED: &str = "Collapsed";
 
 const PATTERNS: [(UIA_PROPERTY_ID, &str); 5] = [
     (UIA_IsInvokePatternAvailablePropertyId, "Invoke"),
@@ -101,7 +103,9 @@ pub(super) struct Questions {
     pub details: IUIAutomationCacheRequest,
     /// On the screen, and either usable, a text, or a password field.
     wanted: IUIAutomationCondition,
-    /// The same, and every entry of a menu, whatever it says about being on the screen.
+    /// The entries of menus, whatever they say about being on the screen.
+    entries: IUIAutomationCondition,
+    /// All that is wanted, and these entries.
     wanted_in_menus: IUIAutomationCondition,
     /// The same outside of the visible part of a list or a page.
     out_of_sight: IUIAutomationCondition,
@@ -165,6 +169,7 @@ impl Questions {
             busy: Cell::new(false),
             details,
             wanted_in_menus: uia.CreateOrCondition(&wanted, &entry)?,
+            entries: entry,
             wanted,
             out_of_sight: hidden_or_not(true)?,
         })
@@ -415,7 +420,8 @@ unsafe fn ask(
     };
     let question = match &req.only {
         None => Ok(question.clone()),
-        Some(text) => Questions::only(uia, question, text),
+        Some(Only::Named(text)) => Questions::only(uia, question, text),
+        Some(Only::Entries) => Ok(questions.entries.clone()),
     };
     let Ok(question) = question else {
         return false;
@@ -554,14 +560,24 @@ pub(super) unsafe fn describe(
             .and_then(|v| bool::try_from(&v).ok())
             .unwrap_or(false)
     };
-    let is_open = el
-        .GetCachedPropertyValue(UIA_ExpandCollapseExpandCollapseStatePropertyId)
-        .is_ok_and(|v| i32::try_from(&v) == Ok(ExpandCollapseState_Expanded.0));
+    // Without the default value, which would pass for the answer of one that has no such state.
+    let state = el
+        .GetCachedPropertyValueEx(UIA_ExpandCollapseExpandCollapseStatePropertyId, true)
+        .ok()
+        .and_then(|v| i32::try_from(&v).ok());
+    let is = |wanted: ExpandCollapseState| state == Some(wanted.0);
+    let state = if is(ExpandCollapseState_Expanded) {
+        Some(IS_OPEN)
+    } else if is(ExpandCollapseState_Collapsed) || is(ExpandCollapseState_PartiallyExpanded) {
+        Some(IS_CLOSED)
+    } else {
+        None
+    };
     let patterns: Vec<String> = PATTERNS
         .iter()
         .filter(|(id, _)| is_interactive && has(*id))
         .map(|(_, name)| *name)
-        .chain(is_open.then_some(IS_OPEN))
+        .chain(state)
         .map(str::to_string)
         .collect();
     let value = (is_interactive && !is_password)

@@ -154,8 +154,9 @@ impl ToolRegistry {
     pub(super) async fn target_behind(&self, spot: &Spot<'_>, to_use: bool) -> WinUseResult<Aimed> {
         let elements = self.resolve_observation_for_element(spot.observation)?;
         let picture = self.resolve_observation_for_coords(spot.observation)?;
-        let observed = match spot.at {
-            At::Element(id) => {
+        let observed = match &spot.at {
+            At::Known(el) => Some((**el).clone()),
+            &At::Element(id) => {
                 let obs = elements.as_deref();
                 let known = obs.and_then(|o| Some((o, o.find_element(id)?)));
                 let (obs, el) = known.ok_or_else(|| WinUseError::no_element(id))?;
@@ -177,12 +178,16 @@ impl ToolRegistry {
             ..Aimed::default()
         };
         match (observed, &spot.at) {
-            (Some(el), _) => {
-                let all = self.controls_of(&window, None).await.all;
+            (Some(el), at) => {
+                let only = matches!(at, At::Known(_)).then_some(Only::Entries);
+                let all = self.controls_of(&window, only).await.all;
                 let now = self.now_in(&el, all).ok_or_else(|| {
+                    let what = match el.element_id {
+                        0 => "What was found".to_string(),
+                        id => format!("Element #{id}"),
+                    };
                     WinUseError::StaleElement(format!(
-                        "Element #{} is no longer in the window; call observe again.",
-                        el.element_id
+                        "{what} is no longer in the window; call observe again."
                     ))
                 })?;
                 aimed.moved = !stays(el.rect, now.rect);

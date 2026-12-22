@@ -7,7 +7,7 @@ use winuse_common::{spawn_vital, ElementNode, Rect};
 
 #[cfg(windows)]
 mod collect;
-pub use collect::IS_OPEN;
+pub use collect::{IS_CLOSED, IS_OPEN};
 
 const UIA_STATE_PENDING: u8 = 0;
 const UIA_STATE_STARTED: u8 = 1;
@@ -111,6 +111,15 @@ use windows::Win32::UI::Accessibility::{
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
 
+/// Which controls are asked for, when not all of them are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Only {
+    /// Those whose name contains this, in capitals or not, or whose id it is.
+    Named(String),
+    /// The entries of menus.
+    Entries,
+}
+
 #[derive(Debug, Clone)]
 pub struct UiaCollectRequest {
     /// The window to look into; the foreground window when it is `None`.
@@ -121,10 +130,9 @@ pub struct UiaCollectRequest {
     pub max_elements: usize,
     pub max_depth: u32,
     pub timeout_ms: u64,
-    /// Only controls whose name contains this, in capitals or not, or whose id it is. A
-    /// program that does not answer such a question in time gets the general one instead, so
+    /// A program that does not answer such a question in time gets the general one instead, so
     /// the answer may contain others too.
-    pub only: Option<String>,
+    pub only: Option<Only>,
 }
 
 #[derive(Debug, Clone)]
