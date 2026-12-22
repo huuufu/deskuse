@@ -31,7 +31,7 @@ Windows-MCP と DeskUse は、どちらも AI クライアントに Windows パ�
 | 画面の読み取り | 要素 ID 付きの UI Automation ツリー（`Snapshot`）、任意のスクリーンショット（`use_vision`）、`Screenshot` ツール、ブラウザー用の DOM モード | 前面または対象ウィンドウの UI Automation 一覧（最大 120 要素）とスクリーンショット。コントロールを名前で直接指定することも可能。ウィンドウのテキスト（`read`） | README「MCP Tools」 |
 | スクリーンショット上の番号マーク | 未確認 | あり | README |
 | OCR | 見つからず | UI Automation で見つかる要素が少ないときに Windows OCR。インストール済みの言語のみ | README |
-| マウスとキーボード | あり | あり。要素のクリックと入力では、まず UI Automation のコントロールパターンを試す | README |
+| マウスとキーボード | あり | あり。要素のクリックと入力では、まず UI Automation のコントロールパターンを試す。制限はあるが、マウスとキーボードを使わずに、[ユーザーのウィンドウの後ろにあるウィンドウで作業](../guides/work-in-background.md)することもできる | README |
 | シェルとファイル | `PowerShell` ツールと `FileSystem` ツール | PowerShell と cmd のセッション。ファイルの読み取り、書き込み、編集、一覧、検索 | README |
 | Office 文書 | 見つからず | Excel、Word、PDF、CSV を読み取り、`.xlsx` と `.docx` を新規作成（既存ファイルは編集しない） | README |
 | ブラウザー | Chrome、Edge、Firefox 向けの UI Automation 経由の DOM モード。`Scrape` ツール | Chrome DevTools Protocol 経由のタブ、ページ移動、ページのテキスト（デバッグ用ポートを付けて自分で起動した Chrome のみ）。単純な HTTP によるスクレイピング | README |

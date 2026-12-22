@@ -99,7 +99,7 @@ cargo build --release --locked -p winuse-cli --no-default-features   # English o
    cargo test --workspace --locked
    ```
 
-実際のデスクトップを必要とするテストは、既定では無視されます。これらはマウスを動かし、ウィンドウを表示し、文字を入力するため、誰も使っていないデスクトップでだけ実行してください。
+実際のデスクトップを必要とするテストは、既定では無視されます。これらはマウスを動かし、ウィンドウを表示し、文字を入力するため、誰も使っていないデスクトップでだけ実行してください。2 つ目のコマンドのテストのうち、名前が `quietly` で始まるものは、マウスを動かさず、ウィンドウを前面に出すこともありません。それだけを実行するには、`--` の前に `quietly` を加えます。
 
 ```powershell
 cargo test -p winuse-win32 --test desktop -- --ignored --test-threads=1 --nocapture

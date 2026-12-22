@@ -97,10 +97,11 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### `INPUT_BLOCKED: …`
 
-**対処法：** 別のウィンドウを前面に出すか、デスクトップのロックを解除するか、UAC の確認に応答してから、AI にもう一度試させます。**原因：** Windows がマウスやキーボードの入力を通しませんでした。次の 2 つの場合があります。
+**対処法：** 別のウィンドウを前面に出すか、デスクトップのロックを解除するか、UAC の確認に応答してから、AI にもう一度試させます。**原因：** Windows がマウスやキーボードの入力を通しませんでした。次の 3 つの場合があります。
 
-- `The window in front belongs to '…', which runs with administrator rights, …`：そのようなウィンドウが前面にある間、Windows は、入力の宛先がどこであっても、管理者権限のないプログラムからの入力を捨てます。画面を見ることはできます。DeskUse を管理者として起動すればこの制限はなくなりますが、AI が起動するものもすべて管理者として実行されるようになります。
+- `The window in front belongs to '…', which runs with administrator rights, …`：そのようなウィンドウが前面にある間、Windows は、入力の宛先がどこであっても、管理者権限のないプログラムからの入力を捨てます。画面を見ることと、別のウィンドウを[バックグラウンド](../guides/work-in-background.md)で操作することはできます。DeskUse を管理者として起動すればこの制限はなくなりますが、AI が起動するものもすべて管理者として実行されるようになります。
 - `Windows did not take the mouse or keyboard input. …`：デスクトップがロックまたは切断されている、UAC の確認が表示されている、またはほかのプログラムが入力をブロックしています。
+- `'…' runs with administrator rights, and Windows lets no program without them use its windows. …`：AI が、そのようなプログラムのウィンドウをバックグラウンドで使おうとしました。この手順は自分で行ってください。
 
 **詳細：** [`INPUT_BLOCKED`](../reference/error-codes.md#input_blocked)
 
@@ -117,7 +118,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### `target_window` を指定した `observe` で画面全体が返される
 
-**対処法：** ウィンドウの `hwnd`（`list_windows` で取得）を使って観測するか、`window_control` の `lock_target` でウィンドウを固定するよう AI に頼みます。**原因：** これは仕様として文書化された動作で、不具合ではありません。`target_window` はウィンドウを前面に出すだけで、キャプチャの対象はモニター全体のままです。**詳細：** [キャプチャ](../concepts/observation.md#1-capture)、[`desktop_observe`](../reference/tools.md#desktop_observe)
+**対処法：** ウィンドウの `hwnd`（`list_windows` で取得）を使って観測するか、`window_control` の `lock_target` でウィンドウを固定するよう AI に頼みます。**原因：** これは仕様として文書化された動作で、不具合ではありません。`target_window` はウィンドウを前面に出すだけで、キャプチャの対象はモニター全体のままです。`background: true` を付けると、そのウィンドウだけになります。**詳細：** [キャプチャ](../concepts/observation.md#1-capture)、[`desktop_observe`](../reference/tools.md#desktop_observe)
 
 ### `ELEMENT_NOT_FOUND`、`STALE_ELEMENT`、`STALE_OBSERVATION_ID`
 
@@ -143,9 +144,17 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### `TIMEOUT: Waited … s: …`
 
-**対処法：** モデルは、代わりに何が表示されているかを画面で確かめ、プログラムがまだ処理中の場合にだけ、より長く待つ必要があります（`timeout_ms`、最大 30 秒）。**原因：** `wait` が、待っていたものが現れないまま終わりました。バージョン 2.1.1 以前では、こうした呼び出しは `matched: false` の付いた成功として扱われていましたが、現在はエラーになり、バッチはそこで止まります。メッセージの続きが `The program did not answer, or its window is behind others …` の場合は、まずウィンドウを前面に出す必要があります。動画は動きが収まらないため、`until: "rest"` による待機は終わりません。
+**対処法：** モデルは、代わりに何が表示されているかを画面で確かめ、プログラムがまだ処理中の場合にだけ、より長く待つ必要があります（`timeout_ms`、最大 30 秒）。**原因：** `wait` が、待っていたものが現れないまま終わりました。バージョン 2.1.1 以前では、こうした呼び出しは `matched: false` の付いた成功として扱われていましたが、現在はエラーになり、バッチはそこで止まります。メッセージの続きが `The program did not answer, or its text could not be read.` の場合、待っていたことが起きたかどうかを DeskUse は判断できませんでした。ほかのウィンドウがブラウザーを完全に覆っているという内容なら、ブラウザーの一部が細く見えるようにしてください。動画は動きが収まらないため、`until: "rest"` による待機は終わりません。
 
 `TIMEOUT: Another AI app has been using this desktop for 45 s, so nothing was done. …` は別のケースです。複数のアプリが DeskUse を使っていて、マウスとキーボードを使えるのは一度に 1 つだけです。もう一方のアプリが終わるまで待つか、そのタスクを止めてください。もう一方のアプリがあなたの承認を待っている場合は、その確認に答えてください。**詳細：** [`TIMEOUT`](../reference/error-codes.md#timeout)
+
+### `NOT_SUPPORTED: … cannot be done in the background, so nothing was done. …`
+
+**対処法：** 何もする必要はありません。モデルが `background: false` を付けて呼び出し直すと、ウィンドウが前面に出ます。前面のウィンドウを替えたくない場合は、この手順を自分で行ってください。**原因：** AI はあなたのウィンドウの後ろにあるウィンドウで作業していて、しようとしたことは実際の入力でしかできません。たとえば、ドラッグ、右クリック、Windows が描くメニューです。**詳細：** [できないこと](../guides/work-in-background.md#what-it-cannot-do)、[`NOT_SUPPORTED`](../reference/error-codes.md#not_supported)
+
+### ブラウザーの画像が古い
+
+**対処法：** ブラウザーの一部が細く見えるようにウィンドウを動かすか、AI にブラウザーを前面に出させます。**原因：** ブラウザーや、ブラウザーを土台にしたアプリは、ほかのウィンドウに完全に隠れている間は描画を止めます。バックグラウンドで作業する AI には最後に描かれた画像が届き、結果の `note` でそのことが示されます。Chrome の場合、[Chrome 拡張機能](../guides/chrome-extension.md)ならこの制限なしで使えます。**詳細：** [制限](../guides/work-in-background.md#limits)
 
 ### AI がプログラムを見ることはできるのに、クリックできない
 
@@ -159,7 +168,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### `USER_CONTROL: Physical mouse or keyboard input detected …`
 
-**対処法：** 画面上部のステータス表示、ローカルコンソール、トレイメニューのいずれかで再開するか、マウスとキーボードから 10 秒間手を離します。**原因：** AI がクリックや入力をしている最中にあなたがマウスやキーボードを使ったため、AI が操作を中断しました。制御は、入力が 10 秒間なければ自動的に戻ります。ただし、短い間に 2 回割り込んだ場合、`control_guard.resume_after_idle_sec` が `0` の場合、ステータス表示をオフにしている場合は戻りません。メッセージに `the person is typing or moving the mouse` とある場合は、アクションが届いたときにあなたがパソコンを使っていただけです。一時停止はしておらず、AI はそのままもう一度試せます。**詳細：** [ユーザー操作優先](../concepts/human-control.md#human-yield)、[`USER_CONTROL`](../reference/error-codes.md#user_control)
+**対処法：** 画面上部のステータス表示、ローカルコンソール、トレイメニューのいずれかで再開するか、マウスとキーボードから 10 秒間手を離します。**原因：** AI がクリックや入力をしている最中にあなたがマウスやキーボードを使ったため、AI が操作を中断しました。制御は、入力が 10 秒間なければ自動的に戻ります。ただし、短い間に 2 回割り込んだ場合、`control_guard.resume_after_idle_sec` が `0` の場合、ステータス表示をオフにしている場合は戻りません。メッセージに `the person is typing or moving the mouse` とある場合や、あなたが別の AI アプリのために何かをしているとある場合は、アクションが届いたときにあなたがパソコンを使っていただけです。一時停止はしておらず、AI はそのままもう一度試せます。**詳細：** [ユーザー操作優先](../concepts/human-control.md#human-yield)、[`USER_CONTROL`](../reference/error-codes.md#user_control)
 
 ### `CONTROL_RETURNED: The person used the PC …`
 
@@ -171,11 +180,11 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### マウスを使っても AI が気づかない
 
-**対処法：** リモート操作ソフトや入力補助ツールを通じてパソコンを使っている場合は、コンソールの**設定**画面で**リモート操作も自分の入力とみなす**をオンにします。すぐに有効になります。コンソールがない場合は、`config.json` で `control_guard.count_remote_input` を `true` にして、サーバーを再起動します。**原因：** ほかのプログラムが送る入力は、既定ではあなたの入力と見なされません。また、AI が画面を見ているだけのときやシェルコマンドを実行しているときは、あなたの入力に効果はありません。<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> なら、それも止められます。`--no-guards` を付けている場合は、あなたの操作に気づくしくみがありません。**詳細：** [リモート操作ソフト](../concepts/human-control.md#remote-control-software-and-input-aids)
+**対処法：** リモート操作ソフトや入力補助ツールを通じてパソコンを使っている場合は、コンソールの**設定**画面で**リモート操作も自分の入力とみなす**をオンにします。すぐに有効になります。コンソールがない場合は、`config.json` で `control_guard.count_remote_input` を `true` にして、サーバーを再起動します。**原因：** ほかのプログラムが送る入力は、既定ではあなたの入力と見なされません。また、AI が画面を見ているだけのとき、シェルコマンドを実行しているとき、バックグラウンドで作業しているとき（ステータス表示が「バックグラウンド」で始まります）は、あなたの入力に効果はありません。<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> なら、これらも止められます。`--no-guards` を付けている場合は、あなたの操作に気づくしくみがありません。**詳細：** [リモート操作ソフト](../concepts/human-control.md#remote-control-software-and-input-aids)
 
 ### ポインター、光る縁、ステータス表示が見えない
 
-**対処法：** コンソールの**設定**画面の**デスクトップの表示**、または `config.json` の `control_guard.overlay` の各キーと `enable_amber_border`、そしてサーバーを `--no-guards` 付きで起動していないことを確認します。**原因：** オーバーレイが描かれるのは、AI がデスクトップを操作している間と、その後の 12 秒間だけです。シェル、ファイル、`browser_*` のアクションは表示されず、ゲストモードではゲストの中で起きていることも表示されません。画面の録画や共有した画面には、`control_guard.overlay.show_in_recordings` を有効にしないかぎり、意図的に写らないようになっています。**詳細：** [ライブオーバーレイ](../concepts/human-control.md#the-live-overlay)
+**対処法：** コンソールの**設定**画面の**デスクトップの表示**、または `config.json` の `control_guard.overlay` の各キーと `enable_amber_border`、そしてサーバーを `--no-guards` 付きで起動していないことを確認します。**原因：** オーバーレイが描かれるのは、AI がデスクトップを操作している間と、その後の 12 秒間だけです。シェル、ファイル、`browser_*` のアクションは表示されず、ゲストモードではゲストの中で起きていることも表示されません。AI がバックグラウンドで作業している間は、ステータス表示だけが出ます。画面の録画や共有した画面には、`control_guard.overlay.show_in_recordings` を有効にしないかぎり、意図的に写らないようになっています。**詳細：** [ライブオーバーレイ](../concepts/human-control.md#the-live-overlay)
 
 ### `EMERGENCY_STOPPED: Global kill switch is active. Reset emergency stop before resuming.`
 
@@ -187,7 +196,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> を押しても何も起きない
 
-**対処法：** コンソールの**停止**かトレイの**緊急停止**を使うか、AI がクリックや入力をしている最中にマウスを動かして、現れたステータス表示の**停止**を押します。そのうえで、どのプログラムがこのショートカットキーを使っているかを調べ、そのプログラムを閉じるか、別のキーを割り当てます。DeskUse は 5 秒ごとに、このショートカットキーを Windows に要求し直すため、再起動は不要です。**原因：** Windows は、1 つのショートカットキーを 1 つのプログラムにしか割り当てません。DeskUse が複数動いている場合は共有され、そのうち 1 つが受け取って停止をほかに伝えます。DeskUse 以外のプログラムや、バージョン 2.1.1 以前の DeskUse が使っている場合、このキーで AI を止められるのは、AI の作業中とその後の 1 分間だけです（`control_guard.enable_human_yield: false` の場合は、まったく止められません）。このとき、コンソールには「Ctrl+Alt+F12 は別のプログラムが使っています。ここでは AI の作業中だけ停止できます。」と表示され、起動時のバナーの `Emergency Stop` の行にも同じことが示されます。`control_guard.enable_global_hotkey: false` ではショートカットキーが無効になり、`--no-guards` を付けて起動したサーバーは、どのショートカットキーでも止まりません。**詳細：** [緊急停止の制限](../concepts/human-control.md#emergency-stop)、[stdio モードの制限](../clients/index.md#limits-of-stdio-mode)
+**対処法：** コンソールの**停止**かトレイの**緊急停止**を使うか、AI がクリックや入力をしている最中にマウスを動かして、現れたステータス表示の**停止**を押します。そのうえで、どのプログラムがこのショートカットキーを使っているかを調べ、そのプログラムを閉じるか、別のキーを割り当てます。DeskUse は 5 秒ごとに、このショートカットキーを Windows に要求し直すため、再起動は不要です。**原因：** Windows は、1 つのショートカットキーを 1 つのプログラムにしか割り当てません。DeskUse が複数動いている場合は共有され、そのうち 1 つが受け取って停止をほかに伝えます。DeskUse 以外のプログラムや、バージョン 2.1.1 以前の DeskUse が使っている場合、このキーで AI を止められるのは、AI の作業中（実行中のコマンドが終わるまでを含みます）と、最後の操作のあとの 1 分間だけです（`control_guard.enable_human_yield: false` の場合は、まったく止められません）。このとき、コンソールには「Ctrl+Alt+F12 は別のプログラムが使っています。ここでは AI の作業中だけ停止できます。」と表示され、起動時のバナーの `Emergency Stop` の行にも同じことが示されます。`control_guard.enable_global_hotkey: false` ではショートカットキーが無効になり、`--no-guards` を付けて起動したサーバーは、どのショートカットキーでも止まりません。**詳細：** [緊急停止の制限](../concepts/human-control.md#emergency-stop)、[stdio モードの制限](../clients/index.md#limits-of-stdio-mode)
 
 ### `APPROVAL_TIMEOUT: User approval timed out after 60s (fail-closed).`
 

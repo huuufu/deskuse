@@ -29,7 +29,7 @@ agent-desktop、Cua Driver、clawdcursor は、Windows、macOS、Linux で AI �
 | MCP トランスポート | stdio | stdio | stdio。`127.0.0.1` 上の HTTP（ベアラートークン付き） | stdio。リモートクライアント向けに OAuth 付きの Streamable HTTP |
 | 画面の読み取り方 | 要素参照付きのアクセシビリティツリー。「without screenshots or pixel matching」（スクリーンショットや画素の照合を使わない）。`screenshot` コマンドもある | ツリーとスクリーンショットを含むウィンドウの状態。画像を受け付けないモデル向けの `--text-only` モード | アクセシビリティツリー、次に OCR、最後にスクリーンショット。ブラウザーのページは、Playwright で制御する独自のブラウザー経由 | 前面または対象ウィンドウの UI Automation 一覧、番号マーク付きスクリーンショット |
 | OCR | 見つからず | 任意の画面認識拡張（別ライセンス。AGPL-3.0 のコンポーネントを含む） | Windows では `Windows.Media.Ocr`、Apple Vision、Tesseract | `Windows.Media.Ocr`。インストール済みの言語のみ |
-| ポインターを動かさない操作 | 既定であり（「headless」）。`--headed` で物理的な入力を許可 | アプリとプラットフォームが対応している場合 | アクセシビリティツリー経由で名前を指定。Windows ではウィンドウメッセージ | 要素のクリックと入力では、まず UI Automation のコントロールパターン。それ以外は実際の入力 |
+| ポインターを動かさない操作 | 既定であり（「headless」）。`--headed` で物理的な入力を許可 | アプリとプラットフォームが対応している場合 | アクセシビリティツリー経由で名前を指定。Windows ではウィンドウメッセージ | 要素のクリックと入力では、まず UI Automation のコントロールパターン。それ以外は実際の入力（[バックグラウンド](../guides/work-in-background.md)の場合を除く） |
 | シェルとファイル | コマンド一覧に見つからず | Cua Driver については未確認 | ツール一覧になし | シェルセッション、ファイルツール、Excel / Word / PDF / CSV の読み取り |
 | サインイン済みのブラウザー | 未確認 | サインイン済みの既存の Chromium プロファイルに接続するには、明示的な `--grant existing-profile` が必要 | Playwright 経由で独自のブラウザープロファイル。普段のブラウザーはアクセシビリティツリー経由で読み取る | CDP 経由のタブ、ページ移動、ページのテキスト。デバッグ用ポートを付けて自分で起動した Chrome のみ |
 | 実行前の確認 | 見つからず | 権限モード：`standard`（確認なし、既定）、`bounded`（レビュー済みのマニフェストにあるツールのみ）、`unrestricted` | ポリシーエンジンなし。同意は最初の 1 回のみ。送信・削除・支払い・閉じる操作の前に待機する、任意の確認モード（`CLAWD_CONFIRM=1`） | 承認プロンプトは**既定では無効**。`--strict-approvals` で、一覧に挙げた高リスク操作について有効化 |
@@ -44,7 +44,7 @@ agent-desktop、Cua Driver、clawdcursor は、Windows、macOS、Linux で AI �
 
 - **対応プラットフォーム。** 3 つとも Windows に加えて macOS と Linux でも動作します。DeskUse は Windows でしか動作しません。画面の読み取り、入力、ポリシーが Windows の API の上に作られているためです。
 - **後ろ盾とリリースのペース。** agent-desktop は Vercel Labs の製品で、cua はドキュメントサイトとベンチマークを持つ企業が開発しています。agent-desktop と clawdcursor は、それぞれ 50 件を超える GitHub リリースを出しています。DeskUse はリリース履歴のない新しいプロジェクトです。
-- **ユーザーと並行して作業する。** agent-desktop は、既定ではポインターを動かさずにアクセシビリティツリーを通じて操作します。clawdcursor は、ユーザーがパソコンを使っている間は待機し、自分で再開します。DeskUse は、実際の入力に切り替えるときはマウスとキーボードをユーザーと共有し、操作するウィンドウを前面に出します。ユーザーが割り込んだ後は、既定で 10 秒間待ちます。
+- **ユーザーと並行して作業する。** agent-desktop は、既定ではポインターを動かさずにアクセシビリティツリーを通じて操作します。clawdcursor は、ユーザーがパソコンを使っている間は待機し、自分で再開します。DeskUse は、既定では操作するウィンドウを前面に出し、実際の入力に切り替えるときはマウスとキーボードをユーザーと共有します。ユーザーが割り込んだ後は、10 秒間待ちます。呼び出しか設定で指定すると、[バックグラウンドで作業](../guides/work-in-background.md)します。
 - **安全上の限界についての記述。** clawdcursor の README は、強制していることとしていないことを分けて説明し、2.0 でポリシーゲートを削除した理由を「a click by coordinates went around it.」（座標によるクリックがそれをすり抜けた）と書いています。同じ種類の限界は DeskUse の拒否ルールにも当てはまります。拒否ルールは文字列パターンの照合であり、サンドボックスではありません。
 - **配布。** npm、Homebrew、Claude Code プラグイン、`.mcpb` 拡張機能があるため、インストールや更新がしやすくなっています。clawdcursor は MCP Registry にも掲載されています。
 
