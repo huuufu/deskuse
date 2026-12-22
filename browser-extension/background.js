@@ -1107,13 +1107,15 @@ async function inPage(tabId, op, args = {}, until = Infinity) {
 const LIVE_VERSION = 2;
 // The cues that end it: DeskUse lets go of the tab, or the person has stopped it.
 const BYE = new Set(['end', 'stopped']);
-// How long a page that DeskUse only reads counts as one it works in.
+// How long a page counts as one that DeskUse works in after the last request: one that it only reads,
+// and one that it is attached to (it lets go of that one itself, a little earlier).
 const READING_MS = 12000;
+const ATTACHED_MS = 25000;
 
 // tabId -> { cues, sending, shown, captures, holds, at, acted, told }: the cues to send, the sending
 // under way, whether the page has a layer, the screenshots under way, the holds of screenshots that
 // are over, where the pointer is, whether DeskUse has acted there or only looked, and when the last
-// cue came.
+// cue about a request came.
 const layers = new Map();
 
 function layerOf(tabId) {
@@ -1129,8 +1131,9 @@ function tell(tabId, cue) {
   const layer = layerOf(tabId);
   if (Number.isFinite(cue.x) && Number.isFinite(cue.y)) layer.at = { x: cue.x, y: cue.y };
   if (cue.do !== 'done' && cue.do !== 'look' && cue.do !== 'show') layer.acted = true;
-  layer.told = Date.now();
-  layer.cues.push({ ...cue, sent: layer.told });
+  const now = Date.now();
+  if (cue.do !== 'show') layer.told = now;
+  layer.cues.push({ ...cue, sent: now });
   sendCues(tabId, layer);
 }
 
@@ -1217,10 +1220,13 @@ function worksIn(tabId) {
   return sessions.has(tabId) || (!!layer && Date.now() - layer.told < READING_MS);
 }
 
+// The layer comes back for what is left of that time. A page that loads itself anew again and again,
+// or a person who goes from page to page there, does not make it longer.
 function showAgain(tabId) {
   if (!worksIn(tabId)) return;
-  const { at, acted } = layerOf(tabId);
-  tell(tabId, { do: 'show', at, acted });
+  const { at, acted, told } = layerOf(tabId);
+  const left = told + (sessions.has(tabId) ? ATTACHED_MS : READING_MS) - Date.now();
+  tell(tabId, { do: 'show', at, acted, lease: Math.max(left, 1000) });
 }
 
 // Another page in the tab: the layer went with the old one, and so did its holds.
@@ -2537,7 +2543,8 @@ const HANDLERS = {
   //
   // `use`: 'click' (at `ref`, or at x/y in pixels of a screenshot at most max_width wide),
   // 'scroll' (likewise; without either, the middle of the page), 'field' (the element `ref`
-  // itself, for text) or 'focus' (the element with the keyboard focus).
+  // itself, for text) or 'focus' (the element with the keyboard focus). `keys`: the keys that are to
+  // be pressed there, for what the person is shown.
   async resolve(params, call) {
     await ensureNotPaused();
     const tab = await ownTab(params.tab_id);
@@ -2571,7 +2578,10 @@ const HANDLERS = {
     delete seen.mouse_at;
     const { element } = seen;
     // A scroll is shown once the wheel has turned: see there.
-    if (use !== 'scroll') show(call, { do: 'aim', use, x: seen.x, y: seen.y, ref: element && element.ref, name: shortName(element) });
+    if (use !== 'scroll') {
+      const keys = Array.isArray(params.keys) ? params.keys.map(String) : undefined;
+      show(call, { do: 'aim', use, x: seen.x, y: seen.y, ref: element && element.ref, name: shortName(element), keys });
+    }
     return { ...facts(now), ...seen, looked: true };
   },
 

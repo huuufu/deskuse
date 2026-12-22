@@ -574,15 +574,16 @@
 
   // ---- The parts -----------------------------------------------------------------------------
 
-  const START = { acted: false, attached: false, stopped: false, ring: 0, textWidth: 0 };
+  // `marked`: { ref, lead }, the element that the frame goes around, and whether the pointer goes to it.
+  const START = { acted: false, attached: false, stopped: false, ring: 0, textWidth: 0, marked: null };
   let now = { ...START };
 
   function light(level) {
     el.edges.style.opacity = level;
   }
 
-  // Every cue comes through here: the layer is there and stays for another while.
-  function touch({ acted = false, attached = now.attached } = {}) {
+  // Every cue comes through here: the layer is there and stays for another while, or for `lease` ms.
+  function touch({ acted = false, attached = now.attached, lease = attached ? LEASE_ATTACHED_MS : LEASE_READING_MS } = {}) {
     attach();
     if (!timers.has('tick')) later('tick', TICK_MS, tick);
     el.layer.classList.remove('leaving');
@@ -597,7 +598,7 @@
     now.attached = attached;
     light(now.acted ? 1 : 0.45);
     later('dim', DIM_AFTER_MS, () => light(now.acted ? 0.6 : 0.45));
-    later('lease', attached ? LEASE_ATTACHED_MS : LEASE_READING_MS, leave);
+    later('lease', lease, leave);
   }
 
   function leave() {
@@ -647,6 +648,11 @@
     }
     label.classList.add('on');
     cancel('label');
+    placeLabel();
+  }
+
+  function placeLabel() {
+    const { label } = el;
     // Below and to the right of the pointer; on the other side near the edge of the page.
     const { x, y } = flight ? flight.to : { x: 0, y: 0 };
     // In a page that has room for neither it covers the pointer rather than being cut off.
@@ -661,10 +667,28 @@
     return ref && dom && dom.boxOf ? dom.boxOf({ ref }) : null;
   };
 
+  // DeskUse uses the element `ref`: put the frame around it, and with `lead` the pointer on it.
+  function mark(ref, lead) {
+    cancel('target');
+    now.marked = ref ? { ref, lead } : null;
+    placeMark();
+  }
+
+  // The element can lie outside of what is in view: the page is scrolled to it a moment later, and the
+  // frame and the pointer come along then (onScroll). Until then the pointer stays where it is.
+  function placeMark() {
+    const box = now.marked && boxOf(now.marked.ref);
+    const inView = box && box.width > 0 && box.height > 0 &&
+      box.x + box.width > 0 && box.y + box.height > 0 && box.x < innerWidth && box.y < innerHeight;
+    if (inView && now.marked.lead) goTo(middle(box), false);
+    if (inView) frame(box);
+    else el.target.classList.remove('on');
+  }
+
   // The frame around a control or a field. One around something as large as the page says nothing.
   function frame(box) {
-    if (!box || box.width <= 0 || box.height <= 0 || box.width * box.height * 3 > innerWidth * innerHeight) {
-      unframe(0);
+    if (box.width * box.height * 3 > innerWidth * innerHeight) {
+      el.target.classList.remove('on');
       return;
     }
     const grow = 4;
@@ -676,16 +700,18 @@
     style.height = `${bottom - top}px`;
     style.borderRadius = `${Math.min(box.radius ? box.radius + grow : 8, (bottom - top) / 2)}px`;
     el.target.classList.add('on');
-    cancel('target');
   }
 
   function unframe(ms) {
-    later('target', ms, () => el.target.classList.remove('on'));
+    later('target', ms, () => {
+      now.marked = null;
+      el.target.classList.remove('on');
+    });
   }
 
   // The page moves under the frame.
   function onScroll() {
-    if (el && el.target.classList.contains('on')) unframe(0);
+    if (el && now.marked) placeMark();
   }
 
   // ---- The Stop button -----------------------------------------------------------------------
@@ -800,13 +826,19 @@
   // ---- Screenshots ---------------------------------------------------------------------------
 
   // dom.js keeps the list of the captures under way (holdLayer): the layer shows only when there
-  // is none, also one that is only being put on the page.
+  // is none, also one that is only being put on the page. What was moving waits and then goes on, so
+  // that a screenshot right after a click does not swallow the ring.
+  let waitingFor = []; // the animations that a capture has halted
+
   function applyHolds() {
     if (!el) return;
     const held = !!globalThis.__deskuseHolds && globalThis.__deskuseHolds.size > 0;
-    const was = el.layer.classList.contains('held');
+    if (held && !el.layer.classList.contains('held')) {
+      waitingFor = el.layer.getAnimations({ subtree: true }).filter((animation) => animation.playState === 'running');
+      for (const animation of waitingFor) animation.pause();
+    }
     el.layer.classList.toggle('held', held);
-    if (was && !held && !calm()) el.layer.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
+    if (!held) for (const animation of waitingFor.splice(0)) if (animation.playState === 'paused') animation.play();
   }
 
   function isVisible() {
@@ -832,21 +864,26 @@
     return { x: inside(box.x, box.width, innerWidth), y: inside(box.y, box.height, innerHeight) };
   };
 
-  // Where the pointer goes for a cue: its point, else the middle of the element.
-  function goTo({ x, y }, box, hurry) {
+  // The pointer goes to a point that DeskUse uses.
+  function goTo({ x, y }, hurry) {
     if (Number.isFinite(x) && Number.isFinite(y)) fly({ x, y }, hurry);
-    else if (box && box.width > 0) fly(middle(box), hurry);
     if (flight) {
+      placeLabel();
       globalThis.__deskuseAim = { ...flight.to, at: performance.now() };
       keepClear();
     }
   }
 
+  function sayKeys(keys) {
+    status(words.liveKeys);
+    say(keys.map(keyName).join('\n'), 'keys');
+  }
+
   const CUES = {
     // DeskUse works in this tab (again): a page that has just loaded, or a tab brought to the front.
-    // `at`: where the pointer was on the page before.
-    show({ attached, at, acted }) {
-      touch({ attached });
+    // `at`: where the pointer was on the page before. `lease`: how long the last request counts on.
+    show({ attached, at, acted, lease }) {
+      touch({ attached, lease });
       now.acted = now.acted || !!acted;
       if (at && !flight) {
         flight = { from: at, to: at, omega: 0, animation: null };
@@ -863,26 +900,29 @@
       status(words[state]);
     },
 
-    // It is about to use this point or element.
-    aim({ use, name, ref, x, y, attached }) {
+    // It is about to use this point or element. `keys`: which ones it is going to press.
+    aim({ use, name, ref, x, y, keys, attached }) {
       touch({ acted: true, attached });
-      const box = boxOf(ref);
-      goTo({ x, y }, box, false);
-      if (use === 'field' || use === 'focus') {
-        frame(box);
-        status(line('liveTyping', 'liveTypingName', name));
-        if (flight) say(words.liveTyping);
-      } else {
-        if (use === 'click') frame(box);
-        status(use === 'scroll' ? words.liveScrolling : line('liveClicking', 'liveClickingName', name));
+      if (use === 'click') {
+        goTo({ x, y }, false);
+        mark(ref, false);
+        status(line('liveClicking', 'liveClickingName', name));
         say(words.livePointer);
+      } else {
+        mark(ref, true);
+        if (keys) {
+          sayKeys(keys);
+        } else {
+          status(line('liveTyping', 'liveTypingName', name));
+          say(words.liveTyping);
+        }
       }
       later('unanswered', UNANSWERED_MS, () => rest(0));
     },
 
     press({ x, y, button, clicks, name, attached }) {
       touch({ acted: true, attached });
-      goTo({ x, y }, null, true);
+      goTo({ x, y }, true);
       status(line('liveClicking', 'liveClickingName', name));
       say(words.livePointer);
       for (let i = 0; i < Math.min(RINGS, Math.max(1, clicks)); i++) ring({ x, y }, button, i * 95);
@@ -893,29 +933,20 @@
 
     type({ ref, name, state, attached }) {
       touch({ acted: true, attached });
-      const box = boxOf(ref);
-      if (box) {
-        goTo({}, box, false);
-        frame(box);
-      }
+      if (ref) mark(ref, true);
       status(state ? words[state] : line('liveTyping', 'liveTypingName', name));
-      if (flight) say(words[state || 'liveTyping']);
+      say(words[state || 'liveTyping']);
     },
 
     keys({ keys, ref, attached }) {
       touch({ acted: true, attached });
-      const box = boxOf(ref);
-      if (box) {
-        goTo({}, box, false);
-        frame(box);
-      }
-      status(words.liveKeys);
-      if (flight) say(keys.map(keyName).join('\n'), 'keys');
+      if (ref) mark(ref, true);
+      sayKeys(keys);
     },
 
     scroll({ x, y, dx, dy, attached }) {
       touch({ acted: true, attached });
-      goTo({ x, y }, null, false);
+      goTo({ x, y }, false);
       unframe(0);
       status(words.liveScrolling);
       say(words.livePointer);

@@ -286,7 +286,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   works and red after a stop.
 - A Chrome screenshot of a tab in front takes a frame or two longer (about 40 ms
   on the one PC it was measured on), because Chrome draws the page without the
-  pointer first. If it cannot be hidden, there is no screenshot.
+  pointer first. If it cannot be hidden, there is no screenshot. Scrolling right
+  after another action takes about 20 ms longer there while the pointer still
+  moves.
 - `chrome_click` by reference scrolls the page only when the element cannot be
   clicked where it is, and clicks a point where the element is really on top: a
   link that wraps onto a second line used to be missed. When something covers the

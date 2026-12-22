@@ -27,7 +27,10 @@ const pages = {
     addEventListener(type, (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, true);</script>`),
   '/dialog': plain('<dialog id="d" style="top:300px">Sure?</dialog><script>d.showModal()</script>'),
   '/low': plain(),
+  '/long': plain('<input id="far" aria-label="Far" style="position:absolute;left:100px;top:2500px;width:200px;height:40px;border:0;padding:0"><div style="height:5000px"></div>'),
   '/link': plain('<a id="under" href="#followed" style="position:fixed;left:0;top:0;width:100%;height:90px"></a>'),
+  // This page loads itself anew all the time, like some dashboards.
+  '/again': plain('<script>setTimeout(() => location.reload(), 700)</script>'),
 };
 
 describe('the layer in the page', needsBrowser, () => {
@@ -78,6 +81,8 @@ describe('the layer in the page', needsBrowser, () => {
           text: () => layer.querySelector('.text').textContent,
           label: () => layer.querySelector('.label').textContent,
           labelBox: () => box(layer.querySelector('.label')),
+          opacity: () => getComputedStyle(layer).opacity,
+          rings: () => layer.getAnimations({ subtree: true }).filter((an) => an.effect.target.className === 'r2').map((an) => [an.playState, Math.round(an.currentTime)]),
           stop: () => box(layer.querySelector('.stop')),
           pill: () => box(layer.querySelector('.pill')),
           pointer: () => box(layer.querySelector('.pointer')),
@@ -134,6 +139,48 @@ describe('the layer in the page', needsBrowser, () => {
     assert.equal(text, 'Typing in \u201cMessage\u201d');
     assert.deepEqual(properties, ['opacity', 'transform']);
     assert.equal(await browser.inPage(tab, () => document.getElementById('i').value), 'Hello');
+  });
+
+  test('for a key it says so from the start', async () => {
+    const { tab } = await opened('/');
+    await browser.inPage(tab, () => document.getElementById('i').focus());
+    const { element } = await browser.call('resolve', pin(tab, { use: 'focus', keys: ['ctrl', 'a'] }));
+    const says = () => until(async () => { const { text, label } = await inLayer(tab, ['text', 'label']) || {}; return text && [text, label]; }, 'the pill');
+    assert.deepEqual(await says(), ['Pressing keys', 'CtrlA']);
+    await browser.call('key', pin(tab, { keys: ['ctrl', 'a'], expect_element: element, expect_frames: {} }));
+    assert.deepEqual(await says(), ['Pressing keys', 'CtrlA']);
+  });
+
+  test('it goes along when the page is scrolled to the field, or by the person', async () => {
+    const around = (tab) => until(async () => {
+      const { target, pointer } = await inLayer(tab, ['target', 'pointer']);
+      const field = await browser.inPage(tab, () => { const { left, top } = document.getElementById('far').getBoundingClientRect(); return { left, top }; });
+      return target.on && Math.abs(target.left + 4 - field.left) < 1 && Math.abs(target.top + 4 - field.top) < 1 &&
+        Math.abs(pointer.left - field.left - 100) < 1 && Math.abs(pointer.top - field.top - 20) < 1;
+    }, 'the frame around the field, with the pointer', 700);
+    for (const method of ['type', 'form_input']) {
+      const { tab } = await opened('/long');
+      await click(tab);
+      await landed(tab, 640, 330);
+      const ref = (await browser.call('find', pin(tab, { query: 'Far' }))).matches[0].match(/e\d+/)[0];
+      const { element } = await browser.call('resolve', pin(tab, { use: 'field', ref }));
+      await until(async () => (await inLayer(tab, ['text'])).text.includes('Far'), 'the pill');
+      // The field is not in view yet: nothing flies out of the page.
+      const { pointer, target } = await inLayer(tab, ['pointer', 'target']);
+      assert.deepEqual([pointer.left, pointer.top, target.on], [640, 330, false]);
+      const text = method === 'type' ? { text: 'Hello' } : { value: 'Hello' };
+      const done = browser.call(method, pin(tab, { ref, ...text, expect_element: element, expect_frames: {} }));
+      await around(tab);
+      await done;
+      await browser.inPage(tab, () => scrollBy(0, 60));
+      await around(tab);
+      assert.equal(await browser.inPage(tab, () => document.getElementById('far').value), 'Hello');
+      await until(async () => !(await inLayer(tab, ['target'])).target.on, 'the frame to go');
+      // It is over: the page can be scrolled without a frame coming back.
+      await browser.inPage(tab, () => scrollBy(0, 30));
+      await new Promise((resolve) => { setTimeout(resolve, 100); });
+      assert.equal((await inLayer(tab, ['target'])).target.on, false);
+    }
   });
 
   test('everything has its place in a narrow page, also one that has become narrow', async () => {
@@ -277,6 +324,41 @@ describe('the layer in the page', needsBrowser, () => {
     assert.equal(code, 'SCREENSHOT_TIMEOUT');
     await browser.call('dialog', pin(tab, { accept: true }));
     await until(() => seen(me), 'the light', 2000);
+  });
+
+  test('after a screenshot it is there at once, and a ring goes on where it was', async () => {
+    const { tab } = await opened('/');
+    await click(tab);
+    await until(async () => (await inLayer(tab, ['rings']))?.rings.length > 0, 'the ring', 400);
+    await browser.inWorker((id) => inPage(id, 'screenInfo', { hold: 'a' }).then(() => {}), tab);
+    // The ring takes 420 ms, and the capture longer than that.
+    await new Promise((resolve) => { setTimeout(resolve, 500); });
+    const [[state, at]] = (await inLayer(tab, ['rings'])).rings;
+    assert.equal(state, 'paused');
+    assert.ok(at < 400, `${at} ms`);
+    await browser.inWorker((id) => inPage(id, 'releaseLayer', { token: 'a' }).then(() => {}), tab);
+    assert.equal((await inLayer(tab, ['opacity'])).opacity, '1');
+    await until(async () => (await inLayer(tab, ['rings'])).rings.length === 0, 'the ring to end', 1000);
+  });
+
+  test('a page that loads itself anew does not keep it, nor does the person who goes on in the tab', async () => {
+    const { tab } = await opened('/again');
+    await browser.call('get_text', pin(tab));
+    // A page that is just being replaced gives no answer.
+    const shows = () => gone(tab).then((is) => !is, () => null);
+    await until(() => browser.inPage(tab, () => performance.navigation.type === 1).catch(() => false), 'the page to load itself anew');
+    await until(shows, 'the layer');
+    const working = () => browser.inWorker(async (id) => (await status()).tabs.find((t) => t.id === id).working, tab);
+    assert.equal(await working(), true);
+    // The request was ten seconds ago now: two more, in which the page loads itself anew at least once.
+    await browser.inWorker((id) => { layers.get(id).told -= 10000; }, tab);
+    await until(async () => !(await working()), 'the tab to be free again', 4000);
+    await until(async () => (await shows()) === false, 'the layer to leave', 3000);
+    for (let i = 0; i < 15; i++) {
+      await new Promise((resolve) => { setTimeout(resolve, 100); });
+      assert.notEqual(await shows(), true);
+    }
+    await browser.call('tab_close', { tab_id: tab });
   });
 
   test('it leaves by itself when no cue comes any more', async () => {

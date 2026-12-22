@@ -1784,7 +1784,9 @@ impl ToolRegistry {
         let keys = parse_keys_arg(args.get("keys"))?;
         // Every key press goes to the focused element: a single character, Ctrl+V or Enter in
         // a password field is input into it like typing.
-        let (tab, seen) = self.chrome_resolve(args, json!({ "use": "focus" })).await?;
+        // The keys go along for what the person is shown: this only looks.
+        let lookup = json!({ "use": "focus", "keys": keys });
+        let (tab, seen) = self.chrome_resolve(args, lookup).await?;
         let mut focused = seen["element"].clone();
         self.chrome_frame_guard(&focused, Use::Act)?;
         let combo = keys.join("+");
@@ -3550,7 +3552,7 @@ mod tests {
             (
                 "chrome_key",
                 json!({ "keys": ["a"] }),
-                json!({ "use": "focus" }),
+                json!({ "use": "focus", "keys": ["a"] }),
             ),
             (
                 "chrome_form_input",
