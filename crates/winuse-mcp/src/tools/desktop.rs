@@ -131,6 +131,14 @@ pub(super) fn without_looking(patience: Patience) -> Duration {
     })
 }
 
+/// The arguments of an action that brings its window to the front, whatever they say about the
+/// background: a batch says it for all of its steps.
+fn in_front(args: &Value) -> Value {
+    let mut args = args.clone();
+    args["background"] = json!(false);
+    args
+}
+
 /// What the picture after an action shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct View {
@@ -705,6 +713,7 @@ impl ToolRegistry {
         .map_err(|e| WinUseError::Internal(e.to_string()))?;
 
         if already_fg {
+            batch::note_place(false, hwnd);
             return Ok(false);
         }
         self.runtime.ensure_may_touch()?;
@@ -727,6 +736,7 @@ impl ToolRegistry {
             .map_err(|e| WinUseError::Internal(e.to_string()))?;
             self.runtime.ensure_can_act()?;
             if in_front {
+                batch::note_place(false, hwnd);
                 return Ok(true);
             }
         }
@@ -1055,6 +1065,9 @@ impl ToolRegistry {
     ) -> Vec<Value> {
         if matches!(patience, Some(Patience::AfterClick | Patience::AfterInput)) {
             *self.acted.lock() = Some(Instant::now());
+        }
+        if let Some(hwnd) = target_hwnd_hint {
+            batch::note_place(self.stays_behind(args), hwnd);
         }
         let wants_picture = args
             .get("return_screenshot")
@@ -2016,7 +2029,7 @@ impl ToolRegistry {
         let detail = format!("Focused '{title}' ({}, hwnd={hwnd})", window.process_name);
         let content = self
             .finalize_gui_result(
-                args,
+                &in_front(args),
                 json!({ "ok": true, "method": "focus_window", "detail": detail }),
                 Some(window),
                 Some(hwnd),
@@ -2127,7 +2140,9 @@ impl ToolRegistry {
             .active()
             .window_control(hwnd, action, x, y, width, height)
             .await?;
-        if matches!(action, "focus" | "maximize" | "restore") {
+        let brings_it_to_the_front = matches!(action, "focus" | "maximize" | "restore");
+        let now_in_front = brings_it_to_the_front.then(|| in_front(args));
+        if brings_it_to_the_front {
             if let Some(ref w) = win {
                 if !is_ai_host_browser_window(w) {
                     self.runtime.set_last_target_window(Some(w.clone()));
@@ -2136,9 +2151,9 @@ impl ToolRegistry {
         }
         let content = self
             .finalize_gui_result(
-                args,
+                now_in_front.as_ref().unwrap_or(args),
                 json!({ "ok": true, "detail": out.detail }),
-                win.filter(|_| matches!(action, "focus" | "maximize" | "restore")),
+                win.filter(|_| brings_it_to_the_front),
                 Some(hwnd),
                 Some(Patience::AfterClick),
                 true,

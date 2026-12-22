@@ -936,6 +936,53 @@ async fn a_window_that_was_called_to_the_front_stays_there() {
     assert_eq!(theirs().0, tools.form.hwnd);
 }
 
+/// Only the step names the window, or says that it stays behind. The picture showed what the
+/// person was doing, or there was none.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "shows a window on the real desktop"]
+async fn quietly_a_batch_shows_the_window_its_last_step_worked_in() {
+    let tools = tools(true);
+    let title = "Test form for tools";
+    let click = |more: Value| {
+        let mut step = json!({"action": "click", "find": "Save", "exact": true});
+        step["target_window"] = json!(title);
+        step.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        step
+    };
+    let look = json!({"action": "find", "find": "Save", "target_window": title});
+    let wait = json!({"action": "wait", "ms": 50});
+    let all_behind = |steps: Value| json!({"background": true, "steps": steps});
+    let says_so = click(json!({"background": true}));
+    let shown = async |batch: Value| {
+        let mut batch = batch;
+        batch["action"] = json!("batch");
+        // Else the helper names the window here.
+        batch["hwnd"] = Value::Null;
+        let (answer, text, _) = tools.call(batch.clone()).await;
+        assert_eq!(answer["isError"], false, "{batch}: {text}");
+        let about = json_in(&text);
+        assert_eq!(about["window"]["title"], title, "{batch}: {about}");
+        assert_eq!(about["background"], true, "{batch}: {about}");
+        assert_eq!(about.get("foreground_window"), None, "{about}");
+        let pictures = answer["content"].as_array().unwrap().iter();
+        let pictures = pictures.filter(|part| part["type"] == "image");
+        assert_eq!(pictures.count(), 1, "{batch}");
+        let [left, top] = [0, 1].map(|n| about["capture_rect"][n].as_i64().unwrap());
+        let near = |a: i64, b: i32| (a - i64::from(b)).abs() < 20;
+        assert!(near(left, form::LEFT) && near(top, form::TOP), "{about}");
+    };
+    shown(json!({"steps": [says_so]})).await;
+    shown(json!({"steps": [says_so, wait]})).await;
+    shown(all_behind(json!([click(json!({}))]))).await;
+    shown(all_behind(json!([click(json!({})), look]))).await;
+    tools.runtime.set_prefers_background(true);
+    shown(json!({"steps": [click(json!({}))]})).await;
+    shown(json!({"steps": [click(json!({})), wait, look]})).await;
+    tools.runtime.set_prefers_background(false);
+}
+
 /// With the setting, a call that names a window leaves it where it is without being asked to,
 /// and says so. One that takes the real mouse is not refused for that.
 #[tokio::test(flavor = "multi_thread")]

@@ -119,6 +119,7 @@ impl ToolRegistry {
                     needs_the_front("Using a window that does not come out of the taskbar")
                 })?;
         }
+        batch::note_place(true, window.hwnd);
         Ok(window)
     }
 

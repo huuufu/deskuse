@@ -778,6 +778,7 @@ impl ToolRegistry {
                 done => return done,
             }
         }
+        batch::note_step(name, args, self.stays_behind(args));
         match name {
             // ======================== DESKTOP GUI TOOLS ========================
             "desktop_status" => {

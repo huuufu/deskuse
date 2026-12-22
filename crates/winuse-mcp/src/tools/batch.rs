@@ -45,6 +45,84 @@ fn patience_before(next: &Value) -> Option<Patience> {
     needs_the_screen(&action).then_some(Patience::BetweenSteps)
 }
 
+/// Where a step works, for the picture in the answer: the arguments of the batch do not tell. A
+/// step can name a window of its own, and one that was to stay in the background can have needed
+/// the front.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Place {
+    /// In a window that stays where it is.
+    behind: bool,
+    hwnd: Option<isize>,
+    /// The window by its name, where nobody had to look up which one it is.
+    called: Option<String>,
+    /// The step has got as far as its window.
+    reached: bool,
+}
+
+tokio::task_local! {
+    /// What the step that runs now has said about its place.
+    static NOTED: std::cell::RefCell<Option<Place>>;
+}
+
+fn note(place: Place) {
+    // Outside of a batch nobody wants to know.
+    let _ = NOTED.try_with(|noted| *noted.borrow_mut() = Some(place));
+}
+
+/// A tool is going to be used with these arguments.
+pub(super) fn note_step(tool: &str, args: &Value, behind: bool) {
+    let place = Place::named_in(args, behind);
+    let shows = match tool.strip_prefix("desktop_").unwrap_or(tool) {
+        // Without a window of its own it waits for what the step before it has done.
+        "wait" => place.hwnd.is_some() || place.called.is_some(),
+        "list_windows" => false,
+        action => needs_the_screen(action),
+    };
+    if shows {
+        note(place);
+    }
+}
+
+/// The action works with this window.
+pub(super) fn note_place(behind: bool, hwnd: isize) {
+    note(Place {
+        behind,
+        hwnd: Some(hwnd),
+        called: None,
+        reached: true,
+    });
+}
+
+impl Place {
+    fn named_in(args: &Value, behind: bool) -> Self {
+        Self {
+            behind,
+            hwnd: arg_hwnd(args),
+            called: text_arg(args, "target_window").map(str::to_string),
+            reached: false,
+        }
+    }
+
+    /// What counts after another step: its place, when it had one.
+    fn then(self, step: Option<Self>, worked: bool) -> Self {
+        match step {
+            // Nothing is to be seen of it: there is no such window, or the person was typing.
+            Some(step) if !worked && !step.reached => self,
+            step => step.unwrap_or(self),
+        }
+    }
+
+    /// The arguments of a batch that has ended here.
+    fn put_into(&self, args: &Value) -> Value {
+        let mut args = args.clone();
+        args["background"] = json!(self.behind);
+        if let (None, Some(called)) = (self.hwnd, &self.called) {
+            args["target_window"] = json!(called);
+        }
+        args
+    }
+}
+
 /// What to do when a step fails.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OnFail {
@@ -74,9 +152,10 @@ impl ToolRegistry {
         }
         let args = &args;
         let steps = &steps_to_run(args)?;
-        // Every step finds out by itself; this is for the picture at the end.
+        // Every step finds out by itself; this is for a picture when none of them shows a place.
         let preferred = self.as_preferred("batch", args);
         let args = preferred.as_ref().unwrap_or(args);
+        let mut place = Place::named_in(args, self.stays_behind(args));
         let mut desktop = self.desktop(steps.iter().any(step_needs_turn)).await?;
         self.runtime.ensure_can_act()?;
         // Stopping and resuming between two steps voids the rest: the person did not stop
@@ -84,7 +163,6 @@ impl ToolRegistry {
         let mut generation = self.runtime.stop_generation();
 
         let mut report: Vec<Value> = Vec::with_capacity(steps.len());
-        let mut last_hwnd = arg_hwnd(args);
         let mut failures = 0usize;
         // Whether something was done that the screen may still react to.
         let mut acted = false;
@@ -95,7 +173,6 @@ impl ToolRegistry {
             let number = index + 1;
             let asked = step.get("action").and_then(Value::as_str).unwrap_or("");
             let action = action_name("deskuse", step);
-            last_hwnd = arg_hwnd(step).or(last_hwnd);
 
             let trace = Trace::begin(&self.runtime, "deskuse", step);
             let mut old_clipboard = false;
@@ -123,7 +200,12 @@ impl ToolRegistry {
                 }
                 Box::pin(self.dispatch_unified(step, true)).await
             };
-            let outcome = trace.run(run).await;
+            let run = NOTED.scope(Default::default(), async {
+                let outcome = run.await;
+                (outcome, NOTED.with(|noted| noted.take()))
+            });
+            let (outcome, noted) = trace.run(run).await;
+            place = place.then(noted, outcome.as_ref().is_ok_and(|out| !out.is_error));
             let tool = format!("batch:{asked}");
             let mut entry = json!({ "step": number, "action": asked });
             let failure = match outcome {
@@ -181,7 +263,7 @@ impl ToolRegistry {
                 }
                 let end = End {
                     shows: Shows::of(&steps[..number]),
-                    hwnd: last_hwnd,
+                    place,
                     patience: patience_after(acted),
                 };
                 return Ok(self
@@ -197,10 +279,10 @@ impl ToolRegistry {
             if let Some(patience) = patience_before(next).filter(|_| !waits_itself) {
                 if !acts_on_the_screen(&action) {
                     // Nothing to wait for.
-                } else if self.worked_behind() {
+                } else if place.behind && self.worked_behind() {
                     self.settle_behind(patience).await;
                 } else {
-                    self.settle(last_hwnd, patience).await;
+                    self.settle(place.hwnd, patience).await;
                 }
             }
         }
@@ -227,7 +309,7 @@ impl ToolRegistry {
         }
         let end = End {
             shows: Shows::of(steps),
-            hwnd: last_hwnd,
+            place,
             patience: patience_after(acted),
         };
         let content = self.batch_answer(args, payload, end).await;
@@ -263,9 +345,9 @@ impl ToolRegistry {
             // Which window the person uses has nothing to do with files and commands.
             Shows::Nothing if wanted != Some(true) => return vec![self.chrome_wrapped(&payload)],
             _ => {
-                let patience = Some(end.patience);
+                let (args, patience) = (end.place.put_into(args), Some(end.patience));
                 return self
-                    .finalize_gui_result(args, payload, None, end.hwnd, patience, true)
+                    .finalize_gui_result(&args, payload, None, end.place.hwnd, patience, true)
                     .await;
             }
         };
@@ -348,7 +430,7 @@ impl<'a> Shows<'a> {
 /// What the answer of a batch needs to know about its end.
 struct End<'a> {
     shows: Shows<'a>,
-    hwnd: Option<isize>,
+    place: Place,
     patience: Patience,
 }
 
@@ -511,6 +593,63 @@ mod tests {
             let step = steps(json!([{ "action": action }]));
             assert_eq!(Shows::of(&step), Shows::Screen, "{action}");
         }
+    }
+
+    /// The picture came from the arguments of the batch. It showed what the person was doing when
+    /// only the steps said that they work behind their window, and which one.
+    #[test]
+    fn the_picture_is_of_the_place_where_the_last_step_has_worked() {
+        let batch = json!({"action": "batch", "background": true, "target_window": "Ledger"});
+        let start = || Place::named_in(&batch, true);
+        // What a step says about its place while it runs.
+        let noted = |says: &dyn Fn()| {
+            NOTED.sync_scope(Default::default(), || {
+                says();
+                NOTED.with(|noted| noted.take())
+            })
+        };
+        let of = |behind: bool, hwnd: isize| Place {
+            behind,
+            hwnd: Some(hwnd),
+            called: None,
+            reached: true,
+        };
+        // In the background there, whatever the batch says.
+        let found = noted(&|| note_place(true, 7));
+        let place = Place::default().then(found, true);
+        assert_eq!(place, of(true, 7));
+        assert_eq!(place.put_into(&json!({}))["background"], true);
+        // It had to use the mouse in the end.
+        let click = json!({"target_window": "Ledger", "find": "Save"});
+        let fell_back = noted(&|| {
+            note_step("desktop_click", &click, true);
+            note_place(true, 7);
+            note_step("desktop_click", &click, false);
+            note_place(false, 7);
+        });
+        let place = start().then(fell_back, true);
+        assert_eq!(place, of(false, 7));
+        assert_eq!(place.put_into(&batch)["background"], false);
+        // These show nothing themselves: the action before them counts.
+        let nothing = noted(&|| {
+            note_step("desktop_wait", &json!({"ms": 300}), false);
+            note_step("desktop_clipboard", &json!({"action": "read"}), false);
+            note_step("desktop_list_windows", &json!({}), false);
+            note_step("fs_read", &json!({"path": "a"}), false);
+        });
+        assert_eq!(of(true, 7).then(nothing, true), of(true, 7));
+        // This one looks at a window, and nobody has told its number.
+        let wait = json!({"find": "Saved", "target_window": "Notes"});
+        let looked = noted(&|| note_step("desktop_wait", &wait, true));
+        let args = start().then(looked.clone(), true).put_into(&batch);
+        assert_eq!(args["target_window"], "Notes");
+        // When it was not found, there is nothing to show of it. Nor of a step that was to use
+        // the keyboard while the person did.
+        assert_eq!(of(true, 7).then(looked, false), of(true, 7));
+        let keys = noted(&|| note_step("desktop_hotkey", &json!({"hwnd": 7}), false));
+        assert_eq!(of(true, 7).then(keys, false), of(true, 7));
+        // Outside of a batch nobody listens.
+        note_place(true, 9);
     }
 
     #[test]
