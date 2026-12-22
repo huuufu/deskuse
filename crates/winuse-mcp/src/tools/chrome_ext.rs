@@ -23,6 +23,7 @@
 use super::*;
 use winuse_browser::ext_bridge::{bridge_error, BridgeErrorBody, ChromeExtClient};
 use winuse_browser::is_protected_control_tab_url;
+use winuse_common::display_chord;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const LOAD_TIMEOUT: Duration = Duration::from_secs(45);
@@ -765,6 +766,15 @@ fn chrome_arg_fallbacks(name: &str, args: &Value) -> Value {
         _ => {}
     }
     out
+}
+
+/// What the log says about key presses in a tab. A character without Ctrl, Alt or Win is text
+/// that is typed, which can be a password, and is not named.
+fn pressed_in_tab(keys: &[String], tab_id: i64) -> String {
+    match display_chord(keys) {
+        Some(chord) => format!("pressed {chord} in Chrome tab {tab_id}"),
+        None => format!("typed a character in Chrome tab {tab_id}"),
+    }
 }
 
 /// The names of the arguments a call carried, for an INVALID_PARAMS message: it shows which
@@ -1563,11 +1573,7 @@ impl ToolRegistry {
                 json!({ "pressed": combo, "times": repeat }),
             )
             .await?;
-        Ok((
-            content,
-            format!("pressed {combo} in Chrome tab {}", tab.id),
-            risk,
-        ))
+        Ok((content, pressed_in_tab(&keys, tab.id), risk))
     }
 
     async fn chrome_scroll(&self, args: &Value) -> WinUseResult<(Vec<Value>, String, RiskLevel)> {
@@ -2181,6 +2187,20 @@ pub(super) fn chrome_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The log is shown in the console. A password can be typed one key press at a time.
+    #[test]
+    fn a_pressed_character_is_not_named_in_the_log() {
+        let said = |keys: &[&str]| {
+            let keys: Vec<String> = keys.iter().map(|k| k.to_string()).collect();
+            pressed_in_tab(&keys, 7)
+        };
+        assert_eq!(said(&["ctrl", "a"]), "pressed Ctrl + A in Chrome tab 7");
+        assert_eq!(said(&["enter"]), "pressed Enter in Chrome tab 7");
+        for typed in [&["q"][..], &["shift", "q"]] {
+            assert_eq!(said(typed), "typed a character in Chrome tab 7");
+        }
+    }
 
     #[test]
     fn origins_match_what_a_browser_reports() {

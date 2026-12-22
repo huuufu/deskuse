@@ -341,7 +341,10 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(8));
         let log = client.runtime.snapshot(10).recent_actions;
         let seen: Vec<&str> = log.iter().map(|a| a.summary.as_str()).collect();
-        assert!(seen.contains(&"taken back by the client"), "{seen:?}");
+        assert!(
+            seen.iter().any(|s| s.starts_with("CANCELLED: ")),
+            "{seen:?}"
+        );
         client.to = None;
         client.server.await.unwrap().unwrap();
     }

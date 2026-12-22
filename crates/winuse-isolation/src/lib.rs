@@ -891,12 +891,19 @@ impl IsolationDriver for OwnInputMarking {
     async fn hotkey(&self, input: &KeysInput) -> WinUseResult<ActionOutcome> {
         self.runtime.ensure_may_touch()?;
         let _own_input = self.runtime.enter_own_input();
-        self.runtime.cue(match display_chord(&input.keys) {
+        // A character that could be part of a text is not shown, and not kept in the log
+        // either: a password can be typed one key press at a time.
+        let chord = display_chord(&input.keys);
+        let types_a_character = chord.is_none();
+        self.runtime.cue(match chord {
             Some(chord) => LiveCue::Keys { chord },
-            // A character that could be part of a text is not shown.
             None => LiveCue::Typing { chars: 1 },
         });
-        self.inner.hotkey(input).await
+        let mut done = self.inner.hotkey(input).await?;
+        if types_a_character {
+            done.detail = "Pressed a key that types a character".to_string();
+        }
+        Ok(done)
     }
     async fn scroll(&self, input: &ScrollInput) -> WinUseResult<ActionOutcome> {
         self.runtime.ensure_may_touch()?;
@@ -1293,13 +1300,17 @@ mod tests {
             };
             driver.type_text(&typing).await.unwrap();
             // One letter could belong to a password that is sent key by key.
+            let mut logged = Vec::new();
             for keys in [&["ctrl", "s"][..], &["h"]] {
                 let keys = KeysInput {
                     keys: keys.iter().map(|k| (*k).to_string()).collect(),
                     ..Default::default()
                 };
-                driver.hotkey(&keys).await.unwrap();
+                // The log keeps what the driver says of an action.
+                logged.push(driver.hotkey(&keys).await.unwrap().detail);
             }
+            assert_eq!(logged[1], "Pressed a key that types a character");
+            assert_ne!(logged[0], logged[1]);
             for (screen_xy, direction, amount) in [(at, "down", 3), (None, "left", 2)] {
                 let scroll = ScrollInput {
                     screen_xy,

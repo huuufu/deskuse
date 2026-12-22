@@ -15,7 +15,8 @@ use crate::error::{WinUseError, WinUseResult};
 use crate::i18n::{Locale, LocalizedText};
 use crate::live::{live_notice, LiveCue, LiveHub, NoticeLevel};
 use crate::models::{
-    ActionLogEntry, EngineState, IsolationMode, ObservationResult, RuntimeEvent, WindowInfo,
+    ActionLogEntry, EngineState, IsolationMode, ObservationResult, RunningAction, RuntimeEvent,
+    WindowInfo,
 };
 
 const MAX_ACTION_LOG: usize = 300;
@@ -109,7 +110,7 @@ pub struct RuntimeState {
     synthetic_input: AtomicU32,
     ai_control_epoch: AtomicU64,
     total_actions: AtomicU64,
-    /// Number of the last action that began.
+    /// Number of the last action that began, or of the last event that is not an action.
     last_action_id: AtomicU64,
     last_human_input_ms: AtomicU64,
     /// The same for input of other programs that counts like the person's; see
@@ -139,6 +140,8 @@ pub struct RuntimeState {
     recent_observations: RwLock<VecDeque<Arc<ObservationResult>>>,
     last_target_window: RwLock<Option<WindowInfo>>,
     action_log: RwLock<VecDeque<ActionLogEntry>>,
+    /// Actions that were announced and are not in the log yet, with the time they began at.
+    running: Mutex<Vec<(RunningAction, Instant)>>,
     pairing_code: RwLock<PairingCodeInfo>,
     console_token: String,
     console_boot_tickets: Mutex<HashMap<String, Instant>>,
@@ -202,6 +205,7 @@ impl RuntimeState {
             recent_observations: RwLock::new(VecDeque::with_capacity(MAX_RECENT_OBSERVATIONS)),
             last_target_window: RwLock::new(None),
             action_log: RwLock::new(VecDeque::with_capacity(MAX_ACTION_LOG)),
+            running: Mutex::default(),
             pairing_code: RwLock::new(initial_code),
             console_token: random_token(32),
             console_boot_tickets: Mutex::new(HashMap::new()),
@@ -998,18 +1002,52 @@ impl RuntimeState {
         None
     }
 
-    /// Announce an action and give it a number. `log_action` with the same number ends it.
-    pub fn begin_action(&self, action: &str, batch: Option<u64>) -> u64 {
-        let id = self.last_action_id.fetch_add(1, Ordering::Relaxed) + 1;
+    /// The pictures that are kept, oldest first.
+    pub fn recent_observations(&self) -> Vec<Arc<ObservationResult>> {
+        self.recent_observations.read().iter().cloned().collect()
+    }
+
+    /// Announce an action and give it a number. `log_action` with the same number ends it,
+    /// and has to follow whatever happens: until then the action counts as running.
+    pub fn begin_action(&self, action: &str, target: Option<String>, batch: Option<u64>) -> u64 {
+        let id = self.next_action_id();
+        let running = RunningAction {
+            id,
+            batch,
+            action: action.to_string(),
+            target: target.clone(),
+            elapsed_ms: 0,
+        };
+        self.running.lock().push((running, Instant::now()));
         self.emit(RuntimeEvent::ActionStarted {
             id,
             batch,
             action: action.to_string(),
+            target,
         });
         id
     }
 
-    pub fn log_action(&self, entry: ActionLogEntry) {
+    /// The actions that run right now, the one that began first at the front.
+    pub fn running_actions(&self) -> Vec<RunningAction> {
+        let since = |(action, began): &(RunningAction, Instant)| RunningAction {
+            elapsed_ms: began.elapsed().as_millis() as u64,
+            ..action.clone()
+        };
+        self.running.lock().iter().map(since).collect()
+    }
+
+    fn next_action_id(&self) -> u64 {
+        self.last_action_id.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    pub fn log_action(&self, mut entry: ActionLogEntry) {
+        // Nobody announced an event that is not an action. It gets its number here, because
+        // the console goes through the log by number.
+        if entry.id == 0 {
+            entry.id = self.next_action_id();
+        }
+        self.running.lock().retain(|(a, _)| a.id != entry.id);
         self.total_actions.fetch_add(1, Ordering::Relaxed);
         {
             let mut log = self.action_log.write();
@@ -1019,6 +1057,20 @@ impl RuntimeState {
             log.push_back(entry.clone());
         }
         self.emit(RuntimeEvent::ActionLogged(entry));
+    }
+
+    /// Up to `limit` entries of the action log, newest first, and whether there are older
+    /// ones. `before` names the entry to go on from: only what was logged before it is
+    /// returned, and nothing when the log no longer has it. (The log is in the order in which
+    /// the actions ended, their numbers are in the order in which they began.)
+    pub fn logged_actions(&self, before: Option<u64>, limit: usize) -> (Vec<ActionLogEntry>, bool) {
+        let log = self.action_log.read();
+        let end = match before {
+            None => log.len(),
+            Some(id) => log.iter().rposition(|entry| entry.id == id).unwrap_or(0),
+        };
+        let start = end.saturating_sub(limit);
+        (log.range(start..end).rev().cloned().collect(), start > 0)
     }
 
     pub fn current_pairing_code(&self) -> PairingCodeInfo {
@@ -1205,6 +1257,51 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The console reads the log page by page. Actions end in another order than they begin
+    /// (a batch ends after its steps), and an event such as a sign-in was never announced.
+    #[test]
+    fn the_action_log_is_read_page_by_page_newest_first() {
+        use crate::models::RiskLevel;
+        let rt = RuntimeState::new(IsolationMode::Host);
+        let entry = |id: u64| ActionLogEntry {
+            id,
+            ..ActionLogEntry::event("t", "s", RiskLevel::L0ReadOnly)
+        };
+        let ids = |page: &(Vec<ActionLogEntry>, bool)| -> Vec<u64> {
+            page.0.iter().map(|e| e.id).collect()
+        };
+        assert_eq!(ids(&rt.logged_actions(None, 10)), [0u64; 0]);
+
+        let batch = rt.begin_action("batch", None, None);
+        let steps: Vec<u64> = (0..2)
+            .map(|_| rt.begin_action("click", Some("Save".into()), Some(batch)))
+            .collect();
+        let running = rt.running_actions();
+        assert_eq!(running.iter().map(|a| a.id).collect::<Vec<_>>(), [1, 2, 3]);
+        assert_eq!(running[1].batch, Some(batch));
+        assert_eq!(running[1].target.as_deref(), Some("Save"));
+        for id in [steps[0], steps[1], batch, 0] {
+            rt.log_action(entry(id));
+        }
+        assert_eq!(rt.running_actions(), [], "all of them have ended");
+        // The event got the next number, so every entry can be named.
+        let page = rt.logged_actions(None, 2);
+        assert_eq!(ids(&page), [4, batch]);
+        assert!(page.1, "there are older ones");
+        let page = rt.logged_actions(Some(batch), 2);
+        assert_eq!(ids(&page), [steps[1], steps[0]]);
+        assert!(!page.1, "that was all");
+        assert_eq!(ids(&rt.logged_actions(Some(steps[1]), 9)), [steps[0]]);
+
+        // The entry to go on from has left the log, and so has everything before it.
+        for _ in 0..MAX_ACTION_LOG {
+            rt.log_action(entry(0));
+        }
+        let page = rt.logged_actions(Some(batch), 9);
+        assert_eq!((ids(&page), page.1), (vec![], false));
+        assert_eq!(rt.logged_actions(None, usize::MAX).0.len(), MAX_ACTION_LOG);
+    }
 
     /// Security review S-07 / S-01: the tray icon and the approval dialog must not take the
     /// server's own click or key press for a person's. The rule on plain numbers.

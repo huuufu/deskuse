@@ -357,6 +357,7 @@ impl ToolRegistry {
         drop(looking);
         let obs = Arc::new(obs);
         self.runtime.record_visual_observation(Arc::clone(&obs));
+        trace::picture(&obs.observation_id);
         let about = json!({
             "observation_id": obs.observation_id,
             "image_size": [obs.image_width, obs.image_height],

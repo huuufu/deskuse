@@ -316,13 +316,12 @@ impl ToolRegistry {
     }
 
     pub async fn call(&self, name: &str, args: Value) -> Value {
-        let action = action_name(name, &args);
-        let trace = Trace::begin(&self.runtime, action.clone());
+        let trace = Trace::begin(&self.runtime, name, &args);
         let mut outcome = trace.run(self.dispatch(name, &args)).await;
         if let Err(WinUseError::UserControlYielded { reason }) = &outcome {
             let reason = reason.clone();
             if self.wait_until_control_returns().await {
-                outcome = if only_looks(&action) {
+                outcome = if only_looks(trace.action()) {
                     trace.run(self.dispatch(name, &args)).await
                 } else {
                     Err(WinUseError::ControlReturned { reason })
@@ -350,7 +349,7 @@ impl ToolRegistry {
                 let elapsed_ms = trace.elapsed_ms();
                 self.runtime.log_action(trace.entry(
                     name,
-                    format!("{code}: {}", truncate(&msg, 120)),
+                    error_summary(&code, &msg),
                     false,
                     None,
                     Some(msg.clone()),
@@ -416,6 +415,9 @@ impl ToolRegistry {
                 }
                 let proc_name = window.map(|w| w.process_name.as_str()).unwrap_or("system");
                 let win_title = window.map(|w| w.title.as_str()).unwrap_or("");
+                // The person is shown this as the model's own words, so a tool's name for
+                // what it does must not stand in when the model said nothing.
+                let reason = if trace::has_reason() { reason } else { "" };
                 let _waiting = phase("approval");
                 self.approvals
                     .request_approval(
@@ -713,7 +715,7 @@ impl ToolRegistry {
                     .flatten()
                     .filter_map(Value::as_object_mut)
                 {
-                    for field in ["id", "batch", "phases"] {
+                    for field in ["id", "batch", "target", "observation_id", "phases"] {
                         entry.remove(field);
                     }
                 }
@@ -1759,6 +1761,13 @@ fn approval_text(text: &str) -> (String, bool) {
     )
 }
 
+/// The line of an action that failed: its code, once, and what the error says.
+fn error_summary(code: &str, message: &str) -> String {
+    let said = message.strip_prefix(code).unwrap_or(message);
+    let said = said.strip_prefix(": ").unwrap_or(said);
+    format!("{code}: {}", truncate(said, 120))
+}
+
 fn truncate(s: &str, max: usize) -> String {
     let mut out: String = s.chars().take(max).collect();
     if s.chars().count() > max {
@@ -2614,6 +2623,8 @@ mod tests {
         ActionLogEntry {
             elapsed_ms: 1.0,
             id: n as u64,
+            target: Some("C:\\notes.txt".into()),
+            observation_id: Some("obs_1".into()),
             phases: vec![winuse_common::ActionPhase {
                 name: "focus".into(),
                 ms: 0.5,
@@ -2675,7 +2686,7 @@ mod tests {
         let res = reg.call("desktop_status", json!({})).await;
         let runtime = &result_json(&res)["runtime"];
         for entry in runtime["recent_actions"].as_array().unwrap() {
-            for field in ["id", "batch", "phases"] {
+            for field in ["id", "batch", "target", "observation_id", "phases"] {
                 assert!(entry.get(field).is_none(), "{field}: {entry}");
             }
         }

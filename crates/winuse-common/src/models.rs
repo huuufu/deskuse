@@ -444,8 +444,8 @@ pub struct ActionLogEntry {
     pub elapsed_ms: f64,
     pub risk_level: Option<RiskLevel>,
     pub detail: Option<String>,
-    /// Number of the action in this run of the server, from 1. 0 for an event that is not a
-    /// tool call, such as a sign-in.
+    /// Number of the entry in this run of the server, from 1. A tool call gets it when it
+    /// begins, an event that is not a tool call (a sign-in) when it is logged; 0 until then.
     #[serde(default)]
     pub id: u64,
     /// The batch this action was a step of.
@@ -454,6 +454,13 @@ pub struct ActionLogEntry {
     /// What was done, by its short name (`click`, `fs_read`), whichever tool was called.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
+    /// What it was done to, as the call named it: a path, a command, an address, a window.
+    /// The summary of an action that failed says only why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// The picture that was taken at the end of the action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation_id: Option<String>,
     /// Where the time went. The rest of `elapsed_ms` is the action itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub phases: Vec<ActionPhase>,
@@ -473,9 +480,24 @@ impl ActionLogEntry {
             id: 0,
             batch: None,
             action: None,
+            target: None,
+            observation_id: None,
             phases: Vec::new(),
         }
     }
+}
+
+/// An action that has begun and has not ended yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RunningAction {
+    pub id: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch: Option<u64>,
+    pub action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// For how long it has been running.
+    pub elapsed_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -491,6 +513,9 @@ pub enum RuntimeEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         batch: Option<u64>,
         action: String,
+        /// See [`ActionLogEntry::target`].
+        #[serde(skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
     },
     ActionLogged(ActionLogEntry),
     ObservationUpdated {

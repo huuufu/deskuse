@@ -50,6 +50,24 @@ fn arg_bool(args: &Value, key: &str) -> Option<bool> {
     args.get(key).and_then(Value::as_bool)
 }
 
+/// What a click is asked about with: the control under it, by its name when it has one, and the
+/// place. The console makes a sentence of it (`requestText` in approvals.js).
+fn click_summary(
+    button: PointerButton,
+    clicks: u32,
+    control: Option<&ElementNode>,
+    point: Option<(i32, i32)>,
+) -> String {
+    let mut text = format!("click {} x{clicks}", button.as_str());
+    if let Some(control) = control.filter(|c| !c.name.trim().is_empty()) {
+        text.push_str(&format!(" on '{}'", control.name));
+    }
+    if let Some((x, y)) = point {
+        text.push_str(&format!(" at ({x}, {y})"));
+    }
+    text
+}
+
 /// Notches of the wheel for one `scroll`.
 fn notches_arg(args: &Value) -> i32 {
     const NOTCHES: i64 = 4;
@@ -956,6 +974,7 @@ impl ToolRegistry {
             if let Ok(obs_raw) = seen {
                 let obs = Arc::new(obs_raw);
                 self.runtime.record_visual_observation(Arc::clone(&obs));
+                trace::picture(&obs.observation_id);
                 let b64 = B64.encode(&obs.image_bytes);
                 if let Some(obj) = payload.as_object_mut() {
                     obj.insert("observation_id".into(), json!(obs.observation_id));
@@ -1069,6 +1088,7 @@ impl ToolRegistry {
         };
         let obs = Arc::new(obs_raw);
         self.runtime.record_som_observation(Arc::clone(&obs));
+        trace::picture(&obs.observation_id);
         if let Some(ref aw) = obs.active_window {
             if !is_ai_host_browser_window(aw) {
                 self.runtime.set_last_target_window(Some(aw.clone()));
@@ -1179,15 +1199,11 @@ impl ToolRegistry {
         let decision = self
             .policy
             .evaluate_click(window, aimed.live.iter().chain(&aimed.known));
-        let summary = format!(
-            "click {} x{} on {}",
-            input.button.as_str(),
+        let summary = click_summary(
+            input.button,
             input.clicks,
-            match (&aimed.known, aimed.point) {
-                (Some(el), _) if el.element_id == 0 => format!("'{}'", el.name),
-                (Some(el), _) => format!("#{} '{}'", el.element_id, el.name),
-                (None, point) => format!("{point:?}"),
-            }
+            aimed.known.as_ref().or(aimed.live.as_ref()),
+            aimed.point,
         );
         let reason = arg_str(args, "reason").unwrap_or("UI click");
         let permit = self

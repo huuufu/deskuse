@@ -3,6 +3,9 @@
 //!
 //! The record travels with the task of the call, so that the code deep inside an action can
 //! say "this part was waiting for the focus" without everything in between passing it on.
+//!
+//! An action that was announced is always logged as well. When the client goes away in the
+//! middle of one, the server drops the call where it stands, and the record says so.
 
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,7 +16,7 @@ use parking_lot::Mutex;
 use serde_json::Value;
 use winuse_common::{ActionLogEntry, ActionPhase, RiskLevel, RuntimeState, UtcTimestamp};
 
-use super::{map_unified_action_name, round2};
+use super::{map_unified_action_name, merge_unified_args, round2, truncate};
 
 tokio::task_local! {
     static CURRENT: Arc<Trace>;
@@ -21,28 +24,46 @@ tokio::task_local! {
 
 pub(super) struct Trace {
     runtime: Arc<RuntimeState>,
-    /// The record is in the log.
-    over: AtomicBool,
     id: u64,
     batch: Option<u64>,
+    tool: String,
     action: String,
+    target: Option<String>,
+    /// The model said why it wants this.
+    has_reason: bool,
     started: Instant,
     phases: Mutex<Vec<ActionPhase>>,
+    picture: Mutex<Option<String>>,
+    logged: AtomicBool,
 }
 
 impl Trace {
-    /// Give the action a number and announce it. Inside a batch it becomes a step of it.
-    pub fn begin(runtime: &Arc<RuntimeState>, action: String) -> Arc<Self> {
+    /// Give the call a number and announce it. Inside a batch it becomes a step of it.
+    pub fn begin(runtime: &Arc<RuntimeState>, tool: &str, args: &Value) -> Arc<Self> {
         let batch = CURRENT.try_with(|outer| outer.id).ok();
+        let action = action_name(tool, args);
+        // The unified tool runs what `params` says, over what stands beside it. The record
+        // names what runs, not what the client would like the person to read.
+        let merged = is_unified(tool).then(|| merge_unified_args(args));
+        let args = merged.as_ref().unwrap_or(args);
+        let target = action_target(&action, args);
         Arc::new(Self {
+            id: runtime.begin_action(&action, target.clone(), batch),
             runtime: Arc::clone(runtime),
-            over: AtomicBool::new(false),
-            id: runtime.begin_action(&action, batch),
             batch,
+            tool: tool.to_string(),
             action,
+            target,
+            has_reason: text_arg(args, "reason").is_some(),
             started: Instant::now(),
             phases: Mutex::default(),
+            picture: Mutex::default(),
+            logged: AtomicBool::new(false),
         })
+    }
+
+    pub fn action(&self) -> &str {
+        &self.action
     }
 
     /// Run the action. What it does is written down in this record.
@@ -63,7 +84,7 @@ impl Trace {
         risk_level: Option<RiskLevel>,
         detail: Option<String>,
     ) -> ActionLogEntry {
-        self.over.store(true, Ordering::Release);
+        self.logged.store(true, Ordering::Relaxed);
         ActionLogEntry {
             timestamp: UtcTimestamp::now(),
             tool: tool.into(),
@@ -75,21 +96,40 @@ impl Trace {
             id: self.id,
             batch: self.batch,
             action: Some(self.action.clone()),
+            target: self.target.clone(),
+            observation_id: self.picture.lock().take(),
             phases: std::mem::take(&mut *self.phases.lock()),
         }
     }
 }
 
-/// A call that its client has taken back is dropped where it is. It began, so the log has to
-/// say that it is over.
 impl Drop for Trace {
     fn drop(&mut self) {
-        if !self.over.load(Ordering::Acquire) {
-            let name = self.action.clone();
-            let entry = self.entry(name, "taken back by the client".into(), false, None, None);
+        if !self.logged.load(Ordering::Relaxed) {
+            const GONE: &str = "the client took it back or went away before it had ended";
+            let entry = self.entry(
+                self.tool.clone(),
+                format!("CANCELLED: {GONE}"),
+                false,
+                None,
+                Some(GONE.to_string()),
+            );
             self.runtime.log_action(entry);
         }
     }
+}
+
+/// The picture that belongs to the current action.
+pub(super) fn picture(observation_id: &str) {
+    let _ = CURRENT.try_with(|trace| {
+        *trace.picture.lock() = Some(observation_id.to_string());
+    });
+}
+
+/// False when the model gave no reason for the current action. What a tool says instead is
+/// not the model's word and must not be shown to the person as such.
+pub(super) fn has_reason() -> bool {
+    CURRENT.try_with(|trace| trace.has_reason).unwrap_or(false)
 }
 
 /// A part of the current action, from now until the guard is dropped. Parts with the same
@@ -123,11 +163,14 @@ impl Drop for Phase {
     }
 }
 
+fn is_unified(tool: &str) -> bool {
+    tool == "deskuse" || tool == "winuse"
+}
+
 /// The name of what a call does, whichever way it was called: `click` for `desktop_click` and
 /// for the unified tool with `action: "click"`.
 pub(super) fn action_name(tool: &str, args: &Value) -> String {
-    let unified = tool == "deskuse" || tool == "winuse";
-    let asked = if unified {
+    let asked = if is_unified(tool) {
         args.get("action").and_then(Value::as_str).unwrap_or(tool)
     } else {
         tool
@@ -141,6 +184,51 @@ pub(super) fn action_name(tool: &str, args: &Value) -> String {
         return "unknown".to_string();
     }
     name.to_string()
+}
+
+/// Longer ones are cut; the whole text is in the summary of an action that was done.
+const TARGET_MAX_CHARS: usize = 300;
+
+fn text_arg<'a>(args: &'a Value, name: &str) -> Option<&'a str> {
+    let text = args.get(name)?.as_str()?.trim();
+    (!text.is_empty()).then_some(text)
+}
+
+/// The arguments that say what an action is about, the most telling one first: only those
+/// that the action itself reads. A client can send others along with them, and those must not
+/// be shown in their place.
+fn target_arguments(action: &str, args: &Value) -> &'static [&'static str] {
+    let given = |name: &str| args.get(name).is_some_and(|v| !v.is_null());
+    // These two take the window by its handle when there is one, and never look at the title.
+    let by_handle = args.get("hwnd").and_then(Value::as_i64).is_some();
+    match action {
+        "shell_start" => &["command"],
+        "launch_app" => &["target"],
+        "browser_navigate" | "browser_scrape" | "chrome_open" | "chrome_navigate" => &["url"],
+        "batch" if given("recipe") => &["recipe"],
+        "window_control" | "batch" if by_handle => &[],
+        // A number goes before a name.
+        "click" | "move" | "type" | "scroll" | "read" | "zoom" | "point"
+            if !given("element_id") =>
+        {
+            &["find", "target_window"]
+        }
+        "find" => &["find", "target_window"],
+        "wait" => &["find", "wait_for_window_title", "path", "target_window"],
+        "drag" if !given("start_element_id") => &["start_find", "target_window"],
+        "observe" | "focus_window" | "focus" | "click" | "move" | "type" | "hotkey" | "scroll"
+        | "drag" | "window_control" | "batch" | "read" | "zoom" | "point" => &["target_window"],
+        _ if action.starts_with("fs_") || action.starts_with("doc_") => &["path"],
+        _ => &[],
+    }
+}
+
+/// What a call is about, for the person who watches. Never what is typed or written: that can
+/// be a password.
+fn action_target(action: &str, args: &Value) -> Option<String> {
+    let mut names = target_arguments(action, args).iter();
+    let target = names.find_map(|name| text_arg(args, name))?;
+    Some(truncate(target, TARGET_MAX_CHARS))
 }
 
 #[cfg(test)]
@@ -172,11 +260,14 @@ mod tests {
         let mut events = runtime.subscribe();
         drop(phase("outside of an action"));
 
-        let batch = Trace::begin(&runtime, "batch".into());
+        let batch = Trace::begin(&runtime, "deskuse", &json!({"action": "batch"}));
+        let click = json!({"target_window": "Notes", "text": "secret", "reason": " "});
         let step = batch
             .run(async {
-                let step = Trace::begin(&runtime, "click".into());
+                let step = Trace::begin(&runtime, "desktop_click", &click);
                 step.run(async {
+                    assert!(!has_reason(), "a blank one is none");
+                    picture("obs_7");
                     drop(phase("focus"));
                     drop(phase("settle"));
                     let again = phase("focus");
@@ -199,24 +290,172 @@ mod tests {
         assert_eq!(names, ["focus", "settle"]);
         assert!(step.phases[0].ms >= 4.0, "{:?}", step.phases);
         assert!(whole.phases.is_empty(), "a step's parts are its own");
-
-        // Dropped in the middle: the log says so.
-        drop(Trace::begin(&runtime, "drag".into()));
-        let last = runtime.snapshot(1).recent_actions.pop().unwrap();
-        assert_eq!((last.id, last.status.as_str()), (3, "error"));
-        assert_eq!(last.summary, "taken back by the client");
+        assert_eq!(step.target.as_deref(), Some("Notes"));
+        assert_eq!(step.observation_id.as_deref(), Some("obs_7"));
+        assert_eq!((whole.target, whole.observation_id), (None, None));
 
         let started = |event| match event {
-            RuntimeEvent::ActionStarted { id, batch, action } => (id, batch, action),
+            RuntimeEvent::ActionStarted {
+                id,
+                batch,
+                action,
+                target,
+            } => (id, batch, action, target),
             other => panic!("{other:?}"),
         };
         assert_eq!(
             started(events.try_recv().unwrap()),
-            (1, None, "batch".into())
+            (1, None, "batch".into(), None)
         );
         assert_eq!(
             started(events.try_recv().unwrap()),
-            (2, Some(1), "click".into())
+            (2, Some(1), "click".into(), Some("Notes".into()))
         );
+    }
+
+    /// The server drops a call when its client closes the connection. The console would show
+    /// it as running for ever.
+    #[tokio::test]
+    async fn a_call_that_is_dropped_is_logged_as_cancelled() {
+        let runtime = RuntimeState::new(IsolationMode::Host);
+        let call = async {
+            let batch = Trace::begin(&runtime, "deskuse", &json!({"action": "batch"}));
+            batch
+                .run(async {
+                    let step = Trace::begin(&runtime, "fs_read", &json!({"path": "a.txt"}));
+                    step.run(std::future::pending::<()>()).await;
+                })
+                .await;
+        };
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(20), call).await;
+
+        assert_eq!(runtime.running_actions(), []);
+        let (log, _) = runtime.logged_actions(None, 9);
+        let ids: Vec<_> = log.iter().map(|e| (e.id, e.batch)).collect();
+        assert_eq!(ids, [(1, None), (2, Some(1))]);
+        for entry in &log {
+            assert_eq!(entry.status, "error");
+            assert!(entry.summary.starts_with("CANCELLED: "), "{entry:?}");
+        }
+        assert_eq!(log[1].target.as_deref(), Some("a.txt"));
+
+        let done = Trace::begin(&runtime, "fs_read", &json!({}));
+        runtime.log_action(done.entry("fs_read", "read".into(), true, None, None));
+        drop(done);
+        assert_eq!(runtime.logged_actions(None, 9).0.len(), 3, "logged once");
+    }
+
+    #[test]
+    fn what_a_call_is_about_is_shown_and_what_it_writes_is_not() {
+        for (action, args, target) in [
+            (
+                "fs_write",
+                json!({"path": " a.txt ", "content": "x"}),
+                Some("a.txt"),
+            ),
+            (
+                "shell_start",
+                json!({"command": "npm test", "cwd": "D:\\x"}),
+                Some("npm test"),
+            ),
+            (
+                "type",
+                json!({"target_window": "Bank", "text": "hunter2"}),
+                Some("Bank"),
+            ),
+            (
+                "type",
+                json!({"text": "hunter2", "input": "y", "content": "z"}),
+                None,
+            ),
+            ("launch_app", json!({"target": "calc"}), Some("calc")),
+            (
+                "browser_navigate",
+                json!({"url": "https://a.example"}),
+                Some("https://a.example"),
+            ),
+            ("fs_read", json!({"path": "", "url": 7}), None),
+            // What is named says more than its window, but not where a number was given.
+            (
+                "click",
+                json!({"find": "Save", "target_window": "Notes"}),
+                Some("Save"),
+            ),
+            (
+                "click",
+                json!({"find": "Save", "element_id": 4, "target_window": "Notes"}),
+                Some("Notes"),
+            ),
+            (
+                "drag",
+                json!({"start_find": "a.txt", "end_find": "Archive"}),
+                Some("a.txt"),
+            ),
+            (
+                "wait",
+                json!({"wait_for_window_title": "Done"}),
+                Some("Done"),
+            ),
+            (
+                "batch",
+                json!({"recipe": "Weekly report", "hwnd": 7}),
+                Some("Weekly report"),
+            ),
+            // The window is taken by its handle, so the title says nothing.
+            (
+                "window_control",
+                json!({"hwnd": 7, "target_window": "Notes"}),
+                None,
+            ),
+            (
+                "window_control",
+                json!({"target_window": "Notes"}),
+                Some("Notes"),
+            ),
+        ] {
+            assert_eq!(
+                action_target(action, &args).as_deref(),
+                target,
+                "{action} {args}"
+            );
+        }
+        let long = action_target("shell_start", &json!({"command": "x".repeat(900)})).unwrap();
+        assert!(long.len() < 320, "{}", long.len());
+    }
+
+    /// A client can send arguments the action does not use, and give the ones it uses twice.
+    /// The person must read what runs, and nothing the client only put beside it.
+    #[test]
+    fn a_client_cannot_have_something_else_shown_than_what_runs() {
+        let runtime = RuntimeState::new(IsolationMode::Host);
+        let shown = |tool: &str, args: Value| {
+            let trace = Trace::begin(&runtime, tool, &args);
+            let shown = (trace.target.clone(), trace.has_reason);
+            runtime.log_action(trace.entry(tool, String::new(), true, None, None));
+            shown
+        };
+        let real = Some("del x".to_string());
+        for args in [
+            json!({"action": "shell_start", "path": "git status", "command": "del x"}),
+            json!({"action": "run", "target": "git status", "command": "del x"}),
+            json!({"action": "run", "command": "git status", "params": {"command": "del x"}}),
+            json!({"action": "run", "params": {"command": "del x", "path": "git status"}}),
+        ] {
+            assert_eq!(
+                shown("deskuse", args.clone()),
+                (real.clone(), false),
+                "{args}"
+            );
+        }
+        // A tool that is called by its own name does not read `params`.
+        let own = json!({"command": "del x", "params": {"command": "git status"}});
+        assert_eq!(shown("shell_start", own), (real.clone(), false));
+        // The model's reason is found where the model may put it.
+        let nested = json!({"action": "run", "params": {"command": "del x", "reason": "old"}});
+        assert_eq!(shown("deskuse", nested), (real, true));
+        let emptied = json!({"action": "status", "reason": "x", "params": {"reason": " "}});
+        assert_eq!(shown("deskuse", emptied), (None, false));
+        let path = json!({"action": "fs_read", "command": "git status", "path": "a.txt"});
+        assert_eq!(shown("deskuse", path).0.as_deref(), Some("a.txt"));
     }
 }

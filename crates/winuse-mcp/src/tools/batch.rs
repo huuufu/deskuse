@@ -101,7 +101,7 @@ impl ToolRegistry {
                 }
             }
 
-            let trace = Trace::begin(&self.runtime, action.clone());
+            let trace = Trace::begin(&self.runtime, "deskuse", &step);
             let run = async {
                 self.runtime.ensure_may_go_on()?;
                 if self.runtime.stop_generation() != generation {
@@ -137,7 +137,7 @@ impl ToolRegistry {
                     if let Some(screen) = e.screen_text() {
                         entry["screen"] = json!(self.policy.redact_text(screen));
                     }
-                    let line = format!("{code}: {}", truncate(&why, 120));
+                    let line = error_summary(code, &why);
                     let done = trace.entry(tool, line, false, None, Some(why.clone()));
                     self.runtime.log_action(done);
                     Some((Some(code), why))

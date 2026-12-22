@@ -65,6 +65,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Only the program that is worked with decides when the picture after an action
   is taken. A progress sign that turns in another window, or a clock, no longer
   holds it up.
+- The action log says what each action was about: the path, command, address or
+  window that the call used, at most 300 characters. Typed and written text is
+  never in it, and a character pressed alone is not named. The console names it
+  in the pill, the timeline and the activity view, and shows the picture that
+  belongs to the action.
+- A call that its client dropped is logged as `CANCELLED` instead of staying
+  among the actions that run.
 - Live overlay: while the AI works, DeskUse draws a pointer of its own that flies
   to where the AI acts, with a soft light around it and the words "Controlling
   the pointer". Clicks, drags, scrolling, typing and shortcuts each have their
@@ -157,6 +164,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to happen, counts down the time for the answer, and closes itself when the
   question was answered in the console or nobody waits for it any more. Enter,
   Esc and closing it still deny.
+- An approval says so when the AI gave no reason. It used to show a sentence that
+  DeskUse had made up.
 - `control_guard.enable_amber_border` now switches the lit screen edges. The old
   border was on the main screen only, and so late that short actions ended before
   it appeared.
