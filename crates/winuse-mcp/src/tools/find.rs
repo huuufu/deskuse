@@ -22,6 +22,11 @@ pub(super) const IN_ALL_ROWS: Duration = Duration::from_secs(3);
 /// well come up by itself, so only the next ones take longer.
 const IN_SOME_ROWS: Duration = Duration::from_millis(250);
 
+/// A program that needs longer for an empty message is busy with something else.
+const ANSWERS_WITHIN: Duration = Duration::from_millis(150);
+/// How long a program that does not answer is waited for before a call gives up.
+const BUSY_FOR: Duration = Duration::from_millis(2_500);
+
 /// Controls that text is typed into.
 const FIELDS: [&str; 5] = ["Edit", "ComboBox", "Document", "Spinner", "DatePicker"];
 
@@ -200,11 +205,32 @@ impl Wanted {
         fits.sort_by_key(|(rank, _)| *rank);
         reading_order(&mut fits);
         let fits = without_doubles(fits);
+        let missing = match fits.is_empty() {
+            true => self.of_another_kind(controls),
+            false => None,
+        };
         Fits {
             equals: fits.iter().take_while(|(r, _)| *r == fits[0].0).count(),
             all: fits.into_iter().map(|(_, el)| el.clone()).collect(),
             sure: false,
+            missing: missing.unwrap_or_default(),
         }
+    }
+
+    /// Whether there is something with this name that only has another role: the text next to a
+    /// box, when the program does not tell of the box.
+    fn of_another_kind(&self, controls: &[ElementNode]) -> Option<Missing> {
+        if self.role.is_empty() {
+            return None;
+        }
+        let text = plain(&self.text);
+        let named = controls.iter().filter_map(|el| {
+            let how = likeness(&text, self.exact, el)?;
+            // Whole words of the name. That the same letters are somewhere says nothing.
+            (how <= 3).then_some((how, !el.is_enabled, el.control_type.as_str()))
+        });
+        let (_, _, kind) = named.min()?;
+        Some(Missing::OtherKind(kind.to_string()))
     }
 
     /// The control that is meant, among those that fit.
@@ -232,6 +258,44 @@ pub(super) struct Fits {
     /// Everything was looked at: what is not in the list is not there. Otherwise the program
     /// did not answer, or its text could not be seen.
     pub sure: bool,
+    /// When nothing fits: what is known about the reason.
+    pub missing: Missing,
+}
+
+/// Why nothing in a window fits.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) enum Missing {
+    /// It is not among what the program shows.
+    #[default]
+    NotShown,
+    /// A control of this type has the name.
+    OtherKind(String),
+    /// The program answers, but has not told everything in time.
+    Unfinished,
+    /// The program does not answer.
+    Busy,
+    /// Other windows cover a browser, and it has told nothing of its page.
+    PageUnseen,
+}
+
+impl Missing {
+    /// Whether the same question can have another answer in a moment.
+    fn may_pass(&self) -> bool {
+        matches!(self, Self::Unfinished | Self::Busy)
+    }
+
+    /// What to do about it, as a sentence with a space in front.
+    pub fn advice(&self, prefix: &str) -> String {
+        match self {
+            Self::NotShown => " It may be scrolled out of sight: scroll with the same 'find' looks further.".into(),
+            Self::OtherKind(kind) => format!(
+                " There is a {kind} with this name: look for it without '{prefix}role'."
+            ),
+            Self::Unfinished => " The program has not told of everything in time, so it may be there: call again.".into(),
+            Self::Busy => " The program does not answer: wait until it does.".into(),
+            Self::PageUnseen => " Other windows cover this browser completely, and it tells nothing of a page that was not in view before: call again with background=false, or ask the person to leave a strip of the window visible. What the picture shows can be clicked with 'x' and 'y'.".into(),
+        }
+    }
 }
 
 impl Fits {
@@ -518,6 +582,7 @@ impl Floating {
 }
 
 /// Controls that were found, and whether these are all there are.
+#[derive(Default)]
 pub(super) struct Controls {
     pub all: Vec<ElementNode>,
     /// How much the program has told, see `UiaCollectResponse`.
@@ -592,6 +657,7 @@ impl ToolRegistry {
             fits.sure = true;
             return Ok(fits);
         }
+        let mut is_busy = false;
         // What is asked for by its neighbour needs all of them.
         if wanted.near.is_none() {
             // A mere text is not enough for one that means a row, or may not use the mouse.
@@ -599,33 +665,84 @@ impl ToolRegistry {
                 true => Only::Around(wanted.text.clone()),
                 false => Only::Named(wanted.text.clone()),
             };
-            let some = self.controls_of(window, Some(named)).await;
+            let some = self.controls_now(window, Some(named)).await;
             let fits = wanted.fits(&self.shown_names(some.all));
             let says_it = |el: &ElementNode| likeness_of_text(&plain(&wanted.text), &el.label());
             let is_it = fits.all.first().and_then(says_it) == Some(0);
             if !fits.none() && (is_it || !wanted.may_be_set_nicely()) {
                 return Ok(fits);
             }
+            is_busy = !some.complete && !self.answers(window).await;
         }
-        let found = self.controls_of(window, None).await;
+        let found = match is_busy {
+            // It would only be waited for once more.
+            true => Controls::default(),
+            false => self.controls_now(window, None).await,
+        };
         let all = self.shown_names(found.all);
         let mut fits = wanted.fits(&all);
         fits.sure = found.complete;
-        if !fits.none() || !wanted.may_be_text() {
+        if !fits.none() {
+            return Ok(fits);
+        }
+        let reason = self.why_missing(window, &all, found.complete).await;
+        if reason == Some(Missing::PageUnseen) {
+            fits.sure = false;
+        }
+        let reason = reason.unwrap_or(std::mem::take(&mut fits.missing));
+        if !wanted.may_be_text() {
+            fits.missing = reason;
             return Ok(fits);
         }
         // A program that tells its controls tells its text, too. Where it tells next to
         // nothing, only the pixels can say what is there.
         let tells = found.told >= self.cfg.capture.ocr_min_uia_elements;
         let read = self.text_in_pixels(window, wanted).await;
-        let sure = found.complete && (tells || read.is_some());
+        let sure = fits.sure && (tells || read.is_some());
         let mut read = self.shown_names(read.unwrap_or_default());
         if wanted.near.is_some() {
             read.extend(all);
         }
         let mut fits = wanted.fits(&read);
         fits.sure = sure;
+        fits.missing = reason;
         Ok(fits)
+    }
+
+    /// The same, but a program that does not answer is waited for a little.
+    pub(super) async fn look_patiently(
+        &self,
+        window: &WindowInfo,
+        wanted: &Wanted,
+    ) -> WinUseResult<Fits> {
+        let until = Instant::now() + BUSY_FOR;
+        loop {
+            let looked = Instant::now();
+            let fits = self.look_for(window, wanted).await?;
+            if !fits.none() || fits.missing != Missing::Busy || Instant::now() >= until {
+                return Ok(fits);
+            }
+            self.next_look_at(Some(window), looked, until).await?;
+        }
+    }
+
+    /// Why something may be missing among `told`, apart from its not being there.
+    async fn why_missing(
+        &self,
+        window: &WindowInfo,
+        told: &[ElementNode],
+        complete: bool,
+    ) -> Option<Missing> {
+        let has_page = told.iter().any(|el| el.control_type == "Document");
+        if !complete && !self.answers(window).await {
+            return Some(Missing::Busy);
+        }
+        let hwnd = window.hwnd;
+        let is_unseen = tokio::task::spawn_blocking(move || has_stopped_drawing(hwnd));
+        if !has_page && is_unseen.await.unwrap_or(false) {
+            return Some(Missing::PageUnseen);
+        }
+        (!complete).then_some(Missing::Unfinished)
     }
 
     /// What floats above a window, and which part of it the AI may see.
@@ -664,8 +781,31 @@ impl ToolRegistry {
         )))
     }
 
-    /// The controls of a window and of what floats above it: all of them, or `only` some.
+    /// The controls of a window and of what floats above it: all of them, or `only` some. A
+    /// program that is busy is waited for: what it does not tell is not gone.
     pub(super) async fn controls_of(&self, window: &WindowInfo, only: Option<Only>) -> Controls {
+        let until = Instant::now() + BUSY_FOR;
+        loop {
+            let found = self.controls_now(window, only.clone()).await;
+            if found.complete || Instant::now() >= until || self.runtime.ensure_can_act().is_err() {
+                return found;
+            }
+            if self.answers(window).await {
+                return found;
+            }
+        }
+    }
+
+    /// Whether the program of a window answers at all just now.
+    pub(super) async fn answers(&self, window: &WindowInfo) -> bool {
+        let hwnd = window.hwnd;
+        tokio::task::spawn_blocking(move || is_window_answering(hwnd, ANSWERS_WITHIN))
+            .await
+            .unwrap_or(true)
+    }
+
+    /// The controls that the program tells of now, without waiting for it.
+    async fn controls_now(&self, window: &WindowInfo, only: Option<Only>) -> Controls {
         let floating = self.floating_above(window);
         let request = UiaCollectRequest {
             hwnd: Some(window.hwnd),
@@ -678,11 +818,7 @@ impl ToolRegistry {
         };
         let found = tokio::task::spawn_blocking(move || collect_uia_elements(request)).await;
         let Ok(mut found) = found else {
-            return Controls {
-                all: Vec::new(),
-                told: 0,
-                complete: false,
-            };
+            return Controls::default();
         };
         found.elements.retain(|el| !floating.hides(el));
         Controls {
@@ -781,7 +917,8 @@ impl ToolRegistry {
         wanted: &Wanted,
         to_use: bool,
     ) -> WinUseResult<(WindowInfo, ElementNode)> {
-        let until = self.last_effects_until();
+        let mut until = self.last_effects_until();
+        let give_up = Instant::now() + BUSY_FOR;
         let mut watching = false;
         let mut search = IN_SOME_ROWS;
         loop {
@@ -796,7 +933,15 @@ impl ToolRegistry {
                 Ok(there) => {
                     let there = window.insert(there);
                     let mut fits = self.look_for(there, wanted).await?;
-                    if to_use && fits.none() && self.bring_into_view(there, wanted, search).await? {
+                    if fits.none() && fits.missing.may_pass() {
+                        until = until.max(give_up);
+                    }
+                    let is_known = !matches!(fits.missing, Missing::Busy | Missing::PageUnseen);
+                    if to_use
+                        && fits.none()
+                        && is_known
+                        && self.bring_into_view(there, wanted, search).await?
+                    {
                         fits = self.look_for(there, wanted).await?;
                     }
                     self.the_one(there, wanted, fits)
@@ -806,10 +951,14 @@ impl ToolRegistry {
             let not_yet = match &found {
                 Ok(el) => to_use && !el.is_enabled,
                 // For a moment no window is in front while one closes and another one opens.
-                Err(WinUseError::ElementNotFound(_) | WinUseError::FocusFailed(_)) => true,
+                Err(
+                    WinUseError::ElementNotFound(_)
+                    | WinUseError::FocusFailed(_)
+                    | WinUseError::Timeout(_),
+                ) => true,
                 Err(_) => false,
             };
-            if !not_yet || !self.is_host_desktop() || is_last {
+            if !not_yet || !self.is_host_desktop() || (is_last && looked >= until) {
                 return match found {
                     Ok(el) => Ok((window.unwrap_or_default(), el)),
                     Err(why) => Err(self.or_in_a_menu(why, window.as_ref(), wanted)),
@@ -830,6 +979,7 @@ impl ToolRegistry {
         wanted: &Wanted,
         fits: Fits,
     ) -> WinUseResult<ElementNode> {
+        let missing = fits.missing.clone();
         match wanted.choose(fits) {
             // Its number is one of this look, and nothing that the call knows of.
             Found::One(el) => Ok(ElementNode {
@@ -838,21 +988,46 @@ impl ToolRegistry {
             }),
             Found::Several(all) => {
                 let p = &wanted.prefix;
-                let why = WinUseError::Ambiguous(format!(
-                    "{} controls fit {} in window '{}'. Say which one: with '{p}nth', with '{p}near' (a text next to it), with '{p}role', or with more of its name.",
-                    all.len(),
-                    wanted.describe(),
-                    self.safe_window_title(window)
-                ));
+                let (what, title) = (wanted.describe(), self.safe_window_title(window));
+                let why = match wanted.nth {
+                    // There are not as many.
+                    Some(nth) => format!(
+                        "'{p}nth' is {nth}, and only {} {what} in window '{title}'. These can be meant:",
+                        match all.len() {
+                            1 => "one control fits".to_string(),
+                            many => format!("{many} controls fit"),
+                        }
+                    ),
+                    None => format!(
+                        "{} controls fit {what} in window '{title}'. Say which one: with '{p}nth', with '{p}near' (a text next to it), with '{p}role', or with more of its name.",
+                        all.len()
+                    ),
+                };
+                let why = WinUseError::Ambiguous(why);
                 Err(why.with_screen_text(self.listed(&all)))
             }
-            Found::Nothing => Err(WinUseError::ElementNotFound(format!(
-                "Nothing in window '{}' ({}) says {}. Call observe to see what is there.",
-                self.safe_window_title(window),
-                window.process_name,
-                wanted.describe()
-            ))),
+            Found::Nothing => Err(self.nothing_fits(window, wanted, &missing)),
         }
+    }
+
+    /// The error for something that was not found.
+    pub(super) fn nothing_fits(
+        &self,
+        window: &WindowInfo,
+        wanted: &Wanted,
+        missing: &Missing,
+    ) -> WinUseError {
+        let (title, program) = (self.safe_window_title(window), &window.process_name);
+        let what = wanted.describe();
+        if *missing == Missing::Busy {
+            return WinUseError::Timeout(format!(
+                "Window '{title}' ({program}) does not answer, so it is not known whether anything there says {what}. Nothing was done. Its program is busy: wait with 'find', which goes on as soon as it is there."
+            ));
+        }
+        WinUseError::ElementNotFound(format!(
+            "Nothing in window '{title}' ({program}) says {what}.{} Call observe to see what is there.",
+            missing.advice(&wanted.prefix)
+        ))
     }
 
     /// Scroll a control into view that its program knows but does not show. False when there
@@ -939,17 +1114,29 @@ impl ToolRegistry {
             WinUseError::InvalidParams("find needs 'find': what the control says".into())
         })?;
         let asked = self.window_of_call(args).await?;
-        let until = self.last_effects_until();
-        let (window, all) = loop {
+        let mut until = self.last_effects_until();
+        let give_up = Instant::now() + BUSY_FOR;
+        let (window, all, missing) = loop {
             let looked = Instant::now();
             let window = self.window_to_search(asked.as_ref())?;
-            let all = self.look_for(&window, &wanted).await?.all;
+            let fits = self.look_for(&window, &wanted).await?;
+            let is_over = match fits.missing.may_pass() {
+                // The program may have become free in the middle of this look.
+                true => {
+                    until = until.max(give_up);
+                    looked >= until
+                }
+                false => Instant::now() >= until,
+            };
             // What the last action opens may still come.
-            if !all.is_empty() || !self.is_host_desktop() || Instant::now() >= until {
-                break (window, all);
+            if !fits.none() || !self.is_host_desktop() || is_over {
+                break (window, fits.all, fits.missing);
             }
             self.next_look_at(Some(&window), looked, until).await?;
         };
+        if all.is_empty() && missing == Missing::Busy {
+            return Err(self.nothing_fits(&window, &wanted, &missing));
+        }
         let mut elsewhere = false;
         let elements: Vec<Value> = all
             .iter()
@@ -997,7 +1184,7 @@ impl ToolRegistry {
         } else if all.is_empty() && behind && self.is_drawn_no_more(Some(&window)).await {
             payload["note"] = json!(behind::OLD_PICTURE);
         } else if all.is_empty() {
-            payload["note"] = json!("Nothing on the screen fits. It may be scrolled out of sight: scroll with the same 'find' brings it into view.");
+            payload["note"] = json!(format!("Nothing on the screen fits.{}", missing.advice("")));
         } else if elsewhere {
             payload["note"] = json!(
                 "What has no 'bbox' is not in the last picture. Use it with 'find' and 'nth'."
@@ -1338,6 +1525,67 @@ mod tests {
         assert_eq!(first(json!({"find": "9 kb", "exact": true})), "ListItem");
         // Each word is compared, not all of them together.
         assert_eq!(found(json!({"find": "3, 9"}), &[row.clone()]), NOTHING);
+    }
+
+    /// The box itself was hidden behind its label, and "nothing says" it led to other names
+    /// instead of to the same one without the role.
+    #[test]
+    fn it_is_said_that_another_kind_has_the_name() {
+        let all = [
+            control("Send newsletter", "Text", 0),
+            control("Subset", "Button", 100),
+        ];
+        let missing = |args: Value| wanted(args).fits(&all).missing;
+        let text = Missing::OtherKind("Text".into());
+        assert_eq!(
+            missing(json!({"find": "send newsletter", "role": "checkbox"})),
+            text
+        );
+        assert_eq!(
+            missing(json!({"find": "Newsletter", "role": "radio"})),
+            text
+        );
+        for nothing in [
+            // Letters inside of a word are no name.
+            json!({"find": "set", "role": "link"}),
+            json!({"find": "Newsletter", "role": "radio", "exact": true}),
+            json!({"find": "Send it"}),
+        ] {
+            assert_eq!(missing(nothing), Missing::NotShown);
+        }
+        assert!(text.advice("start_").contains("'start_role'"));
+    }
+
+    /// A program that worked for four seconds had no "Save" button all the while.
+    #[tokio::test]
+    async fn a_busy_program_is_no_reason_to_look_for_another_name() {
+        let (tools, _) = crate::tools::tests::make_registry();
+        let window = WindowInfo {
+            title: "Orders".into(),
+            process_name: "shop.exe".into(),
+            ..Default::default()
+        };
+        let said = |missing: Missing| {
+            let why = tools.nothing_fits(&window, &wanted(json!({"find": "Save"})), &missing);
+            why.to_string()
+        };
+        let busy = said(Missing::Busy);
+        assert!(
+            busy.starts_with("TIMEOUT") && !busy.contains("Nothing in"),
+            "{busy}"
+        );
+        for (missing, advice) in [
+            (Missing::NotShown, "scrolled out of sight"),
+            (Missing::Unfinished, "call again"),
+            (Missing::PageUnseen, "background=false"),
+            (Missing::OtherKind("Text".into()), "a Text with this name"),
+        ] {
+            let why = said(missing);
+            assert!(
+                why.starts_with("ELEMENT_NOT_FOUND") && why.contains(advice),
+                "{why}"
+            );
+        }
     }
 
     #[test]

@@ -63,6 +63,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The action `find` lists what fits without touching anything. `scroll` with
   `find` scrolls until it is in view, also in lists that make their entries only
   then. In a list that is in order it goes right to where the entry has to be.
+- When nothing fits, the answer says what it may be: out of sight, of another role,
+  or in a page that nobody can see. A program that is too busy to answer ends the
+  call with `TIMEOUT` instead.
 - `type` takes more than text for a field: for a drop-down list the text of one of
   its entries, which is clicked then, for a slider a number, and for a date or a
   time `2026-12-24`, `18:05` or `2026-12-24T18:05`. Each part of a date goes to

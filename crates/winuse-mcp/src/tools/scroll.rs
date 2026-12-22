@@ -7,7 +7,7 @@
 
 use super::aim::{Aimed, Care, Spot};
 use super::desktop::{arg_str, Done};
-use super::find::{shown_names, Wanted};
+use super::find::{shown_names, Missing, Wanted};
 use super::*;
 
 const LABEL: &str = "desktop_scroll";
@@ -307,8 +307,13 @@ impl ToolRegistry {
         loop {
             let looked = Instant::now();
             let first = |fits: find::Fits| fits.all.into_iter().next();
-            if let Some(el) = first(self.look_for(window, wanted).await?) {
+            let mut fits = self.look_patiently(window, wanted).await?;
+            let missing = std::mem::take(&mut fits.missing);
+            if let Some(el) = first(fits) {
                 return Ok((el, "it was in view already".into()));
+            }
+            if missing == Missing::Busy {
+                return Err(self.nothing_fits(window, wanted, &missing));
             }
             if self
                 .bring_into_view(window, wanted, find::IN_ALL_ROWS)
@@ -342,13 +347,15 @@ impl ToolRegistry {
                     }
                 }
                 Passage::End => has_scrolled = true,
-                Passage::NotYet => return Err(self.not_in_view(window, wanted, way, &ended)),
+                Passage::NotYet => {
+                    return Err(self.not_in_view(window, wanted, way, &ended, &missing))
+                }
                 Passage::NoView => {}
             }
             // The view that the last action opens may not be there yet.
             if Instant::now() >= effects {
                 let ended = if has_scrolled { Passage::End } else { ended };
-                return Err(self.not_in_view(window, wanted, way, &ended));
+                return Err(self.not_in_view(window, wanted, way, &ended, &missing));
             }
             self.next_look_at(Some(window), looked, effects).await?;
         }
@@ -361,12 +368,18 @@ impl ToolRegistry {
         wanted: &Wanted,
         way: &Way,
         ended: &Passage,
+        missing: &Missing,
     ) -> WinUseError {
         let (title, program) = (self.safe_window_title(window), &window.process_name);
         let (what, to, other) = (wanted.describe(), &way.direction, way.opposite());
         let which = match way.place {
             None => ", and 'x' and 'y' say which list is meant when there are several",
             Some(_) => "",
+        };
+        // That it may be out of sight is said better here.
+        let advice = match missing {
+            Missing::NotShown => String::new(),
+            other => other.advice(""),
         };
         WinUseError::ElementNotFound(match ended {
             Passage::NotYet => format!(
@@ -378,9 +391,9 @@ impl ToolRegistry {
                     true => ", or call it again with background=false: some programs take only the real wheel",
                     false => "",
                 };
-                format!("Nothing in window '{title}' ({program}) says {what}, and nothing there scrolls {to}: neither the wheel nor asking the program has moved anything. A list may stand at its end already; direction='{other}' looks the other way. If there is another one to look through, say where it is with 'x' and 'y'{real}. observe shows what is there.")
+                format!("Nothing in window '{title}' ({program}) says {what}, and nothing there scrolls {to}: neither the wheel nor asking the program has moved anything.{advice} A list may stand at its end already; direction='{other}' looks the other way. If there is another one to look through, say where it is with 'x' and 'y'{real}. observe shows what is there.")
             }
-            _ => format!("Nothing in window '{title}' ({program}) says {what}. The view was scrolled {to} as far as it goes; direction='{other}' looks the other way{which}. Call observe to see what is there."),
+            _ => format!("Nothing in window '{title}' ({program}) says {what}. The view was scrolled {to} as far as it goes; direction='{other}' looks the other way{which}.{advice} Call observe to see what is there."),
         })
     }
 
@@ -855,7 +868,11 @@ mod tests {
             behind: true,
             until: Instant::now(),
         };
-        let said = |way: &Way, ended| reg.not_in_view(&window, &wanted, way, &ended).to_string();
+        let why = |way: &Way, ended, missing| {
+            let why = reg.not_in_view(&window, &wanted, way, &ended, &missing);
+            why.to_string()
+        };
+        let said = |way: &Way, ended| why(way, ended, Missing::NotShown);
         let nothing = said(&way, Passage::NoView);
         assert!(nothing.contains("nothing there scrolls down"), "{nothing}");
         assert!(nothing.contains("background=false") && !nothing.contains("as far as"));
@@ -869,5 +886,7 @@ mod tests {
         for ended in [Passage::NoView, Passage::End, Passage::NotYet] {
             assert!(!said(&way, ended).contains("amount"));
         }
+        let button = why(&way, Passage::End, Missing::OtherKind("Button".into()));
+        assert!(button.contains("without 'role'"), "{button}");
     }
 }

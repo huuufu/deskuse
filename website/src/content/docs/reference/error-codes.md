@@ -208,7 +208,7 @@ A server that an app started over stdio asks with the Windows dialog. With `--no
 
 **Message, for a number:** `ELEMENT_NOT_FOUND: SoM element_id=<n> not found in latest observation.`
 
-**Message, for a name:** `ELEMENT_NOT_FOUND: Nothing in window '<title>' (<program>) says '<text>'. Call observe to see what is there.`
+**Message, for a name:** `ELEMENT_NOT_FOUND: Nothing in window '<title>' (<program>) says '<text>'. <what it may be> Call observe to see what is there.`
 
 **Message, for `menu`:** `ELEMENT_NOT_FOUND: 'File' of window '<title>' (<program>) has no entry 'Print', or more than one. Nothing was chosen. What it has is listed below.`
 
@@ -216,13 +216,18 @@ A server that an app started over stdio asks with the Windows dialog. With `--no
 
 - **A number:** `element_id` is not in the observation named by `observation_id`, or in the latest observation, or there is no observation yet in the current isolation mode.
 - **A name:** nothing in the window fits `find`, together with `role` and `near`. Also when the text of `near` is not on the screen. Which places were searched is described under [Naming a target](./tools.md#naming-a-target).
+- **What it may be,** in the message for a name:
+  - `It may be scrolled out of sight: scroll with the same 'find' looks further.` Not every program can bring a control into view by its name.
+  - `There is a Text with this name: look for it without 'role'.` Some programs, and many web pages, do not tell of a check box or a radio button itself, only of its label.
+  - `The program has not told of everything in time, so it may be there: call again.`
+  - `Other windows cover this browser completely, and it tells nothing of a page that was not in view before: …` The page itself shows up as soon as a strip of the window can be seen.
 - **An entry of a closed menu:** the message for a name goes on with `The menus of the window have it, or something like it: click with 'menu' and one of the ways below, which works without opening the menu.` The second `text` item has the ways, for example `File > Export as PDF`. This is said only for menus that Windows draws.
 - **`click` with `menu`:** a name on the way is not there, or fits several entries. The second `text` item lists the entries of the menu where the way ended. Where nothing of that menu can be read, the message ends with `Nothing of it can be read; call observe to see what is there.` Or the entry is there and cannot be used now: `The program does not offer '<way>' now: the entry is gray. Nothing was chosen.`
 - **`scroll` with `find`:** the message says whether the view was scrolled as far as it goes, or there is more to come. In the second case the same call goes on from there.
 
 The action `find` does not end with this code. It answers with `"found": 0`, and with `in_menus` when a menu has it.
 
-**Model:** for a number, call `observe` and use one from the new result. For a name, check that `target_window` is the right window, try fewer words or leave out `role`, scroll with the same `find`, or call `observe` to see how the control is called. For an entry of a menu, take a name from the list; a gray entry needs something else first, for example a selection.
+**Model:** for a number, call `observe` and use one from the new result. For a name, do what the message says. Else check that `target_window` is the right window, try fewer words, or call `observe` to see how the control is called. For an entry of a menu, take a name from the list; a gray entry needs something else first, for example a selection.
 
 ### `STALE_ELEMENT`
 
@@ -298,7 +303,7 @@ A key or button that the server held at that moment is let go as soon as Windows
 
 **Message, for windows:** `AMBIGUOUS: Multiple windows matched target_window='<text>'; specify exact 'hwnd' or a more specific 'target_window'. Candidates: [hwnd=… '…' (…); …]`
 
-**Message, for controls:** `AMBIGUOUS: <n> controls fit '<text>' in window '<title>'. Say which one: with 'nth', with 'near' (a text next to it), with 'role', or with more of its name.`
+**Message, for controls:** `AMBIGUOUS: <n> controls fit '<text>' in window '<title>'. Say which one: with 'nth', with 'near' (a text next to it), with 'role', or with more of its name.` When `nth` is larger than their number: `'nth' is <nth>, and only <n> controls fit '<text>' in window '<title>'. These can be meant:`
 
 **Meaning:** what the call names is not exactly one thing. Nothing was done.
 
@@ -351,7 +356,8 @@ A control that the last picture does not show is listed without a place. In a ba
 
 **Meaning:** something did not happen, or did not finish, in time:
 
-- **`wait`:** what the call waited for did not come: `Waited 8.0 s: nothing says 'Done'. Call observe to see what is there instead.` The message says what was missing: a control, a window, a complete file, a change, or a still screen. With `gone`, it can also mean that DeskUse could not tell: `The program did not answer, or its text could not be read.` In the background, a browser that other windows cover completely shows no change, and the message says so. If no window had the name in `target_window`, the message says that. Versions up to 2.1.1 answered `matched: false` instead, which counted as a success.
+- **`wait`:** what the call waited for did not come: `Waited 8.0 s: nothing says 'Done'. Call observe to see what is there instead.` The message says what was missing: a control, a window, a complete file, a change, or a still screen. It can also mean that DeskUse could not tell: `the program did not answer, so it is not known whether 'Done' is there`. Or, with `gone`: `The program did not answer, or its text could not be read.` When nothing says it, the message goes on with [what it may be](#element_not_found). In the background, a browser that other windows cover completely shows no change, and the message says so. If no window had the name in `target_window`, the message says that. Versions up to 2.1.1 answered `matched: false` instead, which counted as a success.
+- **A program that is busy:** `Window '<title>' (<program>) does not answer, so it is not known whether anything there says 'Save'. Nothing was done.` The call has waited for about 2.5 seconds.
 - **Another AI app:** several DeskUse servers share this desktop, and another one kept using it: `Another AI app has been using this desktop for 45 s, so nothing was done. Try again later, or ask the person which of the two should go on.` The other server may also be waiting for an approval.
 - **UI Automation:** an action (Invoke or SetValue) started but did not confirm in time. The server then sends no mouse or keyboard input as a fallback, because the first action may already have taken effect (for example a dialog opened).
 - **`menu`:** `The program did not answer when it was asked for its menu. Nothing was chosen.`

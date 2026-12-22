@@ -194,16 +194,22 @@ impl ToolRegistry {
         match (observed, &spot.at) {
             (Some(el), _) => {
                 let only = (el.control_type == "MenuItem").then_some(Only::Entries);
-                let all = self.controls_of(&window, only).await.all;
-                let now = self.now_in(&el, all).ok_or_else(|| {
+                let found = self.controls_of(&window, only).await;
+                let complete = found.complete;
+                let Some(now) = self.now_in(&el, found.all) else {
                     let what = match el.element_id {
                         0 => "The control that was found".to_string(),
                         id => format!("Element #{id}"),
                     };
-                    WinUseError::StaleElement(format!(
-                        "{what} is no longer in the window; call observe again."
-                    ))
-                })?;
+                    return Err(match complete || self.answers(&window).await {
+                        true => WinUseError::StaleElement(format!(
+                            "{what} is no longer in the window; call observe again."
+                        )),
+                        false => WinUseError::Timeout(format!(
+                            "The program does not answer, so it is not known whether {what} is still there. Nothing was done. Wait a moment and try again."
+                        )),
+                    });
+                };
                 aimed.moved = !stays(el.rect, now.rect);
                 aimed.known = Some(now);
             }

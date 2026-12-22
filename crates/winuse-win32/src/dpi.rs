@@ -1460,7 +1460,7 @@ pub fn bring_to_front(_hwnd: isize, _pid: u32, _limit: std::time::Duration) -> b
 #[cfg(windows)]
 pub fn is_window_answering(hwnd: isize, limit: std::time::Duration) -> bool {
     let mut answer = 0usize;
-    // SAFETY: an empty message to a window that may be gone.
+    // SAFETY: an empty message to a window that may be gone, and a question about it.
     unsafe {
         let sent = SendMessageTimeoutW(
             HWND(hwnd as *mut std::ffi::c_void),
@@ -1471,7 +1471,11 @@ pub fn is_window_answering(hwnd: isize, limit: std::time::Duration) -> bool {
             limit.as_millis() as u32,
             Some(&mut answer),
         );
-        sent.0 != 0 || GetLastError() != ERROR_TIMEOUT
+        // After some seconds Windows itself says that the program hangs, does not wait any more
+        // then, and does not call it a timeout.
+        sent.0 != 0
+            || (GetLastError() != ERROR_TIMEOUT
+                && !IsHungAppWindow(HWND(hwnd as *mut std::ffi::c_void)).as_bool())
     }
 }
 

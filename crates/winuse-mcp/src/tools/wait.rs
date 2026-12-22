@@ -6,7 +6,7 @@
 use std::time::SystemTime;
 
 use super::desktop::Done;
-use super::find::Wanted;
+use super::find::{Missing, Wanted};
 use super::*;
 
 /// Longest and shortest time to wait for something.
@@ -95,6 +95,15 @@ impl Goal {
         )
     }
 
+    /// For messages: that nobody could tell whether it has happened.
+    fn unknown(&self) -> String {
+        let what = match self {
+            Self::Control { wanted, .. } => format!("{} is there", wanted.describe()),
+            _ => "it has happened".into(),
+        };
+        format!("it is not known whether {what}")
+    }
+
     /// For messages: what did not happen in time.
     fn missed(&self) -> String {
         match self {
@@ -139,7 +148,8 @@ impl ToolRegistry {
         };
 
         // Whether it happened, and what the answer says about it.
-        let mut hint = "";
+        let mut hint = String::new();
+        let mut missed = goal.missed();
         let (reached, about) = match &goal {
             Goal::Time(ms) => {
                 self.sleep(*ms).await?;
@@ -147,12 +157,22 @@ impl ToolRegistry {
             }
             Goal::Window { .. } | Goal::Control { .. } => {
                 let (check, last) = self.check_until(&goal, args, until).await?;
-                match &check {
-                    Check::CannotTell => hint = " The program did not answer, or its text could not be read.",
-                    Check::NoWindow => hint = " There was no window of the name in 'target_window'; list_windows shows which ones there are.",
-                    _ => {}
-                }
-                window = last;
+                hint = match (&check, &last.missing) {
+                    (Check::Yes(_), _) => String::new(),
+                    (Check::NoWindow, _) => " There was no window of the name in 'target_window'; list_windows shows which ones there are.".into(),
+                    (_, Some(Missing::Busy)) => {
+                        missed = format!("the program did not answer, so {}", goal.unknown());
+                        String::new()
+                    }
+                    (_, Some(why @ Missing::PageUnseen)) => {
+                        missed = goal.unknown();
+                        why.advice("")
+                    }
+                    (Check::CannotTell, _) if goal.is_an_end() => " The program did not answer, or its text could not be read.".into(),
+                    (_, Some(why)) if !goal.is_an_end() => why.advice(""),
+                    _ => String::new(),
+                };
+                window = last.window;
                 match check {
                     Check::Yes(about) => (true, about),
                     _ => (false, Value::Null),
@@ -169,7 +189,7 @@ impl ToolRegistry {
                     (Some(window), rest) => {
                         let seen = self.wait_behind(window.hwnd, rest, until).await;
                         if seen != Some(true) && has_stopped_drawing(window.hwnd) {
-                            hint = " Other windows cover this browser completely, and it draws nothing then.";
+                            hint = " Other windows cover this browser completely, and it draws nothing then.".into();
                         }
                         seen.unwrap_or(false)
                     }
@@ -185,7 +205,7 @@ impl ToolRegistry {
             return Err(WinUseError::Timeout(format!(
                 "Waited {:.1} s: {}.{hint} Call observe to see what is there instead.",
                 waited_ms as f64 / 1_000.0,
-                goal.missed()
+                missed
             )));
         }
         if matches!(
@@ -312,24 +332,24 @@ impl ToolRegistry {
     }
 
     /// Check until it is so: after every change on the screen, and now and then without one.
-    /// Returns also the window in which the last look was.
+    /// Returns also what is known of the last look.
     async fn check_until(
         &self,
         goal: &Goal,
         args: &Value,
         until: Instant,
-    ) -> WinUseResult<(Check, Option<WindowInfo>)> {
+    ) -> WinUseResult<(Check, LastLook)> {
         self.before_action().await;
         // What is to go away may not have come yet: the click before this has only started it.
         let may_still_come = self.last_effects_until().min(until);
         let mut was_there = false;
-        let mut window = None;
+        let mut last = LastLook::default();
         loop {
             let looked = Instant::now();
             let mut check = match goal {
                 Goal::Window { title, gone } => self.window_is_there(title, *gone).await?,
                 Goal::Control { wanted, gone } => {
-                    self.control_is_there(args, &mut window, wanted, *gone)
+                    self.control_is_there(args, &mut last, wanted, *gone)
                         .await?
                 }
                 _ => Check::No,
@@ -341,13 +361,14 @@ impl ToolRegistry {
                     if never_there {
                         about["seen"] = json!(false);
                     }
-                    return Ok((check, window));
+                    return Ok((check, last));
                 }
-                _ if Instant::now() >= until => return Ok((check, window)),
+                _ if Instant::now() >= until => return Ok((check, last)),
                 Check::No => was_there = true,
                 _ => {}
             }
-            self.next_look_at(window.as_ref(), looked, until).await?;
+            self.next_look_at(last.window.as_ref(), looked, until)
+                .await?;
         }
     }
 
@@ -395,22 +416,22 @@ impl ToolRegistry {
         })
     }
 
-    /// The same for a control or a text. `last` is the window of the look before, and becomes
-    /// the one of this look.
+    /// The same for a control or a text. `last` is the look before, and becomes this one.
     async fn control_is_there(
         &self,
         args: &Value,
-        last: &mut Option<WindowInfo>,
+        last: &mut LastLook,
         wanted: &Wanted,
         gone: bool,
     ) -> WinUseResult<Check> {
+        last.missing = None;
         let title = text_arg(args, "target_window");
         let asked = match title {
             Some(title) => match self.windows_called(title).await? {
                 open if open.is_empty() => {
                     // It opens after a while, or it has closed and everything in it with it.
                     // A name that never fitted would mean the same, so the answer says so.
-                    let about = match last.take() {
+                    let about = match last.window.take() {
                         Some(_) => json!({ "window": "closed" }),
                         None => json!({
                             "window": "not_found",
@@ -442,7 +463,10 @@ impl ToolRegistry {
             Err(e) => return Err(e),
         };
         let fits = self.look_for(&window, wanted).await?;
-        *last = Some(window);
+        *last = LastLook {
+            window: Some(window),
+            missing: fits.none().then(|| fits.missing.clone()),
+        };
         Ok(Check::of(fits, gone))
     }
 
@@ -528,6 +552,14 @@ impl ToolRegistry {
         self.sleep(ms).await?;
         Ok(true)
     }
+}
+
+/// The last look for a control.
+#[derive(Debug, Clone, Default)]
+struct LastLook {
+    window: Option<WindowInfo>,
+    /// Why it was not found, when it was looked for.
+    missing: Option<Missing>,
 }
 
 /// What one look has shown.
@@ -704,6 +736,15 @@ mod tests {
         assert_eq!(Check::of(fits(&[], true), false), Check::No);
         let there = Check::of(fits(&["Done"], false), false);
         assert!(matches!(there, Check::Yes(about) if about["hit"]["name"] == "Done"));
+    }
+
+    #[test]
+    fn what_nobody_could_see_is_not_said_to_be_missing() {
+        let goal = |gone: bool| Goal::of(&json!({"find": "Done", "gone": gone})).unwrap();
+        for goal in [goal(false), goal(true)] {
+            let said = goal.unknown();
+            assert_eq!(said, "it is not known whether 'Done' is there");
+        }
     }
 
     #[test]

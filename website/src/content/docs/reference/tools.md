@@ -584,9 +584,10 @@ Lists the controls of a window that say something, the best fit first. It touche
 - **Annotations:** `readOnlyHint` true, `destructiveHint` false.
 - **Result** (inside the untrusted-content marker): `found` (how many fit), `elements` (the first 20), `window` (`hwnd`, `title`, `process_name`), and `note` when nothing was found or a place is missing. When nothing on the screen fits but an entry in the closed menus does, `in_menus` lists the ways to it, for example `["File > Export as PDF"]`; use one with [`click` and `menu`](#entries-of-menus).
 - **Each element** has `nth` (to use in the next call), `type`, `name`, `value` when it has content, `checked`, `selected`, `open` and `enabled` as in [`observe`](#desktop_observe), and `bbox` in the pixels of the last picture. A control that the last picture does not show, for example after `zoom` or on another monitor, has no `bbox`; use it with `find` and `nth`.
-- **Nothing found is not an error:** `found` is 0. That answer comes 2.5 seconds after the last action at the earliest, because what that action opens may still come. The control may be scrolled out of sight; [`scroll`](#desktop_scroll) with the same `find` brings it into view.
+- **Nothing found is not an error:** `found` is 0. That answer comes 2.5 seconds after the last action at the earliest, because what that action opens may still come. `note` says what it may be: the control is scrolled out of sight ([`scroll`](#desktop_scroll) with the same `find` brings it into view), it has another role, or the page of a covered browser cannot be seen.
+- **A program that does not answer** is waited for up to 2.5 seconds. Then the call fails with [`TIMEOUT`](./error-codes.md#timeout), because nothing is known about its controls.
 - **Text in pixels** is found too, also in a window behind others. A browser that is covered completely does not draw, so its pixels can be old.
-- **Notable errors:** `INVALID_PARAMS` (no `find`, an unknown `role`), `FOCUS_FAILED` (no window matches, or none is in front), `AMBIGUOUS` (for `target_window`), `WINDOW_NOT_FOUND`, `POLICY_DENIED`.
+- **Notable errors:** `INVALID_PARAMS` (no `find`, an unknown `role`), `TIMEOUT`, `FOCUS_FAILED` (no window matches, or none is in front), `AMBIGUOUS` (for `target_window`), `WINDOW_NOT_FOUND`, `POLICY_DENIED`.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
