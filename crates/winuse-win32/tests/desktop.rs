@@ -4,20 +4,34 @@
 //! ```text
 //! cargo test -p winuse-win32 --test desktop -- --ignored --test-threads=1 --nocapture
 //! ```
+//!
+//! With `DESKUSE_TEST_SHOTS=<folder>` they save what a screen recorder would see.
 #![cfg(windows)]
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use windows::core::w;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Gdi::{ClientToScreen, CreateSolidBrush};
+use windows::Win32::Graphics::Gdi::{
+    BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, CreateSolidBrush, DeleteDC,
+    DeleteObject, GetDC, GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
+    CAPTUREBLT, DIB_RGB_COLORS, SRCCOPY,
+};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use winuse_common::{ControlGuardConfig, IsolationMode, Rect, RuntimeState};
+use winuse_common::{
+    ControlGuardConfig, IsolationMode, LiveAction, LiveCue, PointerButton, Rect, RuntimeState,
+};
+use winuse_win32::overlay::{covered_rects, start_live_overlay, step_aside};
 use winuse_win32::{
-    focus_window, init_dpi_awareness, send_hotkey, send_mouse_click, send_mouse_drag,
-    send_mouse_scroll, send_unicode_text, DesktopGuardHandle,
+    capture_screen_or_window, focus_window, init_dpi_awareness, send_hotkey, send_mouse_click,
+    send_mouse_drag, send_mouse_scroll, send_unicode_text, window_from_point, DesktopGuardHandle,
 };
 
 /// The desktop, for one test at a time, with the guards of a running server.
@@ -28,11 +42,13 @@ fn desktop() -> (MutexGuard<'static, ()>, &'static Arc<RuntimeState>) {
     init_dpi_awareness();
     let (runtime, _) = SERVER.get_or_init(|| {
         let runtime = RuntimeState::new(IsolationMode::Host);
-        let config = ControlGuardConfig {
+        let mut config = ControlGuardConfig {
             enable_global_hotkey: false,
             enable_amber_border: false,
             ..ControlGuardConfig::default()
         };
+        config.overlay.pointer = false;
+        config.overlay.status = false;
         let guards = DesktopGuardHandle::start(Arc::clone(&runtime), config);
         pause(100);
         (runtime, guards)
@@ -314,4 +330,177 @@ fn text_and_keys_arrive_complete_and_with_scan_codes() {
     let mut keys = window.take();
     keys.retain(|g| matches!(g, Got::Key(..)));
     assert_eq!(keys, [Got::Key(0x10, 0x2a), Got::Key(0x27, 0x4d)]);
+}
+
+/// A copy of `rect` of the screen as a screen recorder would get it, as BGRA.
+fn recorded(rect: Rect) -> Vec<u8> {
+    let (w, h) = (rect.width(), rect.height());
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    unsafe {
+        let screen = GetDC(HWND::default());
+        let dc = CreateCompatibleDC(screen);
+        let bitmap = CreateCompatibleBitmap(screen, w, h);
+        let old = SelectObject(dc, bitmap);
+        BitBlt(
+            dc,
+            0,
+            0,
+            w,
+            h,
+            screen,
+            rect.left,
+            rect.top,
+            SRCCOPY | CAPTUREBLT,
+        )
+        .unwrap();
+        SelectObject(dc, old);
+        let mut info = BITMAPINFO::default();
+        info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        info.bmiHeader.biWidth = w;
+        info.bmiHeader.biHeight = -h;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        let lines = GetDIBits(
+            dc,
+            bitmap,
+            0,
+            h as u32,
+            Some(out.as_mut_ptr().cast()),
+            &mut info,
+            DIB_RGB_COLORS,
+        );
+        assert_eq!(lines, h);
+        let _ = DeleteObject(bitmap);
+        let _ = DeleteDC(dc);
+        ReleaseDC(HWND::default(), screen);
+    }
+    out
+}
+
+/// Pixels of the test window that do not have its colour, for a screen recorder.
+fn foreign_to_a_recorder(rect: Rect) -> usize {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let shot = recorded(rect);
+    let (pixels, _) = shot.as_chunks::<4>();
+    let foreign = pixels.iter().filter(|p| [p[2], p[1], p[0]] != BLUE).count();
+    if let Some(folder) = std::env::var_os("DESKUSE_TEST_SHOTS") {
+        let n = COUNT.fetch_add(1, Ordering::Relaxed);
+        if n < 40 {
+            let rgb = pixels.iter().flat_map(|p| [p[2], p[1], p[0]]).collect();
+            let path = std::path::Path::new(&folder).join(format!("recorded-{n:02}-{foreign}.png"));
+            image::RgbImage::from_raw(rect.width() as u32, rect.height() as u32, rgb)
+                .unwrap()
+                .save(path)
+                .unwrap();
+        }
+    }
+    foreign
+}
+
+/// The same in a screenshot of DeskUse.
+fn foreign_to_deskuse(rect: Rect) -> usize {
+    let shot = capture_screen_or_window(None, -1).unwrap();
+    let mut foreign = 0;
+    for y in rect.top..rect.bottom {
+        for x in rect.left..rect.right {
+            let (px, py) = (x - shot.capture_rect.left, y - shot.capture_rect.top);
+            if shot.rgb.get_pixel(px as u32, py as u32).0 != BLUE {
+                foreign += 1;
+            }
+        }
+    }
+    foreign
+}
+
+#[test]
+#[ignore = "shows the overlay on the real desktop"]
+fn the_overlay_is_seen_by_the_person_and_by_nobody_else() {
+    let (_turn, runtime) = desktop();
+    let window = Window::open();
+    assert_eq!(foreign_to_a_recorder(PLACE), 0, "the window is on top");
+    let focus = unsafe { GetForegroundWindow() };
+    let mut config = ControlGuardConfig::default();
+    config.overlay.linger_sec = 1;
+    config.overlay.motion = "full".into();
+    start_live_overlay(runtime, &config);
+    assert!(covered_rects().is_empty(), "nothing before the first cue");
+
+    let target = Rect::new(560, 380, 700, 420);
+    let (x, y) = target.center();
+    let click = || {
+        runtime.cue(LiveCue::Aim {
+            action: LiveAction::Click,
+            point: Some((x, y)),
+            target: Some(target),
+            name: Some("Save".into()),
+        });
+        runtime.cue(LiveCue::Press {
+            point: (x, y),
+            button: PointerButton::Left,
+            clicks: 1,
+            moves_pointer: true,
+        });
+    };
+    let started = Instant::now();
+    click();
+    assert!(until(|| !covered_rects().is_empty()), "it is shown");
+    println!("first picture after {:.0} ms", ms(started));
+    let arrived = || {
+        covered_rects()
+            .iter()
+            .any(|r| r.center() == (x, y) && r.width() > 100)
+    };
+    assert!(until(arrived), "no pointer in {:?}", covered_rects());
+    println!("the pointer is on the target after {:.0} ms", ms(started));
+
+    // The pointer covers the target, and yet everything goes to the window under it.
+    assert_eq!(window_from_point(x, y).map(|w| w.hwnd), Some(window.hwnd));
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let uia: IUIAutomation =
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).unwrap();
+        let element = uia.ElementFromPoint(POINT { x, y }).unwrap();
+        let under = element.CurrentNativeWindowHandle().unwrap();
+        assert_eq!(under.0 as isize, window.hwnd);
+    }
+    assert_eq!(unsafe { GetForegroundWindow() }, focus, "the focus stays");
+
+    // Not one pixel of it in a screenshot, whoever takes it.
+    assert_eq!(foreign_to_deskuse(PLACE), 0);
+    assert_eq!(foreign_to_a_recorder(PLACE), 0);
+
+    // It goes away by itself.
+    runtime.cue(LiveCue::Done {
+        action: LiveAction::Click,
+        ok: true,
+    });
+    assert!(
+        until(|| covered_rects().is_empty()),
+        "{:?}",
+        covered_rects()
+    );
+
+    // The counter test: shown to screen recorders on request, and the screenshots of DeskUse
+    // are still clean because the overlay steps aside for them.
+    config.overlay.show_in_recordings = true;
+    start_live_overlay(runtime, &config);
+    pause(50);
+    click();
+    assert!(until(arrived));
+    assert!(
+        until(|| foreign_to_a_recorder(PLACE) > 2_000),
+        "a recorder sees it"
+    );
+    {
+        let started = Instant::now();
+        let _aside = step_aside();
+        println!("stepping aside took {:.1} ms", ms(started));
+        assert_eq!(foreign_to_a_recorder(PLACE), 0);
+        assert_eq!(foreign_to_deskuse(PLACE), 0);
+    }
+    assert!(
+        until(|| foreign_to_a_recorder(PLACE) > 2_000),
+        "and it is back"
+    );
+    assert_eq!(foreign_to_deskuse(PLACE), 0);
 }

@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Live overlay: while the AI works, DeskUse draws a pointer of its own that flies
+  to where the AI acts, with a soft light around it and the words "Controlling
+  the pointer". Clicks, drags, scrolling, typing and shortcuts each have their
+  sign, and a frame marks the control that is about to be used. The edges of all
+  screens are lit while the AI is in control, and a pill at the top of the screen
+  says what is happening, in the language of the interface.
+- While a person is in control, the pill has a Resume and a Stop button. A
+  server that an app started in stdio mode has no tray icon and no console;
+  until now nothing could end a pause there.
+- `control_guard.overlay` in `config.json`: `pointer`, `status`, `linger_sec`,
+  `motion` (`auto`, `full`, `reduced`) and `show_in_recordings`. The overlay lets
+  every click through, never takes the focus and is left out of screenshots and
+  screen recordings.
+
+### Changed
+
+- `control_guard.enable_amber_border` now switches the lit screen edges. The old
+  border was on the main screen only, and so late that short actions ended before
+  it appeared.
+
 ### Fixed
 
 - Clicks near the left and the top edge of the desktop could land one pixel off:

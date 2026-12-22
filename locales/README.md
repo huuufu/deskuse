@@ -1,7 +1,7 @@
 # UI translations
 
 Every user-facing text of the app (web console, lock screen, OAuth pages, tray menu, approval
-dialog, tunnel status, localized CLI lines) lives in one catalog per language:
+dialog, desktop overlay, tunnel status, localized CLI lines) lives in one catalog per language:
 
 | File | Language | Notes |
 |---|---|---|
@@ -48,6 +48,7 @@ Keys are grouped by where the text appears:
 | `cli.*` | Localized lines printed to the terminal |
 | `dialog.*` | Native approval dialog |
 | `tray.*` | Tray tooltip and menu |
+| `overlay.*` | What is drawn over the desktop while the AI works: the label at the pointer and the status pill |
 
 Text sent to the AI model (tool names, descriptions, results, errors, the skill) is **not** in the
 catalogs. It is English only, on purpose, in every build.

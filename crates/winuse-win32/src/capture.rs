@@ -44,6 +44,9 @@ pub fn capture_screen_or_window(
 ) -> WinUseResult<RawCapture> {
     init_dpi_awareness();
     let t0 = Instant::now();
+    // The AI must not see its own pointer and status pill.
+    #[cfg(windows)]
+    let _aside = crate::overlay::step_aside();
 
     if let Some(hwnd_val) = target_hwnd {
         let win = get_window_info(hwnd_val).ok_or(WinUseError::WindowNotFound(hwnd_val))?;

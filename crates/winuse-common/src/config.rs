@@ -176,8 +176,10 @@ impl Default for IsolationConfig {
 pub struct ControlGuardConfig {
     /// Immediately yield control to user upon detecting real physical mouse/keyboard input.
     pub enable_human_yield: bool,
-    /// Show non-intrusive click-through amber border overlay during AI desktop control.
+    /// Light up the edges of the screens while the AI is in control.
     pub enable_amber_border: bool,
+    /// What else is drawn on the desktop while the AI works.
+    pub overlay: OverlayConfig,
     /// Optional countdown seconds before first desktop control turn (0 = immediate).
     pub consent_countdown_sec: u32,
     /// Cooldown window (ms) after user input before AI can automatically resume.
@@ -191,9 +193,43 @@ impl Default for ControlGuardConfig {
         Self {
             enable_human_yield: true,
             enable_amber_border: true,
+            overlay: OverlayConfig::default(),
             consent_countdown_sec: 0,
             human_yield_cooldown_ms: 1500,
             enable_global_hotkey: true,
+        }
+    }
+}
+
+/// The live overlay: what the person at the PC sees of the AI's work. Everything here is
+/// drawing only; no setting changes what the AI may do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OverlayConfig {
+    /// The AI's own pointer with its light and label, the click rings, and the frame around
+    /// the control it is about to use.
+    pub pointer: bool,
+    /// The pill at the top of the screen that says what happens, with the buttons that end a
+    /// pause.
+    pub status: bool,
+    /// Seconds everything stays on the screen after the last action.
+    pub linger_sec: u32,
+    /// `auto` follows the animation setting of Windows, `full` always moves, `reduced` never
+    /// does.
+    pub motion: String,
+    /// Show the overlay in screen recordings and screen sharing too. DeskUse's own
+    /// screenshots never contain it.
+    pub show_in_recordings: bool,
+}
+
+impl Default for OverlayConfig {
+    fn default() -> Self {
+        Self {
+            pointer: true,
+            status: true,
+            linger_sec: 12,
+            motion: "auto".to_string(),
+            show_in_recordings: false,
         }
     }
 }

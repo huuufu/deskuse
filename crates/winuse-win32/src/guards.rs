@@ -6,11 +6,7 @@ use winuse_common::{ControlGuardConfig, RuntimeState};
 #[cfg(windows)]
 use windows::core::PCWSTR;
 #[cfg(windows)]
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
-#[cfg(windows)]
-use windows::Win32::Graphics::Gdi::{
-    CreateSolidBrush, DeleteObject, FillRect, GetStockObject, BLACK_BRUSH, HBRUSH,
-};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 #[cfg(windows)]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 #[cfg(windows)]
@@ -20,15 +16,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW,
-    GetSystemMetrics, MessageBoxW, PostQuitMessage, RegisterClassW, SetLayeredWindowAttributes,
-    SetTimer, SetWindowsHookExW, ShowWindow, TranslateMessage, UnhookWindowsHookEx, CS_HREDRAW,
-    CS_VREDRAW, HHOOK, HWND_TOPMOST, IDYES, KBDLLHOOKSTRUCT, LWA_COLORKEY, MB_DEFBUTTON2,
-    MB_ICONWARNING, MB_SETFOREGROUND, MB_SYSTEMMODAL, MB_YESNO, MSG, MSLLHOOKSTRUCT, SM_CXSCREEN,
-    SM_CYSCREEN, SW_HIDE, SW_SHOWNOACTIVATE, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_DESTROY, WM_HOTKEY,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN,
-    WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CallNextHookEx, DispatchMessageW, GetMessageW, MessageBoxW, SetWindowsHookExW,
+    TranslateMessage, UnhookWindowsHookEx, HHOOK, IDYES, KBDLLHOOKSTRUCT, MB_DEFBUTTON2,
+    MB_ICONWARNING, MB_SETFOREGROUND, MB_SYSTEMMODAL, MB_YESNO, MSG, MSLLHOOKSTRUCT,
+    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
+    WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
 };
 
 use crate::input::release_all_modifiers;
@@ -37,14 +29,13 @@ const HOTKEY_ID_F12: i32 = 0x5701;
 const HOTKEY_ID_PAUSE: i32 = 0x5702;
 const LLMHF_INJECTED: u32 = 0x0000_0001;
 const LLKHF_INJECTED: u32 = 0x0000_0010;
-const TIMER_OVERLAY_SYNC: usize = 0x9001;
 
 static HOOK_RUNTIME: OnceLock<Arc<RuntimeState>> = OnceLock::new();
 static HUMAN_YIELD_ENABLED: AtomicBool = AtomicBool::new(true);
 static LAST_MOUSE_X: AtomicI32 = AtomicI32::new(i32::MIN);
 static LAST_MOUSE_Y: AtomicI32 = AtomicI32::new(i32::MIN);
 
-/// Handle to the background Win32 guard loop (emergency-stop hotkeys + human-yield hooks + amber border overlay).
+/// Handle to the background Win32 guard loop (emergency-stop hotkeys and human-yield hooks).
 pub struct DesktopGuardHandle {
     stop_flag: Arc<AtomicBool>,
 }
@@ -53,7 +44,7 @@ impl DesktopGuardHandle {
     /// Start the Win32 guard thread:
     /// 1. Global emergency-stop hotkeys (`Ctrl+Alt+F12`, `Ctrl+Alt+Pause`)
     /// 2. Physical mouse/keyboard hooks (`USER_CONTROL` yield, ignores synthetic SendInput)
-    /// 3. Non-interactive click-through amber border overlay during AI control sessions
+    /// 3. The live overlay, which shows what the AI is doing (`overlay`)
     pub fn start(runtime: Arc<RuntimeState>, cfg: ControlGuardConfig) -> Self {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let stop_clone = Arc::clone(&stop_flag);
@@ -66,6 +57,7 @@ impl DesktopGuardHandle {
 
         #[cfg(windows)]
         {
+            crate::overlay::start_live_overlay(&runtime, &cfg);
             let _ = std::thread::Builder::new()
                 .name("winuse-win32-guards".into())
                 .spawn(move || {
@@ -226,18 +218,7 @@ fn run_win32_guard_loop(
             );
         }
 
-        let overlay_hwnd = if cfg.enable_amber_border {
-            create_amber_border_overlay()
-        } else {
-            HWND::default()
-        };
-
-        if !overlay_hwnd.0.is_null() {
-            SetTimer(overlay_hwnd, TIMER_OVERLAY_SYNC, 80, None);
-        }
-
         let mut msg = MSG::default();
-        let mut overlay_visible = false;
 
         while !stop_flag.load(Ordering::Acquire) {
             let got = GetMessageW(&mut msg, HWND::default(), 0, 0);
@@ -250,26 +231,6 @@ fn run_win32_guard_loop(
                     tracing::warn!("HARDWARE EMERGENCY STOP TRIGGERED (hotkey id={id})");
                     release_all_modifiers();
                     runtime.trigger_emergency_stop("Global hardware hotkey Ctrl+Alt+F12/Pause");
-                    if !overlay_hwnd.0.is_null() && overlay_visible {
-                        let _ = ShowWindow(overlay_hwnd, SW_HIDE);
-                        overlay_visible = false;
-                    }
-                }
-            } else if msg.message == WM_TIMER
-                && msg.wParam.0 == TIMER_OVERLAY_SYNC
-                && !overlay_hwnd.0.is_null()
-            {
-                let should_show = runtime.is_control_active();
-                if should_show != overlay_visible {
-                    let _ = ShowWindow(
-                        overlay_hwnd,
-                        if should_show {
-                            SW_SHOWNOACTIVATE
-                        } else {
-                            SW_HIDE
-                        },
-                    );
-                    overlay_visible = should_show;
                 }
             }
             let _ = TranslateMessage(&msg);
@@ -361,118 +322,6 @@ unsafe extern "system" fn kbd_ll_proc(code: i32, wparam: WPARAM, lparam: LPARAM)
         }
     }
     CallNextHookEx(HHOOK::default(), code, wparam, lparam)
-}
-
-#[cfg(windows)]
-unsafe fn create_amber_border_overlay() -> HWND {
-    let class_name: Vec<u16> = "DeskUseAmberBorder\0".encode_utf16().collect();
-    let hinst = GetModuleHandleW(None).unwrap_or_default();
-    let wc = WNDCLASSW {
-        style: CS_HREDRAW | CS_VREDRAW,
-        lpfnWndProc: Some(amber_wnd_proc),
-        hInstance: hinst.into(),
-        hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
-        lpszClassName: PCWSTR(class_name.as_ptr()),
-        ..Default::default()
-    };
-    let _ = RegisterClassW(&wc);
-
-    let sw = GetSystemMetrics(SM_CXSCREEN).max(100);
-    let sh = GetSystemMetrics(SM_CYSCREEN).max(100);
-    let ex_style =
-        WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-
-    let Ok(hwnd) = CreateWindowExW(
-        ex_style,
-        PCWSTR(class_name.as_ptr()),
-        PCWSTR::null(),
-        WS_POPUP,
-        0,
-        0,
-        sw,
-        sh,
-        HWND::default(),
-        None,
-        hinst,
-        None,
-    ) else {
-        return HWND::default();
-    };
-
-    // Pure black RGB(0,0,0) becomes 100% transparent; amber border remains crisp and click-through.
-    let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0x0000_0000), 235, LWA_COLORKEY);
-    let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
-        hwnd,
-        HWND_TOPMOST,
-        0,
-        0,
-        sw,
-        sh,
-        windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
-    );
-    hwnd
-}
-
-#[cfg(windows)]
-unsafe extern "system" fn amber_wnd_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
-    match msg {
-        WM_PAINT => {
-            let mut ps = windows::Win32::Graphics::Gdi::PAINTSTRUCT::default();
-            let hdc = windows::Win32::Graphics::Gdi::BeginPaint(hwnd, &mut ps);
-            let mut rc = windows::Win32::Foundation::RECT::default();
-            let _ = windows::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &mut rc);
-            // Fill interior black (transparent color key)
-            let black = CreateSolidBrush(COLORREF(0x0000_0000));
-            FillRect(hdc, &rc, black);
-            let _ = DeleteObject(black);
-
-            // Draw crisp 5px amber border RGB(245, 158, 11) -> BGR 0x000B9EF5
-            let amber = CreateSolidBrush(COLORREF(0x000B_9EF5));
-            let b = 5;
-            let top = windows::Win32::Foundation::RECT {
-                left: 0,
-                top: 0,
-                right: rc.right,
-                bottom: b,
-            };
-            let bottom = windows::Win32::Foundation::RECT {
-                left: 0,
-                top: rc.bottom - b,
-                right: rc.right,
-                bottom: rc.bottom,
-            };
-            let left = windows::Win32::Foundation::RECT {
-                left: 0,
-                top: 0,
-                right: b,
-                bottom: rc.bottom,
-            };
-            let right = windows::Win32::Foundation::RECT {
-                left: rc.right - b,
-                top: 0,
-                right: rc.right,
-                bottom: rc.bottom,
-            };
-            FillRect(hdc, &top, amber);
-            FillRect(hdc, &bottom, amber);
-            FillRect(hdc, &left, amber);
-            FillRect(hdc, &right, amber);
-            let _ = DeleteObject(amber);
-
-            let _ = windows::Win32::Graphics::Gdi::EndPaint(hwnd, &ps);
-            LRESULT(0)
-        }
-        WM_DESTROY => {
-            PostQuitMessage(0);
-            LRESULT(0)
-        }
-        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
-    }
 }
 
 #[cfg(test)]

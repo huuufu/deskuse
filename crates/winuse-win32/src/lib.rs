@@ -6,6 +6,7 @@ pub mod input;
 pub mod locale;
 pub mod observe;
 pub mod ocr;
+pub mod overlay;
 pub mod single_instance;
 pub mod som;
 pub mod tray;
