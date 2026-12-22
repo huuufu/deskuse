@@ -161,6 +161,18 @@ pub fn live_notice(text: &str) -> Option<String> {
     one_line(text, LIVE_NOTICE_MAX_CHARS)
 }
 
+/// What the AI needs the person to do, where there is room for all of it: one line of at most
+/// 600 characters.
+pub fn live_request(text: &str) -> Option<String> {
+    one_line(text, 600)
+}
+
+/// Marks that turn the text behind them around. With one of them in its name, a button or a
+/// file is shown the other way round, and DeskUse's own words behind it with it.
+fn turns_text(c: char) -> bool {
+    matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 fn one_line(name: &str, most: usize) -> Option<String> {
     let mut out = String::new();
     let mut count = 0usize;
@@ -169,7 +181,7 @@ fn one_line(name: &str, most: usize) -> Option<String> {
             out.push(' ');
             count += 1;
         }
-        for ch in word.chars().filter(|c| !c.is_control()) {
+        for ch in word.chars().filter(|c| !c.is_control() && !turns_text(*c)) {
             if count >= most {
                 while out.ends_with(' ') {
                     out.pop();
@@ -232,6 +244,8 @@ mod tests {
     fn a_name_is_one_short_line() {
         assert_eq!(live_name("  Save \r\n as\t… "), Some("Save as …".into()));
         assert_eq!(live_name(" \u{7}\n "), None);
+        let turned = "Report \u{202e}fdp.exe\u{202c}";
+        assert_eq!(live_name(turned).as_deref(), Some("Report fdp.exe"));
         let long = "\u{65e5}".repeat(LIVE_NAME_MAX_CHARS + 20);
         let shown = live_name(&long).unwrap();
         assert_eq!(shown.chars().count(), LIVE_NAME_MAX_CHARS + 1);

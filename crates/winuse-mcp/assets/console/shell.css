@@ -44,10 +44,10 @@ body { overflow: hidden; }
 .pill:is([data-state="ai"], [data-state="approval"], [data-state="estop"])::after { opacity: 1; }
 .pill[data-state="estop"] { --pill-accent: var(--gwu-danger); }
 .pill-text { display: flex; align-items: baseline; gap: .6rem; flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; contain: strict; height: 1.6rem; line-height: 1.6rem; }
-.pill-text strong { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; border-radius: 4px; }
+.pill-text strong { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; border-radius: 4px; }
 .pill-text strong:focus { outline: none; box-shadow: none; }
 /* What is happening stays readable; the detail behind it gives way first. */
-.pill-detail { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--gwu-pill-muted); font-size: var(--gwu-text-sm); font-variant-numeric: tabular-nums; }
+.pill-detail { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--gwu-pill-muted); font-size: var(--gwu-text-sm); font-variant-numeric: tabular-nums; }
 .pill[data-idle="true"] .pill-text strong { color: var(--gwu-pill-muted); font-weight: var(--gwu-weight-regular); }
 .pill-btns { display: flex; align-items: center; gap: .35rem; }
 .pbtn { display: inline-flex; align-items: center; gap: .4rem; height: 2.125rem; padding: 0 .85rem; border: 1px solid var(--gwu-pill-line); border-radius: var(--gwu-radius-full); background: var(--gwu-pill-fill); color: var(--gwu-pill-text); font: inherit; font-size: var(--gwu-text-sm); font-weight: var(--gwu-weight-strong); line-height: 1; text-decoration: none; white-space: nowrap; cursor: pointer; transition: background-color var(--gwu-dur-fast) var(--gwu-ease-out); }
@@ -87,7 +87,8 @@ body { overflow: hidden; }
 /* A block of its own that may shrink: as a bare flex item a long sentence would be one line
    that pushes everything else out of the page. */
 .notice-text { flex: 1 1 0; min-width: 0; line-height: 1.5; }
-.notice--warn > .icon { color: var(--gwu-warn-text); }
+.notice--warn > .icon, .notice--ask > .icon { color: var(--gwu-warn-text); }
+.notice--ask .notice-text { font-size: var(--gwu-text-md); overflow-wrap: anywhere; }
 .notice--danger { background: var(--gwu-danger-bg); }
 .notice--danger > .icon { color: var(--gwu-danger-text); }
 .notice-x { display: grid; place-items: center; flex: none; width: 2rem; height: 2rem; border: 0; border-radius: var(--gwu-radius-sm); background: none; color: var(--gwu-text-muted); cursor: pointer; }

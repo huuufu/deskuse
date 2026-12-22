@@ -388,7 +388,7 @@
   "web.set.sections": "Groups of settings",
   "web.set.search": "Search settings",
   "web.set.none": "No setting matches.",
-  "web.set.unavailable": "The settings cannot be changed here right now: config.json could not be read.",
+  "web.set.unavailable": "The settings cannot be changed here right now: config.json could not be read. Only “Look, but do not touch” can still be switched.",
   "web.set.restart": "After a restart",
   "web.set.restart_note": "Saved. Some changes begin when DeskUse is started again: exit it from the tray icon and open it once more.",
   "web.set.locked": "Set on the command line",

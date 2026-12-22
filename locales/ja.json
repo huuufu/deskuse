@@ -388,7 +388,7 @@
   "web.set.sections": "設定のグループ",
   "web.set.search": "設定を検索",
   "web.set.none": "一致する設定がありません。",
-  "web.set.unavailable": "config.json を読み込めないため、いまはここで設定を変更できません。",
+  "web.set.unavailable": "config.json を読み込めないため、いまはここで設定を変更できません。「見るだけで操作しない」だけは切り替えられます。",
   "web.set.restart": "再起動後に有効",
   "web.set.restart_note": "保存しました。一部の変更は DeskUse を起動し直すと有効になります。トレイアイコンから終了して、もう一度開いてください。",
   "web.set.locked": "コマンドラインで指定",

@@ -13,7 +13,7 @@ use crate::clock::UtcTimestamp;
 use crate::config::random_token;
 use crate::error::{WinUseError, WinUseResult};
 use crate::i18n::{Locale, LocalizedText};
-use crate::live::{live_notice, LiveCue, LiveHub, NoticeLevel};
+use crate::live::{live_notice, live_request, LiveCue, LiveHub, NoticeLevel};
 use crate::models::{
     ActionLogEntry, EngineState, IsolationMode, ObservationResult, RunningAction, RuntimeEvent,
     WindowInfo,
@@ -832,7 +832,7 @@ impl RuntimeState {
     /// The AI hands control to the person and says what it needs them to do. The overlay shows
     /// it next to the button that gives control back.
     pub fn hand_over(&self, what: &str) {
-        *self.asked_for.write() = live_notice(what);
+        *self.asked_for.write() = live_request(what);
         self.set_human_takeover(true);
         self.show_the_request();
     }
@@ -844,7 +844,7 @@ impl RuntimeState {
     }
 
     fn show_the_request(&self) {
-        if let Some(text) = self.asked_for() {
+        if let Some(text) = self.asked_for().and_then(|text| live_notice(&text)) {
             self.cue(LiveCue::Notice {
                 level: NoticeLevel::Attention,
                 text,

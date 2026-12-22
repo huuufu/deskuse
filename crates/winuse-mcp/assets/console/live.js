@@ -285,10 +285,13 @@ function groupLog(entries, running) {
 const itemKey = (item) => item.batch ? 'b' + item.batch : (item.run ? 'a' + item.run.id : 'a' + item.entry.key);
 const stepKey = (step) => 'a' + (step.key || step.id);
 const stepStamp = (step) => step.status || 'run' + (step.seen || '');
+// A page can name a button, and somebody a file, with marks that turn the text behind them
+// around: "Report exe.pdf" is a program then. They are shown, as in an approval.
+const visible = (text) => String(text).replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
 // The words after the name of an action: what it is about, and why it failed.
 function aboutNodes(about) {
   const nodes = [];
-  if (about.text) { const s = el('span', 'step-about' + (about.mono ? ' mono' : ''), about.text); s.title = about.full; nodes.push(' ', s); }
+  if (about.text) { const s = el('span', 'step-about' + (about.mono ? ' mono' : ''), visible(about.text)); s.title = visible(about.full); nodes.push(' ', s); }
   if (about.why) { const s = el('span', 'step-why', about.why); s.title = about.why; nodes.push(' ', s); }
   return nodes;
 }

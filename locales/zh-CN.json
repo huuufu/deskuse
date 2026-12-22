@@ -388,7 +388,7 @@
   "web.set.sections": "设置分组",
   "web.set.search": "搜索设置",
   "web.set.none": "没有符合条件的设置。",
-  "web.set.unavailable": "目前无法在这里更改设置：读不到 config.json。",
+  "web.set.unavailable": "目前无法在这里更改设置：读不到 config.json。“只看不动”仍可切换。",
   "web.set.restart": "重启后生效",
   "web.set.restart_note": "已保存。部分更改要在 DeskUse 重新启动后才生效：请从托盘图标退出，再打开一次。",
   "web.set.locked": "由命令行指定",

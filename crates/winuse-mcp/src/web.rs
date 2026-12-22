@@ -1545,7 +1545,7 @@ mod tests {
         let actions = console_js("actions.js");
         assert_eq!(actions.matches("S.approvalMarks.set(").count(), 1);
         assert!(actions.contains(
-            "if (S.aim && run && run.action === actionName(data.ticket) && S.aim.at >= run.at) S.approvalMarks.set("
+            "if (run && run.action === actionName(data.ticket) && S.aim.at >= run.at) S.approvalMarks.set("
         ));
     }
 

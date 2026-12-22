@@ -89,6 +89,12 @@ function actionTitle(name) {
   return info.name ? t(info.name) : name;
 }
 
+// Which cue an action on the desktop sends. With two clients at work, a click must not get the
+// name of what the other one waits for.
+const CUE_OF = {
+  observe: 'look', find: 'look', read: 'look', zoom: 'look', click: 'click', move: 'hover', type: 'type', hotkey: 'keys', scroll: 'scroll', drag: 'drag',
+  focus_window: 'window', window_control: 'window', launch_app: 'launch', clipboard: 'clipboard', wait: 'wait'
+};
 // What the desktop overlay says while the AI does something; the pill says the same.
 const DOING = {
   look: { plain: 'overlay.status.look' },
@@ -135,7 +141,8 @@ function subject(entry) {
   const name = actionName(entry);
   const text = String(entry.summary || '');
   const called = targetOf(entry);
-  if (entry.status !== 'ok') return { text: entry.seen || called.text, mono: !entry.seen && called.mono, full: entry.seen || called.full, why: errorText(entry) };
+  // It may have failed before it had found its target, and what was seen then is of another one.
+  if (entry.status !== 'ok') return { text: called.text || entry.seen || '', mono: called.mono, full: called.full || entry.seen || '', why: errorText(entry) };
   if (called.text && (called.mono || name === 'launch_app') && name !== 'fs_search') return called;
   const quoted = /'(.*)'/s.exec(text);
   // What the call names: a control, and only then the window it is in.
@@ -168,7 +175,7 @@ function subject(entry) {
     case 'scroll':
       m = /(up|down|left|right) x(\d+)/.exec(text);
       return about(m ? { up: '↑', down: '↓', left: '←', right: '→' }[m[1]] + ' ' + m[2] : '');
-    case 'find': case 'read': case 'zoom': case 'move': case 'point': case 'notify':
+    case 'find': case 'read': case 'zoom': case 'move': case 'point': case 'notify': case 'request_human':
       return { text: called.text || entry.seen || '', full: text };
     case 'wait':
       m = /waited (\d+)ms/.exec(text);
@@ -297,7 +304,10 @@ function forgetServer() {
 // What makes no event of its own: the address, the pairing code, autostart and the like.
 function takeFacts(d) {
   const now = Date.now();
+  // It may have been switched somewhere else.
+  const switched = S.status && !!S.status.look_only !== !!d.look_only;
   S.status = d;
+  if (switched && view === 'settings') loadSettings();
   S.startedAt = now - (Number(d.uptime_sec) || 0) * 1000;
   if (d.last_mcp_request_sec != null) {
     S.askedAt = Math.max(S.askedAt, now - d.last_mcp_request_sec * 1000);
@@ -307,7 +317,7 @@ function takeFacts(d) {
 // Cues are about an action on the desktop. Files and commands may be at work beside it, and
 // must get neither its name nor its mark.
 const onDesktop = (run) => actionInfo(run.action).kind === 'screen' && run.action !== 'batch' && run.action !== 'status';
-const desktopRun = () => Array.from(S.running.values()).filter(onDesktop).pop();
+const desktopRun = (cue) => Array.from(S.running.values()).filter((run) => onDesktop(run) && CUE_OF[run.action] === cue).pop();
 function takeRun(run, at) {
   S.running.set(run.id, { id: run.id, batch: run.batch, action: run.action, target: run.target, at: at });
   // The target of an action on the desktop comes with its cue, as the overlay names it.
@@ -341,10 +351,9 @@ function takeState(state, reason, inMs, wholeMs) {
   S.reason = reason;
   S.resumesAt = inMs == null ? 0 : Date.now() + Number(inMs);
   S.resumesWhole = Number(wholeMs) || 0;
-  if (state !== 'ready' && state !== 'busy') {
+  // A command may go on through a pause: the server says of every action when it has ended.
+  if ((state !== 'ready' && state !== 'busy') || was === 'human_takeover') {
     S.now = null;
-    // Only what waits for the person goes on.
-    for (const [id, run] of S.running) if (run.action !== 'request_human') S.running.delete(id);
   } else if (state === 'busy') {
     S.touched = Date.now(); // the end of it is not announced
   }
@@ -373,7 +382,7 @@ function receive(name, data) {
       S.touched = at;
       const run = S.running.get(data.id);
       S.running.delete(data.id);
-      if (run && onDesktop(run) && S.aim && S.aim.at >= run.at) {
+      if (run && S.aim && S.aim.action === CUE_OF[run.action] && S.aim.at >= run.at) {
         data.seen = S.aim.name || '';
         data.mark = S.aim;
       }
@@ -403,8 +412,8 @@ function receive(name, data) {
       if (data.ticket) {
         if (!S.approvals.some((a) => a.ticket_id === data.ticket.ticket_id)) S.approvals = S.approvals.concat(data.ticket);
         // Drawn only when the AI pointed at something for this very action.
-        const run = desktopRun();
-        if (S.aim && run && run.action === actionName(data.ticket) && S.aim.at >= run.at) S.approvalMarks.set(data.ticket.ticket_id, S.aim);
+        const run = S.aim && desktopRun(S.aim.action);
+        if (run && run.action === actionName(data.ticket) && S.aim.at >= run.at) S.approvalMarks.set(data.ticket.ticket_id, S.aim);
       } else {
         S.approvals = S.approvals.filter((a) => a.ticket_id !== data.ticket_id);
         S.approvalMarks.delete(data.ticket_id);
@@ -433,7 +442,7 @@ function takeCue(cue, at) {
       const again = S.now && S.now.kind === cue.action && !S.now.over;
       S.now = { kind: cue.action, name: cue.name || (again ? S.now.name : ''), at: again ? S.now.at : at, behind: !!cue.behind };
       if (cue.name) {
-        const run = desktopRun();
+        const run = desktopRun(cue.action);
         if (run && run.seen !== cue.name) { run.seen = cue.name; soon(renderTimeline); }
       }
       if (cue.point || cue.name) S.aim = { action: cue.action, point: cue.point || (again && S.aim ? S.aim.point : null), target: cue.target || null, name: cue.name || '', at: at };

@@ -43,7 +43,12 @@ function loadSettings() {
   if (!settingsAsked) {
     settingsAsked = getJson('/api/local/settings').catch(() => null).then((d) => {
       // The controls of a row hold on to its field, so the fields that are known stay.
-      fields = ((d && Array.isArray(d.fields)) ? d.fields : []).map((f) => Object.assign(fieldOf(f.key) || {}, f));
+      fields = ((d && Array.isArray(d.fields)) ? d.fields : []).map((f) => {
+        const known = fieldOf(f.key);
+        // What was said about a value says nothing about another one.
+        if (known && JSON.stringify(known.value) !== JSON.stringify(f.value)) fieldNotes.delete(f.key);
+        return Object.assign(known || {}, f);
+      });
       settingsFailed = !fields.length;
       fileError = d && d.file_error ? String(d.file_error) : '';
       settingsAsked = null;
@@ -60,6 +65,9 @@ function forgetSettings() {
   for (const box of document.querySelectorAll('[data-rows]')) { box.replaceChildren(); box.rowsByKey = null; }
 }
 const fieldOf = (key) => fields.find((f) => f.key === key);
+// Whoever takes the mouse away from the AI must not be told that a comma is missing: this one
+// holds whatever becomes of the file.
+const isShut = (f) => !!f.locked_by || (!!fileError && f.key !== 'control_guard.look_only');
 const fieldName = (f) => FIELDS[f.key] ? t(FIELDS[f.key].name) : f.key;
 
 function choiceText(f, value) {
@@ -112,9 +120,9 @@ async function save(f, value, from) {
   if (!answer) { renderSettings(true); return; }
   const error = answer.errors && answer.errors[f.key];
   if (error) {
+    if (f.live) await loadSettings(); // it may be in force all the same
     fieldNotes.set(f.key, { text: String(error), tone: 'error' });
     if (f.kind === 'list') drafts.set(f.key, { list: value, from: from });
-    if (f.live) loadSettings(); // it may be in force all the same
   } else {
     drafts.delete(f.key);
     f.value = value;
@@ -197,7 +205,8 @@ function listControl(f) {
   area.spellcheck = false;
   const saveBtn = button('btn btn--sm btn--primary', t('web.set.save_list'), () => change(f, area.value.split('\n').map((s) => s.trim()).filter(Boolean), from));
   saveBtn.disabled = !draft;
-  area.addEventListener('input', () => { saveBtn.disabled = false; });
+  // Kept until it is saved: another switch, or a second thought, builds this row again.
+  area.addEventListener('input', () => { saveBtn.disabled = false; drafts.set(f.key, { list: area.value.split('\n'), from: from }); });
   box.append(area, saveBtn);
   box.field = area;
   return box;
@@ -224,10 +233,10 @@ function settingRow(f) {
   const node = make(f);
   const field = node.field || node;
   field.setAttribute('aria-labelledby', id);
-  if (f.locked_by || fileError) { for (const c of [node, ...node.querySelectorAll('*')]) if ('disabled' in c) c.disabled = true; }
+  if (isShut(f)) { for (const c of [node, ...node.querySelectorAll('*')]) if ('disabled' in c) c.disabled = true; }
   // Back to the value the program comes with; never for one whose default gives more room.
   const differs = JSON.stringify(f.value) !== JSON.stringify(f.default) && f.default !== undefined;
-  if (differs && !f.locked_by && !fileError && f.kind !== 'bool') {
+  if (differs && !isShut(f) && f.kind !== 'bool') {
     const back = button('ibtn row-reset', null, () => change(f, f.default, f.value));
     back.setAttribute('aria-label', t('web.set.reset'));
     back.title = t('web.set.reset');
@@ -243,7 +252,7 @@ function renderSettings(force) {
   if (view !== 'settings') return;
   for (const box of document.querySelectorAll('[data-rows]')) {
     const own = fields.filter((f) => (FIELDS[f.key] ? FIELDS[f.key].group : 'system') === box.dataset.rows);
-    syncList(box, own, (f) => f.key, (f) => JSON.stringify([f.value, f.locked_by, f.restart_pending, fieldNotes.get(f.key)]) + (force ? Math.random() : ''), settingRow);
+    syncList(box, own, (f) => f.key, (f) => JSON.stringify([f.value, f.locked_by, isShut(f), f.restart_pending, fieldNotes.get(f.key)]) + (force ? Math.random() : ''), settingRow);
   }
   show($('restartNote'), fields.some((f) => f.restart_pending));
   show($('setError'), settingsFailed || !!fileError);

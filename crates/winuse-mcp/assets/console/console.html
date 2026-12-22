@@ -106,6 +106,8 @@ try { if (sessionStorage.getItem('winuse_console_token')) document.documentEleme
 
 <div class="notices" id="notices">
   <div id="offlineBar" class="notice notice--danger" role="alert" hidden><svg class="icon" aria-hidden="true"><use href="#i-offline"/></svg><p class="notice-text"><strong data-i18n="web.offline.title"></strong> <span data-i18n="web.offline.desc"></span></p><button type="button" id="btnRetry" class="btn btn--sm" data-i18n="web.offline.retry"></button></div>
+  <!-- What the AI needs the person to do, in its own words and whole: the pill is too small. -->
+  <div id="askedBar" class="notice notice--ask" role="status" hidden><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><p class="notice-text" id="askedText"></p></div>
   <!-- Shown from the status fields guards_enabled / hotkey_registered: the key combination is
        named in the pill only when the server confirms that it is registered. -->
   <div id="hotkeyFailed" class="notice notice--warn" hidden><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><p class="notice-text" id="hotkeyFailedText"></p><button type="button" class="notice-x" data-dismiss="hotkeyFailed" data-i18n-aria-label="web.notice.dismiss"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>

@@ -104,7 +104,7 @@ function pillWords(state, now) {
     case 'loading': return [t('web.state.loading'), ''];
     case 'offline': return [t('web.state.offline'), link.heard ? t('web.state.last_seen', { ago: agoText((now - link.heard) / 1000) }) : ''];
     case 'estop': return [t('overlay.status.stopped'), t('web.state.until_resume')];
-    case 'takeover': return [S.status.asked_for ? t('overlay.status.notice', { text: S.status.asked_for }) : t('overlay.status.paused'), t('web.state.until_resume')];
+    case 'takeover': return [t('overlay.status.paused'), t('web.state.until_resume')];
     case 'yielded': return [t('overlay.status.paused'), S.resumesAt ? t('overlay.status.resumes_in', { sec: secondsLeft(now) }) : t('web.state.until_resume')];
     case 'approval': return [t('overlay.status.approval'), S.approvals.length > 1 ? t('web.approval.count', { n: S.approvals.length }) : ''];
     case 'ready':
@@ -114,7 +114,8 @@ function pillWords(state, now) {
   }
   const steps = Array.from(S.running.values());
   const step = steps.filter((r) => r.action !== 'batch').pop();
-  const current = S.now;
+  // A command that goes on after a pause sends no cue.
+  const current = S.now || (step && { action: step.action, about: onDesktop(step) ? '' : targetOf(step).text, at: step.at });
   const resting = !steps.length && (!current || now - (current.over || current.at) > THINKING_AFTER_MS);
   if (!current || (resting && !(current.notice && now - current.at < 6000))) return [t('overlay.status.thinking'), ''];
   const parts = [];
@@ -132,7 +133,7 @@ function renderNow() {
   setText($('ctlTitle'), title);
   setText($('ctlDetail'), detail);
   // Words of the AI can be longer than the pill.
-  const own = state === 'takeover' || (state === 'ai' && S.now && S.now.notice) ? title : '';
+  const own = state === 'ai' && S.now && S.now.notice ? title : '';
   setAttr($('ctlTitle'), 'title', state === 'yielded' && S.reason ? t('web.control.reason', { reason: S.reason }) : own);
   setAttr(box, 'data-client', S.clientSeen ? 'some' : 'none');
   setAttr(box, 'data-idle', state === 'ai' && title === t('overlay.status.thinking') ? 'true' : 'false');
@@ -143,6 +144,9 @@ function renderNow() {
     $('ctlRing').style.strokeDashoffset = '0';
   }
   show($('btnReview'), state === 'approval' && view !== 'approvals');
+  const asked = state === 'takeover' ? S.status.asked_for : '';
+  if (asked) setText($('askedText'), t('overlay.status.notice', { text: asked }));
+  show($('askedBar'), !!asked);
   if (state !== shownState) {
     shownState = state;
     setAttr(box, 'data-state', state);

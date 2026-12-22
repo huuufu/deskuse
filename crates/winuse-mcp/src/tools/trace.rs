@@ -209,6 +209,7 @@ fn target_arguments(action: &str, args: &Value) -> &'static [&'static str] {
         "shell_start" => &["command"],
         "launch_app" => &["target"],
         "notify" => &["text"],
+        "request_human" => &["prompt"],
         "browser_navigate" | "browser_scrape" | "chrome_open" | "chrome_navigate" => &["url"],
         "batch" if given("recipe") => &["recipe"],
         "window_control" | "batch" if by_handle => &[],
