@@ -31,15 +31,15 @@ use winuse_sys::{
     fs_edit, fs_list, fs_read, fs_search_filtered, fs_write, list_system_processes, ShellManager,
 };
 use winuse_win32::{
-    bring_to_front, chord_activation, collect_uia_elements, ensure_input_arrives,
-    find_window_candidates_hiding_titles, find_window_candidates_in_list, floating_popups,
-    get_foreground_window_info, get_root_owner_window_hwnd, get_root_window_hwnd, get_window_info,
-    is_ai_host_browser_window, is_hwnd_owned_by_or_same, is_point_on_any_monitor, is_window_busy,
-    is_window_same_app_foreground, list_monitors, list_windows, monitor_index_for_hwnd,
-    observe_place, read_place, uia_element_at_point_checked, uia_focused_element_checked,
-    uia_read_text, uia_scroll_into_view, virtual_screen_rect, wait_for_change, wait_until_settled,
-    watch_from_now, window_from_point, ChordActivation, Patience, PointProbe, ProbeError, Settled,
-    TextLine, TextOf, UiaCollectRequest, WINDOW_PLACES,
+    bring_to_front, chord_activation, collect_uia_elements, desktop_out_of_use,
+    ensure_input_arrives, find_window_candidates_hiding_titles, find_window_candidates_in_list,
+    floating_popups, get_foreground_window_info, get_root_owner_window_hwnd, get_root_window_hwnd,
+    get_window_info, is_ai_host_browser_window, is_hwnd_owned_by_or_same, is_point_on_any_monitor,
+    is_window_busy, is_window_same_app_foreground, list_monitors, list_windows,
+    monitor_index_for_hwnd, observe_place, read_place, uia_element_at_point_checked,
+    uia_focused_element_checked, uia_read_text, uia_scroll_into_view, virtual_screen_rect,
+    wait_for_change, wait_until_settled, watch_from_now, window_from_point, ChordActivation,
+    Patience, PointProbe, ProbeError, Settled, TextLine, TextOf, UiaCollectRequest, WINDOW_PLACES,
 };
 
 mod aim;
@@ -684,6 +684,13 @@ impl ToolRegistry {
                     "compact_tool_mode": self.cfg.compact_tool_mode,
                     "uptime_sec": self.runtime.uptime().as_secs()
                 });
+                if self.is_host_desktop() {
+                    let why = desktop_out_of_use();
+                    payload["desktop"] = match why {
+                        None => json!({ "usable": true }),
+                        Some(why) => json!({ "usable": false, "why": why }),
+                    };
+                }
                 // The recent actions quote what was on the screen (the name of a clicked
                 // control, a matched window title) and what earlier errors said. Like every
                 // other result that carries such text, the status is scrubbed and marked

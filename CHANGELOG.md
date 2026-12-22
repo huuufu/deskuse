@@ -41,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and keyboard. Off by default, because every other program that sends input
   would interrupt it too. Such input never counts as a sign that a person is at
   the PC when an approval is answered.
+- `status` says whether the desktop can be used at all, and if not why: it is
+  locked, the window of the Remote Desktop client is minimized, or a program
+  with administrator rights is in front.
 - Live overlay: while the AI works, DeskUse draws a pointer of its own that flies
   to where the AI acts, with a soft light around it and the words "Controlling
   the pointer". Clicks, drags, scrolling, typing and shortcuts each have their

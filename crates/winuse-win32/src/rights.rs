@@ -6,15 +6,20 @@
 
 use std::sync::OnceLock;
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, POINT};
 use windows::Win32::Security::{
     GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenIntegrityLevel,
     TokenUIAccess, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
 };
+use windows::Win32::System::StationsAndDesktops::{
+    CloseDesktop, OpenInputDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS,
+};
 use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId,
+};
 use winuse_common::{WinUseError, WinUseResult, WindowInfo};
 
 use crate::dpi::get_window_info;
@@ -43,6 +48,35 @@ pub fn window_out_of_reach() -> Option<WindowInfo> {
         return None;
     }
     get_window_info(hwnd.0 as isize)
+}
+
+/// Why this desktop cannot be used now, in words for the model; `None` when it can. Looking
+/// and input both need a desktop that Windows draws and that has the input: not one that is
+/// locked, and not one of a remote session whose window is closed or minimized.
+pub fn desktop_out_of_use() -> Option<String> {
+    // SAFETY: plain calls; the desktop handle is closed again.
+    unsafe {
+        let Ok(desktop) = OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS)
+        else {
+            return Some(
+                "it is locked, or Windows shows a UAC prompt or the sign-in screen".into(),
+            );
+        };
+        let _ = CloseDesktop(desktop);
+        let mut pointer = POINT::default();
+        if GetCursorPos(&mut pointer).is_err() {
+            return Some(
+                "nobody sees it: it is locked, or the window of the Remote Desktop client is minimized or closed. The person has to open it again"
+                    .into(),
+            );
+        }
+    }
+    window_out_of_reach().map(|front| {
+        format!(
+            "'{}' is in front and runs with administrator rights: Windows drops the input of programs without them. Looking still works",
+            front.process_name
+        )
+    })
 }
 
 /// Fails when input could not arrive anywhere, and says what can be done about it.

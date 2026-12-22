@@ -92,7 +92,7 @@ fn capture_region(rect: Rect, t0: Instant) -> WinUseResult<RawCapture> {
         .or_else(|| copy_with_gdi(rect))
         .ok_or_else(|| {
             WinUseError::Internal(
-                "Windows gave no picture of the screen (it is locked, or this session has no interactive desktop)"
+                "Windows gave no picture of the screen (it is locked, the window of the Remote Desktop client is minimized, or this session has no interactive desktop)"
                     .into(),
             )
         })?;
