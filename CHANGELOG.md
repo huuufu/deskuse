@@ -66,6 +66,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   duplication. On the PC it was measured on, an observation takes 35 to 45 ms
   instead of 115 to 135, and the picture after an action 21 to 25 ms instead
   of 63.
+- Answers are compact JSON, and a control is described without what models do not
+  use: `center`, `patterns`, and the id of its programmer when it has a name.
+  Whether a control is disabled is new.
 - `control_guard.enable_amber_border` now switches the lit screen edges. The old
   border was on the main screen only, and so late that short actions ended before
   it appeared.

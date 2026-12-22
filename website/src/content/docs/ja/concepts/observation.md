@@ -114,10 +114,10 @@ JSON には次のものが含まれます。
 各要素はコンパクトな JSON です。たとえば次のとおりです。
 
 ```json
-{ "id": 7, "type": "Button", "name": "Save", "aid": "SaveButton", "bbox": [412, 88, 470, 112], "center": [441, 100], "patterns": ["Invoke"] }
+{ "id": 7, "type": "Button", "name": "Save", "bbox": [412, 88, 470, 112] }
 ```
 
-`bbox` と `center` は、返される画像のピクセル単位です。`value` は要素が値を持つ場合に含まれます。`src` は UI Automation 以外の要素（`"ocr"`）にだけ含まれます。`aid` は UI Automation のオートメーション ID です。
+`bbox` は、返される画像のピクセル単位で、左、上、右、下の順です。`value` は要素が値を持つ場合に、`enabled: false` は要素が無効になっている場合に含まれます。`src` は UI Automation 以外の要素（`"ocr"`）にだけ含まれます。名前のない要素には、代わりに UI Automation のオートメーション ID が `aid` として入ります。
 
 画像をどう扱うかは AI クライアントしだいです。クライアントによっては、画像をモデルに渡さない場合があります。Gemini アプリが画像を渡すかどうかは未確認です。渡さない場合、モデルは要素の一覧だけを手がかりに作業します。[Gemini アプリのページ](../clients/gemini-app.md)を参照してください。
 

@@ -114,10 +114,10 @@ The JSON contains:
 Each element is compact JSON, for example:
 
 ```json
-{ "id": 7, "type": "Button", "name": "Save", "aid": "SaveButton", "bbox": [412, 88, 470, 112], "center": [441, 100], "patterns": ["Invoke"] }
+{ "id": 7, "type": "Button", "name": "Save", "bbox": [412, 88, 470, 112] }
 ```
 
-`bbox` and `center` are in the returned image's pixels. `value` appears when the element has one; `src` appears only for non-UI Automation elements (`"ocr"`); `aid` is the UI Automation automation ID.
+`bbox` is in the returned image's pixels: left, top, right, bottom. `value` appears when the element has one, `enabled: false` when it is disabled, and `src` only for elements that do not come from UI Automation (`"ocr"`). An element without a name has `aid` instead, its UI Automation ID.
 
 What the AI client does with the image is up to the client. Some clients may not pass images on to the model. Whether the Gemini app does is unverified; if it does not, the model works from the element list alone. See [the Gemini app page](../clients/gemini-app.md).
 

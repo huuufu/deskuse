@@ -121,49 +121,33 @@ pub struct ElementNode {
 }
 
 impl ElementNode {
-    /// Compact JSON representation sent to LLMs to minimize token overhead.
+    /// What the model gets to know about a control. Every character of it is read by the
+    /// model again and again, so it holds what is needed to choose and use the control:
+    /// number, kind, name, what is in it, where it is. The id of its programmer is added
+    /// only when it has no name.
     pub fn to_compact_json(&self) -> Value {
         let mut map = serde_json::Map::new();
         map.insert("id".into(), Value::from(self.element_id));
-        map.insert("type".into(), Value::from(self.control_type.clone()));
+        map.insert("type".into(), Value::from(self.control_type.as_str()));
         if !self.name.is_empty() {
-            map.insert("name".into(), Value::from(self.name.clone()));
+            map.insert("name".into(), Value::from(self.name.as_str()));
+        } else if !self.automation_id.is_empty() {
+            map.insert("aid".into(), Value::from(self.automation_id.as_str()));
         }
-        if let Some(ref val) = self.value {
-            if !val.is_empty() && !self.is_password {
-                map.insert("value".into(), Value::from(val.clone()));
-            }
+        let value = self.value.as_deref().unwrap_or("");
+        if !value.is_empty() && value != self.name && !self.is_password {
+            map.insert("value".into(), Value::from(value));
         }
-        if !self.automation_id.is_empty() {
-            map.insert("aid".into(), Value::from(self.automation_id.clone()));
+        if !self.is_enabled {
+            map.insert("enabled".into(), Value::from(false));
         }
-        let (cx, cy) = self.image_rect.center();
+        let r = self.image_rect;
         map.insert(
             "bbox".into(),
-            Value::Array(vec![
-                Value::from(self.image_rect.left),
-                Value::from(self.image_rect.top),
-                Value::from(self.image_rect.right),
-                Value::from(self.image_rect.bottom),
-            ]),
-        );
-        map.insert(
-            "center".into(),
-            Value::Array(vec![Value::from(cx), Value::from(cy)]),
+            Value::from(vec![r.left, r.top, r.right, r.bottom]),
         );
         if self.source != "uia" {
-            map.insert("src".into(), Value::from(self.source.clone()));
-        }
-        if !self.patterns.is_empty() {
-            map.insert(
-                "patterns".into(),
-                Value::Array(
-                    self.patterns
-                        .iter()
-                        .map(|p| Value::from(p.clone()))
-                        .collect(),
-                ),
-            );
+            map.insert("src".into(), Value::from(self.source.as_str()));
         }
         Value::Object(map)
     }
@@ -493,6 +477,42 @@ pub enum RuntimeEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The model reads this for up to 120 controls in every observation.
+    #[test]
+    fn a_control_is_described_to_the_model_in_few_words() {
+        let mut el = ElementNode {
+            element_id: 7,
+            name: "Save".into(),
+            control_type: "Button".into(),
+            automation_id: "btnSaveDocument_4711".into(),
+            image_rect: Rect::new(10, 20, 90, 44),
+            is_enabled: true,
+            source: "uia".into(),
+            patterns: vec!["Invoke".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            el.to_compact_json().to_string(),
+            r#"{"bbox":[10,20,90,44],"id":7,"name":"Save","type":"Button"}"#
+        );
+        // What it cannot do and what is in it is said; a name that is missing is replaced.
+        el.name.clear();
+        el.is_enabled = false;
+        el.value = Some("draft".into());
+        el.source = "ocr".into();
+        let json = el.to_compact_json();
+        assert_eq!(json["aid"], "btnSaveDocument_4711");
+        assert_eq!(json["enabled"], false);
+        assert_eq!(json["value"], "draft");
+        assert_eq!(json["src"], "ocr");
+        // A link whose text is its value, and a password field.
+        el.name = "draft".into();
+        assert!(el.to_compact_json().get("value").is_none());
+        el.name = "[PASSWORD_FIELD]".into();
+        el.is_password = true;
+        assert!(el.to_compact_json().get("value").is_none());
+    }
 
     #[test]
     fn drag_duration_is_clamped_to_the_advertised_range() {

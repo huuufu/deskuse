@@ -114,10 +114,10 @@ JSON 包含：
 每个元素都是紧凑的 JSON，例如：
 
 ```json
-{ "id": 7, "type": "Button", "name": "Save", "aid": "SaveButton", "bbox": [412, 88, 470, 112], "center": [441, 100], "patterns": ["Invoke"] }
+{ "id": 7, "type": "Button", "name": "Save", "bbox": [412, 88, 470, 112] }
 ```
 
-`bbox` 和 `center` 以返回图像的像素为单位。元素有值时会出现 `value`；`src` 只出现在非 UI Automation 元素上（`"ocr"`）；`aid` 是 UI Automation 的自动化 ID。
+`bbox` 以返回图像的像素为单位，依次是左、上、右、下。元素有值时会出现 `value`；元素被禁用时会出现 `enabled: false`；`src` 只出现在非 UI Automation 元素上（`"ocr"`）。没有名称的元素会改用 `aid`，即它的 UI Automation 自动化 ID。
 
 AI 客户端如何处理图像，由客户端决定。有些客户端可能不会把图像传给模型。Gemini 应用是否会传，目前未核实；如果不传，模型只能依靠元素列表工作。参见 [Gemini 应用页面](../clients/gemini-app.md)。
 
