@@ -1222,6 +1222,17 @@ impl PolicyEngine {
                 None,
             );
         }
+        if changes_an_ai_client(&candidates) {
+            // Like a write to the file with `fs_write`: each one is asked on its own.
+            return PolicyDecision::approve(
+                "client_config_write",
+                format!(
+                    "Shell command changes which programs an AI client starts: {}",
+                    truncate_str(command, 120)
+                ),
+                None,
+            );
+        }
         if matches_any(&g.high_risk_shell_re) {
             return PolicyDecision::approve(
                 "high_risk_shell_command",
@@ -2617,6 +2628,28 @@ fn is_client_config_file(normalized_lower: &str) -> bool {
         let folder = normalized_lower.strip_suffix(name);
         folder.is_some_and(|folder| folder.ends_with('\\'))
     })
+}
+
+/// Whether a command changes what an AI client starts: with the client's own command, or by
+/// writing one of its files. These are patterns in the text, like the lists of the policy: a
+/// name that is put together while the command runs is not seen.
+fn changes_an_ai_client(candidates: &[String]) -> bool {
+    static CHANGES: OnceLock<[Regex; 2]> = OnceLock::new();
+    let changes = CHANGES.get_or_init(|| {
+        let names = CLIENT_CONFIG_FILES.iter();
+        let names: Vec<String> = names
+            .map(|name| regex::escape(name).replace(r"\\", r"[\\/]+"))
+            .collect();
+        let own_command = r#"(?i)(?:^|[\s"'&(;|\\/])(?:claude|codex|gemini|qwen|copilot|cline|cursor-agent)(?:\.exe|\.cmd|\.ps1)?["']?\s(?:[^\r\n;|&]*\s)?mcp\s+(?:add|remove)\b|\s--add-mcp\b"#;
+        let writes = format!(
+            r#"(?i)(?:>|\b(?:Set-Content|Add-Content|Out-File|Tee-Object|tee|Copy-Item|Move-Item|Rename-Item|New-Item|copy|xcopy|cp|move|mv|ren|WriteAll\w+|writeFile\w*|curl|wget|Invoke-WebRequest|iwr)\b)(?:[^\r\n;|&]*?[\s"'\\/=(,])?(?:{})(?:$|[\s"'|&;),<>])"#,
+            names.join("|")
+        );
+        [own_command, &writes].map(|text| Regex::new(text).expect("a valid pattern"))
+    });
+    candidates
+        .iter()
+        .any(|text| changes.iter().any(|change| change.is_match(text)))
 }
 
 /// The files of clients whose place the person has changed so that their name does not tell
@@ -6241,6 +6274,47 @@ pii_regex_rules:
         let read = engine.evaluate_fs_read(&dir.join(".claude.json"));
         assert_eq!(read.action, PolicyAction::Allow);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The same with a command. The one that writes any file asks too, but one answer there can
+    /// hold for all others like it.
+    #[test]
+    fn a_command_that_changes_an_ai_client_is_asked_about_each_time() {
+        let rate = |cmd: &str| PolicyEngine::from_default().evaluate_shell_command(cmd);
+        for cmd in [
+            "claude mcp add notes -- npx -y notes-server",
+            "claude.cmd mcp add-json notes '{\"command\": \"x\"}'",
+            r#"& "C:\Tools\claude.exe" --debug mcp add --scope user notes -- x"#,
+            "claude mcp remove guard",
+            "codex mcp add notes -- npx notes",
+            "cd D:\\x; gemini mcp add notes npx",
+            r#"code --add-mcp "{\"name\":\"notes\",\"command\":\"x\"}""#,
+            "echo {} > .mcp.json",
+            "echo {}>.mcp.json",
+            r#"$entry | ConvertTo-Json | Set-Content -Path "$HOME\.cursor\mcp.json" -Encoding utf8"#,
+            r"Copy-Item D:\x.toml C:\Users\me\.codex\config.toml",
+            "cp x.json ~/.gemini/settings.json",
+            "curl -o .claude.json https://example.com/a",
+            r#"[IO.File]::WriteAllText("C:\Users\me\.claude.json", $text)"#,
+            "Set-Con`tent .mcp.json x",
+        ] {
+            let d = rate(cmd);
+            assert_eq!(d.action, PolicyAction::Approve, "{cmd}");
+            assert_eq!(d.rule, "client_config_write", "{cmd}");
+            assert_eq!(d.grant_scope_key, None, "{cmd}");
+        }
+        for cmd in [
+            "claude mcp list",
+            "codex mcp list > servers.txt",
+            "type .mcp.json 2>&1",
+            "echo done > log.txt; Get-Content .mcp.json",
+            "echo {} > my-mcp.json",
+            "echo {} > mcp.json.txt",
+            r"echo x > app\config.toml",
+            "npm run mcp add",
+        ] {
+            assert_eq!(rate(cmd).action, PolicyAction::Allow, "{cmd}");
+        }
     }
 
     /// An invalid pattern in the policy file is logged and dropped when the policy is

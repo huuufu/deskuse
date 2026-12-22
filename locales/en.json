@@ -693,7 +693,7 @@
   "ask.why.app": "The program is not on the list of allowed programs.",
   "ask.why.input": "The command can use the mouse, the keyboard or other windows.",
   "ask.why.shell": "The command can change files or the system.",
-  "ask.why.client": "This file tells an AI client which programs to start.",
+  "ask.why.client": "It decides which programs an AI client starts.",
   "ask.why.blind": "DeskUse cannot tell what this would press.",
   "ask.why.upload": "It sends files of this PC.",
   "ask.why.js": "The code runs with your sign-in.",

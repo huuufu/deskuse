@@ -693,7 +693,7 @@
   "ask.why.app": "该程序不在允许的程序列表中。",
   "ask.why.input": "该命令可以操作鼠标、键盘或其他窗口。",
   "ask.why.shell": "该命令可以更改文件或系统。",
-  "ask.why.client": "该文件决定 AI 客户端会启动哪些程序。",
+  "ask.why.client": "这会决定 AI 客户端启动哪些程序。",
   "ask.why.blind": "DeskUse 无法确定这会按下什么。",
   "ask.why.upload": "会发送这台电脑上的文件。",
   "ask.why.js": "代码会以你的登录状态运行。",
