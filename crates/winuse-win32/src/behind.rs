@@ -9,7 +9,7 @@
 
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::HiDpi::{
@@ -23,12 +23,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    ChildWindowFromPointEx, GetGUIThreadInfo, GetMenu, GetWindowLongW, GetWindowThreadProcessId,
-    IsIconic, IsWindow, PostMessageW, SendMessageTimeoutW, SetWindowPos, ShowWindow,
-    CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, ES_PASSWORD, GUITHREADINFO,
-    GWL_STYLE, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE,
-    WM_CHAR, WM_GETTEXTLENGTH, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    ChildWindowFromPointEx, GetClientRect, GetGUIThreadInfo, GetMenu, GetWindowLongW,
+    GetWindowThreadProcessId, IsIconic, IsWindow, PostMessageW, SendMessageTimeoutW, SetWindowPos,
+    ShowWindow, CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, ES_PASSWORD,
+    GUITHREADINFO, GWL_STYLE, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SW_SHOWNOACTIVATE, WM_CHAR, WM_GETTEXTLENGTH, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_SYSKEYDOWN,
+    WM_SYSKEYUP,
 };
 use winuse_common::{Rect, RuntimeState, WinUseError, WinUseResult};
 
@@ -173,6 +174,13 @@ pub fn post_click(
     let Some((x, y)) = inside_of(window(there), point) else {
         return Ok(false);
     };
+    // Its frame, its title and its menu are the business of Windows.
+    let mut inside = RECT::default();
+    // SAFETY: fills in the rectangle.
+    let known = unsafe { GetClientRect(window(there), &mut inside) }.is_ok();
+    if known && !((0..inside.right).contains(&x) && (0..inside.bottom).contains(&y)) {
+        return Ok(false);
+    }
     // The left button is down.
     const DOWN: usize = 1;
     let post = |message: u32, keys: usize| {

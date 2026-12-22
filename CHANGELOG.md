@@ -333,6 +333,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The answer to an unknown action lists all actions that there are.
 - A click on an entry of the menu bar opens its menu and leaves it open. UI
   Automation opened it, closed it and mostly, but not always, opened it again.
+  For a menu that Windows draws it pressed Alt and a letter for that, twice, so
+  such a menu gets the mouse now.
 - `read` with `find` or `element_id` returns what the control says when it has
   no text document, for example a label. It tried to read the pixels, which
   fails for small letters.

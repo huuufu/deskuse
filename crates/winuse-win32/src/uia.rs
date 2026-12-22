@@ -1187,6 +1187,15 @@ unsafe fn invoke_impl(
         ));
     }
     if kind == UIA_MenuItemControlTypeId {
+        // UI Automation has no way of its own into a menu that Windows draws, which belongs to no
+        // framework. It presses Alt and a letter, twice, or clicks, in whatever window is in
+        // front; now and then the second time closes the menu.
+        let framework = el.CurrentFrameworkId().unwrap_or_default();
+        if framework.is_empty() || framework == "Win32" {
+            return Err(UiaActionError::FallbackAllowed(
+                "a menu that Windows draws is used with the mouse".into(),
+            ));
+        }
         // Invoke opens a menu, closes it and mostly opens it again. Sometimes it stays closed.
         let menu = pattern::<IUIAutomationExpandCollapsePattern>(&el, UIA_ExpandCollapsePatternId);
         if let Some(menu) = menu {
