@@ -9,6 +9,7 @@ pub mod ocr;
 pub mod overlay;
 pub mod single_instance;
 pub mod som;
+mod takeover;
 pub mod tray;
 pub mod uia;
 

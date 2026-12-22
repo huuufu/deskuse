@@ -31,6 +31,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The emergency-stop hotkey could fail while an action was running. The keyboard
+  hook answered every key press of the person by releasing the modifier keys, and
+  so took Ctrl and Alt out of Ctrl+Alt+F12.
+- A hand on the mouse is noticed at every report rate. Only single steps of eight
+  pixels counted, which a mouse that reports 1,000 times per second never makes in
+  normal use. Now the way covered counts, and a shaking desk does not.
+- The mouse wheel and the side buttons count as input of the person too.
+- On a remote desktop session the client repeats the pointer movements of the
+  server a moment later. They are no longer taken for the person's hand and no
+  longer pull the pointer back.
+- When Windows drops the input hooks without a word, for example after waking up,
+  they are installed again.
 - Clicks near the left and the top edge of the desktop could land one pixel off:
   27 columns of a screen 1,920 pixels wide could not be hit at all.
 - A click is sent as one batch that moves the pointer, presses and releases, and

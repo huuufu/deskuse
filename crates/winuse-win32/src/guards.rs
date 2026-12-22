@@ -1,55 +1,70 @@
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Arc;
 
 use winuse_common::{ControlGuardConfig, RuntimeState};
 
 #[cfg(windows)]
-use windows::core::PCWSTR;
-#[cfg(windows)]
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-#[cfg(windows)]
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-#[cfg(windows)]
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
-    VK_F12, VK_PAUSE,
-};
-#[cfg(windows)]
-use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetMessageW, MessageBoxW, SetWindowsHookExW,
-    TranslateMessage, UnhookWindowsHookEx, HHOOK, IDYES, KBDLLHOOKSTRUCT, MB_DEFBUTTON2,
-    MB_ICONWARNING, MB_SETFOREGROUND, MB_SYSTEMMODAL, MB_YESNO, MSG, MSLLHOOKSTRUCT,
-    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
-    WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
+use {
+    crate::input::{release_all_modifiers, release_held_input},
+    crate::overlay::start_live_overlay,
+    crate::takeover::{Echoes, HandOnMouse},
+    parking_lot::Mutex,
+    std::cell::RefCell,
+    std::sync::OnceLock,
+    std::time::Instant,
+    windows::core::PCWSTR,
+    windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
+    windows::Win32::System::LibraryLoader::GetModuleHandleW,
+    windows::Win32::System::SystemInformation::GetTickCount,
+    windows::Win32::System::Threading::GetCurrentThreadId,
+    windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetLastInputInfo, RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, LASTINPUTINFO,
+        MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, VK_F12, VK_PAUSE,
+    },
+    windows::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, MessageBoxW,
+        PostThreadMessageW, SetTimer, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
+        HHOOK, IDYES, KBDLLHOOKSTRUCT, MB_DEFBUTTON2, MB_ICONWARNING, MB_SETFOREGROUND,
+        MB_SYSTEMMODAL, MB_YESNO, MSG, MSLLHOOKSTRUCT, SM_REMOTESESSION, WH_KEYBOARD_LL,
+        WH_MOUSE_LL, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL,
+        WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_TIMER,
+        WM_XBUTTONDOWN,
+    },
 };
 
-use crate::input::release_all_modifiers;
-
+#[cfg(windows)]
 const HOTKEY_ID_F12: i32 = 0x5701;
+#[cfg(windows)]
 const HOTKEY_ID_PAUSE: i32 = 0x5702;
+#[cfg(windows)]
 const LLMHF_INJECTED: u32 = 0x0000_0001;
+#[cfg(windows)]
 const LLKHF_INJECTED: u32 = 0x0000_0010;
+/// How often the hooks are checked, and how much newer than their last event the last input
+/// of the desktop has to be before they count as gone.
+#[cfg(windows)]
+const HOOK_CHECK_MS: u32 = 10_000;
+#[cfg(windows)]
+const HOOK_DEAF_MS: i32 = 2_000;
 
-static HOOK_RUNTIME: OnceLock<Arc<RuntimeState>> = OnceLock::new();
-static HUMAN_YIELD_ENABLED: AtomicBool = AtomicBool::new(true);
-static LAST_MOUSE_X: AtomicI32 = AtomicI32::new(i32::MIN);
-static LAST_MOUSE_Y: AtomicI32 = AtomicI32::new(i32::MIN);
-
-/// Handle to the background Win32 guard loop (emergency-stop hotkeys and human-yield hooks).
+/// Handle to the background guard thread: emergency-stop hotkeys and the hooks that notice a
+/// person at the mouse or the keyboard.
 pub struct DesktopGuardHandle {
     stop_flag: Arc<AtomicBool>,
+    thread_id: Arc<AtomicU32>,
 }
 
 impl DesktopGuardHandle {
-    /// Start the Win32 guard thread:
+    /// Start the guards:
     /// 1. Global emergency-stop hotkeys (`Ctrl+Alt+F12`, `Ctrl+Alt+Pause`)
-    /// 2. Physical mouse/keyboard hooks (`USER_CONTROL` yield, ignores synthetic SendInput)
+    /// 2. Physical mouse and keyboard hooks: the AI lets go when a person takes over
+    ///    (`USER_CONTROL`); input sent with SendInput is not a person
     /// 3. The live overlay, which shows what the AI is doing (`overlay`)
     pub fn start(runtime: Arc<RuntimeState>, cfg: ControlGuardConfig) -> Self {
-        let stop_flag = Arc::new(AtomicBool::new(false));
-        let stop_clone = Arc::clone(&stop_flag);
-        HUMAN_YIELD_ENABLED.store(cfg.enable_human_yield, Ordering::Release);
-        let _ = HOOK_RUNTIME.set(Arc::clone(&runtime));
+        let handle = Self {
+            stop_flag: Arc::new(AtomicBool::new(false)),
+            thread_id: Arc::new(AtomicU32::new(0)),
+        };
         // The status API and the banner read this; the hotkey result follows from the thread.
         runtime.mark_guards_enabled();
         #[cfg(not(windows))]
@@ -57,19 +72,32 @@ impl DesktopGuardHandle {
 
         #[cfg(windows)]
         {
-            crate::overlay::start_live_overlay(&runtime, &cfg);
+            let _ = HOOK_RUNTIME.set(Arc::clone(&runtime));
+            start_live_overlay(&runtime, &cfg);
+            let stop_flag = Arc::clone(&handle.stop_flag);
+            let thread_id = Arc::clone(&handle.thread_id);
             let _ = std::thread::Builder::new()
                 .name("winuse-win32-guards".into())
                 .spawn(move || {
-                    run_win32_guard_loop(runtime, cfg, stop_clone);
+                    run_win32_guard_loop(&runtime, &cfg, &stop_flag, &thread_id);
                 });
         }
-
-        Self { stop_flag }
+        handle
     }
 
     pub fn stop(&self) {
         self.stop_flag.store(true, Ordering::Release);
+        #[cfg(windows)]
+        {
+            let thread = self.thread_id.load(Ordering::Acquire);
+            if thread != 0 {
+                // SAFETY: only posts a message; the thread waits for one and then looks at
+                // the flag.
+                unsafe {
+                    let _ = PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0));
+                }
+            }
+        }
     }
 }
 
@@ -182,12 +210,101 @@ pub fn show_native_approval_dialog(
 }
 
 #[cfg(windows)]
+static HOOK_RUNTIME: OnceLock<Arc<RuntimeState>> = OnceLock::new();
+/// Tick count of the last event a hook has seen.
+#[cfg(windows)]
+static LAST_HOOK_EVENT: AtomicU32 = AtomicU32::new(0);
+#[cfg(windows)]
+static ECHOES: Mutex<Echoes> = Mutex::new(Echoes::new());
+
+#[cfg(windows)]
+thread_local! {
+    /// The hooks run on the guard thread only.
+    static HAND: RefCell<HandOnMouse> = RefCell::default();
+}
+
+/// Milliseconds on a clock of this process.
+#[cfg(windows)]
+fn now_ms() -> f64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_secs_f64() * 1_000.0
+}
+
+/// The server put the pointer here without an input event (`SetCursorPos`).
+#[cfg(windows)]
+pub(crate) fn pointer_placed(x: i32, y: i32) {
+    ECHOES.lock().placed(x, y, now_ms());
+}
+
+#[cfg(windows)]
+#[derive(Default)]
+struct Hooks {
+    mouse: HHOOK,
+    keyboard: HHOOK,
+}
+
+#[cfg(windows)]
+impl Hooks {
+    fn install() -> Self {
+        // SAFETY: the hook procedures are functions of this module and live as long as it;
+        // the calling thread runs a message loop, which low-level hooks need.
+        let hooks = unsafe {
+            LAST_HOOK_EVENT.store(GetTickCount(), Ordering::Release);
+            let module = GetModuleHandleW(None).unwrap_or_default();
+            Self {
+                mouse: SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_ll_proc), module, 0)
+                    .unwrap_or_default(),
+                keyboard: SetWindowsHookExW(WH_KEYBOARD_LL, Some(kbd_ll_proc), module, 0)
+                    .unwrap_or_default(),
+            }
+        };
+        tracing::info!(
+            "Human-yield LL hooks active: mouse={}, keyboard={}",
+            !hooks.mouse.is_invalid(),
+            !hooks.keyboard.is_invalid()
+        );
+        hooks
+    }
+
+    /// Windows removes a low-level hook without telling anybody when it answers too slowly a
+    /// few times, for example while the PC wakes up. There was input that they did not see
+    /// then.
+    fn deaf(&self) -> bool {
+        let mut last = LASTINPUTINFO {
+            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
+        // SAFETY: fills in the structure.
+        let known = unsafe { GetLastInputInfo(&mut last) }.as_bool();
+        let seen = LAST_HOOK_EVENT.load(Ordering::Acquire);
+        known && last.dwTime.wrapping_sub(seen) as i32 > HOOK_DEAF_MS
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Hooks {
+    fn drop(&mut self) {
+        for hook in [self.mouse, self.keyboard] {
+            if !hook.is_invalid() {
+                // SAFETY: installed by this thread and removed once.
+                unsafe {
+                    let _ = UnhookWindowsHookEx(hook);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
 fn run_win32_guard_loop(
-    runtime: Arc<RuntimeState>,
-    cfg: ControlGuardConfig,
-    stop_flag: Arc<AtomicBool>,
+    runtime: &RuntimeState,
+    cfg: &ControlGuardConfig,
+    stop_flag: &AtomicBool,
+    thread_id: &AtomicU32,
 ) {
+    // SAFETY: plain Win32 calls on objects of this thread; `msg` is valid for every call.
     unsafe {
+        thread_id.store(GetCurrentThreadId(), Ordering::Release);
         let mut registered_hotkeys = false;
         if cfg.enable_global_hotkey {
             let mods = HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_ALT.0 | MOD_NOREPEAT.0);
@@ -201,48 +318,40 @@ fn run_win32_guard_loop(
             runtime.report_emergency_hotkeys(false, false);
         }
 
-        let mut mouse_hook = HHOOK::default();
-        let mut kbd_hook = HHOOK::default();
-        if cfg.enable_human_yield {
-            let hmod = GetModuleHandleW(None).unwrap_or_default();
-            if let Ok(h) = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_ll_proc), hmod, 0) {
-                mouse_hook = h;
-            }
-            if let Ok(h) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kbd_ll_proc), hmod, 0) {
-                kbd_hook = h;
-            }
-            tracing::info!(
-                "Human-yield LL hooks active: mouse={}, keyboard={}",
-                !mouse_hook.is_invalid(),
-                !kbd_hook.is_invalid()
-            );
-        }
+        let mut hooks = cfg.enable_human_yield.then(Hooks::install);
+        let check = if hooks.is_some() {
+            SetTimer(HWND::default(), 0, HOOK_CHECK_MS, None)
+        } else {
+            0
+        };
 
         let mut msg = MSG::default();
-
         while !stop_flag.load(Ordering::Acquire) {
-            let got = GetMessageW(&mut msg, HWND::default(), 0, 0);
-            if got.0 <= 0 {
+            if GetMessageW(&mut msg, HWND::default(), 0, 0).0 <= 0 {
                 break;
             }
-            if msg.message == WM_HOTKEY {
-                let id = msg.wParam.0 as i32;
-                if id == HOTKEY_ID_F12 || id == HOTKEY_ID_PAUSE {
-                    tracing::warn!("HARDWARE EMERGENCY STOP TRIGGERED (hotkey id={id})");
-                    release_all_modifiers();
-                    runtime.trigger_emergency_stop("Global hardware hotkey Ctrl+Alt+F12/Pause");
-                }
+            let id = msg.wParam.0;
+            if msg.message == WM_HOTKEY
+                && (id == HOTKEY_ID_F12 as usize || id == HOTKEY_ID_PAUSE as usize)
+            {
+                tracing::warn!("HARDWARE EMERGENCY STOP TRIGGERED (hotkey id={id})");
+                release_held_input();
+                release_all_modifiers();
+                runtime.trigger_emergency_stop("Global hardware hotkey Ctrl+Alt+F12/Pause");
+            } else if msg.message == WM_TIMER
+                && id == check
+                && hooks.as_ref().is_some_and(Hooks::deaf)
+            {
+                tracing::warn!("Windows had removed the input hooks; installing them again");
+                // The old ones first: two sets would count everything twice.
+                hooks = None;
+                hooks.get_or_insert_with(Hooks::install);
             }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
 
-        if !mouse_hook.is_invalid() {
-            let _ = UnhookWindowsHookEx(mouse_hook);
-        }
-        if !kbd_hook.is_invalid() {
-            let _ = UnhookWindowsHookEx(kbd_hook);
-        }
+        drop(hooks);
         if registered_hotkeys {
             let _ = UnregisterHotKey(HWND::default(), HOTKEY_ID_F12);
             let _ = UnregisterHotKey(HWND::default(), HOTKEY_ID_PAUSE);
@@ -250,52 +359,28 @@ fn run_win32_guard_loop(
     }
 }
 
+/// A person pressed a key, clicked, scrolled or moved the mouse.
+///
+/// What the server holds down (the button of a drag) is let go at once. The modifier keys of
+/// the person are left alone: releasing them here would take Ctrl and Alt out of their
+/// Ctrl+Alt+F12 while they press it.
+#[cfg(windows)]
+fn person_acted(runtime: &RuntimeState, what: &str) {
+    runtime.record_human_input_timestamp();
+    if runtime.is_control_active() {
+        release_held_input();
+        runtime.notify_physical_human_input(what);
+    }
+}
+
 #[cfg(windows)]
 unsafe extern "system" fn mouse_ll_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code >= 0 && HUMAN_YIELD_ENABLED.load(Ordering::Acquire) {
-        let info = &*(lparam.0 as *const MSLLHOOKSTRUCT);
-        // Ignore synthetic SendInput events generated by WinUse itself.
-        if (info.flags & LLMHF_INJECTED) == 0 {
-            if let Some(rt) = HOOK_RUNTIME.get() {
-                if rt.is_synthetic_input_active() {
-                    LAST_MOUSE_X.store(info.pt.x, Ordering::Relaxed);
-                    LAST_MOUSE_Y.store(info.pt.y, Ordering::Relaxed);
-                } else {
-                    let msg = wparam.0 as u32;
-                    let active = rt.is_control_active();
-                    if msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN {
-                        rt.record_human_input_timestamp();
-                        if active {
-                            release_all_modifiers();
-                            rt.notify_physical_human_input("physical mouse button click");
-                        }
-                    } else if msg == WM_MOUSEMOVE {
-                        let px = LAST_MOUSE_X.load(Ordering::Acquire);
-                        let py = LAST_MOUSE_Y.load(Ordering::Acquire);
-                        if px == i32::MIN {
-                            LAST_MOUSE_X.store(info.pt.x, Ordering::Release);
-                            LAST_MOUSE_Y.store(info.pt.y, Ordering::Release);
-                        } else {
-                            let dx = info.pt.x.saturating_sub(px) as i64;
-                            let dy = info.pt.y.saturating_sub(py) as i64;
-                            let dist_sq = dx * dx + dy * dy;
-                            if active {
-                                LAST_MOUSE_X.store(info.pt.x, Ordering::Release);
-                                LAST_MOUSE_Y.store(info.pt.y, Ordering::Release);
-                                // 8px movement threshold avoids desk vibration false triggers during active AI control.
-                                if dist_sq >= 64 {
-                                    release_all_modifiers();
-                                    rt.notify_physical_human_input("physical mouse movement");
-                                }
-                            } else if dist_sq >= 225 {
-                                // Between AI actions, track meaningful (>=15px) physical cursor moves for cooldown gating.
-                                LAST_MOUSE_X.store(info.pt.x, Ordering::Release);
-                                LAST_MOUSE_Y.store(info.pt.y, Ordering::Release);
-                                rt.record_human_input_timestamp();
-                            }
-                        }
-                    }
-                }
+    if code >= 0 {
+        LAST_HOOK_EVENT.store(GetTickCount(), Ordering::Release);
+        if let Some(runtime) = HOOK_RUNTIME.get() {
+            let info = &*(lparam.0 as *const MSLLHOOKSTRUCT);
+            if on_mouse(runtime, wparam.0 as u32, info) == Verdict::Drop {
+                return LRESULT(1);
             }
         }
     }
@@ -303,20 +388,63 @@ unsafe extern "system" fn mouse_ll_proc(code: i32, wparam: WPARAM, lparam: LPARA
 }
 
 #[cfg(windows)]
+#[derive(Debug, PartialEq, Eq)]
+enum Verdict {
+    PassOn,
+    /// The event never happens for the programs on the desktop.
+    Drop,
+}
+
+#[cfg(windows)]
+fn on_mouse(runtime: &RuntimeState, msg: u32, info: &MSLLHOOKSTRUCT) -> Verdict {
+    let (x, y, now) = (info.pt.x, info.pt.y, now_ms());
+    if info.flags & LLMHF_INJECTED != 0 || runtime.is_synthetic_input_active() {
+        ECHOES.lock().placed(x, y, now);
+        return Verdict::PassOn;
+    }
+    match msg {
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => {
+            person_acted(runtime, "physical mouse button click");
+        }
+        WM_MOUSEWHEEL | WM_MOUSEHWHEEL => person_acted(runtime, "physical mouse wheel"),
+        WM_MOUSEMOVE => {
+            // The event says where the pointer is going; the pointer itself has not moved yet.
+            let mut from = POINT::default();
+            // SAFETY: fills in the point; reading a system metric.
+            let (known, remote) = unsafe {
+                (
+                    GetCursorPos(&mut from).is_ok(),
+                    GetSystemMetrics(SM_REMOTESESSION) != 0,
+                )
+            };
+            if remote && ECHOES.lock().is_echo(x, y, now) {
+                // It would pull the pointer back to where it was a moment ago, out of the
+                // middle of a drag.
+                return Verdict::Drop;
+            }
+            if !known {
+                return Verdict::PassOn;
+            }
+            let moved = HAND.with_borrow_mut(|hand| hand.step(x - from.x, y - from.y, now));
+            if moved {
+                person_acted(runtime, "physical mouse movement");
+            }
+        }
+        _ => {}
+    }
+    Verdict::PassOn
+}
+
+#[cfg(windows)]
 unsafe extern "system" fn kbd_ll_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code >= 0 && HUMAN_YIELD_ENABLED.load(Ordering::Acquire) {
+    if code >= 0 {
+        LAST_HOOK_EVENT.store(GetTickCount(), Ordering::Release);
         let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
-        if (info.flags.0 & LLKHF_INJECTED) == 0 {
-            let msg = wparam.0 as u32;
-            if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
-                if let Some(rt) = HOOK_RUNTIME.get() {
-                    if !rt.is_synthetic_input_active() {
-                        rt.record_human_input_timestamp();
-                        if rt.is_control_active() {
-                            release_all_modifiers();
-                            rt.notify_physical_human_input("physical keyboard press");
-                        }
-                    }
+        let pressed = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+        if pressed && info.flags.0 & LLKHF_INJECTED == 0 {
+            if let Some(runtime) = HOOK_RUNTIME.get() {
+                if !runtime.is_synthetic_input_active() {
+                    person_acted(runtime, "physical keyboard press");
                 }
             }
         }

@@ -349,6 +349,7 @@ fn give_back_pointer() {
             }
         };
         if let Some((x, y)) = home {
+            crate::guards::pointer_placed(x, y);
             // SAFETY: plain call.
             unsafe {
                 let _ = SetCursorPos(x, y);
