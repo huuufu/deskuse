@@ -26,6 +26,7 @@ The model then adds `background` to its calls. You do not type this yourself:
 
 - **The call has to say which window is meant**, normally with `target_window` or `hwnd`; otherwise it fails. `launch_app` needs neither: it opens the window of the program behind yours.
 - **Several steps go in one call.** `background` next to the `steps` of a batch holds for all of them. A single step can say `"background": false`.
+- **An entry of a menu** is chosen by the way to it, also in classic programs: `"menu": "File > Export as PDF"`.
 - **A minimized window** is shown again, under the one in front and without the focus.
 
 These actions can work this way: `observe`, `click`, `type`, `hotkey`, `scroll`, `read`, `zoom`, `wait`, `launch_app` and `batch`. The picture in the answer shows only that window, with its menus and dialogs, also when other windows cover it. The details are in the [tool reference](../reference/tools.md#working-in-the-background).
@@ -72,12 +73,13 @@ Browsers, Electron apps, apps from the Store, the Explorer, Office and classic W
 
 ## What it cannot do
 
-Some things only real input does. They are refused with `NOT_SUPPORTED` before anything is done, and the message tells the model to call again with `background: false`:
+Some things only real input does. They are refused with `NOT_SUPPORTED` before anything is done, and the message tells the model what to do instead, mostly to call again with `background: false`:
 
 - moving the pointer, and dragging;
-- a click with the right or the middle button, a triple click, a long click, and clicks or the wheel with keys held;
+- a click with the right or the middle button, and with it the context menus that a right click opens;
+- a triple click, a long click, and clicks or the wheel with keys held;
 - holding keys, and shortcuts with the Windows key;
-- the menus that Windows itself draws for classic programs;
+- opening a menu that Windows itself draws for a classic program. It need not be open: the model chooses the entry with `menu`, and the message says so;
 - shortcuts and Enter in programs that take no messages, for example many apps from the Store;
 - any other control that takes neither UI Automation nor messages.
 
@@ -87,7 +89,7 @@ A window that waits for the answer to one of its own dialogs takes nothing until
 
 - **A browser that is covered completely stops drawing.** The same goes for apps that are built on one. It still carries out clicks and text, but its picture and its texts can be old, and the wheel does nothing. The answer has a `note` that says so. Leave a strip of the window visible, and it draws as usual.
 - **Some programs ignore what they are sent.** If the window looks the same as before, the answer says so in a `note`, and the model can try again in front.
-- **A program can push itself to the front**, most often when it starts. DeskUse gives the front back to your window, unless you used the mouse or the keyboard in that moment: you may have gone there yourself. Until then, what you type can end up in the new window.
+- **A program can push itself to the front**, most often when it starts. DeskUse gives the front back to your window within moments, also while you are typing. Until then, what you type can end up in the other window. The program stays in front if you went to another window yourself in that moment: with a click, <kbd>Alt</kbd>+<kbd>Tab</kbd>, <kbd>Alt</kbd>+<kbd>Esc</kbd> or the Windows key. A program that the AI has just started can also stay in front when you only typed, because DeskUse may not be watching your input yet.
 - **There is one clipboard.** What the AI copies or cuts in the background replaces what you have copied.
 - **Use another window than the AI.** Two hands in the same window get in each other's way.
 - **Text needs a field.** The model has to name the field it types into. Without one, text goes only to a classic text field that has the cursor of that window.

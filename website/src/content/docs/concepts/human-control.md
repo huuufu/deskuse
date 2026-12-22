@@ -134,7 +134,7 @@ If you go on typing or moving the mouse, the call gives up after about 4 seconds
 
 ### When the server listens to the mouse
 
-To notice you, the server installs two low-level Windows hooks that see every mouse movement and key press on the PC. They look at the kind and the time of an event and pass it on, except for a small step of the mouse that would divert a click of the AI at that moment. A key is only compared with those of the emergency stop; none is recorded. The hooks are installed when the AI begins to use the mouse or the keyboard and removed after a minute without such an action. While another program has the emergency-stop hotkey, they are there for everything the AI does, so that they can look for the keys. A server that no app uses does not listen.
+To notice you, the server installs two low-level Windows hooks that see every mouse movement and key press on the PC. They look at the kind and the time of an event and pass it on, except for a small step of the mouse that would divert a click of the AI at that moment. A key is only compared with those of the emergency stop and with those that lead to another window (Alt+Tab, Alt+Esc, the Windows key); none is recorded. The hooks are installed when the AI begins to use the mouse, the keyboard or a window in the background, and removed after a minute without such an action. While another program has the emergency-stop hotkey, they are there for everything the AI does, so that they can look for the keys. A server that no app uses does not listen.
 
 ### Remote-control software and input aids
 

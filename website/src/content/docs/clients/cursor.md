@@ -6,7 +6,7 @@ sidebar:
   order: 30
 ---
 
-To let Cursor operate Windows apps, add a `deskuse` entry to `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (one project) that starts `deskuse.exe serve --stdio`.
+To let Cursor operate Windows apps, run `C:\Tools\deskuse\deskuse.exe connect cursor` and start Cursor again.
 
 :::caution[Cursor is now documented as "Grok Build"]
 Cursor's MCP documentation now redirects to `docs.grok.com` and calls the product "Grok Build". The configuration files still use the `.cursor` folder and the `mcp.json` name. Product names, menus and paths may change again; check the vendor page below if something does not match.
@@ -32,6 +32,16 @@ Cursor's MCP documentation now redirects to `docs.grok.com` and calls the produc
 
 ## Local setup (stdio)
 
+Run this, then start Cursor again:
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect cursor
+```
+
+It adds the entry shown below to `~/.cursor/mcp.json`, for every project, and leaves the rest of the file as it is. Then open **Customize** in the sidebar and make sure that the toggle of `deskuse` is on. More about the command: [`connect`](../reference/cli.md#connect).
+
+### By hand
+
 1. Open or create the configuration file:
    - for every project: `~/.cursor/mcp.json`, that is `%USERPROFILE%\.cursor\mcp.json`;
    - for one project only: `.cursor\mcp.json` in the project folder.
@@ -55,7 +65,7 @@ Cursor's MCP documentation now redirects to `docs.grok.com` and calls the produc
 
 Cloud agents do not read `~/.cursor/mcp.json`; this setup is for the editor and the terminal app on your PC.
 
-There is no one-click install link for DeskUse. Such a link would have to carry the absolute path to the program, which is different on every PC.
+There is no one-click install link for DeskUse. Such a link would have to carry the absolute path to the program, which is different on every PC; `connect` writes the right one.
 
 ## Remote setup (HTTPS + OAuth)
 

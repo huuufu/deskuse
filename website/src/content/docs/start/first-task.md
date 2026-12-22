@@ -61,6 +61,14 @@ The model knows what the control says, so it needs no observation first. It name
 - If several controls fit equally well, the server clicks none of them and answers `AMBIGUOUS` with the list.
 - The result contains a fresh screenshot, taken when the screen has come to rest, and says what was hit and whether anything changed.
 
+To choose something from a menu, the model does not have to open the menu first. It gives the way to the entry:
+
+```json
+{ "action": "click", "menu": "File > Save as", "target_window": "Notepad" }
+```
+
+In a program that draws its menus itself, you see them open one after the other. In the others nothing is drawn, and the entry is chosen all the same.
+
 ## Act on a number
 
 Some controls have no name, only a picture. After an observation, the model can use the number of a control instead:

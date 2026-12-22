@@ -42,7 +42,7 @@ From Devin Desktop's MCP page, checked 2026-12-03:
 - **The Windows path.** The desktop page gives `~/.config/devin/mcp_config.json`. The CLI page gives `%APPDATA%\devin\mcp_config.json` for Windows. We do not know which one Devin Desktop uses on Windows.
 - **Sign-in to DeskUse.** DeskUse offers Dynamic Client Registration and a 6-digit pairing code on its consent page. Whether Devin Desktop's OAuth flow works with it is untested.
 
-Until someone confirms these, add the server through **Customize > MCPs** if the interface lets you enter a command. What DeskUse needs is the same for every client:
+Until someone confirms these, `deskuse connect` does not know Devin Desktop. Add the server through **Customize > MCPs** if the interface lets you enter a command. What DeskUse needs is the same for every client:
 
 | Setting | Value |
 | --- | --- |

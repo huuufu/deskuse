@@ -219,7 +219,7 @@ Through the tools, the policy denies reading `config.json`, `oauth\` and `tsnet_
 | `console-address.txt` | every start in HTTP mode | Address of the console of the server that runs, without a key. A second start opens it. |
 | `oauth\store.json` | first OAuth registration or token | Authorized OAuth clients and all tokens, in plain text. |
 | `logs\mcp-http.log` | HTTP mode, first request | One line for every request to the MCP, OAuth and discovery endpoints: time, method, path, JSON-RPC method and tool action, the first 8 characters of the session ID, status, size, duration, user agent. No arguments, results or tokens. At 5 MiB it is renamed to `mcp-http.log.1`, replacing the one before. |
-| `recipes\` | first [recipe](./tools.md#recipes) | One JSON file per recipe, `recipe-<name>.json`, with its steps in plain text. Delete a file to delete the recipe. The policy does not protect this folder; the steps are checked every time they run. |
+| `recipes\` | first [recipe](./tools.md#recipes) | One JSON file per recipe, `recipe-<name>.json`, with its steps in plain text. Delete a recipe in the console, or its file. The policy does not protect this folder; the steps are checked every time they run. |
 | `exports\` | every start | Default output folder of `build-skill`. |
 | `sandbox_share\` | every start | Created; not otherwise used. |
 | `tsnet_state\` | tunnel mode `tsnet` (or `auto` choosing it) | Identity and state of the bundled Tailscale node. Deleted by "Switch Tailscale account" in the console. |
@@ -248,12 +248,13 @@ Variables the program reads:
 | `DESKUSE_LANG` | UI language, for example `ja`. Used when `--lang` is not given; takes precedence over `language` in `config.json`. Empty or `auto` means not set. Legacy `GEMINI_WINUSE_LANG` is also accepted as a fallback. See [UI language](./cli.md#ui-language). |
 | `DESKUSE_PRINT_CONSOLE_KEY` | When `1`, `serve` prints the console key (kept only in memory) in its start-up summary. Legacy `WINUSE_PRINT_CONSOLE_KEY` is also accepted. Guide: [run a second instance](../guides/dev-instance.md). |
 | `RUST_LOG` | Log filter; overrides `log_level`. |
+| `APPDATA`, `CODEX_HOME`, `COPILOT_HOME` | Where [`connect`](./cli.md#connect) and the console look for the files of AI clients. |
 | `LOCALAPPDATA` | Location of the default data folder, which the policy also protects, and of the Chrome extension's folders. |
 | `DESKUSE_CHROME_BRIDGE_DIR` | For tests: another folder for the Chrome bridge's discovery files instead of `%LOCALAPPDATA%\DeskUse\chrome-bridge`. The server and the host that Chrome starts must both see it. The policy protects that folder too. |
-| `USERPROFILE` | Working folder for shell commands when the server's own folder is inside its data folder. |
+| `USERPROFILE` | The folder in which `connect` looks for the files of AI clients. Working folder for shell commands when the server's own folder is inside its data folder. |
 | `TMP`, `TEMP` | Read indirectly through the Windows temp folder: the second choice for that working folder. |
 | `SystemRoot`, `ProgramFiles`, `ProgramFiles(x86)` | Trusted installation folders for the launch allow-list, and locating Windows programs such as `wscript.exe`. |
-| `PATH` | Finding `tailscale.exe`, `cloudflared.exe` and `deskuse-tsfunnel.exe`, and the Python launcher for script launches. |
+| `PATH` | Finding `tailscale.exe`, `cloudflared.exe` and `deskuse-tsfunnel.exe`, the Python launcher for script launches, and the commands `claude` and `gemini` for `connect`. |
 
 There are no other `DESKUSE_*`, `WINUSE_*` or `GEMINI_WINUSE_*` variables. The Windows display language is read through the Windows API, not from an environment variable. (Only a build for another operating system, used for development, reads `LC_ALL`, `LC_MESSAGES` and `LANG` instead.)
 

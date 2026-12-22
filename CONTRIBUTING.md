@@ -295,6 +295,10 @@ banner.
 - **Do not touch autostart** (console button, tray checkbox or the `autostart`
   subcommand). There is only one `HKCU\...\Run` entry for all copies, so the
   development instance would overwrite the one of your installation.
+- **Do not change your AI clients.** `connect`, and Add and Remove in the Connect
+  view of the console, write into the configuration of your real AI clients. Run
+  from a development build, they make a client start that build instead of your
+  installation.
 - **Stopping reaches your other servers, too.** Ctrl+Alt+F12, Stop in the console
   and Emergency stop in the tray stop every DeskUse server on the desktop: your
   installation, those that AI apps have started, and your build. So does turning
@@ -353,7 +357,7 @@ message when the pull request is squashed.
 All user-facing text (the Console, its lock screen, the OAuth pages, tray menu,
 approval dialog, live overlay, tunnel status and localized CLI lines) lives in
 one flat JSON catalog per language in `locales/`: `en.json` (English, the source
-of truth and fallback), `ja.json` and `zh-CN.json`, 693 keys each today. Text
+of truth and fallback), `ja.json` and `zh-CN.json`, 727 keys each today. Text
 sent to the AI model (tool names, descriptions, results and errors) is English
 only and is not translated.
 
@@ -449,6 +453,9 @@ security impact in the pull request and include fail-closed tests.
 - `crates/winuse-win32/src/approval_dialog.rs`, `tray.rs` and `overlay/`, and
   `crates/winuse-mcp/src/console_api/settings.rs`: the places where only a person
   may approve, resume or loosen a setting.
+- `crates/winuse-mcp/src/clients.rs`: writes into the configuration files of
+  other programs, for `deskuse connect` and the console. Everything else in these
+  files has to stay as it is.
 - `crates/winuse-win32/src/hidden.rs` and `observe.rs`: what is blacked out
   before a picture is sent.
 - UI strings used as protected window titles (see above).

@@ -1,12 +1,12 @@
 ---
 title: "Recipes: keep steps that worked and run them again"
-description: Let the AI keep a sequence of steps under a name and run it again in one call, with other values. What can be kept, where it is stored, and the limits.
+description: Let the AI keep steps that worked under a name and run them again in one call with other values, or run them yourself in the console.
 sidebar:
   label: Recipes
   order: 45
 ---
 
-A recipe is a batch of steps that the AI keeps under a name once all of them have worked; later it runs all of them again in one call, with other values where the steps have gaps.
+A recipe is a batch of steps that the AI keeps under a name once all of them have worked; later it runs all of them again in one call, with other values where the steps have gaps. You can run a recipe yourself, too, without an AI.
 
 The first time, a model needs several turns to find out how a report is exported from a program. The second time the steps are the same, and only the month is different. A recipe saves the turns in between.
 
@@ -61,20 +61,31 @@ The answer is that of a batch: what each step did, and a picture of what the las
 
 The `status` action lists the recipes with the number of their steps and the names of their values, so the model can find out what there is. With `target_window` in the call, a recipe runs in another window than the one it was kept for.
 
+## Read, run or delete one yourself
+
+Open the [console](./autostart-and-tray.md#the-local-console) and go to **Recipes**. It lists what the AI has kept, the newest first, each with the window it is for, the number of its steps and its age.
+
+- **Read it:** a click on the name shows the steps in words. **What the file says** has the file, word by word.
+- **Run it:** fill in the gaps, for example the month, and choose **Run**. No AI is needed. The console goes to **Live**, where you see what happens and can stop it. The steps are checked and rated as if the AI had sent them, and with `--strict-approvals` a high-risk step asks you. While the AI is stopped, paused or may only look, a recipe does not start.
+- **Delete it:** the button with the bin, after one more question. This cannot be undone.
+
+A DeskUse that an AI app has started has no console. Start one yourself, with `deskuse.exe serve --tunnel none --open-ui`: it shows the same recipes, if both use the same data folder.
+
 ## What can be kept
 
 | In a step | Kept? |
 | --- | --- |
-| `find` with `role`, `near`, `nth`; `target_window`; text, shortcuts, waits | Yes |
+| `find` with `role`, `near`, `nth`; `menu`; `target_window`; text, shortcuts, waits | Yes |
 | `x` and `y` of `window_control`, which say where a window goes | Yes |
 | Numbers of controls (`element_id`), coordinates, `region`, `via`, window handles (`hwnd`), `observation_id`, `session_id`, `tab_id` | No: they are only good for one screenshot or one run. The call is refused before a step runs. |
+| Steps in a page of Chrome (`chrome_*`) | No: the references of elements (`ref`) are only good for the page as it was read. The call is refused as well. |
 | A text that looks like a secret or personal data, by the [redaction rules](../reference/policy.md#redaction-rules) of the policy | No. Use a gap and pass the text in `values`; values are not stored. |
 
 A recipe has at most 50 steps, like every batch. Shell, file and document steps can be part of it.
 
 ## Where recipes are stored
 
-Each recipe is a file in the `recipes` folder of the data folder (`%LOCALAPPDATA%\DeskUse\recipes` by default), for example `recipe-export-report.json`. It is plain JSON that you can read, change and copy to another PC. To remove a recipe, delete its file; there is no action for it.
+Each recipe is a file in the `recipes` folder of the data folder (`%LOCALAPPDATA%\DeskUse\recipes` by default), for example `recipe-export-report.json`. It is plain JSON that you can read, change and copy to another PC. To remove a recipe, delete it in the console, or delete its file; the AI has no action for that.
 
 Every AI client that uses this data folder sees the same recipes.
 
@@ -90,7 +101,6 @@ Nothing in a recipe is trusted. Every step passes the same checks and the same p
 - **You can interrupt it like any batch.** Your mouse or keyboard ends it at the step that is running, and it does not go on by itself ([staying in control](../concepts/human-control.md#human-yield)). In [the background](./work-in-background.md) they do not end it; the emergency stop does.
 - **Other apps wait.** A recipe that uses the mouse, the keyboard or a window keeps the desktop until its end. Another app that uses DeskUse waits for it, at most 45 seconds.
 - **Look only.** While the AI may [only look](../concepts/human-control.md#look-only), no recipe can be kept, and a recipe stops with `LOOK_ONLY` at the first step that would change something. One that is running when you turn it on ends.
-- **Not for pages in Chrome.** The `chrome_*` steps name an element by its reference (`ref`), which is good only for the page as it was read.
 
 ## Related pages
 

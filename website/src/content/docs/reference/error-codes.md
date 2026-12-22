@@ -31,7 +31,7 @@ A failed `tools/call` is still a normal JSON-RPC result. Its first `text` item h
 | `message` | The code, a colon, and a description in English. Titles of sensitive windows in it are replaced like in other output, the whole message is scrubbed of the server's secrets and by the PII rules, and nothing in it can read as an untrusted-content tag. It is not wrapped in the untrusted-content marker, so the title of an ordinary window or a file name can appear in it. |
 | `elapsed_ms` | Time the call took, in milliseconds. |
 
-When several controls fit a name, the result has a second `text` item: the list of these controls, inside the untrusted-content marker; see [`AMBIGUOUS`](#ambiguous). A client should pass all text items on to the model, not only the first.
+Two codes can come with a second `text` item, inside the untrusted-content marker: [`AMBIGUOUS`](#ambiguous) with the list of the controls that fit, and [`ELEMENT_NOT_FOUND`](#element_not_found) with what is in a menu. A client should pass all text items on to the model, not only the first.
 
 A failed [`batch`](./tools.md#batch) uses a different shape; see [Batch failures](#batch-failures). The server's MCP instructions tell the model to stop when it receives `USER_CONTROL`, `HUMAN_TAKEOVER`, `EMERGENCY_STOPPED` or `POLICY_DENIED`, to observe and go on after `CONTROL_RETURNED`, to send no input after `FOCUS_FAILED` but to call `list_windows` and name the window again, and to choose between the candidates on `AMBIGUOUS`.
 
@@ -210,15 +210,19 @@ A server that an app started over stdio asks with the Windows dialog. With `--no
 
 **Message, for a name:** `ELEMENT_NOT_FOUND: Nothing in window '<title>' (<program>) says '<text>'. Call observe to see what is there.`
 
-**Meaning:** there is no such control.
+**Message, for `menu`:** `ELEMENT_NOT_FOUND: 'File' of window '<title>' (<program>) has no entry 'Print', or more than one. Nothing was chosen. What it has is listed below.`
+
+**Meaning:** there is no such control or entry.
 
 - **A number:** `element_id` is not in the observation named by `observation_id`, or in the latest observation, or there is no observation yet in the current isolation mode.
 - **A name:** nothing in the window fits `find`, together with `role` and `near`. Also when the text of `near` is not on the screen. Which places were searched is described under [Naming a target](./tools.md#naming-a-target).
+- **An entry of a closed menu:** `'<text>' is not on the screen, but in a menu of the window. Click it with 'menu' and the way that is listed below, …`. The second `text` item has the way, for example `File > Export as PDF`. This is said only for menus that Windows draws.
+- **`click` with `menu`, in a menu that Windows draws:** a name on the way is not there, or fits several entries. The second `text` item lists the entries of the menu where the way ended. Or the entry is there and cannot be used now: `The program does not offer '<way>' now: the entry is gray. Nothing was chosen.` In any other menu, a name that is not there gives the message for a name.
 - **`scroll` with `find`:** the message says whether the view was scrolled as far as it goes, or there is more to come. In the second case the same call goes on from there.
 
-The action `find` does not end with this code. It answers with `"found": 0`.
+The action `find` does not end with this code. It answers with `"found": 0`, and with `in_menus` when a menu has it.
 
-**Model:** for a number, call `observe` and use one from the new result. For a name, check that `target_window` is the right window, try fewer words or leave out `role`, scroll with the same `find`, or call `observe` to see how the control is called.
+**Model:** for a number, call `observe` and use one from the new result. For a name, check that `target_window` is the right window, try fewer words or leave out `role`, scroll with the same `find`, or call `observe` to see how the control is called. For an entry of a menu, take a name from the list; a gray entry needs something else first, for example a selection.
 
 ### `STALE_ELEMENT`
 
@@ -318,15 +322,16 @@ A control that the last picture does not show is listed without a place. In a ba
 
 **Meaning:** the arguments are missing, wrong, or refer to something that does not exist. Common reasons:
 
-- a required argument is missing (`missing 'text'`, `click requires 'find', 'element_id' or both '(x, y)' coordinates`, `window_control requires 'window_action' …`);
+- a required argument is missing (`missing 'text'`, `click requires 'find', 'element_id', 'menu' or both '(x, y)' coordinates`, `window_control requires 'window_action' …`);
 - `desktop_clipboard` called directly without a valid `action` (`missing 'action' for clipboard (expected "read" or "write")`, `unknown clipboard action '…' (expected "read" or "write")`);
 - a `filter` on `list_windows` or `browser_list_tabs` that is not a string (`'filter' must be a string`) or longer than 256 characters (`'filter' is too long (at most 256 characters)`);
 - an unknown tool or action (`unknown tool or action '<name>'. The actions are: …`), or an unknown operation of `window_control` (`unknown window action '<name>' (one of: …)`);
 - `find` without a text or with more than 200 characters, an empty `near`, or an unknown `role`;
+- `menu` together with `find`, `element_id` or coordinates (`say what to click either with 'menu', or with …`), or a way that is empty or has more than 8 names (`'menu' needs the way to an entry, …`);
 - `batch` problems: no steps, more than 50, a nested `batch`, or an unknown `on_fail`;
-- recipes: there is none with this name (the message lists the names), a gap has no value (`'values' lacks: …`), or steps that cannot be kept (`this cannot be kept as a recipe: …`);
+- recipes: there is none with this name (the message lists the names), a gap has no value (`'values' lacks: …`), or steps that cannot be kept (`this cannot be kept as a recipe: …`), for example a step in a page of Chrome;
 - a key that does not exist (`key 2 of 2 is not one that can be pressed; …`; the message does not repeat the key), or one that cannot be held during a mouse action;
-- `background: true` without a window (`In the background it has to be said which window is meant: …`), or `type` with it and without a field (`In the background it has to be said where the text goes: …`);
+- `background: true` without a window (`In the background it has to be said which window is meant: …`);
 - `repeat` with a high-risk shortcut (`'alt+f4' can close or start something, so it is pressed only once per call`);
 - an unknown `until`, `level` or `clipboard_action`, a `region` that is not `[left, top, right, bottom]`, more than 200 points in `via`;
 - a `path` for `wait` or `paths` for the clipboard that are not absolute, more than 50 paths, or a folder with more than 5,000 files;
@@ -347,6 +352,7 @@ A control that the last picture does not show is listed without a place. In a ba
 - **`wait`:** what the call waited for did not come: `Waited 8.0 s: nothing says 'Done'. Call observe to see what is there instead.` The message says what was missing: a control, a window, a complete file, a change, or a still screen. With `gone`, it can also mean that DeskUse could not tell: `The program did not answer, or its text could not be read.` In the background, a browser that other windows cover completely shows no change, and the message says so. If no window had the name in `target_window`, the message says that. Versions up to 2.1.1 answered `matched: false` instead, which counted as a success.
 - **Another AI app:** several DeskUse servers share this desktop, and another one kept using it: `Another AI app has been using this desktop for 45 s, so nothing was done. Try again later, or ask the person which of the two should go on.` The other server may also be waiting for an approval.
 - **UI Automation:** an action (Invoke or SetValue) started but did not confirm in time. The server then sends no mouse or keyboard input as a fallback, because the first action may already have taken effect (for example a dialog opened).
+- **`menu`:** `The program did not answer when it was asked for its menu. Nothing was chosen.`
 - **A picture in the background:** `the program does not answer, so there is no picture of its window`.
 - **Chrome DevTools:** a command took more than 10 seconds.
 - **Shell:** writing to a shell session's stdin timed out because the process does not read it.
@@ -366,8 +372,9 @@ A control that the last picture does not show is listed without a place. In a ba
 | `The guest agent is an older version that cannot do this (…).` | `move`, `modifiers`, `hold_ms`, `repeat` or `via`, and the guest runs DeskUse 2.1.1 or older. | Update DeskUse in the guest. |
 | `The drawn pointer is turned off on this PC, so nothing can be pointed out.` | `point` while `control_guard.overlay.pointer` is off, or with `--no-guards`. | Describe the place in words. |
 | `The text cannot be read: …` | `read` of a password field, or of a program that does not answer. | Do not try another way for a password field. |
-| `… cannot be done in the background, so nothing was done. Call it again with background=false to bring the window to the front.` | Only real input does it: a drag, a right click, a menu that Windows draws, and [more](./tools.md#working-in-the-background). | Call it again with `background: false`. The window comes to the front then. |
-| `A dialog of this window is open, and the window takes nothing until that is closed.` | An action in the background on a window that waits for the answer to one of its own dialogs. | Call `observe` and answer the dialog first. |
+| `… cannot be done in the background, so nothing was done. Call it again with background=false to bring the window to the front.` | Only real input does it: a drag, a right click, `type` without a field where the program does not tell where its cursor is, and [more](./tools.md#working-in-the-background). | Call it again with `background: false`. The window comes to the front then. For `type`, naming the field is enough in most cases. |
+| `This menu opens only in the window in front, so nothing was done. …` | A click in the background on a menu that Windows draws. | Choose the entry with [`menu`](./tools.md#entries-of-menus), which works there. |
+| `A dialog of this window is open, and the window takes nothing until that is closed.` | An action in the background, or one with `menu`, on a window that waits for the answer to one of its own dialogs. | Call `observe` and answer the dialog first. |
 | `No text was found in this window, …` | `read` found nothing in any way. | Use `observe` or `zoom`. |
 
 From the `chrome_*` tools of the [Chrome extension](../guides/chrome-extension.md), when the extension cannot be used as it is:
@@ -382,7 +389,7 @@ From the `chrome_*` tools of the [Chrome extension](../guides/chrome-extension.m
 
 A minimized Chrome window (for screenshots) and a page the extension cannot reach, such as a `chrome://` page, are reported with this code too.
 
-With `control_guard.prefer_background`, a call that left `background` open does not end with the two messages about the background: it is carried out in front.
+With `control_guard.prefer_background`, a call that left `background` open does not end with the messages about the background: it is carried out in front.
 
 **Model:** do not repeat the same call. Do what the message says, or tell the person what it asks for.
 
@@ -427,7 +434,7 @@ When a step of a [`batch`](./tools.md#batch) fails, the batch stops there and re
 | `error` | The message. |
 | `control` | `returned` when you interrupted the batch and control has come back since. The batch waits for that up to 45 seconds. |
 | `hint` | What to do then: observe, and go on with the task. |
-| `steps` | Log of each step run: `step`, `action`, `ok`, and `summary` and `output`, or `error_code` and `error`. For `AMBIGUOUS` between controls also `screen`, the list of these controls. |
+| `steps` | Log of each step run: `step`, `action`, `ok`, and `summary` and `output`, or `error_code` and `error`. For `AMBIGUOUS` between controls, and for `ELEMENT_NOT_FOUND` with a menu, also `screen`: the list of these controls or entries. |
 
 If the AI was stopped between steps (`EMERGENCY_STOPPED`, `HUMAN_TAKEOVER`, `USER_CONTROL`), `error_code` holds that code, and there is no screenshot unless control has come back.
 

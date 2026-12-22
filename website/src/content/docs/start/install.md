@@ -8,6 +8,12 @@ sidebar:
 
 To install DeskUse, download the Windows zip from the project's GitHub releases, check it against the published SHA-256 checksums, and unzip it into a normal folder such as `C:\Tools\deskuse`; there is no installer and no runtime to install.
 
+To use it with AI clients on the same PC, one more command is enough. Without a name it lists the clients that it finds; with one, for example `connect cursor`, it adds DeskUse to that client ([details](../reference/cli.md#connect)):
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect
+```
+
 ## Requirements
 
 | Requirement | Details |
@@ -81,7 +87,7 @@ DeskUse keeps the program and its data in two different places.
 - Do not unzip the program into the data folder. The server protects that folder from the AI, and it holds secrets.
 - Treat the data folder as secret. Do not sync it to cloud storage or attach it to issues.
 - To use another data folder, start the server with `--config <path>\config.json` (data then lives next to that file), or set the environment variable `DESKUSE_DATA_DIR`.
-- `serve` creates the data folder and `config.json` if they are missing. `doctor` and `tools` only read.
+- `serve` creates the data folder and `config.json` if they are missing. `connect`, `doctor` and `tools` do not.
 
 The [configuration reference](../reference/config.md) describes every setting.
 
@@ -92,7 +98,7 @@ The [configuration reference](../reference/config.md) describes every setting.
 | Double-click `deskuse.exe` (or `start-deskuse.bat`) | `serve --open-ui` in a console window: HTTP server on `127.0.0.1:18765`, tray icon, local console opened in your browser, tunnel mode `auto` | Remote clients such as the Gemini app |
 | `start-deskuse-tray.vbs` | The same, with no console window | The same, running in the tray |
 | `C:\Tools\deskuse\deskuse.exe serve --tunnel none --open-ui` | HTTP server, tray and console, with no tunnel | Local HTTP use with nothing exposed to the internet |
-| `deskuse.exe serve --stdio` | Started by your AI client, not by you. No HTTP server, tray, console or tunnel. | Local clients such as Claude Code, Cursor or Codex. See the [quick start](./quickstart.md). |
+| `deskuse.exe serve --stdio` | Started by your AI client, not by you. No HTTP server, tray, console or tunnel. | Local clients such as Claude Code, Cursor or Codex. `deskuse.exe connect` sets them up: see the [quick start](./quickstart.md). |
 
 Only one HTTP server runs per configuration: a second copy started with the same config file (by default, the one in the data folder) opens the console of the running one and exits. To stop the HTTP server, choose **Exit DeskUse** in the tray menu, or press <kbd>Ctrl</kbd>+<kbd>C</kbd> in its console window.
 
@@ -122,7 +128,13 @@ Through a tunnel, `/mcp` requires an OAuth token, and a new client gets one only
 2. Download and verify the new release.
 3. Replace the files in the program folder with the new ones.
 
-Your settings, policy and paired clients stay in the data folder. If you enabled autostart and moved the program to another folder, turn autostart on again by running `autostart --enable` with the `deskuse.exe` in the new folder (with the same `--config` option, if you use one).
+Your settings, policy and paired clients stay in the data folder.
+
+If you moved the program to another folder, everything that starts it still has the old path. Run these again with the `deskuse.exe` in the new folder, and with the same `--config` option, if you use one:
+
+- `connect` with the names of your AI clients;
+- `autostart --enable`, if you enabled autostart;
+- `chrome-install`, if you use the [Chrome extension](../guides/chrome-extension.md).
 
 To remove DeskUse, see [Uninstall and remove all data](../help/uninstall.md).
 

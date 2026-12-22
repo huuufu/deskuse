@@ -6,7 +6,7 @@ sidebar:
   order: 20
 ---
 
-To let Claude Desktop operate your Windows PC, add DeskUse to `%APPDATA%\Claude\claude_desktop_config.json` and restart the app; to use it from claude.ai, add your DeskUse HTTPS address as a custom connector.
+To let Claude Desktop operate your Windows PC, run `C:\Tools\deskuse\deskuse.exe connect claude-desktop` and restart the app; to use it from claude.ai, add your DeskUse HTTPS address as a custom connector.
 
 :::note[Status: derived-untested]
 - **Confidence:** derived-untested. Nobody has run Claude Desktop or claude.ai end to end against DeskUse yet.
@@ -32,6 +32,16 @@ To let Claude Desktop operate your Windows PC, add DeskUse to `%APPDATA%\Claude\
    It prints a JSON report and changes nothing. `winrt_ocr_available` should be `true` and `monitors` should list your screens. The program is not code-signed, so Windows may warn you the first time it runs: see [Windows protected your PC](../help/smartscreen.md).
 
 ## Local setup (Claude Desktop)
+
+Run this, then quit Claude Desktop completely and start it again (step 3 below):
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect claude-desktop
+```
+
+It adds the entry of step 2 to `%APPDATA%\Claude\claude_desktop_config.json` and leaves the rest of the file as it is. Step 4 shows how to check that the server is there. If you have Claude Desktop from the Microsoft Store, read the box below. More about the command: [`connect`](../reference/cli.md#connect).
+
+### By hand
 
 1. In Claude Desktop, open **Settings** from the app menu (not the account settings inside a chat), select **Developer**, then **Edit Config**. This opens or creates `%APPDATA%\Claude\claude_desktop_config.json`.
 2. Add the `deskuse` entry. If the file already has an `mcpServers` object, add the entry inside it instead of replacing the file.

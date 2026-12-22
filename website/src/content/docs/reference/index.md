@@ -22,7 +22,7 @@ The reference lists every tool, command-line flag, configuration key and policy 
 | Topic | Key facts |
 | --- | --- |
 | Tools | One tool, `deskuse`, by default. `--full-tools` lists 41: `deskuse` plus 20 desktop, 5 shell and process, 5 file, 6 document and 4 browser tools. |
-| Commands | `serve`, `autostart`, `guest-agent`, `doctor`, `benchmark`, `build-skill`, `tools`, `config`. No command means `serve --open-ui`. |
+| Commands | `serve`, `connect`, `autostart`, `guest-agent`, `doctor`, `benchmark`, `build-skill`, `tools`, `config`, and `chrome-install`, `chrome-uninstall` and `chrome-status` for the Chrome extension. No command means `serve --open-ui`. |
 | Configuration | `%LOCALAPPDATA%\DeskUse\config.json`, created on first start. `serve` flags override it for one run. |
 | Policy | `policy.yaml` in the same folder. Edits are picked up without a restart. One default for every language; an existing file is not updated by a new version. |
 | UI language | English, Japanese or Simplified Chinese, from `--lang`, `DESKUSE_LANG`, `language` in `config.json`, or the Windows display language. What the server sends to the model is always English. |

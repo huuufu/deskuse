@@ -6,7 +6,7 @@ sidebar:
   order: 70
 ---
 
-To let Gemini CLI control your Windows desktop, add a `deskuse` entry under `mcpServers` in `~/.gemini/settings.json` that starts `deskuse.exe serve --stdio`.
+To let Gemini CLI control your Windows desktop, run `C:\Tools\deskuse\deskuse.exe connect gemini-cli` and start Gemini CLI again.
 
 :::caution[Gemini CLI and Antigravity CLI]
 Gemini CLI's own documentation says: "Unpaid tier and Google One users: Gemini CLI was replaced by Antigravity CLI on June 18th, 2026." If that applies to you, use the [Antigravity](./antigravity.md) page instead. Antigravity uses a different file and different keys.
@@ -19,7 +19,7 @@ Gemini CLI's own documentation says: "Unpaid tier and Google One users: Gemini C
 - **Vendor documentation:** [MCP servers with Gemini CLI](https://geminicli.com/docs/tools/mcp-server/)
 :::
 
-DeskUse is an independent project and is not affiliated with Google. "Gemini" in its name does not make it part of Gemini CLI.
+DeskUse is an independent project and is not affiliated with Google.
 
 ## Before you start
 
@@ -33,6 +33,16 @@ DeskUse is an independent project and is not affiliated with Google. "Gemini" in
    It prints a JSON report and changes nothing. `winrt_ocr_available` should be `true` and `monitors` should list your screens. The program is not code-signed, so Windows may warn you the first time it runs: see [Windows protected your PC](../help/smartscreen.md).
 
 ## Local setup (stdio)
+
+Run this, then start Gemini CLI again:
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect gemini-cli
+```
+
+It adds the entry shown below to `~/.gemini/settings.json`, for every project, and leaves the rest of the file as it is. Then type `/mcp` in Gemini CLI: it shows the server and its status. A `settings.json` with comments in it is not changed; add the entry by hand then. More about the command: [`connect`](../reference/cli.md#connect).
+
+### By hand
 
 1. Open or create `~/.gemini/settings.json`, that is `%USERPROFILE%\.gemini\settings.json`, for every project. For one project only, use `.gemini\settings.json` in the project folder.
 2. Add the entry. If the file already has settings or an `mcpServers` object, add `deskuse` inside it; do not replace the file.

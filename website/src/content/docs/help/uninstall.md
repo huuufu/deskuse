@@ -7,13 +7,19 @@ sidebar:
 
 To remove DeskUse completely, remove it from your AI clients, stop it, run `deskuse.exe autostart --disable`, delete the program folder and the data folder `%LOCALAPPDATA%\DeskUse`, and clean up the Tailscale node or Funnel it used.
 
-There is no installer, so there is no entry in Windows' installed-apps list. Do the steps in this order: step 3 needs the program, which step 4 deletes.
+There is no installer, so there is no entry in Windows' installed-apps list. Do the steps in this order: steps 1 and 3 need the program, which step 4 deletes.
 
 The commands below use `C:\Tools\deskuse\deskuse.exe`. Use your own program folder.
 
 ## 1. Remove it from your AI clients
 
-- **Local clients** (Claude Code, Cursor, Codex, VS Code, and others): delete the `deskuse` entry from the client's MCP configuration. The client then stops starting the server. Each [client page](../clients/index.md) shows where that entry is.
+- **Local clients** (Claude Code, Cursor, Codex, VS Code, and others): this takes the `deskuse` entry out of every client that DeskUse finds on this PC:
+
+  ```powershell
+  C:\Tools\deskuse\deskuse.exe connect --remove --all
+  ```
+
+  In other clients, in the settings of single projects, and if you already deleted the program, delete the entry by hand. Each [client page](../clients/index.md) shows where it is. Then start the client again.
 - **The Gemini app:** remove the custom app from Connected Apps in Gemini's settings. If you uploaded the skill, delete it from your skills too. See [the Gemini app](../clients/gemini-app.md) and [the Gemini skill](../guides/gemini-skill.md).
 - **claude.ai or Claude Desktop custom connector:** remove the connector. See [Claude Desktop and claude.ai](../clients/claude-desktop.md).
 - **Other remote clients:** remove the server from their settings.
@@ -57,7 +63,7 @@ If you already deleted the program, remove the leftovers by hand: the folders `c
 
 ## 4. Delete the program folder
 
-Delete the folder you unzipped, for example `C:\Tools\deskuse`. Apart from the data folder, the startup entry and, if you set it up, the Chrome extension's folders and registration (step 3), the server keeps no files of its own. Files that were created at the AI client's request stay where they were saved.
+Delete the folder you unzipped, for example `C:\Tools\deskuse`. Apart from the data folder, the startup entry and, if you set it up, the Chrome extension's folders and registration (step 3), the server keeps no files of its own. If you used `connect`, a copy from before the last change is next to the configuration file of the client, with `.before-deskuse` at the end of its name; delete it if you do not need it. Files that were created at the AI client's request stay where they were saved.
 
 ## 5. Delete the data folder
 

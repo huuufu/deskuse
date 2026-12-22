@@ -35,7 +35,7 @@ Yes, through the Gemini app's custom MCP apps — Google's own built-in Gemini C
 
 ### Can Claude, Cursor or Codex control my Windows PC?
 
-Yes: add DeskUse to the client's MCP configuration, and the client starts it on your PC over stdio. No account, tunnel or open port is needed for this. Several clients can use DeskUse side by side; only one of them at a time uses the mouse and the keyboard. The server's stdio JSON-RPC 2.0 handshake and tool listing were verified locally on Windows 11 (2026-12-07), while each third-party client's config snippet follows the vendor's documented format and is marked untested until someone records a run. See the [Quick start](../start/quickstart.md) and [Connect your AI client](../clients/index.md).
+Yes: run `deskuse.exe connect` with the name of the client, and the client starts DeskUse on your PC over stdio from then on. For a client that this command does not know, you add an entry to its MCP configuration by hand. No account, tunnel or open port is needed for this. Several clients can use DeskUse side by side; only one of them at a time uses the mouse and the keyboard. The server's stdio JSON-RPC 2.0 handshake and tool listing were verified locally on Windows 11 (2026-12-07), while the entry for each third-party client follows the vendor's documented format and is marked untested until someone records a run. See the [Quick start](../start/quickstart.md) and [Connect your AI client](../clients/index.md).
 
 ### Why does my AI client see only one tool?
 
@@ -125,7 +125,7 @@ It reads Excel, Word, PDF and CSV files and creates new `.xlsx` and `.docx` file
 
 ### Can it repeat a task without working it out again?
 
-Yes, as long as the steps are the same: the AI can keep a sequence of steps under a name and run it again in one call, with other values such as another month. Ask it to "keep these steps as a recipe". It finds the controls by name, so a recipe stops working when the program changes its labels. See [Recipes](../guides/recipes.md).
+Yes, as long as the steps are the same: the AI can keep a sequence of steps under a name and run it again in one call, with other values such as another month. Ask it to "keep these steps as a recipe". You can also run it yourself, without an AI, in the **Recipes** view of the console. It finds the controls by name, so a recipe stops working when the program changes its labels. See [Recipes](../guides/recipes.md).
 
 ### Which languages does it support?
 

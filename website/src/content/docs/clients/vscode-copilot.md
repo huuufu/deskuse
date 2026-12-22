@@ -6,7 +6,7 @@ sidebar:
   order: 40
 ---
 
-To give GitHub Copilot in VS Code a Windows computer-use MCP server, add a `deskuse` entry to `~/.copilot/mcp-config.json` that starts `deskuse.exe serve --stdio`.
+To give GitHub Copilot in VS Code a Windows computer-use MCP server, run `C:\Tools\deskuse\deskuse.exe connect vscode` and start VS Code again.
 
 :::note[Status: derived-untested]
 - **Confidence:** derived-untested. Nobody has run VS Code with GitHub Copilot end to end against DeskUse yet.
@@ -29,6 +29,16 @@ VS Code now has two places for MCP servers. The **Copilot harness** reads `~/.co
    It prints a JSON report and changes nothing. `winrt_ocr_available` should be `true` and `monitors` should list your screens. The program is not code-signed, so Windows may warn you the first time it runs: see [Windows protected your PC](../help/smartscreen.md).
 
 ## Local setup (stdio)
+
+Run this, then start VS Code again:
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect vscode
+```
+
+It adds the entry shown under [By editing the file](#by-editing-the-file) to `~/.copilot/mcp-config.json`, the file of the Copilot harness, and leaves the rest of the file as it is. More about the command: [`connect`](../reference/cli.md#connect).
+
+The next sections are ways to set it up by hand. You need only one of them.
 
 ### With the guided setup
 

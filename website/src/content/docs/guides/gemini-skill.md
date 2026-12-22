@@ -15,6 +15,7 @@ The skill is optional. It contains no code and does not connect anything: you st
 A Gemini skill is a set of instructions that Gemini can follow when a task needs it. Ours is a single file, `SKILL.md`, in English, with the name `deskuse-computer-use`. It tells the model to:
 
 - name a control by what it says (`find`) instead of observing first, and use `near`, `role` or `nth` to tell twins apart;
+- choose an entry of a menu in one call (`menu`) instead of opening the menu first;
 - put steps together in one `batch` call, and keep steps that will be needed again as a [recipe](./recipes.md);
 - name a target window (`target_window`) before clicking or typing;
 - when the server reports `AMBIGUOUS`, pick the exact window or control from the list; when it reports `FOCUS_FAILED`, send no input, but list the windows and name the window again, or ask you;

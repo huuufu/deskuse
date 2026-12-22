@@ -8,7 +8,7 @@ sidebar:
 
 Any MCP client that can start a local program can use DeskUse with the command `C:\Tools\deskuse\deskuse.exe serve --stdio`; a client that speaks Streamable HTTP with OAuth 2.1 can use the endpoint `https://<name>.<tailnet>.ts.net/mcp` instead.
 
-This page is for clients without their own page here (OpenCode, for example) and for people writing a client.
+This page is for clients without their own page here (OpenCode, for example) and for people writing a client. `deskuse connect` does not know these clients, so you add the server to them by hand.
 
 :::note[Status: derived-untested]
 - **Confidence:** derived-untested. Everything below comes from the server's source code; nobody has run it end to end with a client that has no page here.

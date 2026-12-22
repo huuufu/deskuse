@@ -21,7 +21,7 @@ DeskUse is an MCP server for Windows 11 (Windows 10 is untested): you run one pr
 
 1. **Get the program.** Download the latest release from GitHub and unzip it. Keep the files together: `deskuse-tsfunnel.exe`, next to `deskuse.exe`, is the helper for the remote HTTPS address.
 2. **Connect a client.**
-   - *On the same PC* (for example Claude Code, Cursor or Codex): add the server to the client's MCP configuration. The client starts `deskuse.exe serve --stdio` itself. No account, no tunnel.
+   - *On the same PC* (for example Claude Code, Cursor or Codex): run `C:\Tools\deskuse\deskuse.exe connect`. It lists the AI clients that it finds, and `connect cursor`, for example, adds DeskUse to one of them. Start the client again; it then starts DeskUse itself. No account, no tunnel.
    - *From a hosted app* (for example the Gemini web app): run `deskuse.exe`, paste the MCP URL from the local console into the app, and type the 6-digit pairing code on the consent page. See [Remote access](../guides/remote-access.md).
 3. **Run a harmless first prompt**, such as "List my open windows. Do not click anything."
 

@@ -35,9 +35,11 @@ This list describes version 2.2.0. Each item links to the page with the details.
 
 **Programs that run as administrator.** While such a window is in front, Windows drops all mouse and keyboard input from programs without administrator rights. The action fails with `INPUT_BLOCKED`; looking, and working in the background in another window, still work. The windows of such a program itself cannot be used, unless DeskUse runs as administrator too. See [`INPUT_BLOCKED`](./troubleshooting.md#input_blocked-).
 
-**Work in the background.** With `background: true` the AI uses a window behind yours, but not everything can be done that way. Moving the pointer, dragging, right and long clicks, clicks and the wheel with keys held, and the menus that Windows draws for classic programs need the window in front; the call is refused with `NOT_SUPPORTED`. A browser, or an app built on one, stops drawing while other windows cover it completely: it still carries out clicks and text, but the picture and the texts can be old, and the wheel does nothing. A strip of the window that stays visible is enough. A program that pushes itself to the front stays there when you use the mouse or the keyboard in that moment. See [what it cannot do](../guides/work-in-background.md#what-it-cannot-do).
+**Work in the background.** With `background: true` the AI uses a window behind yours, but not everything can be done that way. Moving the pointer, dragging, right clicks and the context menus they open, long clicks, and clicks and the wheel with keys held need the window in front; the call is refused with `NOT_SUPPORTED`. The menus that Windows draws for classic programs cannot be opened there, but their entries can be chosen with `menu`. A browser, or an app built on one, stops drawing while other windows cover it completely: it still carries out clicks and text, but the picture and the texts can be old, and the wheel does nothing. A strip of the window that stays visible is enough. A program that pushes itself to the front stays there when you go to another window yourself in that moment. See [what it cannot do](../guides/work-in-background.md#what-it-cannot-do).
 
 **UI Automation.** An observation reads only the foreground window, or the target window, with what floats above it: up to 120 elements within 2.5 seconds. `find` looks at up to 3,000 controls of one window. Programs that only paint pixels, such as games and some custom-drawn apps, have no controls. Their text needs OCR, which gives positions of text. See [how it sees the screen](../concepts/observation.md#3-the-ui-automation-tree).
+
+**Menus.** With `menu` an entry is chosen in one call. In programs that draw their menus themselves, the menus are opened and clicked one after the other for that, and `find` sees only what is open. See [entries of menus](../reference/tools.md#entries-of-menus).
 
 **Finding a control by name.** `find` needs a name. A button that shows only an icon and tells UI Automation nothing cannot be named; the model has to use a number or a position. Names are compared as they are written on the screen, so the model has to use the language of the program. When several controls fit equally well, nothing is clicked and the model has to say which one. See [naming a control](../concepts/observation.md#naming-a-control-instead).
 
@@ -47,7 +49,7 @@ This list describes version 2.2.0. Each item links to the page with the details.
 
 **Waiting until something is gone.** A text counts as gone only when the whole window could be looked at. If the program does not answer, or its text cannot be read, the wait ends with `TIMEOUT`. Something that was never there counts as gone, too: 2.5 seconds after the last action the wait ends, and the answer has `"seen": false`.
 
-**Recipes.** A recipe repeats steps; it does not understand them. It finds its controls by name, so a changed label or another language of the program breaks it. Steps with numbers, coordinates or window handles cannot be kept. See [recipes](../guides/recipes.md#limits).
+**Recipes.** A recipe repeats steps; it does not understand them. It finds its controls by name, so a changed label or another language of the program breaks it. Steps with numbers, coordinates or window handles, and steps in a page of Chrome, cannot be kept. See [recipes](../guides/recipes.md#limits).
 
 **OCR languages.** Windows OCR recognizes only the languages installed for your Windows user. Scanned PDFs are not read: PDF reading is text extraction only. See [offline OCR](../concepts/observation.md#4-offline-ocr).
 
@@ -68,6 +70,8 @@ This list describes version 2.2.0. Each item links to the page with the details.
 **stdio mode.** There is no console and no tray. With `--strict-approvals` a Windows dialog asks; together with `--no-native-dialog` there is no place to answer, and every high-risk action fails after 60 seconds. You resume in the status pill: with `--no-guards` or with the pill turned off, the client has to restart the server after a pause or a takeover. See [limits of stdio mode](../clients/index.md#limits-of-stdio-mode).
 
 **The approval dialog of Windows.** It can only allow once or deny; the 10-minute permission is granted in the console only, so there is none over stdio. See [how you answer](../guides/strict-approvals.md#how-you-answer).
+
+**`deskuse connect`.** It knows eight AI clients. It does not touch a JSON file with comments in it, and it replaces an entry of yours that has the same name and other arguments. See [`connect`](../reference/cli.md#connect).
 
 **Tunnels.** The built-in public address needs a Tailscale account, a one-time sign-in and Funnel enabled for your tailnet, or `cloudflared` for a Cloudflare tunnel. Tailscale Funnel is a beta feature with bandwidth limits, and a Cloudflare quick tunnel gets a new address at every start. See [remote access](../guides/remote-access.md#limits).
 

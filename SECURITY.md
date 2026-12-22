@@ -171,10 +171,11 @@ action. Further limits of the approval flow:
   names the element, the mouse button and the number of clicks, the keys, and the
   address of an embedded page that DeskUse cannot look into.
 - The prompt shows the whole shell command up to 6,000 characters; a longer one
-  is shown with its first 4,000 and last 1,500 characters and cannot be
-  answered with "allow similar". The native dialog shows up to 900 characters
-  (both ends) and says that the Console shows the whole text, or, without a
-  Console, that you can deny and ask the AI for it.
+  is shown with its first 4,000 and last 1,500 characters and cannot be answered
+  with "allow similar". For input to a command that is running, it also names
+  that command. The native dialog shows up to 900 characters (both ends) and
+  says that the Console shows the whole text, or, without a Console, that you
+  can deny and ask the AI for it.
 - A shortcut from the high-risk list (Alt+F4 and others) is recognized whatever
   names its keys have in the call (`del` or `delete`) and in whatever order they
   stand, and it is pressed only once per call.
@@ -303,23 +304,35 @@ sidecar are refused. Whether an installed Tailscale client's Funnel or a
 Cloudflare tunnel always adds such headers has not been tested.
 It authenticates with a key that is generated at start-up and kept in the
 server's memory; the Console page keeps it in the browser's `sessionStorage`.
-Answering approval requests, human takeover (Pause), resuming and changing
-settings need that key, together with the `X-WinUse-Local: 1` header; the bearer
-token stored on disk is not enough. The other `/api/local` endpoints (status, the
-event stream, the last screenshots, the action log, reading the settings,
-diagnostics, emergency stop, ending "allow similar" grants, pairing-code
-rotation, autostart, tunnel restart, switching the Tailscale account) also accept
-the stored bearer token on a direct loopback connection, without the key or the
-Host and Origin checks, so any program running as the same user can use them.
+Answering approval requests, human takeover (Pause), resuming, changing
+settings, running or deleting a recipe, and adding DeskUse to an AI client or
+taking it out need that key, together with the `X-WinUse-Local: 1` header; the
+bearer token stored on disk is not enough. The other `/api/local` endpoints
+(status, the event stream, the last screenshots, the action log, reading the
+settings, the recipes and the list of AI clients on this PC, diagnostics,
+emergency stop, ending "allow similar" grants, pairing-code rotation, autostart,
+tunnel restart, switching the Tailscale account) also accept the stored bearer
+token on a direct loopback connection, without the key or the Host and Origin
+checks, so any program running as the same user can use them.
 
-Resuming, ending a takeover, an approval and a change of settings are refused
-when they arrive while the server sends mouse or keyboard input, or within 1.5
-seconds after it with no physical input in between. Pause, Stop and Deny are
-not. No key of the Console approves a request, gives control back or loosens a
-setting. A request for approval ends with its call: when the client goes away,
-an answer has no effect and leaves no "allow similar" grant. The Console reads
-and changes a fixed list of settings; tokens and secrets are not on it. Options
-of the command line stand above the settings and cannot be changed there.
+Resuming, ending a takeover, an approval, a change of settings, running a recipe
+and changing an AI client are refused when they arrive while the server sends
+mouse or keyboard input, or within 1.5 seconds after it with no physical input
+in between. Pause, Stop and Deny are not. No key of the Console approves a
+request, gives control back or loosens a setting. A request for approval ends
+with its call: when the client goes away, an answer has no effect and leaves no
+"allow similar" grant. The Console reads and changes a fixed list of settings;
+tokens and secrets are not on it. Options of the command line stand above the
+settings and cannot be changed there.
+
+A recipe that you run in the Console goes the way of any batch: every step is
+rated, and asks if it has to. Adding DeskUse to an AI client (also with
+`deskuse connect`) writes one entry into the configuration of that client, which
+starts this `deskuse.exe` with `serve --stdio`. It knows eight clients and their
+files, and changes no others. The file as it was before stays next to it, with
+`.before-deskuse` at the end of its name; it holds whatever the file held, also
+keys of other servers. Claude Code is told with its own command instead, and
+there is no such copy.
 
 What the Console shows is kept in memory and ends with the server: the last 24
 screenshots as the AI got them (masked), and the last 300 actions with the path,
@@ -382,13 +395,14 @@ sends input and for 1.5 seconds after it, unless physical input followed. See
 - **Work in the background:** with `background: true`, or with
   `control_guard.prefer_background` on (off by default; the Console asks before
   it is turned on), the AI uses a window behind the one you work in, through UI
-  Automation and window messages. Your input does not pause this. The checks of
-  the window and the control, the policy, the approvals and the log are the same
-  as for a window in front, and so are the emergency stop, a takeover and look
-  only. A sensitive window or one of the server's own is refused. Typing without
-  a target is refused unless a classic text field that is not a password field
-  has the cursor of that window. The pill says what happens; no pointer and no
-  frame are drawn.
+  Automation and window messages. Your input does not pause this. A program that
+  pushes itself to the front meanwhile goes back behind your window, unless you
+  went to another window yourself. The checks of the window and the control, the
+  policy, the approvals and the log are the same as for a window in front, and
+  so are the emergency stop, a takeover and look only. A sensitive window or one
+  of the server's own is refused. Typing without a target is not done there
+  unless a classic text field that is not a password field has the cursor of
+  that window. The pill says what happens; no pointer and no frame are drawn.
 - **Look only:** `control_guard.look_only` refuses everything that changes
   something: input, window changes, program starts, clipboard writes, shell
   commands, file and document writes, `browser_navigate` and the Chrome
@@ -427,14 +441,15 @@ sends input and for 1.5 seconds after it, unless physical input followed. See
   (`notifications/cancelled`), and so does closing the app that started a stdio
   server or ending an HTTP session. Keys and buttons are let go. What was done
   is not undone.
-- The input hooks that notice a person see every key press and mouse movement
-  of the PC while they are installed. They note the time and the kind of an
-  event. A key is only compared with those of the emergency stop, and none is
-  kept. The hooks pass events on, except a small movement of the mouse that would
+- The input hooks that notice a person see every key press and mouse movement of
+  the PC while they are installed. They note the time and the kind of an event.
+  A key is only compared with those of the emergency stop and with those that
+  lead to another window (Alt+Tab, Alt+Esc, the Windows key), and none is kept.
+  The hooks pass events on, except a small movement of the mouse that would
   divert a click the server is sending at that moment. They are installed when
-  the AI begins to use the mouse or the keyboard (or does anything at all, if
-  another program owns the emergency-stop hotkey) and removed after a minute
-  without such an action.
+  the AI begins to use the mouse, the keyboard or a window in the background (or
+  does anything at all, if another program owns the emergency-stop hotkey) and
+  removed after a minute without such an action.
 - `--no-guards` turns off the hotkeys, human yield and the overlay, and cuts the
   server off from what the other servers are told.
 
@@ -478,8 +493,9 @@ sends input and for 1.5 seconds after it, unless physical input followed. See
   program. Each is checked like a file that is read, and a folder is copied
   only when everything in it may be read. Nothing asks before it.
 - Batches that are kept as recipes are plain text files in the `recipes` folder
-  of the data folder. Steps that contain what looks like a secret are not kept.
-  Every step is rated again when a recipe runs.
+  of the data folder. Steps that contain what looks like a secret are not kept,
+  and neither are steps in a page of Chrome. Every step is rated again when a
+  recipe runs. You can read, run and delete them in the Console.
 - Text sent to the model (UI Automation text, file contents, shell output,
   clipboard, web pages, browser tab titles and addresses) is scrubbed with
   regular expressions for private keys, common API key formats, payment card
@@ -682,9 +698,11 @@ item is removed when its fix is merged, and the fix is recorded in
   desktop are refused as targets for each AI, but shell commands and programs
   that it has started are not held back by that.
 - Your mouse and keyboard do not pause what the AI does in the background. A
-  window that a program pushes to the front meanwhile goes back behind yours,
-  but not when you used the mouse or the keyboard in that moment; what you type
-  then can end up in it.
+  window that a program pushes to the front meanwhile goes back behind yours
+  within moments, but what you type until then can end up in it. It stays in
+  front when you clicked, or pressed Alt+Tab, Alt+Esc or the Windows key, in that
+  moment. A program that the AI has just started can also stay there when you
+  only typed, because the input hooks may not be installed yet.
 - While another program owns Ctrl+Alt+F12, the keys are seen by the input hooks
   only. They do not work then while a window of a program that runs as
   administrator is in front, or with human yield turned off.

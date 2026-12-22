@@ -69,6 +69,7 @@ If you need a stricter boundary than this, run the server in a VM or a separate 
 The question is a sentence in the language of the dialog or the page, for example "Click “Delete”" or "Run a PowerShell command in C:\Projects", with the reason why DeskUse asks. A command, a script or a list of files follows word by word. The question also says:
 
 - in which folder and in which shell a command runs;
+- which running command gets the input of `shell_input`;
 - which button Enter or Space would press, and how often a hotkey is pressed;
 - which field a text goes into, and whether Enter is pressed after it;
 - which keys are held during a click;

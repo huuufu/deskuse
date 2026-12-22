@@ -1,6 +1,6 @@
 ---
 title: "Command-line reference"
-description: "All deskuse commands and flags with defaults: serve, doctor, tools, config, autostart, benchmark, build-skill and guest-agent."
+description: "All deskuse commands and flags with defaults: serve, connect, doctor, tools, config, autostart, benchmark, build-skill and guest-agent."
 sidebar:
   label: Command line
   order: 20
@@ -20,6 +20,7 @@ deskuse.exe [--config <CONFIG>] [--lang <TAG>] [COMMAND] [OPTIONS]
 | --- | --- | --- |
 | (none) | Same as `serve --open-ui` | yes |
 | [`serve`](#serve) | Starts the MCP server (HTTP with OAuth, tunnel, tray and console; or stdio) | yes |
+| [`connect`](#connect) | Adds DeskUse to the AI clients on this PC, takes it out again, or lists them | the files of the clients, not when it only lists |
 | [`autostart`](#autostart) | Turns starting with Windows on or off, or shows its status | registry only (`--enable`, `--disable`) |
 | [`guest-agent`](#guest-agent) | Runs the guest agent used by the `sandbox` and `hyperv` isolation modes | yes |
 | [`doctor`](#doctor) | Prints an environment report as JSON | no |
@@ -116,6 +117,51 @@ With `--full-tools` the list has 41 tools: `deskuse` plus 40 fine-grained tools.
 
 ```powershell
 C:\Tools\deskuse\deskuse.exe serve --tunnel none --no-tray
+```
+
+### `connect`
+
+Adds DeskUse to the configuration of AI clients on this PC, so that nobody has to edit their files. Without a name it changes nothing: it lists the clients that it finds, and whether they have DeskUse.
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect
+C:\Tools\deskuse\deskuse.exe connect cursor codex
+```
+
+After a client was added, start it again: most clients read their configuration only at the start.
+
+| Argument | Value | Default | Effect |
+| --- | --- | --- | --- |
+| `<name> …` | one or more names from the next table | | Add DeskUse to these clients, also to one that is not on the list. With an unknown name nothing is changed at all, and the error lists the names there are. |
+| `--all` | | off | Add it to every client that is on the list. Cannot be combined with names. |
+| `--remove` | | off | Together with names or `--all`: take DeskUse out again. |
+
+| Name | Client | What is changed |
+| --- | --- | --- |
+| `claude-code` | [Claude Code](../clients/claude-code.md) | `~/.claude.json`, by Claude Code itself: DeskUse runs `claude mcp add` with the scope `user`. The command `claude` has to be on `PATH` or in `~/.local/bin`. |
+| `claude-desktop` | [Claude Desktop](../clients/claude-desktop.md) | `%APPDATA%\Claude\claude_desktop_config.json` |
+| `codex` | [Codex](../clients/codex.md) | `~/.codex/config.toml`, or `config.toml` in the folder that `CODEX_HOME` names |
+| `cursor` | [Cursor](../clients/cursor.md) | `~/.cursor/mcp.json` |
+| `vscode` | [VS Code with GitHub Copilot](../clients/vscode-copilot.md) | `~/.copilot/mcp-config.json`, or `mcp-config.json` in the folder that `COPILOT_HOME` names |
+| `gemini-cli` | [Gemini CLI](../clients/gemini-cli.md) | `~/.gemini/settings.json` |
+| `antigravity` | [Antigravity](../clients/antigravity.md) | `~/.gemini/config/mcp_config.json` |
+| `cline` | [Cline](../clients/cline.md) | `~/.cline/data/settings/cline_mcp_settings.json` |
+
+`~` is your user profile folder. For any other client, add the entry [by hand](../clients/index.md#the-same-block-everywhere).
+
+- **What is written:** one entry with the name `deskuse`, the same that the page of the client shows for the setup by hand. It starts the `deskuse.exe` that ran the command, with `serve --stdio`. If the command was given `--config`, the entry has it too, with the full path.
+- **What stays:** everything else in the file. The file as it was before the change is kept next to it as `<file>.before-deskuse`; the next change replaces that copy. For Claude Code there is no such copy.
+- **After `deskuse.exe` was moved,** run the command again with the program in its new place.
+- **An entry that is there already:** the list says `has DeskUse` when it starts this very program with exactly these arguments. Every other entry named `deskuse` is listed as `starts another one: …`. That can be an older copy, a remote address, or your own entry with an option such as `--strict-approvals` or `--full-tools`. It is replaced when you name the client or use `--all`. To keep such an option, set it in `config.json` (`autonomous_mode`, `compact_tool_mode`); it then holds for every client. In a JSON file the whole entry is replaced, also other keys that you added to it, such as `env`; `--all` does that even for a client that has DeskUse. In the `config.toml` of Codex, only the lines `command`, `args` and `url` of the entry are replaced.
+- **A file that it leaves alone:** a JSON file with comments in it or with an error, and a `config.toml` that lists its servers in another form than `[mcp_servers.<name>]`. The list says `its file cannot be read: …` for most of these, and the message says to add the entry by hand.
+- **In Claude Code** only the scope `user` is looked at and changed. A `deskuse` entry of a single project stays as it is.
+
+The console does the same under **Connect** > **Agent on this PC**, with a button for each client.
+
+Take DeskUse out of every client that is found:
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect --remove --all
 ```
 
 ### `autostart`
@@ -292,17 +338,18 @@ C:\Tools\deskuse\deskuse.exe chrome-status
 | Command | Writes |
 | --- | --- |
 | no command, `serve`, `guest-agent`, `config --tunnel-mode`, `config --public-base-url`, `config --language` | Creates the data folder with `oauth\`, `logs\`, `exports\` and the sandbox share folder; writes `config.json` when it is new or a value was filled in. `serve` (HTTP and stdio) also creates `policy.yaml` if missing; in HTTP mode it writes `console-address.txt` at start and `oauth\store.json` when clients register and tokens are issued, and the tunnel writes `tsnet_state\` or `cf_quick_home\`. |
+| `connect` with names or `--all` | The file of each of these clients, creating its folder if needed, and a copy from before next to it, `<file>.before-deskuse`. For Claude Code, what its own command writes. |
 | `autostart --enable`, `autostart --disable` | The HKCU Run value only. |
 | `build-skill` | The ZIP, creating the output folder if needed; an existing ZIP is replaced. |
 | `chrome-install`, `chrome-uninstall` | `chrome-extension\` and `chrome-host\` in `%LOCALAPPDATA%\DeskUse`, the native messaging host values under HKCU, and `system_tools.enable_chrome_extension` in `config.json` (the configuration is loaded and created like `serve`). |
 | `chrome-status` | Nothing, except removing discovery files of hosts that no longer run from `%LOCALAPPDATA%\DeskUse\chrome-bridge`. |
-| `doctor`, `benchmark`, `tools`, `config --show`, `autostart --status` | Nothing. |
+| `connect` without a name, `doctor`, `benchmark`, `tools`, `config --show`, `autostart --status` | Nothing. |
 
 Folder layout: [data folder](./config.md#data-folder-layout).
 
 ## Exit status
 
-A command that succeeds exits with 0, including `serve` when another instance is already running. Invalid arguments (an unknown flag, or two flags that exclude each other) print a lowercase `error: <message>` and a usage line to stderr and exit with 2 (the behavior of clap, the argument parser). A command that starts and then fails prints `Error: <message>` to stderr and exits with 1 (the standard behavior of the Rust runtime for an error returned from `main`). Other exit codes are not defined by the program.
+A command that succeeds exits with 0, including `serve` when another instance is already running. Invalid arguments (an unknown flag, or two flags that exclude each other) print a lowercase `error: <message>` and a usage line to stderr and exit with 2 (the behavior of clap, the argument parser). A command that starts and then fails prints `Error: <message>` to stderr and exits with 1 (the standard behavior of the Rust runtime for an error returned from `main`). `connect` does so too when it did not work for one of several clients; the others are changed all the same. Other exit codes are not defined by the program.
 
 ## Environment variables
 
@@ -312,4 +359,5 @@ A command that succeeds exits with 0, including `serve` when another instance is
 
 - [Configuration reference](./config.md)
 - [Tool reference](./tools.md)
+- [Connect your AI client](../clients/index.md)
 - [Quick start](../start/quickstart.md)

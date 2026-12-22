@@ -133,7 +133,7 @@ In stdio mode the server opens no network port. In HTTP mode it listens on `127.
 - Look only keeps nothing private: screenshots and texts still go to the AI client, and `browser_scrape` still fetches web addresses.
 - A takeover and a pause caused by your input hold one server only. The AI of another app can go on and see the screen; only the emergency stop and look only reach all of them.
 - An emergency stop does not reach a server started with `--no-guards`, one of version 2.1.1 or earlier, or one in another Windows session.
-- [Recipes](../guides/recipes.md) are plain files in the data folder. The AI can read and change them with its file tools. Every step is checked again when a recipe runs.
+- [Recipes](../guides/recipes.md) are plain files in the data folder. The AI can read and change them with its file tools. Every step is checked again when a recipe runs, also when you run it from the console.
 - `read` returns text that is not visible on the screen, such as the rest of a document or the earlier output of a terminal.
 - Files on the clipboard can be pasted into any program, and nothing asks before the AI puts them there.
 - Screenshots are not scanned for personal data; only sensitive windows and password fields are masked, and password fields in the screenshot after an action only when UI Automation answers in time or the server saw them in that window shortly before.

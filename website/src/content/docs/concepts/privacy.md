@@ -99,7 +99,7 @@ See the [threat model](./threat-model.md) for what this means for prompt injecti
 | `config.json` | All settings and secrets: local bearer token, OAuth client secret, tunnel keys, guest-agent token | Plain text |
 | `oauth\store.json` | Authorized OAuth clients, access and refresh tokens | Plain text |
 | `policy.yaml` | Your policy | Plain text |
-| `recipes\` | One file for each [recipe](../guides/recipes.md) that the AI kept: its name, the window and the steps, with the texts in them | Plain text; steps that contain what looks like a secret are not kept. The AI can read the files with its file tools |
+| `recipes\` | One file for each [recipe](../guides/recipes.md) that the AI kept: its name, the window and the steps, with the texts in them | Plain text; steps that contain what looks like a secret are not kept. The AI can read the files with its file tools. You can read and delete them in the console |
 | `tsnet_state\` | The Tailscale node identity of the bundled sidecar | Tailscale's own files |
 | `logs\mcp-http.log` | In HTTP mode, one line for each request to the MCP and OAuth endpoints: method, path, JSON-RPC method and tool action, status, user agent. No arguments, results or tokens | Plain text; the AI can read it with its file tools |
 | `console-address.txt` | In HTTP mode, the address of the local console, so that a second start can open it. It holds no key | Plain text |

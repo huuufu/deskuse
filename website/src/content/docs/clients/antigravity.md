@@ -6,7 +6,7 @@ sidebar:
   order: 80
 ---
 
-To connect Antigravity to a Windows computer-use MCP server, add a `deskuse` entry to `~/.gemini/config/mcp_config.json` that starts `deskuse.exe serve --stdio`.
+To connect Antigravity to a Windows computer-use MCP server, run `C:\Tools\deskuse\deskuse.exe connect antigravity` and reload its MCP servers.
 
 :::note[Status: derived-untested]
 - **Confidence:** derived-untested. Nobody has run Antigravity end to end against DeskUse yet.
@@ -29,6 +29,16 @@ Antigravity CLI replaced Gemini CLI for unpaid tier and Google One users on 2026
    It prints a JSON report and changes nothing. `winrt_ocr_available` should be `true` and `monitors` should list your screens. The program is not code-signed, so Windows may warn you the first time it runs: see [Windows protected your PC](../help/smartscreen.md).
 
 ## Local setup (stdio)
+
+Run this, then reload the MCP servers (step 3 below):
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect antigravity
+```
+
+It adds the entry of step 2 to `~/.gemini/config/mcp_config.json`, which the CLI and the IDE read for all projects, and leaves the rest of the file as it is. The Antigravity App may use another file: step 1 says how to find it. More about the command: [`connect`](../reference/cli.md#connect).
+
+### By hand
 
 1. Find the configuration file:
 

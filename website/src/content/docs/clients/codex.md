@@ -6,7 +6,7 @@ sidebar:
   order: 50
 ---
 
-To give Codex MCP computer use on Windows, run `codex mcp add deskuse -- C:\Tools\deskuse\deskuse.exe serve --stdio`, or add a `[mcp_servers.deskuse]` table to Codex's `config.toml`.
+To give Codex MCP computer use on Windows, run `C:\Tools\deskuse\deskuse.exe connect codex` and start Codex again.
 
 :::note[Status: derived-untested]
 - **Confidence:** derived-untested. Nobody has run Codex CLI or the ChatGPT desktop app end to end against DeskUse yet.
@@ -29,6 +29,16 @@ The vendor says the ChatGPT desktop app, Codex CLI and the Codex IDE extension s
    It prints a JSON report and changes nothing. `winrt_ocr_available` should be `true` and `monitors` should list your screens. The program is not code-signed, so Windows may warn you the first time it runs: see [Windows protected your PC](../help/smartscreen.md).
 
 ## Local setup (stdio)
+
+Run this, then start Codex again:
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect codex
+```
+
+It adds the table shown [below](#by-editing-configtoml) to `config.toml` and leaves the rest of the file as it is. Then type `/mcp` in Codex to see the active servers. The ChatGPT desktop app and the IDE extension read the same file. More about the command: [`connect`](../reference/cli.md#connect).
+
+The next three sections are ways to set it up by hand. You need only one of them.
 
 ### With `codex mcp add`
 

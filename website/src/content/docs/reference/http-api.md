@@ -58,6 +58,11 @@ The address is `server.host`:`server.port` (see [configuration](./config.md#serv
 | GET | `/api/local/diagnostics` | console read | A report without personal content. |
 | GET | `/api/local/grants` | console read | "Allow similar" grants in force. |
 | POST | `/api/local/grants/revoke` | console write | End one grant, or all. |
+| GET | `/api/local/recipes` | console read | The recipes that the AI has kept. |
+| POST | `/api/local/recipes/run` | human only | Run a recipe. |
+| POST | `/api/local/recipes/delete` | human only | Delete a recipe. |
+| GET | `/api/local/clients` | console read | The AI clients on this PC, and whether they have DeskUse. |
+| POST | `/api/local/clients/connect` | human only | Add DeskUse to one of them, or take it out. |
 | POST | `/api/local/pairing/rotate` | console write | New pairing code. |
 | POST | `/api/local/control/takeover` | human only | Start or end human takeover. |
 | POST | `/api/local/control/emergency-stop` | console write | Emergency stop, for every DeskUse server on this desktop. |
@@ -113,11 +118,11 @@ Failing any check gives `403`. Then, per level:
 | Level | Additional requirement | Routes |
 | --- | --- | --- |
 | loopback | none | `GET /`, `GET /ui`, `GET /ui/auth`, `POST /ui/auth` |
-| console read | `X-WinUse-Console-Token: <console key>`, or the local bearer token (step 3) | `GET /api/local/status`, `autostart`, `latest-frame`, `events`, `frames/<observation_id>`, `actions`, `settings`, `diagnostics`, `grants` |
+| console read | `X-WinUse-Console-Token: <console key>`, or the local bearer token (step 3) | `GET /api/local/status`, `autostart`, `latest-frame`, `events`, `frames/<observation_id>`, `actions`, `settings`, `diagnostics`, `grants`, `recipes`, `clients` |
 | console write | `X-WinUse-Console-Token: <console key>` and `X-WinUse-Local: 1`, or the local bearer token (step 3) | `POST /api/local/autostart`, `/api/local/pairing/rotate`, `/api/local/control/emergency-stop`, `/api/local/tunnel/reset-tsnet`, `/api/local/tunnel/restart`, `/api/local/grants/revoke` |
-| human only | `X-WinUse-Console-Token: <console key>` and `X-WinUse-Local: 1`; the local bearer token is not accepted | `POST /api/local/control/takeover`, `/api/local/control/resume`, `/api/local/approvals/<ticket_id>`, `/api/local/settings` |
+| human only | `X-WinUse-Console-Token: <console key>` and `X-WinUse-Local: 1`; the local bearer token is not accepted | `POST /api/local/control/takeover`, `/api/local/control/resume`, `/api/local/approvals/<ticket_id>`, `/api/local/settings`, `/api/local/recipes/run`, `/api/local/recipes/delete`, `/api/local/clients/connect` |
 
-Requests that give the AI more room are also refused while the server is sending mouse or keyboard input, and for 1.5 seconds after it, unless physical input came in between: resume, the end of a takeover, an approval and a change of settings. The first three answer `200` with `{"ok": false, "refused": "own_input", …}`, and an approval request goes on waiting; settings answer with a text in `errors` for each key. Stopping, taking over, denying, and a change that does nothing but turn `control_guard.look_only` on are always possible.
+Requests that give the AI more room are also refused while the server is sending mouse or keyboard input, and for 1.5 seconds after it, unless physical input came in between: resume, the end of a takeover, an approval, a change of settings, a recipe that is run, and a change to an AI client. They answer `200` with `{"ok": false, "refused": "own_input", …}`, and an approval request goes on waiting; only settings answer with a text in `errors` for each key. Stopping, taking over, denying, deleting a recipe, and a change that does nothing but turn `control_guard.look_only` on are always possible.
 
 The console key is 32 random characters generated at each start and kept only in memory. It is printed only when `DESKUSE_PRINT_CONSOLE_KEY=1`. When the server opens the console itself (at start with `--open-ui`, or from the tray) it uses a one-time ticket valid for 60 seconds; `/ui/auth` stores the key in the browser tab's `sessionStorage` (no cookies). Anyone who can read `config.json` has the local bearer token and so the "console read" and "console write" levels. More: [security model](../concepts/security-model.md).
 
@@ -265,6 +270,11 @@ The console page uses these routes. They are listed for completeness; they are n
 | `GET /api/local/diagnostics` | | Windows build, screens, guards, hotkeys, engine state, overlay settings, tunnel, times of the logged actions (median and 95th percentile) and the codes of the last errors. No window titles, paths, addresses or error texts. |
 | `GET /api/local/grants` | | `{"grants": [{"id", "scope", "tool", "granted_at", "expires_at"}]}` |
 | `POST /api/local/grants/revoke` | `{"id": "…"}` or `{"all": true}` | `{"ok": true, "revoked": 1}`; `ok` is `false` when there is no such grant. Any other body: `400`. |
+| `GET /api/local/recipes` | | `{"recipes": […]}`, the newest first, at most 100. The fields are described below. |
+| `POST /api/local/recipes/run` | `{"name": "…", "values": {"<gap>": "<value>"}}` (`values` optional) | `{"ok": true}` as soon as the recipe has begun. What becomes of it, also a value that is missing or a name that does not exist, is in the action log and in the event stream. `{"ok": false, "refused": "<code>"}` when the AI may not act now, for example `LOOK_ONLY` or `EMERGENCY_STOPPED`. |
+| `POST /api/local/recipes/delete` | `{"name": "…"}` | `{"ok": true}`, or `false` when there is no such recipe. |
+| `GET /api/local/clients` | | `command` and `args`: what an AI client is to start. `clients`: those that were found on this PC, described below. |
+| `POST /api/local/clients/connect` | `{"id": "cursor"}`; to take DeskUse out, with `"remove": true` | The same as `GET /api/local/clients` after the change, with `ok: true` and `error`: `null`, or why the file could not be changed. `404` for an `id` that DeskUse does not know. |
 | `POST /api/local/pairing/rotate` | | The new pairing code and expiry. Also clears pairing lockouts. |
 | `POST /api/local/control/takeover` | `{"active": true}` | `{"ok": true, "state": "…"}`. Has no effect during an emergency stop. |
 | `POST /api/local/control/emergency-stop` | | `{"ok": true, "state": "…"}`. Stops every DeskUse server on this Windows desktop. |
@@ -323,6 +333,26 @@ A request for approval, in `pending_approvals` and in the event `approval`, has 
 | `grant_scope_key` | What "allow similar" would cover, or `null` when it is not offered. |
 
 Characters that cannot be seen are made visible in these texts: control characters as a sign, others as `<U+202E>`.
+
+A recipe, in `GET /api/local/recipes`, has these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `name`, `target_window` | Its name, and the window that its steps are about, or `null`. |
+| `values` | The names of its gaps. All of them need a value for a run. |
+| `steps` | For each step `action`, `target` (what it is about, as in the action log) and `says` (what is typed, pressed or written, at most 300 characters). |
+| `age_sec` | Seconds since the file was written. |
+| `text` | The file, word by word. |
+
+An AI client, in `GET /api/local/clients`, has these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `name` | Its name for [`connect`](./cli.md#connect), for example `cursor`, and as people know it. |
+| `file` | The configuration file in which it keeps its servers. |
+| `state` | `not_added`; `added` when it starts this program; `other` when it has an entry of this name that starts something else, or with other arguments; `unreadable` when the file cannot be read, or has a form that DeskUse does not change. |
+| `command` | Only for `other`: the program or the address in that entry. |
+| `why` | Only for `unreadable`: the reason. |
 
 The console pages (`/ui`, `/ui/auth`, the consent page and the error page) are rendered in the server's UI language; their page titles start with `DeskUse · `. `/ui?lang=<tag>` gives the console page in another compiled language.
 

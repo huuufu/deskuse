@@ -6,7 +6,7 @@ sidebar:
   order: 0
 ---
 
-To connect an AI client, add DeskUse to the client's MCP configuration: a client on the same PC starts the server itself over stdio, and a client that runs in the vendor's cloud reaches it over HTTPS with OAuth.
+To connect an AI client on this PC, run `deskuse.exe connect`, which adds DeskUse to the client's MCP configuration, or add it there by hand; a client that runs in the vendor's cloud reaches your PC over HTTPS with OAuth.
 
 MCP (Model Context Protocol) is the protocol AI clients use to call tools. Both connection types serve the same tools: by default one tool, `deskuse`; with `--full-tools`, 41 tools (`deskuse` plus 40 fine-grained ones).
 
@@ -18,6 +18,19 @@ MCP (Model Context Protocol) is the protocol AI clients use to call tools. Both 
 | In the vendor's cloud (the Gemini app, claude.ai) | **Remote (Streamable HTTP + OAuth).** The client calls your MCP URL | DeskUse running in HTTP mode with a public HTTPS address, and the 6-digit pairing code shown on your PC. See [Remote access](../guides/remote-access.md) |
 
 If a client offers both, start with local. It has fewer moving parts.
+
+## With one command
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect
+C:\Tools\deskuse\deskuse.exe connect cursor
+```
+
+The first line lists the AI clients that it finds on this PC. The second one adds DeskUse to one of them; start the client again afterwards. It knows Claude Code, Claude Desktop, Codex, Cursor, VS Code with GitHub Copilot, Gemini CLI, Antigravity and Cline. Which names they have, what exactly is written and how to take it out again is described under [`connect`](../reference/cli.md#connect).
+
+If DeskUse runs on its own, its [console](../guides/autostart-and-tray.md#the-local-console) does the same with a button: **Connect**, then **Agent on this PC**.
+
+To set a client up by hand, or for one that `connect` does not know, use the page of the client.
 
 ## Clients
 
@@ -41,7 +54,7 @@ Every row is **derived-untested**: the configuration format comes from the vendo
 
 ## The same block everywhere
 
-Most local clients accept this block, under the key their page names (`mcpServers` in most clients):
+This is what you add when you set a client up by hand. Most local clients accept it, under the key their page names (`mcpServers` in most clients):
 
 ```json
 {
@@ -68,6 +81,8 @@ Optional arguments, placed after `"--stdio"`:
 | --- | --- |
 | `--full-tools` | List 41 tools (`deskuse` plus 40 fine-grained ones) instead of `deskuse` alone |
 | `--strict-approvals` | Ask before high-risk actions, in a Windows dialog on your PC. See [Strict approvals](../guides/strict-approvals.md) |
+
+`deskuse connect` does not write these two. If you add one to an entry by hand, a later `connect` for that client takes it out again; `"compact_tool_mode": false` and `"autonomous_mode": false` in [`config.json`](../reference/config.md) have the same effects for every client.
 
 To use a separate configuration file, put `"--config", "C:\\path\\to\\config.json"` before `"serve"`. See [Command-line reference](../reference/cli.md).
 

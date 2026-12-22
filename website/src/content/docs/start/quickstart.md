@@ -1,12 +1,12 @@
 ---
 title: "Quick start: connect an AI client to your Windows PC"
-description: Download DeskUse, run the doctor check, and add one block to Claude Code, Cursor or Codex. Local stdio setup with no tunnel and no account.
+description: Download DeskUse, run the doctor check, and add it to Claude Code, Cursor, Codex and others with one command. No tunnel and no account.
 sidebar:
   label: Quick start
   order: 20
 ---
 
-To let a local AI client such as Claude Code, Cursor or Codex control your Windows PC, unzip DeskUse into a folder, check the PC with `deskuse.exe doctor`, and add one entry that runs `deskuse.exe serve --stdio` to the client's MCP configuration.
+To let a local AI client such as Claude Code, Cursor or Codex control your Windows PC, unzip DeskUse into a folder, check the PC with `deskuse.exe doctor`, and add DeskUse to the client with `deskuse.exe connect`.
 
 This page sets up the local (stdio) connection: the client starts the server itself, and no account, tunnel or open port is involved. For the Gemini app and other hosted apps, see [Remote access](../guides/remote-access.md).
 
@@ -65,27 +65,42 @@ The report also covers Tailscale, `cloudflared` and Chrome. Those only matter fo
 
 ## 3. Connect a client over stdio
 
-Pick your client below. Each snippet starts the server with `serve --stdio`. These snippets follow each vendor's documented format; they have not been tested end to end yet. The linked client pages have the details, other clients and known problems.
+1. See which AI clients DeskUse finds on this PC:
 
-### Claude Code
+   ```powershell
+   C:\Tools\deskuse\deskuse.exe connect
+   ```
 
-Run this in Command Prompt (`cmd`):
+   This changes nothing. An example of what it prints:
 
-```cmd
-claude mcp add --transport stdio --scope user deskuse -- "C:\Tools\deskuse\deskuse.exe" serve --stdio
-```
+   ```text
+   AI clients on this PC:
 
-The `--` ends Claude Code's own options, so `--stdio` is passed to the server. Check what was saved with `claude mcp get deskuse`: the command must be the full path to `deskuse.exe` and the arguments `serve --stdio`. If they are wrong, remove the entry with `claude mcp remove deskuse` and use the [project file](../clients/claude-code.md#project-file-instead-of-a-command) instead. Details: [Claude Code](../clients/claude-code.md).
+     claude-code      Claude Code                DeskUse is not in it
+     cursor           Cursor                     DeskUse is not in it
 
-### Cursor
+   Add it:       deskuse connect <name> ...   or  deskuse connect --all
+   Take it out:  deskuse connect --remove <name> ...
+   ```
 
-Add this entry to `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (one project):
+2. Add DeskUse to one of them, by the name in the first column:
 
-```json title="~/.cursor/mcp.json"
+   ```powershell
+   C:\Tools\deskuse\deskuse.exe connect claude-code
+   ```
+
+This writes one entry into the client's own configuration, which starts the server with `serve --stdio`. Everything else in the file stays as it is. How it does that, and how to take the entry out again: [`connect`](../reference/cli.md#connect).
+
+The entries follow each vendor's documented format; no client has been [tested end to end](../clients/index.md#what-untested-means) yet.
+
+### By hand, or with another client
+
+Any MCP client that can start a local program can use DeskUse. The command is the full path of `deskuse.exe`, and the arguments are `serve` and `--stdio`. Most clients take this block:
+
+```json
 {
   "mcpServers": {
     "deskuse": {
-      "type": "stdio",
       "command": "C:\\Tools\\deskuse\\deskuse.exe",
       "args": ["serve", "--stdio"]
     }
@@ -93,28 +108,11 @@ Add this entry to `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (one
 }
 ```
 
-Backslashes in JSON must be doubled. Details: [Cursor](../clients/cursor.md).
-
-### Codex
-
-Add this to `~/.codex/config.toml`:
-
-```toml title="~/.codex/config.toml"
-[mcp_servers.deskuse]
-command = 'C:\Tools\deskuse\deskuse.exe'
-args = ["serve", "--stdio"]
-tool_timeout_sec = 120
-```
-
-Single quotes keep the Windows path literal in TOML. Details: [Codex](../clients/codex.md).
-
-### Other clients
-
-The same command and arguments work in any MCP client that can start a local program. See [Connect your AI client](../clients/index.md) for VS Code, Gemini CLI, Antigravity, Cline and others.
+Backslashes in JSON must be doubled. Which file it belongs in, and where the format is different, is on the page of each client: [Claude Code](../clients/claude-code.md), [Cursor](../clients/cursor.md), [Codex](../clients/codex.md) and [all others](../clients/index.md).
 
 ## 4. Try a safe first task
 
-1. Restart or reload your client so it starts the server.
+1. Start your client again, so that it starts the server.
 2. Ask:
 
    ```text wrap

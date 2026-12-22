@@ -6,7 +6,7 @@ sidebar:
   order: 10
 ---
 
-To let Claude Code control your Windows desktop, run `claude mcp add --transport stdio --scope user deskuse -- "C:\Tools\deskuse\deskuse.exe" serve --stdio` once; Claude Code then starts DeskUse, an MCP server for Windows computer use, whenever it needs it.
+To let Claude Code control your Windows desktop, run `C:\Tools\deskuse\deskuse.exe connect claude-code` once; Claude Code then starts DeskUse, an MCP server for Windows computer use, whenever it needs it.
 
 :::note[Status: derived-untested]
 - **Confidence:** derived-untested. Nobody has run Claude Code end to end against DeskUse yet.
@@ -27,6 +27,16 @@ To let Claude Code control your Windows desktop, run `claude mcp add --transport
    It prints a JSON report and changes nothing. `winrt_ocr_available` should be `true` and `monitors` should list your screens. The program is not code-signed, so Windows may warn you the first time it runs: see [Windows protected your PC](../help/smartscreen.md).
 
 ## Local setup (stdio)
+
+Run this, then start Claude Code again:
+
+```powershell
+C:\Tools\deskuse\deskuse.exe connect claude-code
+```
+
+It runs Claude Code's own command, the one in step 1 below, for all your projects. Then type `/mcp` in Claude Code: `deskuse` should be listed as connected. What the command changes, and how to undo it: [`connect`](../reference/cli.md#connect).
+
+### By hand
 
 1. In Command Prompt (`cmd`), run:
 
@@ -123,7 +133,7 @@ If the program starts, it prints log lines and then waits for input; press <kbd>
 
 ### `spawn … ENOENT`
 
-This usually means the program was not found at the path Claude Code tried (`ENOENT` means "no such file or directory"; Claude Code's documentation shows `spawn claude ENOENT` for a wrong executable path in a related setup). Check the path with `claude mcp get deskuse`. It must be absolute and must point at `deskuse.exe` itself, not at the folder.
+This usually means the program was not found at the path Claude Code tried (`ENOENT` means "no such file or directory"; Claude Code's documentation shows `spawn claude ENOENT` for a wrong executable path in a related setup). Check the path with `claude mcp get deskuse`. It must be absolute and must point at `deskuse.exe` itself, not at the folder. If you have moved the program, run `connect claude-code` again with the `deskuse.exe` in the new folder.
 
 ### Claude stops with `USER_CONTROL` or `EMERGENCY_STOPPED`
 
