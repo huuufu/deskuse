@@ -49,7 +49,7 @@ use winuse_win32::{
     wait_until_settled, watch_from_now, window_from_point, ChordActivation, Clipboard, ControlAt,
     FieldKind, Fill, Into, KeepsFront, Look, MenuEntry, MenuWay, ObserveParams, Patience,
     PointProbe, ProbeError, Settled, TextLine, TextOf, Turn, UiaActionError, UiaCollectRequest,
-    IS_OPEN, WINDOW_PLACES,
+    WorksBehind, IS_OPEN, WINDOW_PLACES,
 };
 
 mod aim;
@@ -136,17 +136,14 @@ struct Desktop<'a> {
     turn: Option<Turn>,
     _in_line: Option<tokio::sync::MutexGuard<'a, ()>>,
     /// See [`ToolRegistry::before`].
-    before: &'a parking_lot::Mutex<Option<behind::Before>>,
+    before: &'a parking_lot::Mutex<Option<Look>>,
 }
 
 impl Drop for Desktop<'_> {
     fn drop(&mut self) {
         self.runtime.set_call_on_desktop(None);
-        // Nobody has waited for what the last action does, and its program may still push
-        // itself to the front.
-        if let Some(before) = self.before.lock().take() {
-            before.give_back_soon();
-        }
+        // Nobody waits for the last action any more, and a picture takes some megabytes.
+        *self.before.lock() = None;
     }
 }
 
@@ -173,8 +170,11 @@ pub struct ToolRegistry {
     turn_lock: tokio::sync::Mutex<()>,
     /// When the last action that changes the screen was carried out.
     acted: parking_lot::Mutex<Option<Instant>>,
-    /// What a window in the background looked like before the last action on it.
-    before: parking_lot::Mutex<Option<behind::Before>>,
+    /// What a window in the background looked like before the last action on it, until somebody
+    /// has waited for the effect.
+    before: parking_lot::Mutex<Option<Look>>,
+    /// Gives the person the front back when such an action brings its program forward.
+    front: KeepsFront,
     definitions: Vec<Value>,
 }
 
@@ -232,6 +232,7 @@ impl ToolRegistry {
                 turn_lock: tokio::sync::Mutex::new(()),
                 acted: parking_lot::Mutex::new(None),
                 before: parking_lot::Mutex::new(None),
+                front: KeepsFront::default(),
                 definitions,
             }
         })

@@ -353,7 +353,13 @@ impl WayOut {
 pub(crate) fn switched_since(tick: u32) -> Option<bool> {
     let watched = HOOK_RUNTIME.get().is_some_and(|rt| rt.guards_are_awake());
     let last = LAST_SWITCH.load(Ordering::Acquire);
-    watched.then(|| last != 0 && last.wrapping_sub(tick) < u32::MAX / 2)
+    watched.then(|| last != 0 && is_since(last, tick))
+}
+
+/// Whether tick count `last` is not before `tick`. The count starts again every 49 days.
+#[cfg(windows)]
+pub(crate) fn is_since(last: u32, tick: u32) -> bool {
+    last.wrapping_sub(tick) < u32::MAX / 2
 }
 
 /// Tick count of the last input of this desktop, whoever it is from.
@@ -367,6 +373,13 @@ pub(crate) fn last_input() -> Option<u32> {
     unsafe { GetLastInputInfo(&mut last) }
         .as_bool()
         .then_some(last.dwTime)
+}
+
+/// This server has sent something that no hook gets to see. That is no sign that they are gone.
+#[cfg(windows)]
+pub(crate) fn sent_unseen() {
+    // SAFETY: a plain call.
+    LAST_HOOK_EVENT.store(unsafe { GetTickCount() }, Ordering::Release);
 }
 
 #[cfg(windows)]

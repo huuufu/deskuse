@@ -63,7 +63,7 @@ pub struct LaunchAppResult {
 /// DeskUse on the same desktop, can tell them from input that other programs inject. The lower
 /// half is free. Not more than 32 bits: the rest does not reach a hook.
 #[cfg(windows)]
-const INPUT_TAG: u32 = 0x4B53_0000;
+pub(crate) const INPUT_TAG: u32 = 0x4B53_0000;
 
 /// The tag of an event that belongs to one place. The lower half says which server sent it.
 #[cfg(windows)]

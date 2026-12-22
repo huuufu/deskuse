@@ -115,6 +115,7 @@ impl ToolRegistry {
         let behind = self.stays_behind(args);
         if !behind && self.is_host_desktop() {
             self.wait_for_the_person().await?;
+            self.takes_the_front();
         }
         let shown =
             Shown::start_named(&self.runtime, LiveAction::Launch, Some(launch_name(target)));
@@ -147,7 +148,7 @@ impl ToolRegistry {
         // URLs stay outside Job tracking so user apps are never unexpectedly closed.
         let should_track_job = should_track_launch_in_job(&self.policy, target, &cli_args);
         let before = Before::now(self.is_host_desktop()).await;
-        let front = KeepsFront::now();
+        let works = behind.then(|| self.front.start_behind(&self.runtime));
         let out = self
             .isolation
             .active()
@@ -180,8 +181,8 @@ impl ToolRegistry {
         } else {
             None
         };
-        if let Some(window) = window.as_ref().filter(|_| behind) {
-            self.put_behind(window, front).await;
+        if let (Some(window), Some(works)) = (&window, works) {
+            self.put_behind(window, works).await;
         }
         match &window {
             Some(window) => {

@@ -7,7 +7,7 @@
 //! * Only one server at a time works with the desktop ([`Turn`]): the click of one must not
 //!   land in the middle of the drag of another.
 
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -381,6 +381,14 @@ unsafe extern "system" fn read(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
     LRESULT(0)
 }
 
+/// How many threads of this server hold a turn.
+static HELD_HERE: AtomicU32 = AtomicU32::new(0);
+
+/// Whether this server has its turn now, for whichever of its calls.
+pub(crate) fn has_the_turn() -> bool {
+    HELD_HERE.load(Ordering::Acquire) > 0
+}
+
 /// While it lives, no other server works with this desktop.
 pub struct Turn {
     /// The thread that holds the turn gives it back when this is gone.
@@ -413,6 +421,9 @@ fn take_turn_of(name: &str, limit: Duration) -> Option<Turn> {
         let got = unsafe { WaitForSingleObject(mutex.0, limit) };
         // Abandoned: its holder has ended, and it is ours now.
         let got = got == WAIT_OBJECT_0 || got == WAIT_ABANDONED;
+        if got {
+            HELD_HERE.fetch_add(1, Ordering::AcqRel);
+        }
         if tell.send(got).is_ok() && got {
             let _ = given_back.recv();
         }
@@ -421,6 +432,7 @@ fn take_turn_of(name: &str, limit: Duration) -> Option<Turn> {
             unsafe {
                 let _ = ReleaseMutex(mutex.0);
             }
+            HELD_HERE.fetch_sub(1, Ordering::AcqRel);
         }
     });
     if held.is_err() {

@@ -6,7 +6,8 @@
 //! ```
 //!
 //! The tests whose name begins with `quietly` neither move the mouse nor bring a window to
-//! the front. Run the others on a desktop nobody is using.
+//! the front. In one of them the window comes forward by itself and has to be gone again in the
+//! blink of an eye: do not click while it runs. Run the others on a desktop nobody is using.
 //!
 //! The window belongs to another process (this program, started once more), because DeskUse
 //! never touches its own windows.
@@ -32,7 +33,9 @@ mod form {
     use windows::core::{w, HSTRING};
     use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::*;
-    use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        EnableWindow, SendInput, INPUT, INPUT_MOUSE,
+    };
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     pub const LEFT: i32 = 220;
@@ -40,11 +43,13 @@ mod form {
     const START: usize = 110;
     const RESULT: usize = 111;
     const CONTINUE: usize = 112;
+    const COME_FORWARD: usize = 113;
     const LIST: usize = 108;
     const FILE_MENU_FIRST: usize = 200;
     /// In a menu that is empty until the program is told that it is going to be shown.
     pub const RECENT: usize = 210;
     const DELAY: usize = 1;
+    const COMES: usize = 2;
     /// Open a dialog with a secret in it.
     pub const OPEN_DIALOG: u32 = WM_APP + 1;
     /// Do not answer for so many milliseconds.
@@ -78,6 +83,9 @@ mod form {
                 if id == START && what == 0 {
                     SetTimer(hwnd, DELAY, 700, None);
                 }
+                if id == COME_FORWARD && what == 0 {
+                    SetTimer(hwnd, COMES, 200, None);
+                }
                 LRESULT(0)
             }
             WM_INITMENUPOPUP => {
@@ -91,6 +99,19 @@ mod form {
             }
             WM_UNINITMENUPOPUP => {
                 println!("menu closes");
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == COMES => {
+                let _ = KillTimer(hwnd, COMES);
+                // Windows lets a program do this that had the last input. An event in which
+                // nothing happens is enough.
+                let nothing = INPUT {
+                    r#type: INPUT_MOUSE,
+                    ..Default::default()
+                };
+                SendInput(&[nothing], std::mem::size_of::<INPUT>() as i32);
+                let _ = SetForegroundWindow(hwnd);
+                println!("in front: {}", GetForegroundWindow() == hwnd);
                 LRESULT(0)
             }
             WM_TIMER => {
@@ -257,6 +278,8 @@ mod form {
             add("STATIC", "Nothing yet", 0, RESULT, [140, 196, 200, 20]);
             let gray = tab | WS_DISABLED.0;
             add("BUTTON", "Continue", gray, CONTINUE, [360, 190, 110, 28]);
+            let come = [340, 232, 130, 28];
+            add("BUTTON", "Come forward", tab, COME_FORWARD, come);
             let tells = (LBS_NOINTEGRALHEIGHT | LBS_NOTIFY) as u32;
             let list = tab | border | WS_VSCROLL.0 | tells;
             let list = add("LISTBOX", "", list, LIST, [20, 232, 300, 150]);
@@ -849,6 +872,68 @@ async fn quietly_the_ai_works_behind_the_persons_window() {
         before,
         "the front window and the pointer are the person's"
     );
+}
+
+/// The program comes forward by itself a moment after the click, as many do when they open
+/// something. Whatever the server does then, the person has their window back at once.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "shows a window on the real desktop"]
+async fn quietly_the_front_goes_back_to_the_person() {
+    let tools = tools(true);
+    let (before, _) = theirs();
+    let click = |more: Value| {
+        let mut args = json!({"action": "click", "find": "Come forward", "background": true});
+        args.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        args
+    };
+    let batch = |steps: Value| json!({"action": "batch", "steps": steps});
+    let wait = json!({"action": "wait", "ms": 700});
+    for call in [
+        // Its effect is waited for; nobody waits; the call has a wait of its own.
+        click(json!({})),
+        click(json!({"return_screenshot": false})),
+        click(json!({"wait_after_ms": 20})),
+        // The next step looks at nothing, or works in the background, too.
+        batch(json!([click(json!({})), wait])),
+        batch(json!([click(json!({"wait_after_ms": 20})), {"action": "fs_list", "path": "C:\\"}])),
+        batch(json!([
+            click(json!({"wait_after_ms": 260})),
+            {"action": "click", "find": "Save", "exact": true, "background": true}
+        ])),
+    ] {
+        tools.form.hush();
+        tools.ok(call.clone()).await;
+        assert_eq!(tools.form.says("in front:"), "true", "{call}");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert_eq!(theirs().0, before, "{call}");
+    }
+}
+
+/// The same window, but this time a step has brought it to the front on purpose. It was pushed
+/// back, and the keys of the next step went to the person's window.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "brings a window to the front on the real desktop"]
+async fn a_window_that_was_called_to_the_front_stays_there() {
+    let tools = tools(true);
+    let steps = json!({"action": "batch", "steps": [
+        {"action": "click", "find": "Save", "exact": true, "background": true},
+        {"action": "wait", "ms": 100},
+        {"action": "focus_window"},
+        {"action": "wait", "ms": 400}
+    ]});
+    tools.ok(steps).await;
+    assert_eq!(theirs().0, tools.form.hwnd);
+    // Two calls directly after each other.
+    let click = json!({
+        "action": "click", "find": "Save", "exact": true, "background": true,
+        "return_screenshot": false
+    });
+    tools.ok(click).await;
+    tools.ok(json!({"action": "focus_window"})).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(theirs().0, tools.form.hwnd);
 }
 
 /// With the setting, a call that names a window leaves it where it is without being asked to,

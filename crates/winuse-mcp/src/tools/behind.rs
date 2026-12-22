@@ -17,27 +17,6 @@ const SAME_PLACE: i32 = 4;
 /// Said about the picture of a browser window of which nothing can be seen.
 const OLD_PICTURE: &str = "This window is covered completely. A browser, or a program built on one, does not draw then: it has carried out what it got, but this picture and the texts can be old. In Chrome use the chrome_* actions; elsewhere ask the person to leave a strip of the window visible, or call again with background=false.";
 
-/// What was so before an action.
-pub(super) struct Before {
-    look: Look,
-    front: KeepsFront,
-}
-
-impl Before {
-    /// See to it for a moment that the window in front is still the person's.
-    pub(super) fn give_back_soon(self) {
-        const LOOKS: u32 = 5;
-        std::thread::spawn(move || {
-            for _ in 0..LOOKS {
-                std::thread::sleep(Duration::from_millis(100));
-                if self.front.give_back(self.look.hwnd()) {
-                    return;
-                }
-            }
-        });
-    }
-}
-
 /// For what only the real mouse and keyboard can do.
 pub(super) fn needs_the_front(what: &str) -> WinUseError {
     WinUseError::NotSupported(format!(
@@ -267,18 +246,18 @@ impl ToolRegistry {
     }
 
     /// Carry out something in window `hwnd` without input. What the window looks like before is
-    /// kept, to find out afterwards whether it had an effect.
+    /// kept, to find out afterwards whether it had an effect, and the front stays the person's
+    /// ([`KeepsFront`]).
     pub(super) async fn act_behind<T: Send + 'static>(
         &self,
         hwnd: isize,
         act: impl FnOnce(&RuntimeState) -> WinUseResult<T> + Send + 'static,
     ) -> WinUseResult<T> {
         self.runtime.ensure_may_touch()?;
-        let runtime = Arc::clone(&self.runtime);
+        let (runtime, front) = (Arc::clone(&self.runtime), self.front.clone());
         let (before, done) = tokio::task::spawn_blocking(move || {
-            let front = KeepsFront::now();
-            let look = Look::at(hwnd);
-            (Before { look, front }, act(&runtime))
+            let _works = front.work_behind(&runtime, hwnd);
+            (Look::at(hwnd), act(&runtime))
         })
         .await
         .map_err(|e| WinUseError::Internal(e.to_string()))?;
@@ -286,27 +265,28 @@ impl ToolRegistry {
         done
     }
 
+    /// An action is going to bring a window to the front, or to use the one that is there. What
+    /// the actions in the background before it have left behind ends here: nobody may take the
+    /// front away from this one.
+    pub(super) fn takes_the_front(&self) {
+        self.front.let_go();
+        *self.before.lock() = None;
+    }
+
     /// Whether the last action was one in the background, and its effect was not waited for yet.
     pub(super) fn worked_behind(&self) -> bool {
         self.before.lock().is_some()
     }
 
-    /// Wait for the effect of the last action in the background, and see to it that the window
-    /// in front is still the person's.
+    /// Wait for the effect of the last action in the background.
     pub(super) async fn settle_behind(&self, patience: Patience) -> Option<Settled> {
         let _settling = phase("settle");
         let before = self.before.lock().take()?;
         let runtime = Arc::clone(&self.runtime);
-        tokio::task::spawn_blocking(move || {
-            let settled = wait_until_at_rest(&before.look, patience, || {
-                runtime.ensure_may_go_on().is_ok()
-            });
-            before.front.give_back(before.look.hwnd());
-            settled
-        })
-        .await
-        .ok()
-        .flatten()
+        let settled = tokio::task::spawn_blocking(move || {
+            wait_until_at_rest(&before, patience, || runtime.ensure_may_go_on().is_ok())
+        });
+        settled.await.ok().flatten()
     }
 
     /// Wait until a window that is covered looks different, or stays as it is for `rest` ms.
@@ -628,6 +608,7 @@ impl ToolRegistry {
                 (Some(ms), _) => {
                     let _settling = phase("settle");
                     tokio::time::sleep(Duration::from_millis(ms.min(3_000))).await;
+                    *self.before.lock() = None;
                 }
                 (None, Some(patience)) if wants_picture => {
                     settled = self.settle_behind(patience).await;
@@ -715,10 +696,10 @@ impl ToolRegistry {
 
     /// After a program was started in the background: its window goes behind the one the person
     /// uses, and the focus goes back there when the program has taken it.
-    pub(super) async fn put_behind(&self, window: &WindowInfo, front: KeepsFront) {
+    pub(super) async fn put_behind(&self, window: &WindowInfo, works: WorksBehind) {
         let hwnd = window.hwnd;
         let _ = tokio::task::spawn_blocking(move || {
-            front.give_back(hwnd);
+            works.with(hwnd);
             put_behind(hwnd)
         })
         .await;
@@ -744,6 +725,40 @@ mod tests {
             source: "uia".into(),
             ..ElementNode::default()
         }
+    }
+
+    /// A click had been done behind the person's window, a later step brought the window to the
+    /// front, and it was pushed back: the text of the next step went to the person's.
+    #[tokio::test]
+    async fn a_step_in_front_ends_what_one_in_the_background_has_left_behind() {
+        let (reg, rt) = super::super::tests::make_registry();
+        // No window has this number, so nothing on the desktop changes.
+        const NO_WINDOW: isize = 1;
+        let works_behind = || {
+            drop(reg.front.work_behind(&rt, NO_WINDOW));
+            *reg.before.lock() = Some(Look::at(NO_WINDOW));
+            reg.front.is_kept()
+        };
+        if !works_behind() {
+            // The person is choosing a window at this moment.
+            return;
+        }
+        let wait = json!({"action": "wait", "ms": 1, "return_screenshot": false});
+        assert_eq!(reg.call("deskuse", wait).await["isError"], false);
+        assert!(reg.front.is_kept() && reg.worked_behind());
+
+        let args = json!({ "hwnd": NO_WINDOW });
+        drop(reg.begin(&args, LiveAction::Keys).await.unwrap());
+        assert!(!reg.front.is_kept() && !reg.worked_behind());
+
+        // `focus_window`, and `observe` with a window.
+        works_behind();
+        let window = WindowInfo {
+            hwnd: NO_WINDOW,
+            ..WindowInfo::default()
+        };
+        assert!(reg.focus_and_verify_host_window(&window).await.is_err());
+        assert!(!reg.front.is_kept() && !reg.worked_behind());
     }
 
     /// A button contains its caption, and a page contains everything.

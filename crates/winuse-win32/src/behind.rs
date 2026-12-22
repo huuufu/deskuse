@@ -11,7 +11,6 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
-use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::HiDpi::{
     GetWindowDpiAwarenessContext, PhysicalToLogicalPointForPerMonitorDPI,
@@ -35,14 +34,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use winuse_common::{Rect, RuntimeState, WinUseError, WinUseResult};
 
 use crate::capture::{capture_behind, RawCapture};
-use crate::dpi::{
-    floating_popups, focus_window, foreground_window, is_window_answering, pid_of,
-    read_window_class,
-};
-use crate::guards::{last_input, switched_since};
+use crate::dpi::{floating_popups, foreground_window, is_window_answering, read_window_class};
 pub use crate::hidden::has_stopped_drawing;
 use crate::input::parse_virtual_key;
 use crate::settle::{Judge, Patience, Settled, Verdict};
+
+mod front;
+
+pub use front::{KeepsFront, WorksBehind};
 
 /// How long a program may take to answer one message.
 const ANSWER_LIMIT_MS: u32 = 500;
@@ -568,43 +567,6 @@ pub fn is_classic_control(hwnd: isize) -> bool {
         .any(|part| CLASSES.contains(&part) || part.contains("richedit"))
 }
 
-/// Gives the front back to the window that had it, when a program pushes itself forward while
-/// it is worked with in the background.
-#[derive(Debug, Clone, Copy)]
-pub struct KeepsFront {
-    front: isize,
-    /// Tick count.
-    since: u32,
-    last_input: Option<u32>,
-}
-
-impl KeepsFront {
-    /// Call this before anything is done.
-    pub fn now() -> Self {
-        Self {
-            front: foreground_window(),
-            // SAFETY: a plain call.
-            since: unsafe { GetTickCount() },
-            last_input: last_input(),
-        }
-    }
-
-    /// Call this when it has had its effect. True when the program of `hwnd` had come forward
-    /// and is behind again.
-    pub fn give_back(self, hwnd: isize) -> bool {
-        let front = foreground_window();
-        let theirs = pid_of(hwnd);
-        if front == self.front || pid_of(front) != theirs || pid_of(self.front) == theirs {
-            return false;
-        }
-        // The person may have gone there themselves. Typing alone does not take them there: they
-        // are the ones who need their window back.
-        let went_there = switched_since(self.since);
-        let went_there = went_there.unwrap_or_else(|| last_input() != self.last_input);
-        !went_there && self.front != 0 && focus_window(self.front)
-    }
-}
-
 /// What a window looks like now, to find out later whether anything has changed.
 pub struct Look {
     hwnd: isize,
@@ -617,10 +579,6 @@ impl Look {
             hwnd,
             picture: picture_of(hwnd).ok(),
         }
-    }
-
-    pub fn hwnd(&self) -> isize {
-        self.hwnd
     }
 }
 

@@ -273,14 +273,17 @@ impl ToolRegistry {
     /// hands off. They can go on when it happens in the background.
     pub(super) async fn begin(&self, args: &Value, action: LiveAction) -> WinUseResult<Shown<'_>> {
         let behind = self.stays_behind(args);
-        *self.before.lock() = None;
         match behind {
             true => {
+                *self.before.lock() = None;
                 self.runtime.ensure_can_act()?;
                 // They notice when the person goes to another window.
                 self.runtime.wake_guards();
             }
-            false => self.wait_for_the_person().await?,
+            false => {
+                self.wait_for_the_person().await?;
+                self.takes_the_front();
+            }
         }
         Ok(Shown::start_where(&self.runtime, action, behind))
     }
@@ -679,6 +682,8 @@ impl ToolRegistry {
         win: &WindowInfo,
     ) -> WinUseResult<bool> {
         let _focusing = phase("focus");
+        // Also when it is there already: it may have come forward by itself, and has to stay now.
+        self.takes_the_front();
         let hwnd = win.hwnd;
         let pid = win.pid;
         let already_fg = tokio::time::timeout(
@@ -2088,6 +2093,7 @@ impl ToolRegistry {
                 .is_some_and(|w| is_window_same_app_foreground(w.hwnd, w.pid));
         if takes_the_front && self.is_host_desktop() {
             self.wait_for_the_person().await?;
+            self.takes_the_front();
         }
         let title = win.as_ref().map(|w| self.safe_window_title(w));
         let shown = Shown::start_named(&self.runtime, LiveAction::Window, title.as_deref());
