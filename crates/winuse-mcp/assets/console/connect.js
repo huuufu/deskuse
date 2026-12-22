@@ -171,6 +171,47 @@ function renderWaiting() {
   }
 }
 
+// The clients on this PC. DeskUse can write its entry into their files.
+let clients = [];
+const clientErrors = new Map(); // id -> why it did not work
+const clientsNew = new Set(); // added on this page: they have to be started again
+async function loadClients() {
+  try { takeClients(await getJson('/api/local/clients')); } catch (_) {}
+}
+function takeClients(d) {
+  clients = (d && d.clients) || [];
+  if (d && d.command) setText($('stdioSnippet'), JSON.stringify({ mcpServers: { deskuse: { command: d.command, args: d.args } } }, null, 2));
+  renderClients();
+}
+function renderClients() {
+  show($('localClients'), clients.length > 0);
+  syncList($('clientList'), clients, (c) => c.id, (c) => JSON.stringify([c.state, c.command, clientErrors.get(c.id), clientsNew.has(c.id)]), clientRow);
+}
+function clientRow(c) {
+  const li = el('li');
+  li.dataset.state = c.state;
+  const mark = el('span', 'kind-ico');
+  mark.appendChild(icon(c.state === 'added' ? 'i-check' : 'i-terminal'));
+  const text = el('span', 'grant-text');
+  const state = { not_added: t('web.clients.none'), added: t(clientsNew.has(c.id) ? 'web.clients.restart' : 'web.clients.added'), other: t('web.clients.other', { command: visible(c.command || '') }), unreadable: t('web.clients.unreadable') }[c.state] || '';
+  const about = el('span', 'small muted', clientErrors.get(c.id) || state);
+  about.title = c.file || '';
+  text.append(el('b', '', c.name), about);
+  li.append(mark, text);
+  const act = (label, remove, primary) => { const b = button('btn btn--sm' + (primary ? ' btn--primary' : ''), label, () => connectClient(c, remove, b)); b.setAttribute('aria-label', label + ' · ' + c.name); li.appendChild(b); };
+  if (c.state === 'not_added') act(t('web.clients.add'), false, true);
+  if (c.state === 'other') act(t('web.clients.use_this'), false, true);
+  if (c.state === 'added') act(t('web.clients.remove'), true, false);
+  return li;
+}
+async function connectClient(c, remove, btn) {
+  const d = await post('/api/local/clients/connect', { id: c.id, remove: remove }, btn);
+  if (!d) return;
+  if (d.error) clientErrors.set(c.id, String(d.error)); else clientErrors.delete(c.id);
+  if (remove || d.error) clientsNew.delete(c.id); else clientsNew.add(c.id);
+  takeClients(d);
+}
+
 function selectTab(tab, focus) {
   for (const item of document.querySelectorAll('.tabs [role="tab"]')) {
     const on = item === tab;

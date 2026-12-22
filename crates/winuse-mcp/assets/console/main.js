@@ -34,7 +34,7 @@ function onView(changed) {
     if (view === 'live') { shownFrame = null; renderPicture(); renderStrip(); renderTimeline(); renderAsk(); }
     if (view === 'approvals') { renderApprovalsView(); refreshGrants(); }
     if (view === 'recipes') { renderRecipes(); loadRecipes(); }
-    if (view === 'connect') renderConnect();
+    if (view === 'connect') { renderConnect(); loadClients(); }
     if (view === 'diagnostics') { renderDiagnostics(); loadDiagnostics(); }
     if (view === 'settings') { renderSettings(); renderSetNav(); }
     if (view === 'activity') renderActivity();
@@ -129,6 +129,7 @@ I18N.onChange(() => {
     renderSetNav();
     renderGrants();
     renderRecipes();
+    renderClients();
     if (openEntry) renderDrawer();
   } else {
     renderNow();

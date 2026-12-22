@@ -2980,7 +2980,7 @@ fn matches_builtin_l4_destructive(text: &str) -> Option<&'static str> {
                 "Catastrophic recursive force deletion (rm -rf) is strictly forbidden.",
             ),
             (
-                Regex::new(r"(?i)/api/local/(?:control|approvals|pairing|autostart|tunnel|status|latest-frame|events|frames|actions|settings|diagnostics|grants|recipes)\b").unwrap(),
+                Regex::new(r"(?i)/api/local/(?:control|approvals|pairing|autostart|tunnel|status|latest-frame|events|frames|actions|settings|diagnostics|grants|recipes|clients)\b").unwrap(),
                 "Accessing the local WinUse control plane API from shell/scripts is strictly forbidden.",
             ),
             (

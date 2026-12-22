@@ -24,7 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Claude Desktop, Codex, Cursor, VS Code with GitHub Copilot, Gemini CLI,
   Antigravity and Cline. Without a name it lists what is there. Only its own
   entry in the file of the client changes, a copy from before stays next to it,
-  and `--remove` takes the entry out again.
+  and `--remove` takes the entry out again. The Connect view of the console has
+  a button for each of them.
 - The console has a view for the recipes: what the AI has kept, step by step,
   with the file word by word. A person can fill in the values and run one
   without an AI, and delete it (`/api/local/recipes`).

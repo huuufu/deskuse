@@ -312,6 +312,12 @@ try { if (sessionStorage.getItem('winuse_console_token')) document.documentEleme
         </div>
         <div class="panel" role="tabpanel" id="panelLocal" aria-labelledby="tabLocal" tabindex="0" hidden>
           <p class="panel-intro" data-i18n="web.guide.local.intro"></p>
+          <div id="localClients" hidden>
+            <h3 class="kv-label" data-i18n="web.clients.title"></h3>
+            <ul id="clientList" class="client-list"></ul>
+            <p class="small muted" data-i18n="web.clients.note"></p>
+            <h3 class="kv-label" data-i18n="web.clients.by_hand"></h3>
+          </div>
           <ol class="guide-steps">
             <li data-i18n-html="web.guide.local.step1"></li>
             <li data-i18n-html="web.guide.local.step2"></li>

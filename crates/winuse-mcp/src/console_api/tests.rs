@@ -24,6 +24,7 @@ use winuse_security::{ApprovalBroker, OAuthServer, PolicyEngine};
 use winuse_sys::ShellManager;
 
 use super::{events, ConsoleContext, LockedBy, SettingsStore};
+use crate::clients::{Places, Start};
 use crate::http_server::{local_routes, serve_http_listener_with_shutdown, HttpAppState};
 use crate::protocol::McpDispatcher;
 use crate::tools::ToolRegistry;
@@ -88,6 +89,18 @@ impl Rig {
             Arc::clone(&runtime),
         );
         let settings = settings(SettingsStore::new(&cfg), &runtime);
+        // An AI client on a PC that does not exist.
+        let home = dir.join("home");
+        std::fs::create_dir_all(home.join(".cursor")).unwrap();
+        let places = Places {
+            home,
+            roaming: dir.join("roaming"),
+            ..Places::default()
+        };
+        let start = Start {
+            command: r"C:\deskuse-under-test.exe".into(),
+            args: vec!["serve".into(), "--stdio".into()],
+        };
         let st = Arc::new(HttpAppState {
             cfg,
             runtime: Arc::clone(&runtime),
@@ -97,7 +110,7 @@ impl Rig {
             dispatcher: McpDispatcher::new(tools),
             sessions: DashMap::new(),
             tunnel: None,
-            console: ConsoleContext::new(settings),
+            console: ConsoleContext::new(settings).with_clients(places, start),
         });
         let stop = Arc::new(Notify::new());
         let stopped = Arc::clone(&stop);
@@ -775,6 +788,63 @@ async fn a_picture_is_served_by_its_id_as_long_as_it_is_kept() {
         let res = rig.get(&format!("/api/local/frames/{gone}")).await;
         assert_eq!(res.status(), StatusCode::NOT_FOUND, "{gone}");
     }
+}
+
+/// The first step of most people: a file they have never heard of. The console writes it, for a
+/// person only, and only in the folders it was given.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_client_on_this_pc_is_connected_with_a_click() {
+    let rig = Rig::start().await;
+    let all = rig.json("/api/local/clients").await;
+    assert!(!all["clients"].as_array().unwrap().is_empty(), "{all}");
+    let cursor = |all: &Value| {
+        let clients = all["clients"].as_array().unwrap().iter();
+        let found = clients.clone().find(|c| c["id"] == "cursor").unwrap();
+        found["state"].clone()
+    };
+    assert_eq!(cursor(&all), "not_added");
+    let ask = |body: Value| {
+        let connect = rig.page(Method::POST, "/api/local/clients/connect");
+        connect.json(&body).send()
+    };
+    let done: Value = ask(json!({"id": "cursor"}))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        (&done["error"], cursor(&done)),
+        (&json!(null), json!("added"))
+    );
+    let file = rig.dir.join(r"home\.cursor\mcp.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("deskuse-under-test.exe"), "{text}");
+    // A file that cannot be read stays as it is, and the page is told why.
+    std::fs::write(&file, "{ // mine\n}").unwrap();
+    let done: Value = ask(json!({"id": "cursor"}))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        done["error"].as_str().unwrap().contains("by hand"),
+        "{done}"
+    );
+    assert_eq!(cursor(&done), "unreadable");
+    let unknown = ask(json!({"id": "notepad"})).await.unwrap();
+    assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+
+    let bearer = rig.st.cfg.auth.local_bearer_token.clone();
+    let foreign = rig
+        .client
+        .post(format!("{}/api/local/clients/connect", rig.base));
+    let foreign = foreign.bearer_auth(bearer).json(&json!({"id": "cursor"}));
+    assert_eq!(
+        foreign.send().await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
 }
 
 /// What the AI has kept can be run by the person, without an AI, and it goes the way of any

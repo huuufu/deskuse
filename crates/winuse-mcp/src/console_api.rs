@@ -24,6 +24,7 @@ use crate::http_server::{
     OptionalPeer,
 };
 
+use crate::clients::{found, Client, Places, Start};
 use settings::{Answer, Changes, Refusal};
 
 mod diagnostics;
@@ -41,6 +42,8 @@ const ACTIONS_MAX: usize = 200;
 /// What the console needs of the server besides the parts it shares with the MCP endpoint.
 pub struct ConsoleContext {
     settings: Arc<SettingsStore>,
+    /// See `with_clients`.
+    clients: Option<(Places, Start)>,
     /// True once the server shuts down.
     closing: watch::Sender<bool>,
 }
@@ -49,8 +52,16 @@ impl ConsoleContext {
     pub fn new(settings: impl Into<Arc<SettingsStore>>) -> Self {
         Self {
             settings: settings.into(),
+            clients: None,
             closing: watch::Sender::new(false),
         }
+    }
+
+    /// Where the AI clients of this PC keep their servers, and what they are to start. Without
+    /// it the console offers none: no test and no demonstration changes the files of a person.
+    pub fn with_clients(mut self, places: Places, start: Start) -> Self {
+        self.clients = Some((places, start));
+        self
     }
 
     pub fn settings(&self) -> &SettingsStore {
@@ -104,6 +115,8 @@ pub(crate) fn routes() -> LocalRoutes {
         .route("/api/local/diagnostics", get(h_diagnostics))
         .route("/api/local/grants", get(h_grants))
         .route("/api/local/grants/revoke", post(h_revoke_grants))
+        .route("/api/local/clients", get(h_clients))
+        .route("/api/local/clients/connect", post(h_connect_client))
         .route("/api/local/recipes", get(h_recipes))
         .route("/api/local/recipes/run", post(h_run_recipe))
         .route("/api/local/recipes/delete", post(h_delete_recipe))
@@ -320,4 +333,68 @@ async fn h_delete_recipe(
     ensure_local_console_access(&headers, peer, &st, LocalAccessLevel::HumanControlOnly)?;
     let ok = st.dispatcher.tools().recipes().delete(&req.name);
     Ok(Json(json!({ "ok": ok })))
+}
+
+/// The AI clients on this PC, whether they know DeskUse, and what goes into their files.
+fn clients_of(context: &ConsoleContext) -> Value {
+    match &context.clients {
+        Some((places, start)) => json!({
+            "command": start.command,
+            "args": start.args,
+            "clients": found(places, start)
+        }),
+        None => json!({ "clients": [] }),
+    }
+}
+
+async fn h_clients(
+    State(st): State<Arc<HttpAppState>>,
+    OptionalPeer(peer): OptionalPeer,
+    headers: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
+    ensure_local_console_access(&headers, peer, &st, LocalAccessLevel::AuthenticatedRead)?;
+    let clients = tokio::task::spawn_blocking(move || clients_of(&st.console)).await;
+    clients
+        .map(Json)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+#[derive(Deserialize)]
+struct ConnectReq {
+    id: String,
+    /// Take DeskUse out again.
+    #[serde(default)]
+    remove: bool,
+}
+
+/// Writes DeskUse into the configuration of an AI client, which starts programs with it. So
+/// only a person can ask for it.
+async fn h_connect_client(
+    State(st): State<Arc<HttpAppState>>,
+    OptionalPeer(peer): OptionalPeer,
+    headers: HeaderMap,
+    Json(req): Json<ConnectReq>,
+) -> Result<Json<Value>, StatusCode> {
+    ensure_local_console_access(&headers, peer, &st, LocalAccessLevel::HumanControlOnly)?;
+    if refused_after_own_input(&st, "to change an AI client") {
+        return Ok(Json(json!({ "ok": false, "refused": "own_input" })));
+    }
+    let client = Client::by_id(&req.id).ok_or(StatusCode::NOT_FOUND)?;
+    let answer = tokio::task::spawn_blocking(move || {
+        let (places, start) = st.console.clients.as_ref()?;
+        let done = match req.remove {
+            true => client.disconnect(places, start),
+            false => client.connect(places, start),
+        };
+        let why = done.err().map(|why| format!("{why:#}"));
+        let mut answer = clients_of(&st.console);
+        // The page shows the reason itself.
+        answer["ok"] = json!(true);
+        answer["error"] = json!(why);
+        Some(answer)
+    });
+    let answer = answer
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    answer.map(Json).ok_or(StatusCode::NOT_FOUND)
 }

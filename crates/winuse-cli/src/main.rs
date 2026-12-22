@@ -16,6 +16,7 @@ use winuse_common::{
     TunnelMode, TunnelStateSnapshot, UiMessage, LANG_AUTO, LANG_ENV_VAR, LEGACY_LANG_ENV_VAR,
 };
 use winuse_isolation::IsolationManager;
+use winuse_mcp::clients::{Places, Start};
 use winuse_mcp::{
     bind_http_listener, detect_tailscale_dns_name, is_system_tailscale_running,
     resolve_cloudflared_exe, resolve_tailscale_exe, resolve_tsnet_exe, run_guest_agent_server,
@@ -278,6 +279,15 @@ fn console_settings(
             });
     }
     settings.applied_with(move |guards| apply_live_settings(&runtime, guards))
+}
+
+/// The console, with the AI clients of this PC: it can put this program into their files.
+fn console_of(settings: Arc<SettingsStore>, config: Option<&std::path::Path>) -> ConsoleContext {
+    let console = ConsoleContext::new(settings);
+    match (Places::of_this_person(), Start::this_program(config)) {
+        (Some(places), Ok(start)) => console.with_clients(places, start),
+        _ => console,
+    }
 }
 
 fn custom_config_mutex_scope(
@@ -618,7 +628,7 @@ async fn main() -> Result<()> {
                 dispatcher,
                 sessions: DashMap::new(),
                 tunnel: Some(Arc::clone(&tunnel_mgr)),
-                console: ConsoleContext::new(settings),
+                console: console_of(settings, cli.config.as_deref()),
             });
 
             let http_shutdown = Arc::new(tokio::sync::Notify::new());
