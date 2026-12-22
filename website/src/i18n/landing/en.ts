@@ -23,8 +23,8 @@ export default ({ name, binary, license }: LandingContext): Landing => ({
 		smallPrintLink: 'What to expect',
 	},
 	demo: {
-		alt: 'Real Windows 11 screen recording of DeskUse: OAuth 2.1 PKCE pairing, UIA Set-of-Mark observation, typing and cursorless saving in a native Notes app, native Windows approval dialog blocking Delete File, and emergency stop.',
-		caption: 'Real Windows 11 recording (1080p): OAuth 2.1 PKCE pairing → UIA Set-of-Mark `observe` → `type` & cursorless UIA `click` → high-risk `Delete File` blocked by the native Windows approval dialog → emergency stop.',
+		alt: 'Illustration. An AI client is asked to save a note. Two tool calls, observe and click 7, go over MCP to a window in which every control has a number; Save is number 7.',
+		caption: 'The AI sees the controls by number or by name, and DeskUse uses them.',
 		clientLabel: 'AI client',
 		prompt: 'Save this note as report.txt',
 		mcp: 'MCP',
@@ -34,7 +34,8 @@ export default ({ name, binary, license }: LandingContext): Landing => ({
 		save: 'Save',
 		cancel: 'Cancel',
 		captions: ['UIA + Set-of-Mark vision', 'Cursorless click & native approvals', 'Ctrl+Alt+F12 stops it'],
-		mediaAlt: `${name} real Windows 11 recording: OAuth 2.1 pairing, UIA Set-of-Mark observe, typing, cursorless save, high-risk approval block and emergency stop.`,
+		mediaAlt: 'Animation. A pointer with an amber light flies to a search field and types, exports the two invoices that are found, lets go when the person moves the mouse, goes on after Resume, and points at one of the invoices.',
+		mediaCaption: 'What you see while the AI works. Drawn by the overlay code of DeskUse over a sample application.',
 	},
 	works: {
 		label: 'Works with web, phone and local MCP clients',

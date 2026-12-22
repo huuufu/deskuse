@@ -114,16 +114,14 @@ and leaves them out of the sitemap and out of the hreflang sets of the translate
 
 ## Demo media on the landing page
 
-The hero shows an illustration (`src/components/landing/DemoMedia.astro`, the README hero redrawn in HTML and CSS
-so it can be translated and keeps 14 px text at every width) until a real capture exists.
-To replace it, put the file in `public/media/` and set one value in `site.config.mjs`:
+The hero shows the clip that `demoMedia` in `site.config.mjs` names, in `public/media/`, with one for each language.
+The clips are drawn, not recorded: `../assets/readme/src/live-demo/render.mjs` makes them together with the
+animations of the READMEs ([how](../assets/readme/README.md#the-film)). They play without sound in a loop, and stand
+still for people who have asked for less motion. The alt text and the line below are `demo.mediaAlt` and
+`demo.mediaCaption` in `src/i18n/landing/*.ts`.
 
-```js
-export const demoMedia = { src: 'media/demo.webp', poster: null, width: 1600, height: 1000 };
-```
-
-`.mp4` / `.webm` render as a muted, click-to-play video (set `poster` to a still image); anything else as an image.
-Update the alt text in `src/i18n/landing/*.ts` (`demo.mediaAlt`) to describe what the capture shows.
+With `src: null` the hero shows an illustration instead (`src/components/landing/DemoMedia.astro`, the README hero
+redrawn in HTML and CSS, so it can be translated and keeps 14 px text at every width).
 
 ## Social images
 

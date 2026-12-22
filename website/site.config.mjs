@@ -60,18 +60,26 @@ export const groups = [
 
 /**
  * Demo media on the landing page. `null` shows the built-in schematic illustration.
- * To use a real screenshot or clip, put the file in website/public/media/ and set `src`
- * to its path inside public/, e.g. 'media/demo.webp' or 'media/demo.mp4'.
- * (.mp4/.webm render as a muted, click-to-play <video>; anything else as an <img>.)
- * `poster` is the still frame for a video; `width`/`height` are the intrinsic pixel size.
+ * `src` is the path of a picture or clip inside website/public/, e.g. 'media/demo.mp4'. An .mp4
+ * or .webm is a <video> that plays without sound and starts again at its end, and stands still
+ * for people who have asked for less motion; anything else is an <img>. `poster` is the still
+ * picture of a video; `width` and `height` are its size in pixels. A language can have files of
+ * its own in `translated`.
+ *
+ * The clips are drawn, not recorded: ../assets/readme/src/live-demo/render.mjs makes them.
  */
 export const demoMedia = {
 	/** @type {string | null} */
 	src: 'media/demo.mp4',
 	/** @type {string | null} */
-	poster: 'media/demo-poster.png',
-	width: 1920,
-	height: 1080,
+	poster: 'media/demo-poster.webp',
+	width: 1664,
+	height: 1040,
+	/** @type {Record<string, { src: string, poster: string }>} */
+	translated: {
+		'zh-cn': { src: 'media/demo-zh-CN.mp4', poster: 'media/demo-poster-zh-CN.webp' },
+		ja: { src: 'media/demo-ja.mp4', poster: 'media/demo-poster-ja.webp' },
+	},
 };
 
 // ---------------------------------------------------------------------------------------------

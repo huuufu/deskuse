@@ -24,8 +24,8 @@ export default ({ name, binary, license }: LandingContext): Landing => ({
 		smallPrintLink: '実行時に表示される内容',
 	},
 	demo: {
-		alt: 'Windows 11 での 1080p 実機録画：DeskUse による OAuth 2.1 PKCE ペアリング、UIA + Set-of-Mark 観測、テキスト入力とカーソルを奪わない保存、高リスクな Delete File ボタンの Windows ネイティブ承認ダイアログによるブロック、緊急停止の様子。',
-		caption: 'Windows 11 実機録画（1080p）：OAuth 2.1 PKCE ペアリング → UIA + Set-of-Mark `observe` → 入力とカーソルレス `click` 保存 → 高リスクな `Delete File` を Windows ネイティブ承認ダイアログでブロック → 緊急停止。',
+		alt: 'イラスト。AI クライアントがメモの保存を頼まれます。observe と click 7 の 2 回のツール呼び出しが MCP を通ってウィンドウに届きます。すべてのコントロールに番号があり、「保存」は 7 番です。',
+		caption: 'AI は番号か名前でコントロールを見分け、DeskUse が操作します。',
 		clientLabel: 'AI クライアント',
 		prompt: 'このノートを report.txt として保存して',
 		mcp: 'MCP',
@@ -35,7 +35,8 @@ export default ({ name, binary, license }: LandingContext): Landing => ({
 		save: '保存',
 		cancel: 'キャンセル',
 		captions: ['UIA + 番号マーク認識', 'カーソルレス操作とネイティブ承認', 'Ctrl+Alt+F12 で緊急停止'],
-		mediaAlt: `${name} の Windows 11 実機録画：OAuth 2.1 ペアリング、Set-of-Mark 観測、入力・保存、高リスク承認ブロック、緊急停止。`,
+		mediaAlt: 'アニメーション：琥珀色の光をまとったポインターが検索欄へ飛んで入力し、見つかった 2 件の請求書を書き出します。人がマウスを動かすと手を離し、「再開」のあと続きを行い、請求書の 1 件を指し示します。',
+		mediaCaption: 'AI の作業中に見える画面。DeskUse のオーバーレイのコードで描いたもので、アプリは見本です。',
 	},
 	works: {
 		label: 'Web・スマホ・ローカルの MCP クライアントに対応',

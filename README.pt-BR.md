@@ -31,8 +31,8 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/demo.gif" width="830" alt="Gravação de tela do DeskUse no Windows 11. Os passos estão descritos abaixo.">
-  <br><sub><b>Gravação real no Windows 11 da versão 2.0.0 (não é uma montagem):</b> pareamento OAuth 2.1 PKCE &rarr; <code>observe</code> UIA + Set-of-Mark &rarr; <code>type</code> e <code>click</code> UIA sem mover o cursor &rarr; <code>Delete File</code>, de alto risco, bloqueado pelo diálogo de aprovação nativo do Windows &rarr; parada de emergência.</sub>
+  <img src="assets/readme/demo.webp" width="830" alt="Animação. Um ponteiro com uma luz âmbar voa até um campo de busca e digita, exporta as duas faturas encontradas, solta o controle quando a pessoa move o mouse, continua depois de Resume e aponta para uma das faturas.">
+  <br><sub><b>O que você vê enquanto a IA trabalha.</b> Ela encontra o campo, digita, exporta o resultado, solta o controle assim que você toca no mouse e continua quando você clica em <b>Resume</b>. Desenhado pelo código da sobreposição do DeskUse; o aplicativo é um exemplo.</sub>
 </p>
 
 <p align="center">

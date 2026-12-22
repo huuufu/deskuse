@@ -27,8 +27,8 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/demo.gif" width="830" alt="Windows 11 で DeskUse を動かした画面録画。手順は下に記載しています。">
-  <br><sub><b>バージョン 2.0.0 の Windows 11 実機録画（モックではありません）：</b>OAuth 2.1 PKCE ペアリング &rarr; UIA + Set-of-Mark <code>observe</code> &rarr; <code>type</code> とカーソルレス UIA <code>click</code> &rarr; 高リスクな <code>Delete File</code> を Windows ネイティブ承認ダイアログでブロック &rarr; 緊急停止。</sub>
+  <img src="assets/readme/demo-ja.webp" width="830" alt="アニメーション：琥珀色の光をまとったポインターが検索欄へ飛んで入力し、見つかった 2 件の請求書を書き出します。人がマウスを動かすと手を離し、「再開」のあと続きを行い、請求書の 1 件を指し示します。">
+  <br><sub><b>AI の作業中に見える画面。</b>入力欄を見つけて入力し、結果を書き出します。マウスに触れるとすぐに手を離し、「再開」を押すと続きを行います。DeskUse のオーバーレイのコードで描いたもので、アプリは見本です。</sub>
 </p>
 
 <p align="center">

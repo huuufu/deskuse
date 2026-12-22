@@ -32,8 +32,8 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/demo.gif" width="830" alt="Windows 11에서 DeskUse를 녹화한 화면. 각 단계는 아래에 설명되어 있습니다.">
-  <br><sub><b>버전 2.0.0의 Windows 11 실제 녹화(목업 아님):</b> OAuth 2.1 PKCE 페어링 &rarr; UIA + Set-of-Mark <code>observe</code> &rarr; <code>type</code>과 커서리스 UIA <code>click</code> &rarr; 네이티브 Windows 승인 대화상자로 고위험 <code>Delete File</code> 차단 &rarr; 비상 정지.</sub>
+  <img src="assets/readme/demo.webp" width="830" alt="애니메이션: 호박색 빛을 두른 포인터가 검색란으로 날아가 입력하고, 찾은 송장 두 건을 내보냅니다. 사람이 마우스를 움직이면 손을 떼고, Resume을 누르면 이어서 하며, 송장 하나를 가리킵니다.">
+  <br><sub><b>AI가 일하는 동안 보이는 화면.</b> 입력란을 찾아 입력하고 결과를 내보냅니다. 마우스에 손을 대는 순간 손을 떼고, <b>Resume</b>을 누르면 이어서 합니다. DeskUse의 오버레이 코드로 그린 것이며, 앱은 예시입니다.</sub>
 </p>
 
 <p align="center">

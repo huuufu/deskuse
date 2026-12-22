@@ -27,8 +27,8 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/demo.gif" width="830" alt="DeskUse 在 Windows 11 上的录屏。各步骤见下方说明。">
-  <br><sub><b>Windows 11 真机录屏，版本 2.0.0（非模拟图）：</b>OAuth 2.1 PKCE 配对 &rarr; UIA + Set-of-Mark <code>observe</code> &rarr; <code>type</code> 与无光标 UIA <code>click</code> &rarr; 原生 Windows 审批弹窗拦截高风险 <code>Delete File</code> &rarr; 紧急停止。</sub>
+  <img src="assets/readme/demo-zh-CN.webp" width="830" alt="动画：带琥珀色光晕的指针飞到搜索框并输入，导出找到的两张发票；有人移动鼠标时它停手，点“恢复”后继续，并指出其中一张发票。">
+  <br><sub><b>AI 工作时你看到的画面。</b>它找到输入框、输入、导出结果；你一碰鼠标它就停手，你点“恢复”它再继续。画面由 DeskUse 自己的浮层代码绘制，应用是示例。</sub>
 </p>
 
 <p align="center">

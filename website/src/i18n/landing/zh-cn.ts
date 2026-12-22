@@ -24,8 +24,8 @@ export default ({ name, binary, license }: LandingContext): Landing => ({
 		smallPrintLink: '运行时会看到什么',
 	},
 	demo: {
-		alt: 'Windows 11 真机 1080p 录屏：DeskUse 完成 OAuth 2.1 PKCE 配对、UIA + Set-of-Mark 识别、自动输入与无光标保存、原生审批弹窗拦截高风险 Delete File 按钮，以及紧急停止拦截。',
-		caption: 'Windows 11 真机实录（1080p）：OAuth 2.1 PKCE 配对 → UIA + Set-of-Mark `observe` → 自动输入与无光标 `click` 保存 → 原生 Windows 审批弹窗拦截高风险 `Delete File` → 紧急停止拦截。',
+		alt: '示意图。用户让 AI 客户端保存一份笔记。observe 和 click 7 两次工具调用经由 MCP 到达一个窗口，窗口里每个控件都有编号，“保存”是 7 号。',
+		caption: 'AI 按编号或名称认出控件，由 DeskUse 来操作。',
 		clientLabel: 'AI 客户端',
 		prompt: '把这篇笔记另存为 report.txt',
 		mcp: 'MCP',
@@ -35,7 +35,8 @@ export default ({ name, binary, license }: LandingContext): Landing => ({
 		save: '保存',
 		cancel: '取消',
 		captions: ['UIA + 编号视觉识别', '无光标操作与原生审批', '按 Ctrl+Alt+F12 急停'],
-		mediaAlt: `${name} 在 Windows 11 上的真实运行录屏：OAuth 2.1 配对、Set-of-Mark 识别、输入与保存、高风险审批拦截和紧急停止。`,
+		mediaAlt: '动画：带琥珀色光晕的指针飞到搜索框并输入，导出找到的两张发票；有人移动鼠标时它停手，点“恢复”后继续，并指出其中一张发票。',
+		mediaCaption: 'AI 工作时你看到的画面。由 DeskUse 自己的浮层代码绘制，应用是示例。',
 	},
 	works: {
 		label: '同时支持网页端、手机端与本机 MCP 客户端',

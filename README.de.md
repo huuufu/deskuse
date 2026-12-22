@@ -31,8 +31,8 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/demo.gif" width="830" alt="Bildschirmaufnahme von DeskUse unter Windows 11. Die Schritte sind darunter beschrieben.">
-  <br><sub><b>Echte Windows-11-Aufzeichnung von Version 2.0.0 (kein Mockup):</b> OAuth 2.1 PKCE-Kopplung &rarr; UIA + Set-of-Mark <code>observe</code> &rarr; <code>type</code> und UIA-<code>click</code> ohne Mausbewegung &rarr; risikoreiches <code>Delete File</code> vom nativen Windows-Freigabedialog blockiert &rarr; Not-Stopp.</sub>
+  <img src="assets/readme/demo.webp" width="830" alt="Animation. Ein Zeiger mit bernsteinfarbenem Licht fliegt zu einem Suchfeld und tippt, exportiert die zwei gefundenen Rechnungen, lässt los, als die Person die Maus bewegt, macht nach Resume weiter und zeigt auf eine der Rechnungen.">
+  <br><sub><b>Was Sie sehen, während die KI arbeitet.</b> Sie findet das Feld, tippt, exportiert das Ergebnis, lässt los, sobald Sie die Maus berühren, und macht weiter, wenn Sie auf <b>Resume</b> klicken. Gezeichnet vom Overlay-Code von DeskUse; die Anwendung ist ein Beispiel.</sub>
 </p>
 
 <p align="center">

@@ -1,13 +1,38 @@
 # README images
 
-The five images the top-level `README.md` shows through `<picture>`, each in a dark and a light variant: two
-illustrations and three real captures.
+The film at the top of the READMEs, and the five images that the top-level `README.md` shows through `<picture>`,
+each in a dark and a light variant: two illustrations and three real captures.
 
+- **Film** (`demo.webp`, `demo-zh-CN.webp`, `demo-ja.webp`): the live overlay over a sample application. See
+  [The film](#the-film).
 - **Illustrations** (`hero-*`, `how-it-works-*`): drawings, not screenshots. The chat panel, the "Notes" window
   and its "Save as" dialog are invented, schematic content. The sections from "Files" to "Translations" are
   about them.
 - **Real captures** (`console-*`, `console-approval-*`, `consent-*`): screenshots of the product's own pages
   with staged data. See [Real captures](#real-captures) at the end, including the rule for captions.
+
+## The film
+
+A 12-second loop, 1280 x 800, 30 frames per second, about 0.6 MB for each language. The Chinese and the Japanese
+README have their own, all others show the English one, because the program speaks English to them. The website has
+the same film as video (`website/public/media/`).
+
+It is drawn, not recorded, so it can be made again after every change of the overlay, and nobody's desktop is in it:
+
+1. `src/live-demo/app.html` is the sample application, "Ledger", with invented customers and amounts.
+   `src/live-demo/render.mjs` shows it in a browser in every state of the film and takes a picture of each.
+2. The example `live_demo` of the crate `winuse-win32` plays the story: it gives the overlay the same cues that the
+   tools send, lets the code that draws on the desktop draw over those pictures, and adds the person's arrow.
+3. `ffmpeg` makes the animations for the READMEs, the videos for the website, and a still picture for each of them.
+
+```
+npm install playwright-core            # in any folder outside the repository
+node <repo>/assets/readme/src/live-demo/render.mjs [en] [zh-CN] [ja]
+```
+
+It needs cargo, `ffmpeg` with libwebp and libx264, and Microsoft Edge (`FFMPEG` and `DEMO_BROWSER` name others).
+**Rule for captions:** wherever the film is used, say that it is drawn by the overlay code of DeskUse over a sample
+application. It is not a recording.
 
 ## Files
 

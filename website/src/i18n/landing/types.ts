@@ -64,8 +64,10 @@ export interface Landing {
 		cancel: string;
 		/** Three captions: sees, acts, stop. */
 		captions: [string, string, string];
-		/** Alt text used when a real image or video replaces the illustration. */
+		/** For the picture or clip that takes the place of the illustration: what it shows, and the
+		 * line below it. */
 		mediaAlt: string;
+		mediaCaption: string;
 	};
 	works: {
 		label: string;

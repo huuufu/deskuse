@@ -13,18 +13,19 @@
  *   - no text smaller than 14 px. That is why this is HTML and CSS, not a scaled SVG: the words keep
  *     their size at every width, and the layout reflows on phones.
  *
- * Set `demoMedia.src` to a file in public/ to show a real screenshot (<img>) or clip (<video>)
- * instead. Nothing else has to change.
+ * Set `demoMedia.src` to a file in public/ to show a picture (<img>) or clip (<video>) instead.
+ * Nothing else has to change.
  */
 import { demoMedia, path as sitePath } from '../../../site.config.mjs';
 import { rich, type Landing } from '../../i18n/landing';
 
 interface Props {
 	t: Landing['demo'];
+	locale: string;
 }
-const { t } = Astro.props;
+const { t, locale } = Astro.props;
 
-const src = demoMedia.src;
+const { src, poster } = demoMedia.translated[locale] ?? demoMedia;
 const isVideo = !!src && /\.(mp4|webm)$/i.test(src);
 const videoType = src?.toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/mp4';
 ---
@@ -34,11 +35,14 @@ const videoType = src?.toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/m
 		<figure class="gwu-demo gwu-demo--media">
 			{isVideo ? (
 				<video
+					data-demo
+					autoplay
 					controls
+					loop
 					muted
 					playsinline
-					preload="none"
-					poster={demoMedia.poster ? sitePath(demoMedia.poster) : undefined}
+					preload="metadata"
+					poster={poster ? sitePath(poster) : undefined}
 					width={demoMedia.width}
 					height={demoMedia.height}
 					aria-label={t.mediaAlt}
@@ -55,6 +59,7 @@ const videoType = src?.toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/m
 					decoding="async"
 				/>
 			)}
+			<figcaption set:html={rich(t.mediaCaption)} />
 		</figure>
 	) : (
 		<figure class="gwu-demo">
@@ -163,6 +168,23 @@ const videoType = src?.toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/m
 		</figure>
 	)
 }
+
+<script>
+	// Something that moves by itself is not for everybody.
+	const still = matchMedia('(prefers-reduced-motion: reduce)');
+	for (const video of document.querySelectorAll<HTMLVideoElement>('video[data-demo]')) {
+		const follow = () => {
+			if (still.matches) {
+				video.autoplay = false;
+				video.pause();
+				video.currentTime = 0;
+				video.load();
+			}
+		};
+		still.addEventListener('change', follow);
+		follow();
+	}
+</script>
 
 <style>
 	.gwu-demo {

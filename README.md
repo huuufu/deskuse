@@ -27,8 +27,8 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/demo.gif" width="830" alt="Screen recording of DeskUse on Windows 11. The steps are described below.">
-  <br><sub><b>Real Windows 11 recording of version 2.0.0 (not a mockup):</b> OAuth 2.1 PKCE pairing &rarr; UIA + Set-of-Mark <code>observe</code> &rarr; <code>type</code> &amp; cursorless UIA <code>click</code> &rarr; high-risk <code>Delete File</code> blocked by native Windows approval dialog &rarr; emergency stop.</sub>
+  <img src="assets/readme/demo.webp" width="830" alt="Animation. A pointer with an amber light flies to a search field and types, exports the two invoices that are found, lets go when the person moves the mouse, goes on after Resume, and points at one of the invoices.">
+  <br><sub><b>What you see while the AI works.</b> It finds the field, types, exports the result, lets go the moment you touch the mouse, and goes on when you say so. Drawn by the overlay code of DeskUse; the application is a sample.</sub>
 </p>
 
 <p align="center">

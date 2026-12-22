@@ -31,8 +31,8 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/demo.gif" width="830" alt="DeskUse 在 Windows 11 上的螢幕錄影。各步驟說明於下方。">
-  <br><sub><b>Windows 11 實機錄影，版本 2.0.0（非模擬畫面）：</b>OAuth 2.1 PKCE 配對 &rarr; UIA + Set-of-Mark <code>observe</code> &rarr; <code>type</code> 與無游標 UIA <code>click</code> &rarr; 原生 Windows 核准對話框攔截高風險 <code>Delete File</code> &rarr; 緊急停止。</sub>
+  <img src="assets/readme/demo.webp" width="830" alt="動畫：帶琥珀色光暈的指標飛到搜尋欄並輸入，匯出找到的兩張發票；有人移動滑鼠時它停手，按下 Resume 後繼續，並指出其中一張發票。">
+  <br><sub><b>AI 工作時你看到的畫面。</b>它找到輸入欄、輸入、匯出結果；你一碰滑鼠它就停手，你按 <b>Resume</b> 它再繼續。畫面由 DeskUse 自己的浮層程式碼繪製，應用程式是範例。</sub>
 </p>
 
 <p align="center">
