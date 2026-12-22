@@ -3,6 +3,8 @@
 //! The screen says when it is worth looking again: a check follows the next change, and
 //! without one it comes a few times per second.
 
+use std::time::SystemTime;
+
 use super::desktop::Done;
 use super::find::Wanted;
 use super::*;
@@ -32,6 +34,11 @@ enum Goal {
         wanted: Wanted,
         gone: bool,
     },
+    /// A file is there and complete, or gone. The name may contain `*`.
+    File {
+        path: PathBuf,
+        gone: bool,
+    },
     /// Something on the screen looks different.
     Change,
     /// Nothing on the screen has changed for this long.
@@ -55,6 +62,15 @@ impl Goal {
                 title: title.to_string(),
                 gone,
             });
+        }
+        if let Some(path) = args.get("path").and_then(Value::as_str) {
+            let path = PathBuf::from(path.trim());
+            if !path.is_absolute() || path.file_name().is_none() {
+                return Err(WinUseError::InvalidParams(
+                    "'path' must be the absolute path of a file; its name may contain *".into(),
+                ));
+            }
+            return Ok(Self::File { path, gone });
         }
         match args.get("until").and_then(Value::as_str) {
             None => Ok(Self::Time(ms.unwrap_or(800).clamp(50, SLEEP_MAX_MS))),
@@ -80,6 +96,10 @@ impl Goal {
                 gone: false,
             } => format!("nothing says {}", wanted.describe()),
             Self::Control { wanted, gone: true } => format!("{} is still there", wanted.describe()),
+            Self::File { path, gone: false } => {
+                format!("there is no complete file '{}'", path.display())
+            }
+            Self::File { path, gone: true } => format!("'{}' is still there", path.display()),
             Self::Change => "nothing changed on the screen".into(),
             Self::Rest(ms) => format!("the screen was never still for {ms} ms"),
         }
@@ -99,7 +119,7 @@ impl ToolRegistry {
             .clamp(*TIMEOUT_MS.start(), *TIMEOUT_MS.end());
         let until = started + Duration::from_millis(timeout);
         let window = match &goal {
-            Goal::Time(_) | Goal::Window { .. } => None,
+            Goal::Time(_) | Goal::Window { .. } | Goal::File { .. } => None,
             _ => self.window_of_call(args).await?,
         };
         let hwnd = window.as_ref().map(|w| w.hwnd);
@@ -114,6 +134,7 @@ impl ToolRegistry {
                 let found = self.check_until(&goal, window.as_ref(), until).await?;
                 (found.is_some(), found.unwrap_or(Value::Null))
             }
+            Goal::File { path, gone } => self.wait_for_file(path, *gone, until).await?,
             Goal::Change => {
                 self.before_action().await;
                 (self.next_look(window.as_ref(), until).await?, json!({}))
@@ -134,6 +155,8 @@ impl ToolRegistry {
         }
         let mut payload = json!({ "waited_ms": waited_ms });
         let for_something = !matches!(goal, Goal::Time(_));
+        // A file says nothing about the screen.
+        let shows = for_something && !matches!(goal, Goal::File { .. });
         if for_something {
             payload["matched"] = json!(true);
         }
@@ -146,8 +169,8 @@ impl ToolRegistry {
                 payload,
                 None,
                 hwnd,
-                for_something.then_some(Patience::BetweenSteps),
-                for_something,
+                shows.then_some(Patience::BetweenSteps),
+                shows,
             )
             .await;
         shown.done();
@@ -271,6 +294,54 @@ impl ToolRegistry {
         })
     }
 
+    /// Wait for a file, for example the end of a download or an export. It counts once nobody
+    /// writes to it any more and its size stays the same.
+    async fn wait_for_file(
+        &self,
+        path: &Path,
+        gone: bool,
+        until: Instant,
+    ) -> WinUseResult<(bool, Value)> {
+        ensure_enabled(self.cfg.system_tools.enable_filesystem, "filesystem")?;
+        let folder = path.parent().unwrap_or(path);
+        let what = format!("wait for file '{}'", path.display());
+        for place in [folder, path] {
+            let decision = self.policy.evaluate_fs_read(place);
+            self.enforce_policy(decision, "desktop_wait", &what, "wait for a file", None)
+                .await?;
+        }
+        // A download may have ended just before the call that waits for it.
+        let since = SystemTime::now() - Duration::from_secs(60);
+        let mut last: Option<(PathBuf, u64, u32)> = None;
+        loop {
+            self.runtime.ensure_can_act()?;
+            let pattern = path.to_path_buf();
+            let found = tokio::task::spawn_blocking(move || newest_file(&pattern, since, gone))
+                .await
+                .unwrap_or_default();
+            match found {
+                None if gone => return Ok((true, json!({}))),
+                Some((file, size, free)) if !gone => {
+                    let same = |(f, s, _): &(PathBuf, u64, u32)| *f == file && *s == size;
+                    let checks = last.take().filter(same).map_or(1, |(_, _, n)| n + 1);
+                    // An empty file is often one that a download is going to fill.
+                    let enough = if size == 0 { 8 } else { 2 };
+                    if free && checks >= enough {
+                        let about = json!({ "path": file.display().to_string(), "size": size });
+                        return Ok((true, about));
+                    }
+                    last = Some((file, size, checks));
+                }
+                _ => last = None,
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok((false, json!({})));
+            }
+            tokio::time::sleep(left.min(Duration::from_millis(250))).await;
+        }
+    }
+
     /// Wait until nothing has changed for `ms`.
     async fn wait_for_rest(
         &self,
@@ -295,9 +366,105 @@ impl ToolRegistry {
     }
 }
 
+/// The file that `path` names, its size, and whether nobody writes to it. A name with `*` can
+/// fit several: the newest one that was changed after `since` counts, or any if `any`.
+fn newest_file(path: &Path, since: SystemTime, any: bool) -> Option<(PathBuf, u64, bool)> {
+    let pattern = path.file_name()?.to_str()?.to_lowercase();
+    let (file, about) = if pattern.contains('*') {
+        std::fs::read_dir(path.parent()?)
+            .ok()?
+            .flatten()
+            .filter(|entry| {
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                // A download that is not finished has one of these behind its name.
+                let partial = [".crdownload", ".part", ".partial", ".tmp", ".download"];
+                fits(&pattern, &name) && !partial.iter().any(|end| name.ends_with(end))
+            })
+            .filter_map(|entry| Some((entry.path(), entry.metadata().ok()?)))
+            .filter(|(_, about)| about.is_file())
+            .filter(|(_, about)| any || about.modified().is_ok_and(|at| at >= since))
+            .max_by_key(|(_, about)| about.modified().ok())?
+    } else {
+        (path.to_path_buf(), std::fs::metadata(path).ok()?)
+    };
+    let free = {
+        use std::os::windows::fs::OpenOptionsExt;
+        const SHARE_READ: u32 = 1;
+        let mut open = std::fs::OpenOptions::new();
+        about.is_dir() || open.read(true).share_mode(SHARE_READ).open(&file).is_ok()
+    };
+    Some((file, about.len(), free))
+}
+
+/// Whether `name` fits `pattern`, in which `*` stands for anything.
+fn fits(pattern: &str, name: &str) -> bool {
+    let mut parts = pattern.split('*');
+    let first = parts.next().unwrap_or("");
+    let Some(mut rest) = name.strip_prefix(first) else {
+        return false;
+    };
+    let mut parts: Vec<&str> = parts.collect();
+    let Some(last) = parts.pop() else {
+        return rest.is_empty();
+    };
+    for part in parts {
+        match rest.find(part) {
+            Some(at) => rest = &rest[at + part.len()..],
+            None => return false,
+        }
+    }
+    rest.ends_with(last)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_star_stands_for_anything() {
+        for (pattern, name, does) in [
+            ("report*.pdf", "report-2026.pdf", true),
+            ("report*.pdf", "report.pdf", true),
+            ("report*.pdf", "report.pdf.crdownload", false),
+            ("*", "anything", true),
+            ("*.xlsx", ".xlsx", true),
+            ("a*b*c", "a-b-b-c", true),
+            ("a*b*c", "acb", false),
+            ("ab*b", "ab", false),
+            ("plain.txt", "plain.txt", true),
+            ("plain.txt", "plain.txt2", false),
+        ] {
+            assert_eq!(fits(pattern, name), does, "{pattern} {name}");
+        }
+    }
+
+    #[test]
+    fn the_newest_complete_file_is_found() {
+        let dir = std::env::temp_dir().join(format!("deskuse-wait-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let long_ago = SystemTime::now() - Duration::from_secs(3_600);
+        let find = |name: &str, since| newest_file(&dir.join(name), since, false);
+        assert_eq!(find("*.pdf", long_ago), None);
+        std::fs::write(dir.join("Report 1.PDF"), "one").unwrap();
+        std::fs::write(dir.join("report 2.pdf.crdownload"), "half").unwrap();
+        let (file, size, free) = find("report*", long_ago).unwrap();
+        assert!(
+            file.ends_with("Report 1.PDF") && size == 3 && free,
+            "{file:?}"
+        );
+        // What was there before does not count, unless its name is said in full.
+        let later = SystemTime::now() + Duration::from_secs(60);
+        assert_eq!(find("report*", later), None);
+        assert!(find("report 1.pdf", later).is_some());
+        // Somebody still writes to it.
+        let writing = std::fs::OpenOptions::new()
+            .append(true)
+            .open(dir.join("Report 1.PDF"))
+            .unwrap();
+        assert!(!find("report 1.pdf", long_ago).unwrap().2);
+        drop(writing);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_wait_has_one_goal() {
@@ -325,6 +492,7 @@ mod tests {
             json!({"until": "tomorrow"}),
             json!({"find": ""}),
             json!({"wait_for_window_title": " "}),
+            json!({"path": "report.pdf"}),
         ] {
             assert!(Goal::of(&odd).is_err(), "{odd}");
         }

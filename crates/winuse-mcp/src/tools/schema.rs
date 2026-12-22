@@ -381,7 +381,7 @@ Key rules for reliable GUI control: \
             "filter": { "type": "string", "description": "Case-insensitive substring filter for list_windows (title or process name), browser_list_tabs (title or URL) and sys_list_processes (process name)." },
             "limit": { "type": "integer" },
             "recent_limit": { "type": "integer", "minimum": 1, "maximum": STATUS_RECENT_ACTIONS_MAX, "default": STATUS_RECENT_ACTIONS_DEFAULT, "description": "For status: how many of the most recent actions to return." },
-            "path": { "type": "string", "description": "File or directory path for fs_* and doc_* actions." },
+            "path": { "type": "string", "description": "File or directory path for fs_* and doc_* actions. For wait: until this file is complete, e.g. a download; its name may contain *." },
             "max_depth": { "type": "integer" },
             "show_hidden": { "type": "boolean" },
             "max_entries": { "type": "integer" },
@@ -547,8 +547,9 @@ pub(super) fn build_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
             "timeout_ms": { "type": "integer", "default": 5000, "maximum": 30000, "description": "How long to wait for the window; 0 returns at once." }
         }), answer_args()], &["target"]), false, false),
         tool_def("desktop_clipboard", "Read the Windows clipboard (text PII-redacted, the names of copied files, or a copied picture), or put text or files there. Files that are pasted into a chat or a mail become attachments.", json!({"type":"object","properties":{"action":{"type":"string","enum":["read","write"]},"text":{"type":"string"},"paths":{"type":"array","items":{"type":"string"},"description":"Absolute paths of files, instead of text."},"reason":{"type":"string"}},"required":["action"],"additionalProperties":false}), false, false),
-        tool_def("desktop_wait", "Wait until something is there (find), until a window is open (wait_for_window_title), until the screen changes or is at rest (until), or for a fixed time (ms). With gone, until it is no longer there. Ends with TIMEOUT when it does not happen.", takes(&[target_args(), window_args(), json!({
+        tool_def("desktop_wait", "Wait until something is there (find), until a window is open (wait_for_window_title), until a file is complete (path), until the screen changes or is at rest (until), or for a fixed time (ms). With gone, until it is no longer there. Ends with TIMEOUT when it does not happen.", takes(&[target_args(), window_args(), json!({
             "wait_for_window_title": { "type": "string" },
+            "path": { "type": "string", "description": "Absolute path of a file; its name may contain *." },
             "until": { "type": "string", "enum": ["change", "rest"] },
             "gone": { "type": "boolean", "default": false },
             "ms": { "type": "integer", "description": "A fixed time (default 800, at most 15000). With until='rest': how long nothing may change (default 600)." },

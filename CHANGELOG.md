@@ -47,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `clipboard` puts files there (`paths`), which become attachments when they are
   pasted into a chat or a mail. Reading also returns the names of copied files
   and a copied picture.
+- `wait` with `path` waits until a file is complete, for example the end of a
+  download or an export. The name may contain `*`.
 - Live overlay: while the AI works, DeskUse draws a pointer of its own that flies
   to where the AI acts, with a soft light around it and the words "Controlling
   the pointer". Clicks, drags, scrolling, typing and shortcuts each have their
