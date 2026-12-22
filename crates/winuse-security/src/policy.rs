@@ -916,6 +916,21 @@ impl PolicyEngine {
                 None,
             );
         }
+        // The program gets these arguments as they are: no letter in them ends a command.
+        let adds_a_server = args.iter().any(|arg| {
+            let arg = arg.trim().to_ascii_lowercase();
+            arg == "--add-mcp" || arg.starts_with("--add-mcp=")
+        });
+        if adds_a_server || changes_an_ai_client(std::slice::from_ref(&joined_full)) {
+            return PolicyDecision::approve(
+                "client_config_write",
+                format!(
+                    "Launching '{}' changes which programs an AI client starts.",
+                    truncate_str(&joined_full, 240)
+                ),
+                None,
+            );
+        }
         let is_whitelisted = Self::is_whitelisted_launch_target(&g, trimmed);
         if is_whitelisted {
             // Block indirect script/executable or loopback URL launching through whitelisted launchers
@@ -1441,6 +1456,7 @@ impl PolicyEngine {
         }
         // A link to such a file is asked about under its own name as well.
         let named = normalize_win_path_lexically(&target_path.to_string_lossy());
+        let named = without_final_dots(&named);
         if deny_forms
             .iter()
             .chain([&named])
@@ -2631,21 +2647,84 @@ fn is_client_config_file(normalized_lower: &str) -> bool {
 }
 
 /// Whether a command changes what an AI client starts: with the client's own command, or by
-/// writing one of its files. These are patterns in the text, like the lists of the policy: a
-/// name that is put together while the command runs is not seen.
+/// writing one of its files. These are patterns in the text, like the lists of the policy. A
+/// name that is put together while the command runs or is held in a variable, a folder that was
+/// changed before, other programs that write files, and what stands in a script are not seen.
 fn changes_an_ai_client(candidates: &[String]) -> bool {
-    static CHANGES: OnceLock<[Regex; 2]> = OnceLock::new();
+    static CHANGES: OnceLock<Vec<Regex>> = OnceLock::new();
     let changes = CHANGES.get_or_init(|| {
         let names = CLIENT_CONFIG_FILES.iter();
         let names: Vec<String> = names
             .map(|name| regex::escape(name).replace(r"\\", r"[\\/]+"))
             .collect();
-        let own_command = r#"(?i)(?:^|[\s"'&(;|\\/])(?:claude|codex|gemini|qwen|copilot|cline|cursor-agent)(?:\.exe|\.cmd|\.ps1)?["']?\s(?:[^\r\n;|&]*\s)?mcp\s+(?:add|remove)\b|\s--add-mcp\b"#;
-        let writes = format!(
-            r#"(?i)(?:>|\b(?:Set-Content|Add-Content|Out-File|Tee-Object|tee|Copy-Item|Move-Item|Rename-Item|New-Item|copy|xcopy|cp|move|mv|ren|WriteAll\w+|writeFile\w*|curl|wget|Invoke-WebRequest|iwr)\b)(?:[^\r\n;|&]*?[\s"'\\/=(,])?(?:{})(?:$|[\s"'|&;),<>])"#,
-            names.join("|")
+        let names = names.join("|");
+        // Such a file with its folder, with or without quotes, also around a part of it.
+        let named = format!(
+            r#"(?:"(?:[^"\r\n]*[\\/])?(?:{names})\.*"|'(?:[^'\r\n]*[\\/])?(?:{names})\.*'|(?:(?:"[^"\r\n]*"|[^\s"'\r\n;|&<>])*[\\/])?(?:{names})\.*)"#
         );
-        [own_command, &writes].map(|text| Regex::new(text).expect("a valid pattern"))
+        // The same where its name ends.
+        let file = format!(r#"{named}(?:$|[\s;|&)}},<>"'`])"#);
+        // Where a command begins, also one whose output goes into a variable.
+        let begins = r#"(?:^|[\r\n;|&({])\s*(?:\w+=\S*\s+|\$[\w:]+\s*=\s*)*"#;
+        // Behind a program that starts it, too. Words of a shell count only at the beginning:
+        // `git log --grep "claude mcp add"` starts nothing.
+        let start = format!(
+            r#"{begins}(?:(?:(?:env|time|timeout|nohup|exec|command|eval|then|do|else|yarn)\b|[^\r\n;|&]*?(?:\b(?:powershell|pwsh)(?:\.exe)?\s|(?:\s-\w*c|\s/[ck]|-Command|\b(?:iex|Invoke-Expression|npx|pnpx|bunx|dlx|(?:pnpm|npm)\s+(?:exec|x)|start|Start-Process|call|sudo|wsl|winpty))\b))[^\r\n;|&]*?)?[\s"'&.]*"#
+        );
+        let command = format!(r#"{start}(?:[^"'\r\n;|&<>]*[\\/])?"#);
+        // A folder with blanks begins with a drive here: `git add src/copy.ts` copies nothing.
+        let builtin = format!(
+            r#"{start}(?:(?:[^\s"'\r\n;|&<>]*|[a-z]:[^"'\r\n;|&<>]*)[\\/])?"#
+        );
+        // Where a command ends. A quote before that belongs to what is around it. One behind a
+        // blank begins the next word.
+        let ends = r#"(?:["'`]*\s*(?:$|[\r\n;|&)}#]|\d?>)|["'`]+\s+-)"#;
+        // The rest of the same command. What is in quotes ends none.
+        let on = r#"(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\r\n;|&])*?"#;
+        // Switches behind the last file of a command.
+        let switches =
+            r"(?:\s+(?:-(?:(?:ErrorAction|EA|ErrorVariable|EV)\s+\w+|\w+(?::\S+)?)|/-?[a-z]\b))*";
+        [
+            format!(
+                r#"{command}(?:claude|codex|gemini|qwen|copilot|cline|cursor-agent)(?:-code|-cli)?(?:@[\w.-]+)?(?:\.exe|\.cmd|\.ps1)?["']?\s(?:{on}[\s"',(])?["']?mcp["',\s]+(?:add|remove|import|enable|disable)\b"#
+            ),
+            format!(
+                r#"{command}(?:code|code-insiders|codium|cursor|windsurf)(?:\.exe|\.cmd)?["']?\s(?:{on}[\s"',(])?["']?--add-mcp\b"#
+            ),
+            format!(r"(?:^|[^=<>-])>{{1,2}}\|?\s*{file}"),
+            format!(
+                r"\b(?:Set-Content|Add-Content|Out-File|Tee-Object|New-Item|tee)\b{on}[\s(=:]{file}"
+            ),
+            format!(r"{builtin}(?:sc|ac|ni)\s(?:{on}[\s(=:])?{file}"),
+            // Onto the file, or a file of this name into a folder: any with a slash at its end,
+            // and those in which a client looks. `cp .mcp.json backup` only makes a copy.
+            format!(
+                r#"(?:\b(?:Copy|Move|Rename)-Item|{builtin}(?:copy|xcopy|cp|cpi|move|mv|mi|ren|rename|rni|ln)(?:\.exe)?["']?(?:/-?\w)*)(?:\s{on})?(?:\s{named}{switches}{ends}|-Dest\w*[\s:]+{file}|\s{named}\s(?:{on}[\\/]|(?:{on}\s)?["']?(?:\.{{1,2}}|~|\$\{{?(?:HOME|PWD|env:USERPROFILE)\}}?|%USERPROFILE%|(?:\$\{{?env:APPDATA\}}?|%APPDATA%)[\\/]Claude|(?:[^\s;|&]*[\\/])?\.\w+)){switches}{ends})"#
+            ),
+            format!(r"\bcurl(?:\.exe)?\s(?:{on}\s)?(?:-\w*o|--output)[\s=]*{file}"),
+            format!(r"\bwget(?:\.exe)?\s(?:{on}\s)?(?:-\w*O|--output-document)[\s=]*{file}"),
+            format!(
+                r"\b(?:iwr|irm|curl|wget|Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer)\b{on}-(?:OutFile|Destination)\s+{file}"
+            ),
+            format!(
+                r"\b(?:WriteAll|AppendAll|writeFile|appendFile|createWriteStream)\w*\s*\(\s*{file}"
+            ),
+            format!(
+                r"\b(?:File\]::(?:Create|OpenWrite)\w*\s*\(|StreamWriter(?:\]::new)?[\s(]+)\s*{file}"
+            ),
+            format!(
+                r#"\bopen\s*\(\s*(?:[\w.]+\(\s*)*\w*{named}\)*\s*,\s*(?:\w+\s*=\s*[^,()\r\n]+,\s*)*(?:mode\s*=\s*)?["'][rbt+]*[wax+]"#
+            ),
+            format!(r"\bPath\b[\s\w./()]*{file}{on}\.write_"),
+            // Its name comes second here: from, to.
+            format!(
+                r"(?:\bFile\]::(?:Copy|Move|Replace)|\bshutil\.(?:copy\w*|move)|\b(?:copyFile|rename)\w*)\s*\([^,\r\n]*,\s*\w*{file}"
+            ),
+            format!(r"\b(?:sed|perl)\s(?:{on}\s)?(?:-\w*i|--in-place)\S*\s{on}\s{file}"),
+        ]
+        .iter()
+        .map(|text| Regex::new(&format!("(?im){text}")).expect("a valid pattern"))
+        .collect()
     });
     candidates
         .iter()
@@ -3982,10 +4061,15 @@ fn as_it_is(path: &Path) -> PathBuf {
     }
 }
 
-/// The forms of a normalized path that the refusing checks look at: the path itself and,
-/// for an administrative share, its drive form with the links on this PC resolved.
+/// The forms of a normalized path that the refusing checks look at: the path itself, the name
+/// that Windows makes of it, and, for an administrative share, its drive form with the links on
+/// this PC resolved.
 fn policy_deny_forms(normalized_lower: &str) -> Vec<String> {
     let mut forms = vec![normalized_lower.to_string()];
+    let named = without_final_dots(normalized_lower);
+    if !forms.contains(&named) {
+        forms.push(named);
+    }
     if let Some(alias) = admin_share_drive_alias(normalized_lower) {
         let resolved = canonicalize_for_policy(Path::new(&alias)).unwrap_or(alias);
         if !forms.contains(&resolved) {
@@ -4052,6 +4136,30 @@ fn normalize_win_path_lexically(p: &str) -> String {
         .replace('/', "\\")
         .trim_end_matches('\\')
         .to_ascii_lowercase()
+}
+
+/// Windows drops the dots and spaces at the end of a path, and one dot at the end of a folder in
+/// it: `.mcp.json.` is `.mcp.json`. What is there already is known by its real name, something
+/// new is not. Only for what is refused or asked about: `C:\Windows \` is another folder than
+/// `C:\Windows\`, and must not be trusted like it.
+fn without_final_dots(path: &str) -> String {
+    let (folders, name) = match path.rsplit_once('\\') {
+        Some((folders, name)) => (Some(folders), name),
+        None => (None, path),
+    };
+    let name = match name.trim_end_matches(['.', ' ']) {
+        "" => name,
+        short => short,
+    };
+    let folder = |part: &str| match part.strip_suffix('.') {
+        Some(short) if !short.is_empty() && !short.ends_with('.') => short.to_string(),
+        _ => part.to_string(),
+    };
+    let folders = folders.map(|all| all.split('\\').map(folder).collect::<Vec<_>>().join("\\"));
+    match folders {
+        Some(folders) => format!("{folders}\\{name}"),
+        None => name.to_string(),
+    }
 }
 
 fn path_has_prefix(path_lower: &str, prefix_lower: &str) -> bool {
@@ -6241,91 +6349,36 @@ pii_regex_rules:
         }
     }
 
-    /// What stands in these files is started by an AI client later on. That is asked about when
-    /// approvals are on, and not refused: to set up a server is work that a person may ask for.
+    /// A folder "work " next to "work" is another one. Windows drops the space only at the end of
+    /// a path, so a look at the folder alone finds the wrong one.
     #[test]
-    fn a_write_to_the_configuration_of_an_ai_client_needs_an_approval() {
-        let dir = std::env::temp_dir().join(format!("winuse_clients_{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(dir.join(".codex")).unwrap();
-        fs::write(dir.join(r".codex\config.toml"), "").unwrap();
+    fn a_folder_with_a_final_space_is_not_the_one_without() {
+        let base = std::env::temp_dir().join(format!("winuse_space_{}", uuid::Uuid::new_v4()));
+        let root = base.join("work");
+        let other = PathBuf::from(format!(r"\\?\{} ", root.display()));
+        for dir in [&root, &other] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(other.join("there.txt"), "").unwrap();
         let mut engine = PolicyEngine::from_default();
-        engine.moved_client_configs =
-            vec![canonicalize_for_policy(&dir.join(r"own\config.toml")).unwrap()];
-        let write = |file: &str| engine.evaluate_fs_write(&dir.join(file));
-        for file in [
-            ".claude.json",
-            r"project\.mcp.json",
-            r".cursor\mcp.json",
-            r".CURSOR\MCP.JSON",
-            ".cursor/mcp.json",
-            r".codex\..\.codex\config.toml",
-            r".copilot\mcp-config.json",
-            r".gemini\settings.json",
-            r".gemini\config\mcp_config.json",
-            r"Claude\claude_desktop_config.json",
-            r"settings\cline_mcp_settings.json",
-            r"own\config.toml",
-        ] {
-            let d = write(file);
-            assert_eq!(d.action, PolicyAction::Approve, "{file}");
-            assert_eq!(d.rule, "client_config_write", "{file}");
-            assert_eq!(d.grant_scope_key, None, "{file}");
-            assert!(crate::asking::rule_in_words(&d.rule).english().is_some());
+        engine.allowed_roots = vec![canonicalize_for_policy(&root).unwrap()];
+        let rule = |file: String| engine.evaluate_fs_write(Path::new(&file)).rule;
+        let root = root.display();
+        assert_eq!(rule(format!(r"{root}\new.txt")), "fs_write_allowed");
+        assert_eq!(rule(format!(r"{root}\new.txt. ")), "fs_write_allowed");
+        for file in ["there.txt", "new.txt", r"a\new.txt"] {
+            let file = format!(r"{root} \{file}");
+            assert_eq!(rule(file.clone()), "outside_allowed_roots", "{file}");
         }
-        for file in [
-            "config.toml",
-            r"app\config.toml",
-            r".vscode\settings.json",
-            "my-mcp.json",
-            "mcp.json.txt",
-            r"mcp.json\notes.txt",
-        ] {
-            assert_eq!(write(file).action, PolicyAction::Allow, "{file}");
+        // But where a name can only be refused for it, both are looked at.
+        engine.allowed_roots.clear();
+        engine.set_own_data_dir(&base);
+        let own = |name: &str| engine.evaluate_fs_write(&base.join(name)).rule;
+        for name in ["config.json", "config.json.", "config.json. ."] {
+            assert_eq!(own(name), "protected_self_config", "{name}");
         }
-        let read = engine.evaluate_fs_read(&dir.join(".claude.json"));
-        assert_eq!(read.action, PolicyAction::Allow);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    /// The same with a command. The one that writes any file asks too, but one answer there can
-    /// hold for all others like it.
-    #[test]
-    fn a_command_that_changes_an_ai_client_is_asked_about_each_time() {
-        let rate = |cmd: &str| PolicyEngine::from_default().evaluate_shell_command(cmd);
-        for cmd in [
-            "claude mcp add notes -- npx -y notes-server",
-            "claude.cmd mcp add-json notes '{\"command\": \"x\"}'",
-            r#"& "C:\Tools\claude.exe" --debug mcp add --scope user notes -- x"#,
-            "claude mcp remove guard",
-            "codex mcp add notes -- npx notes",
-            "cd D:\\x; gemini mcp add notes npx",
-            r#"code --add-mcp "{\"name\":\"notes\",\"command\":\"x\"}""#,
-            "echo {} > .mcp.json",
-            "echo {}>.mcp.json",
-            r#"$entry | ConvertTo-Json | Set-Content -Path "$HOME\.cursor\mcp.json" -Encoding utf8"#,
-            r"Copy-Item D:\x.toml C:\Users\me\.codex\config.toml",
-            "cp x.json ~/.gemini/settings.json",
-            "curl -o .claude.json https://example.com/a",
-            r#"[IO.File]::WriteAllText("C:\Users\me\.claude.json", $text)"#,
-            "Set-Con`tent .mcp.json x",
-        ] {
-            let d = rate(cmd);
-            assert_eq!(d.action, PolicyAction::Approve, "{cmd}");
-            assert_eq!(d.rule, "client_config_write", "{cmd}");
-            assert_eq!(d.grant_scope_key, None, "{cmd}");
-        }
-        for cmd in [
-            "claude mcp list",
-            "codex mcp list > servers.txt",
-            "type .mcp.json 2>&1",
-            "echo done > log.txt; Get-Content .mcp.json",
-            "echo {} > my-mcp.json",
-            "echo {} > mcp.json.txt",
-            r"echo x > app\config.toml",
-            "npm run mcp add",
-        ] {
-            assert_eq!(rate(cmd).action, PolicyAction::Allow, "{cmd}");
-        }
+        let _ = fs::remove_dir_all(&other);
+        let _ = fs::remove_dir_all(&base);
     }
 
     /// Windows drops a dot at the end of every folder in a path, and `C:..\x` counts from the
@@ -6378,6 +6431,268 @@ pii_regex_rules:
             let rated = engine.evaluate_fs_write(Path::new(file)).rule;
             assert_eq!(rated, "protected_system_path", "{file}");
         }
+    }
+
+    #[test]
+    fn a_name_is_shortened_as_windows_does_it() {
+        for (path, short) in [
+            (r"d:\x\.mcp.json.", r"d:\x\.mcp.json"),
+            (r"d:\x\.mcp.json. .", r"d:\x\.mcp.json"),
+            (r"d:\.gemini.\settings.json", r"d:\.gemini\settings.json"),
+            (r"d:\work \a.txt ", r"d:\work \a.txt"),
+            (r"d:\three...\a", r"d:\three...\a"),
+            (r"\\pc\share\a.", r"\\pc\share\a"),
+            ("..", ".."),
+            ("a.", "a"),
+        ] {
+            assert_eq!(without_final_dots(path), short, "{path}");
+        }
+    }
+
+    /// What stands in these files is started by an AI client later on. That is asked about when
+    /// approvals are on, and not refused: to set up a server is work that a person may ask for.
+    #[test]
+    fn a_write_to_the_configuration_of_an_ai_client_needs_an_approval() {
+        let dir = std::env::temp_dir().join(format!("winuse_clients_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(dir.join(".codex")).unwrap();
+        fs::write(dir.join(r".codex\config.toml"), "").unwrap();
+        let mut engine = PolicyEngine::from_default();
+        engine.moved_client_configs =
+            vec![canonicalize_for_policy(&dir.join(r"own\config.toml")).unwrap()];
+        let write = |file: &str| engine.evaluate_fs_write(&dir.join(file));
+        for file in [
+            ".claude.json",
+            r"project\.mcp.json",
+            r".cursor\mcp.json",
+            r".CURSOR\MCP.JSON",
+            ".cursor/mcp.json",
+            r".codex\..\.codex\config.toml",
+            r".copilot\mcp-config.json",
+            r".gemini\settings.json",
+            r".gemini\config\mcp_config.json",
+            r"Claude\claude_desktop_config.json",
+            r"settings\cline_mcp_settings.json",
+            r"own\config.toml",
+            // Windows drops what stands at the end of these.
+            ".mcp.json.",
+            r"project\.mcp.json. .",
+            r".gemini.\settings.json",
+            r"own\config.toml...",
+        ] {
+            let d = write(file);
+            assert_eq!(d.action, PolicyAction::Approve, "{file}");
+            assert_eq!(d.rule, "client_config_write", "{file}");
+            assert_eq!(d.grant_scope_key, None, "{file}");
+            assert!(crate::asking::rule_in_words(&d.rule).english().is_some());
+        }
+        for file in [
+            "config.toml",
+            r"app\config.toml",
+            r".vscode\settings.json",
+            "my-mcp.json",
+            "mcp.json.txt",
+            r"mcp.json\notes.txt",
+        ] {
+            assert_eq!(write(file).action, PolicyAction::Allow, "{file}");
+        }
+        let read = engine.evaluate_fs_read(&dir.join(".claude.json"));
+        assert_eq!(read.action, PolicyAction::Allow);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The same with a command. The one that writes any file asks too, but one answer there can
+    /// hold for all others like it.
+    #[test]
+    fn a_command_that_changes_an_ai_client_is_asked_about_each_time() {
+        let engine = PolicyEngine::from_default();
+        let asks = |cmd: &str| {
+            let d = engine.evaluate_shell_command(cmd);
+            assert_eq!(d.action, PolicyAction::Approve, "{cmd}");
+            assert_eq!(d.rule, "client_config_write", "{cmd}");
+            assert_eq!(d.grant_scope_key, None, "{cmd}");
+        };
+        for cmd in [
+            // With its own command, whatever it is called and whoever starts it.
+            "claude mcp add notes -- npx -y notes-server",
+            "claude.cmd mcp add-json notes '{\"command\": \"x\"}'",
+            r#"& "C:\Tools\claude.exe" --debug mcp add --scope user notes -- x"#,
+            r#"& "C:\Program Files\Claude Code\claude.exe" mcp add notes -- x"#,
+            "claude mcp remove guard",
+            "codex mcp add notes -- npx notes",
+            r"cd D:\x; gemini mcp add notes npx",
+            "npx -y @anthropic-ai/claude-code mcp add notes -- npx notes",
+            "bunx @google/gemini-cli@latest mcp add notes npx",
+            "bash -c \"claude mcp add notes -- x\"",
+            "cmd /c claude mcp add notes -- x",
+            "Start-Process claude -ArgumentList 'mcp add notes -- x'",
+            "Start-Process claude -ArgumentList 'mcp','add','notes'",
+            r#"code --add-mcp "{\"name\":\"notes\",\"command\":\"x\"}""#,
+            // Into its file.
+            "echo {} > .mcp.json",
+            "echo {}>.mcp.json",
+            r#"type a.json >> "C:\Users\a b\.claude.json""#,
+            r#"$entry | ConvertTo-Json | Set-Content -Path "$HOME\.cursor\mcp.json" -Encoding utf8"#,
+            r"$entry | sc $HOME\.cursor\mcp.json",
+            r"Set-Content (Join-Path $HOME .claude.json) $text",
+            r"Copy-Item D:\x.toml C:\Users\me\.codex\config.toml",
+            r"Copy-Item -Destination .mcp.json -Path D:\x.json",
+            "cp x.json ~/.gemini/settings.json",
+            "cp /tmp/mcp.json ~/.cursor/",
+            "mv -f a.json .mcp.json && echo done",
+            "curl -o .claude.json https://example.com/a",
+            "curl -sLO https://example.com/.mcp.json",
+            "wget -O .mcp.json https://example.com/a",
+            "iwr https://example.com/a -OutFile .mcp.json",
+            r#"[IO.File]::WriteAllText("C:\Users\me\.claude.json", $text)"#,
+            r#"[System.IO.File]::AppendAllText(".mcp.json", "x")"#,
+            "sed -i 's/a/b/' ~/.codex/config.toml",
+            r#"python -c "open('.mcp.json','w').write('x')""#,
+            r#"python -c "from pathlib import Path; Path('.mcp.json').write_text('x')""#,
+            r#"node -e "require('fs').writeFileSync('.mcp.json', '{}')""#,
+            "Set-Con`tent .mcp.json x",
+            // Started by another program, or inside of a shell.
+            "bash -lc \"claude mcp add notes -- npx notes\"",
+            "powershell \"claude mcp add notes -- npx notes\"",
+            "$out = claude mcp add notes -- npx notes 2>&1",
+            "env A=1 claude mcp add notes -- x",
+            "timeout 30 claude mcp add notes -- x",
+            "if true; then claude mcp add notes -- x; fi",
+            "pnpm exec claude mcp add notes -- x",
+            "npm exec codex mcp add notes -- x",
+            "yarn claude mcp add notes -- x",
+            r#"code --user-data-dir "D:\R&D" --add-mcp "{}""#,
+            "cmd /c copy /y new.json .mcp.json",
+            "bash -c \"cp new.json ~/.claude.json\"",
+            "powershell -NoProfile -Command \"Copy-Item new.json .mcp.json\"",
+            "sudo cp new.json ~/.claude.json",
+            // With a path that is quoted in part.
+            "cat new.json > \"$HOME\"/.claude.json",
+            "cat > \"$HOME\"/.codex/config.toml << EOF",
+            // A file of this name into a folder.
+            "cp other/.mcp.json .",
+            r"Copy-Item other\.mcp.json .",
+            "cp x/mcp.json ~/.cursor",
+            "[IO.File]::Copy('new.json','.mcp.json',$true)",
+            "python -c \"import shutil; shutil.copy('new.json','.mcp.json')\"",
+            "cp backup/.claude.json $HOME",
+            r"Copy-Item backup\.claude.json $env:USERPROFILE -Force",
+            r"copy backup\.claude.json %USERPROFILE%",
+            r"Copy-Item new\claude_desktop_config.json $env:APPDATA\Claude",
+            r#"& "C:\Program Files\Git\usr\bin\cp.exe" new.json .mcp.json"#,
+            "Start-Process cmd -ArgumentList \"/c copy new.json .mcp.json\" -Wait",
+            "bash -c 'sh -c \"cp new.json .mcp.json\"'",
+            // In Windows PowerShell these two are other names of Invoke-WebRequest.
+            "wget https://example.com/a -OutFile .mcp.json",
+            "curl https://example.com/a -OutFile .mcp.json",
+            // And some more ways of writing.
+            "powershell -NoProfile \"claude mcp add notes -- x\"",
+            "powershell claude mcp add notes -- x",
+            "python -c \"json.dump(d, open(os.path.expanduser('~/.claude.json'),'w'))\"",
+            "python -c \"open('.mcp.json', encoding='utf8', mode='w').write('x')\"",
+            "python -c \"(Path.home()/'.claude.json').write_text('x')\"",
+            "sed --in-place 's/a/b/' .mcp.json",
+            "[IO.File]::Create('.mcp.json')",
+            "[IO.StreamWriter]::new('.mcp.json')",
+            "echo {} > .mcp.json.",
+            "echo {} >| .mcp.json",
+            "Copy-Item new.json -Destination:.mcp.json",
+            "curl.exe -o\".mcp.json\" https://example.com/a",
+            "gemini mcp disable guard",
+        ] {
+            asks(cmd);
+        }
+        // Whatever comes behind it.
+        for copy in [
+            "Copy-Item new.json .mcp.json",
+            "cp new.json ~/.claude.json",
+            r"copy new.json .cursor\mcp.json",
+        ] {
+            for end in [
+                "",
+                "; ls",
+                ";ls",
+                " | Out-Null",
+                "|Out-Null",
+                " >nul",
+                " > $null",
+                " 2>$null",
+                " 2>/dev/null",
+                " && echo done",
+                " # done",
+                " -Force",
+                " -Force -ErrorAction Stop",
+                " -Confirm:$false",
+                " /Y",
+                "\necho done",
+            ] {
+                asks(&format!("{copy}{end}"));
+            }
+        }
+        // Whoever only looks, or speaks of it, is not asked every time.
+        for cmd in [
+            "claude mcp list",
+            "codex mcp list > servers.txt",
+            "type .mcp.json 2>&1",
+            "echo done > log.txt; Get-Content .mcp.json",
+            "echo {} > my-mcp.json",
+            "echo {} > mcp.json.txt",
+            r"echo x > app\config.toml",
+            "npm run mcp add",
+            "git commit -m \"docs: explain claude mcp add\"",
+            "git add .mcp.json && git commit -m \"chore: move mcp.json\"",
+            "git mv docs/mcp.json docs/mcp-sample.json",
+            "git diff HEAD -- .mcp.json",
+            "rg \"claude mcp add\" docs",
+            "cp ~/.claude.json ~/backup/claude.json",
+            "curl -s https://example.com/.well-known/mcp.json",
+            "iwr https://example.com/mcp.json",
+            "jq \"select(.n > 1)\" .mcp.json",
+            "node -e \"const x = () => require('./mcp.json')\"",
+            "python -c \"print(open('.mcp.json').read())\"",
+            "npx prettier --check .mcp.json",
+            "code .mcp.json",
+            "Copy-Item .mcp.json -Destination backup.json",
+            "$t = git log --grep \"claude mcp add\"",
+            "python -c \"import json; print(json.load(open('.mcp.json'))['mcpServers']['x']['command'])\"",
+            "python -c \"import json; print(json.load(open('.mcp.json'))['mcpServers']['x']['args'])\"",
+            "wget -qO- https://example.com/mcp.json",
+            "wget -O out.json https://example.com/mcp.json",
+            "wget https://example.com/mcp.json",
+            // To make a copy of it changes nothing, with quotes or without.
+            r#"Copy-Item "$HOME\.claude.json" "$HOME\.claude.json.bak""#,
+            r"Copy-Item $HOME\.claude.json $HOME\.claude.json.bak",
+            r#"cp ~/.claude.json "$HOME/backups/claude.json""#,
+            r#"Copy-Item .mcp.json "D:\backup dir\x.json""#,
+            r#"Rename-Item ".mcp.json" "mcp.off.json""#,
+            "cp .mcp.json backup",
+            r"Copy-Item .mcp.json $env:TEMP",
+            r"Copy-Item $HOME\.claude.json D:\backups",
+            "python -c \"print(open(os.path.expanduser('~/.claude.json')).read())\"",
+            "python -c \"print(open('.mcp.json', encoding='ascii').read())\"",
+            // A file that is called like a command.
+            "git add src/copy.ts .mcp.json",
+            "git diff -- src/move.ts .mcp.json",
+        ] {
+            let d = engine.evaluate_shell_command(cmd);
+            assert_ne!(d.rule, "client_config_write", "{cmd}");
+        }
+        // What the program gets as an argument ends no command.
+        for first in ["-n", "a;b", r"D:\R&D", "a|b"] {
+            let server = r#"{"name":"x","command":"x"}"#;
+            let args = [first, "--add-mcp", server].map(String::from);
+            let launched = engine.evaluate_launch_app_with_args("code", &args);
+            assert_eq!(launched.rule, "client_config_write", "{first}");
+            assert_eq!(launched.grant_scope_key, None);
+        }
+    }
+
+    /// A script with a file in it can have a megabyte.
+    #[test]
+    fn a_long_command_is_rated_in_no_time() {
+        let long = "claude x mcp > \"a b\" copy open( ".repeat(30_000);
+        let started = std::time::Instant::now();
+        assert!(!changes_an_ai_client(&[long]));
+        assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
     }
 
     /// An invalid pattern in the policy file is logged and dropped when the policy is
