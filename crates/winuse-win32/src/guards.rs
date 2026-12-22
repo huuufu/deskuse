@@ -165,6 +165,9 @@ static HOOK_RUNTIME: OnceLock<Arc<RuntimeState>> = OnceLock::new();
 /// Tick count of the last event a hook has seen.
 #[cfg(windows)]
 static LAST_HOOK_EVENT: AtomicU32 = AtomicU32::new(0);
+/// Tick count of the last key that was pressed, and by no server.
+#[cfg(windows)]
+static LAST_KEY: AtomicU32 = AtomicU32::new(0);
 #[cfg(windows)]
 static ECHOES: Mutex<Echoes> = Mutex::new(Echoes::new());
 /// Input of other programs counts like the person's (`count_remote_input`).
@@ -439,6 +442,12 @@ pub(crate) fn left_since(from: isize, tick: u32, may_open: bool) -> Option<bool>
         let of_a_server = |process| process == std::process::id() || is_a_server(process);
         by_key || clicks.led_out_of(from, tick, may_open, of_a_server)
     })
+}
+
+/// Tick count of the last key that was pressed on this desktop, and by no server.
+#[cfg(windows)]
+pub(crate) fn last_key() -> Option<u32> {
+    Some(LAST_KEY.load(Ordering::Acquire)).filter(|&at| at != 0)
 }
 
 /// Whether tick count `last` is not before `tick`. The count starts again every 49 days.
@@ -750,6 +759,9 @@ unsafe extern "system" fn kbd_ll_proc(code: i32, wparam: WPARAM, lparam: LPARAM)
         let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
         let pressed = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
         if !from_a_server(info.dwExtraInfo) {
+            if pressed {
+                LAST_KEY.store(LAST_HOOK_EVENT.load(Ordering::Acquire), Ordering::Release);
+            }
             let key = VIRTUAL_KEY(info.vkCode as u16);
             let with_alt = info.flags.0 & LLKHF_ALTDOWN != 0;
             let with_windows = || is_down(VK_LWIN) || is_down(VK_RWIN);

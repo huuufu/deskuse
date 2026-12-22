@@ -14,6 +14,9 @@
 //!
 //! A thread looks at the front as long as it lives. So it makes no difference what the server
 //! does meanwhile: wait, read a file, or nothing at all because the call has been answered.
+//!
+//! Only keys can make it wait ([`WorksBehind::keys_come`]). Of all windows of one thread, for
+//! example of the windows of one browser, only the one in front gets them.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -32,7 +35,7 @@ use winuse_common::RuntimeState;
 
 use super::{class_of, window};
 use crate::dpi::{foreground_window, is_window_answering, main_window_of, pid_of};
-use crate::guards::{is_since, last_input, left_since, sent_unseen};
+use crate::guards::{is_since, last_input, last_key, left_since, sent_unseen};
 use crate::input::INPUT_TAG;
 use crate::neighbours::{has_the_turn, take_turn};
 use crate::rights::{rights_of, Rights};
@@ -44,6 +47,10 @@ const AFTER_AN_ACTION: Duration = Duration::from_millis(1_500);
 const AFTER_A_START: Duration = Duration::from_secs(5);
 /// What the person types in between goes to the wrong window, so this is short.
 const LOOK_EVERY: Duration = Duration::from_millis(30);
+/// Between two keys of a person who types there is less time than this.
+const PAUSE_OF_THE_PERSON: Duration = Duration::from_millis(400);
+/// So long such a pause is waited for.
+const PAUSE_COMES_WITHIN: Duration = Duration::from_millis(1_500);
 /// The front is given back so often for one action, with a longer pause each time. A program
 /// that still comes forward would only make the screen flicker.
 const MOST_TIMES: u32 = 6;
@@ -87,6 +94,8 @@ trait Desk {
     fn leads_on(&self, window: Window) -> Option<Duration>;
     /// Whether the person can go on in it as it is.
     fn can_be_used(&self, window: Window) -> bool;
+    /// Whether only one of the two windows can have the keyboard: they belong to one thread.
+    fn share_the_keys(&self, one: Window, other: Window) -> bool;
     fn hand_the_front_to(&self, window: Window) -> Handed;
 }
 
@@ -119,6 +128,8 @@ struct Kept {
     with: Vec<Worked>,
     /// So many calls wait for what the actions bring. While they do, no action is over.
     waits: u32,
+    /// Keys come for the window that is worked with, and it needs the front for them.
+    keys_come: bool,
     /// How often the front was given back.
     times: u32,
     next: Instant,
@@ -222,6 +233,9 @@ impl Kept {
         if self.with.is_empty() || !desk.goes_on() {
             return false;
         }
+        if self.keys_come {
+            return true;
+        }
         self.settle();
         let Some(front) = desk.front() else {
             return true;
@@ -288,6 +302,7 @@ impl State {
             began: 0,
             with: Vec::new(),
             waits: 0,
+            keys_come: false,
             times: 0,
             next: now,
         });
@@ -328,6 +343,27 @@ impl State {
         // It has opened no window, so nobody could tell what comes from it.
         let after = with.window.map_or(Duration::ZERO, |_| after);
         with.until = Some(now + after);
+    }
+
+    /// Keys are going to come for the window of this action. True when that takes the front from
+    /// the person for a moment.
+    fn keys_begin(&mut self, desk: &impl Desk, action: u64) -> bool {
+        let with = self.of(action).and_then(|with| with.window);
+        let Some((kept, with)) = self.kept.as_mut().zip(with) else {
+            return false;
+        };
+        let is_other =
+            |person: Window| person.main != with.main && desk.share_the_keys(person, with);
+        kept.keys_come = kept.person.is_some_and(is_other);
+        kept.keys_come
+    }
+
+    /// They have come.
+    fn keys_end(&mut self, desk: &impl Desk, now: Instant) {
+        if let Some(kept) = &mut self.kept {
+            (kept.keys_come, kept.next) = (false, now);
+            self.look(desk, now);
+        }
     }
 
     /// A call waits for what the actions bring. False when nothing is remembered.
@@ -450,6 +486,40 @@ impl WorksBehind {
     }
 }
 
+impl WorksBehind {
+    /// Keys go only to the window of a thread that has its focus, and to give one the focus
+    /// brings it to the front when the thread is that of the person's window. So they come
+    /// between two words of the person, and the front goes back right after them. Keep what
+    /// this returns until they have come.
+    pub fn keys_come(&self) -> KeysCome<'_> {
+        let screen = Screen(Arc::clone(&self.runtime));
+        let takes_the_front = self.front.0.lock().keys_begin(&screen, self.action);
+        if takes_the_front {
+            let asked = Instant::now();
+            let types = || {
+                let ago = last_key().map(|last| screen.now().wrapping_sub(last));
+                ago.is_some_and(|ago| u128::from(ago) < PAUSE_OF_THE_PERSON.as_millis())
+            };
+            while types() && asked.elapsed() < PAUSE_COMES_WITHIN {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        KeysCome(takes_the_front.then_some(self))
+    }
+}
+
+/// See [`WorksBehind::keys_come`].
+pub struct KeysCome<'a>(Option<&'a WorksBehind>);
+
+impl Drop for KeysCome<'_> {
+    fn drop(&mut self) {
+        if let Some(works) = self.0 {
+            let screen = Screen(Arc::clone(&works.runtime));
+            works.front.0.lock().keys_end(&screen, Instant::now());
+        }
+    }
+}
+
 impl Drop for WorksBehind {
     fn drop(&mut self) {
         let mut state = self.front.0.lock();
@@ -534,6 +604,13 @@ impl Desk for Screen {
                 // A dialog of its program is open, and the keys belong there.
                 && IsWindowEnabled(hwnd).as_bool()
         }
+    }
+
+    fn share_the_keys(&self, one: Window, other: Window) -> bool {
+        // SAFETY: plain calls; a window that is gone has no thread.
+        let thread = |hwnd| unsafe { GetWindowThreadProcessId(window(hwnd), None) };
+        let theirs = thread(one.hwnd);
+        theirs != 0 && theirs == thread(other.hwnd)
     }
 
     fn hand_the_front_to(&self, Window { hwnd, .. }: Window) -> Handed {
@@ -741,6 +818,10 @@ mod tests {
             window.hwnd != self.unusable.get()
         }
 
+        fn share_the_keys(&self, one: Window, other: Window) -> bool {
+            one.process == other.process
+        }
+
         fn hand_the_front_to(&self, window: Window) -> Handed {
             if self.answer.get() == Handed::Over {
                 self.front.set(window.hwnd);
@@ -791,6 +872,34 @@ mod tests {
         table.front.set(LEDGER);
         assert!(!state.look(&table, table.passes(1_000).time()));
         assert_eq!(table.back_to(LETTER), 2);
+    }
+
+    /// Two windows of one browser: only the one in front gets keys.
+    #[test]
+    fn the_front_goes_back_only_when_all_keys_have_come() {
+        let table = Table::new();
+        let mut state = State::default();
+        let action = state.begin(&table, Some(SECOND_LETTER), table.time());
+        assert!(state.keys_begin(&table, action));
+        table.front.set(SECOND_LETTER);
+        for _ in 0..3 {
+            assert!(state.look(&table, table.passes(30).time()));
+        }
+        assert_eq!(table.back_to(LETTER), 0);
+        state.keys_end(&table, table.time());
+        assert_eq!(table.back_to(LETTER), 1);
+        // A window of another program gets them without the front, and gives it back at once.
+        let mut state = State::default();
+        let action = state.begin(&table, Some(LEDGER), table.time());
+        assert!(!state.keys_begin(&table, action));
+        table.front.set(LEDGER);
+        assert!(state.look(&table, table.passes(30).time()));
+        assert_eq!(table.back_to(LETTER), 2);
+        // The person is in the window themselves.
+        table.front.set(LEDGER);
+        let mut state = State::default();
+        let action = state.begin(&table, Some(LEDGER), table.time());
+        assert!(!state.keys_begin(&table, action));
     }
 
     #[test]

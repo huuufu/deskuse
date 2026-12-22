@@ -407,6 +407,8 @@ A window that waits for the answer to one of its own dialogs takes nothing until
 
 **A Windows Forms program that is covered** loses some clicks: those on labels and pictures, and double clicks on the rows of a table. It asks Windows what lies at that place. The answer has a `note` when that can have happened.
 
+**Another window of the same browser** in front of the person: all windows of a browser share one keyboard. While the AI types or presses keys, its window is in front, for about 0.15 seconds with a short text, and then the person's window is again. DeskUse waits for a pause in their typing before that, at most 1.5 seconds. The same holds for two windows of any other program that has them in one thread.
+
 **What is different for the person:** their mouse and keyboard do not pause the AI, and calls do not wait for them. With strict approvals, a `hotkey` with Enter or Space is always asked about (rule `activation_key_unverified`). The emergency stop, a takeover, look only, the policy and the log are the same as in front. Under look only, the actions that only read still work, unless the window is minimized.
 
 **When the person prefers it** (`control_guard.prefer_background` in [`config.json`](./config.md#control_guard)), a call that names a window and leaves `background` out is tried in the background first, and in front when that fails with `NOT_SUPPORTED`, for example `type` without a field. This holds for the actions listed above and for `find`. `launch_app` opens its window behind. `background: false` turns it off for one call.

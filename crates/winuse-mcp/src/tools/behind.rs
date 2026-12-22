@@ -291,11 +291,31 @@ impl ToolRegistry {
         hwnd: isize,
         act: impl FnOnce(&RuntimeState) -> WinUseResult<T> + Send + 'static,
     ) -> WinUseResult<T> {
+        self.work_behind(hwnd, false, act).await
+    }
+
+    /// The same for something that sends keys or text.
+    async fn write_behind(
+        &self,
+        hwnd: isize,
+        act: impl FnOnce(&RuntimeState) -> WinUseResult<ActionOutcome> + Send + 'static,
+    ) -> WinUseResult<ActionOutcome> {
+        self.work_behind(hwnd, true, act).await
+    }
+
+    async fn work_behind<T: Send + 'static>(
+        &self,
+        hwnd: isize,
+        sends_keys: bool,
+        act: impl FnOnce(&RuntimeState) -> WinUseResult<T> + Send + 'static,
+    ) -> WinUseResult<T> {
         self.runtime.ensure_may_touch()?;
         let (runtime, front) = (Arc::clone(&self.runtime), self.front.clone());
         let (before, done) = tokio::task::spawn_blocking(move || {
-            let _works = front.work_behind(&runtime, hwnd);
-            (Look::at(hwnd), act(&runtime))
+            let works = front.work_behind(&runtime, hwnd);
+            let before = Look::at(hwnd);
+            let _keys = sends_keys.then(|| works.keys_come());
+            (before, act(&runtime))
         })
         .await
         .map_err(|e| WinUseError::Internal(e.to_string()))?;
@@ -424,7 +444,7 @@ impl ToolRegistry {
         self.runtime.cue(LiveCue::Typing {
             chars: input.text.chars().count(),
         });
-        self.act_behind(hwnd, move |runtime| typing.carry_out(runtime))
+        self.write_behind(hwnd, move |runtime| typing.carry_out(runtime))
             .await
     }
 
@@ -451,7 +471,7 @@ impl ToolRegistry {
             Some(chord) => LiveCue::Keys { chord },
             None => LiveCue::Typing { chars: 1 },
         });
-        self.act_behind(hwnd, move |runtime| {
+        self.write_behind(hwnd, move |runtime| {
             if there == hwnd && is_held_by_a_dialog(hwnd) {
                 return Err(held_by_a_dialog());
             }

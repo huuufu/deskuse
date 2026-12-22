@@ -50,7 +50,7 @@ mod fields;
 mod front;
 
 pub use fields::{ensure_takes, field_in, field_kind, type_into, FieldKind, Into};
-pub use front::{KeepsFront, WorksBehind};
+pub use front::{KeepsFront, KeysCome, WorksBehind};
 
 /// How long a program may take to answer one message.
 const ANSWER_LIMIT: Duration = Duration::from_millis(500);
