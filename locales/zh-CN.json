@@ -313,7 +313,7 @@
   "web.wait.here": "客户端已连接",
   "web.wait.moving_on": "正在打开实况…",
   "web.wait.open_live": "打开实况",
-  "web.wait.local": "本机上的智能体不会显示在这里",
+  "web.wait.local": "本页不会显示本机智能体的操作",
   "web.wait.local_desc": "它们各自启动一份 DeskUse，你可以直接在桌面上看到它的操作。",
 
   "web.connect.title": "连接 AI 客户端",

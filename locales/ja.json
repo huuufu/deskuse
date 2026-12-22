@@ -288,7 +288,7 @@
   "web.grants.revoke": "確認に戻す",
   "web.grants.revoke_all": "すべて確認に戻す",
   "web.grants.revoked": "再び確認するようにしました。",
-  "web.recipes.intro": "うまくいった手順を、AI が名前を付けて残したものです。ここから、AI なしで自分で実行できます。どの手順も、そのつど確認されます。",
+  "web.recipes.intro": "うまくいった手順を、AI が名前を付けて残したものです。ここから、AI なしで自分で実行できます。どの手順も、新しい操作と同じように安全ルールでチェックされます。",
   "web.recipes.learn": "レシピの使い方",
   "web.recipes.none": "レシピはまだありません",
   "web.recipes.none_desc": "作業がうまくいったら、手順を残すよう AI に頼んでください。例：",
@@ -313,7 +313,7 @@
   "web.wait.here": "クライアントが接続しました",
   "web.wait.moving_on": "ライブ画面を開きます…",
   "web.wait.open_live": "ライブ画面を開く",
-  "web.wait.local": "この PC のエージェントはここには表示されません",
+  "web.wait.local": "この PC のエージェントの動作は、このページには表示されません",
   "web.wait.local_desc": "それぞれが自分の DeskUse を起動します。動作はデスクトップ上で確認できます。",
 
   "web.connect.title": "AI クライアントを接続",

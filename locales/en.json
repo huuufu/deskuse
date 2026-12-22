@@ -313,7 +313,7 @@
   "web.wait.here": "Your client is connected",
   "web.wait.moving_on": "Opening the live view…",
   "web.wait.open_live": "Open live view",
-  "web.wait.local": "Agents on this PC do not show up here",
+  "web.wait.local": "This page does not show what agents on this PC do",
   "web.wait.local_desc": "Each one starts a DeskUse of its own. You see it at work on the desktop.",
 
   "web.connect.title": "Connect an AI client",
