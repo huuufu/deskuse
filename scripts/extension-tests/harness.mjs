@@ -80,7 +80,18 @@ async function connect(address) {
     if (message.error) one.reject(new Error(message.error.message));
     else one.resolve(message.result);
   };
+  // A browser that has ended answers nothing any more: the test fails instead of waiting for it.
+  let ended = null;
+  socket.onclose = () => {
+    ended = new Error('the test browser has ended');
+    for (const one of waiting.values()) one.reject(ended);
+    waiting.clear();
+  };
   return (method, params = {}, sessionId = undefined) => new Promise((resolve, reject) => {
+    if (ended) {
+      reject(ended);
+      return;
+    }
     const id = ++last;
     waiting.set(id, { resolve, reject });
     socket.send(JSON.stringify({ id, method, params, sessionId }));
