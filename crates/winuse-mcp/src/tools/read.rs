@@ -1,6 +1,8 @@
 //! Reads what is on the screen more closely than a screenshot shows it: the text of a window
 //! or a control, and a part of the picture enlarged.
 
+use winuse_common::Checked;
+
 use super::aim::{At, Spot};
 use super::desktop::Done;
 use super::*;
@@ -96,6 +98,17 @@ fn says(el: &ElementNode) -> String {
     }
 }
 
+/// The sign in front of a box that is ticked or not, and of the radio button that is chosen.
+fn sign_of(el: &ElementNode) -> &'static str {
+    match (el.state.checked, el.control_type.as_str()) {
+        (Some(Checked::Yes), _) => "[x] ",
+        (Some(Checked::Partly), _) => "[-] ",
+        (Some(Checked::No), "CheckBox") => "[ ] ",
+        (_, "RadioButton") if el.state.selected => "(x) ",
+        _ => "",
+    }
+}
+
 /// What the controls of a window say, in the order in which a person reads it: one line for
 /// every row. The text inside of a list entry says the same as the entry and is left out.
 fn what_controls_say(controls: &[ElementNode]) -> String {
@@ -137,15 +150,15 @@ fn what_controls_say(controls: &[ElementNode]) -> String {
         let mut line: Vec<String> = Vec::new();
         for el in row {
             let text = says(el);
+            // WPF marks the letter for the Alt key like this in the text inside of a label.
+            let unmarked = text.replacen('_', "", 1);
             let (x, y) = el.rect.center();
-            let again = said
-                .iter()
-                .rev()
-                .take(40)
-                .any(|(r, other)| r.contains(x, y) && other.contains(&text));
+            let again = said.iter().rev().take(40).any(|(r, other)| {
+                r.contains(x, y) && (other.contains(&text) || other.contains(&unmarked))
+            });
             if !again {
-                said.push((el.rect, text.clone()));
-                line.push(text);
+                line.push(format!("{}{text}", sign_of(el)));
+                said.push((el.rect, text));
             }
         }
         if !line.is_empty() {
@@ -195,6 +208,20 @@ fn what_a_window_says(mut controls: Vec<ElementNode>, fields: Vec<FieldText>) ->
 /// A text with the line breaks that everybody knows. A field with a layout has others.
 fn with_line_breaks(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// The same without the sign that stands for a picture or an empty field in a page. A line with
+/// nothing else in it is left out.
+fn without_objects(text: &str) -> String {
+    const OBJECT: char = '\u{FFFC}';
+    let text = with_line_breaks(text);
+    if !text.contains(OBJECT) {
+        return text;
+    }
+    let is_empty = |line: &str| line.contains(OBJECT) && line.replace(OBJECT, "").trim().is_empty();
+    let lines = text.split('\n').filter(|line| !is_empty(line));
+    let lines: Vec<String> = lines.map(|line| line.replace(OBJECT, "")).collect();
+    lines.join("\n")
 }
 
 /// What was read, and how.
@@ -334,7 +361,7 @@ impl ToolRegistry {
         })?;
         drop(reading);
 
-        let text = self.policy.redact_text(&with_line_breaks(&found.text));
+        let text = self.policy.redact_text(&without_objects(&found.text));
         let whole = text.chars().count();
         let most = args
             .get("max_chars")
@@ -608,6 +635,8 @@ impl ToolRegistry {
 
 #[cfg(test)]
 mod tests {
+    use winuse_common::ControlState;
+
     use super::*;
 
     #[test]
@@ -645,6 +674,48 @@ mod tests {
         ];
         let text = what_controls_say(&chat);
         assert_eq!(text, "Chats\nAnn  09:12\nMessage: On my way  Send");
+    }
+
+    #[test]
+    fn a_box_shows_whether_it_is_ticked() {
+        let at = |top: i32, kind: &str, name: &str, state: ControlState| ElementNode {
+            name: name.into(),
+            control_type: kind.into(),
+            rect: Rect::new(0, top, 100, top + 20),
+            state,
+            ..Default::default()
+        };
+        let is = |checked: Checked| ControlState {
+            checked: Some(checked),
+            ..Default::default()
+        };
+        let chosen = ControlState {
+            selected: true,
+            ..Default::default()
+        };
+        let said = what_controls_say(&[
+            at(0, "CheckBox", "Gift", is(Checked::Yes)),
+            at(30, "CheckBox", "Express", is(Checked::No)),
+            at(60, "CheckBox", "All files", is(Checked::Partly)),
+            at(90, "Button", "Bold", is(Checked::No)),
+            at(120, "RadioButton", "Small", chosen),
+            at(150, "RadioButton", "Large", ControlState::default()),
+        ]);
+        assert_eq!(
+            said,
+            "[x] Gift\n[ ] Express\n[-] All files\nBold\n(x) Small\nLarge"
+        );
+    }
+
+    #[test]
+    fn an_empty_field_of_a_page_is_no_line() {
+        let page =
+            "Name\u{A0}\nold\r\nSearch\n\u{FFFC}\nBorn\n\u{FFFC}\n/\n\u{FFFC} \nA\u{FFFC}B\n\nend";
+        assert_eq!(
+            without_objects(page),
+            "Name\u{A0}\nold\nSearch\nBorn\n/\nAB\n\nend"
+        );
+        assert_eq!(without_objects("a\rb"), "a\nb");
     }
 
     /// The window of a program in which a person is written down, with an open question.

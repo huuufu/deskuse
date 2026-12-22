@@ -276,10 +276,15 @@ impl ToolRegistry {
             known: Some(el),
             ..Aimed::default()
         };
+        // Nothing was done with it, so its state is still the one that it was found with.
+        let mut payload = self.outcome(&out, &seen);
+        for (key, value) in seen.known.iter().flat_map(ElementNode::state_json) {
+            payload["hit"][key] = value;
+        }
         let content = self
             .finalize_gui_result(
                 args,
-                self.outcome(&out, &seen),
+                payload,
                 aimed.refocused.clone(),
                 Some(window.hwnd),
                 Some(Patience::AfterInput),

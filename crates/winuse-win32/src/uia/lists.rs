@@ -32,9 +32,9 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, GetAncestor, GetClientRect, GetWindowLongW, IsWindowVisible,
     SendMessageTimeoutW, GA_PARENT, GWL_STYLE, LB_GETCOUNT, LB_GETTOPINDEX, LB_SETTOPINDEX,
-    OBJID_CLIENT, SMTO_ABORTIFHUNG,
+    OBJID_CLIENT, SBM_GETSCROLLINFO, SCROLLINFO, SIF_RANGE, SMTO_ABORTIFHUNG,
 };
-use winuse_common::{ElementNode, Rect};
+use winuse_common::{Checked, ControlState, ElementNode, Rect};
 
 use super::collect::{cut, describe, Questions, IS_CLOSED, IS_OPEN, SMALLEST};
 use crate::dpi::{get_root_window_hwnd, read_window_class};
@@ -131,8 +131,8 @@ fn kind_of(class: &str) -> Option<Kind> {
 
 fn ask(hwnd: isize, message: u32, wparam: usize, lparam: isize) -> Option<usize> {
     let mut answer = 0;
-    // SAFETY: waits at most this long for the program of a window that may be gone. None of the
-    // messages here has an address in it.
+    // SAFETY: waits at most this long for the program of a window that may be gone. An address
+    // in a message is that of a structure of a fixed size, which is there until this returns.
     let sent = unsafe {
         SendMessageTimeoutW(
             window(hwnd),
@@ -158,12 +158,28 @@ fn view_of(hwnd: isize) -> u32 {
     }
 }
 
-/// Whether a window of Windows Forms has a scroll bar that is a window in it.
-fn has_scroll_bar(hwnd: isize, all: &[isize]) -> bool {
+/// Whether a window of Windows Forms has a scroll bar in it that is long enough for so many
+/// rows. The scroll bar of a table is a window, and counts pixels.
+fn scrolls_far(hwnd: isize, all: &[isize]) -> bool {
+    const SHORTEST_ROW: i32 = 12;
     all.iter().any(|&bar| {
         let class = class_of(bar).to_ascii_lowercase();
-        class.starts_with("windowsforms10.scrollbar.") && is_right_inside(bar, hwnd)
+        class.starts_with("windowsforms10.scrollbar.")
+            && is_right_inside(bar, hwnd)
+            && length_of(bar) > MANY_ROWS * SHORTEST_ROW
     })
+}
+
+/// How far the scroll bar in window `bar` goes.
+fn length_of(bar: isize) -> i32 {
+    let mut about = SCROLLINFO {
+        cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
+        fMask: SIF_RANGE,
+        ..Default::default()
+    };
+    // Windows itself carries what stands behind the address from one program to the other.
+    ask(bar, SBM_GETSCROLLINFO, 0, &raw mut about as isize);
+    about.nMax.saturating_sub(about.nMin)
 }
 
 /// Whether a window of Windows Forms is a table with more rows than are asked for at once.
@@ -204,7 +220,7 @@ impl List {
             Kind::Tree => count(TVM_GETCOUNT) > 0,
             Kind::Lines => count(LB_GETCOUNT) > MANY_LINES,
             // Every other surface of Windows Forms is a window of this class, too.
-            Kind::Table => has_scroll_bar(hwnd, all) && has_many_rows(hwnd),
+            Kind::Table => scrolls_far(hwnd, all) && has_many_rows(hwnd),
         };
         takes_long.then_some(Self { hwnd, kind })
     }
@@ -595,20 +611,26 @@ impl Open {
         let place = on_the_screen(self.list.hwnd, place);
         let state = row.state();
         let has = |bit: u32| state & bit != 0;
-        let is_box = self.list.kind == Kind::Lines && row.role() == ROLE_CHECK_BOX;
+        // A list and a tree can have a box in front of each row. A click on the row does not
+        // tick it, so the row is not called a box.
+        let has_box = row.role() == ROLE_CHECK_BOX;
         let kind = match self.list.kind {
             Kind::Tree => "TreeItem",
-            _ if is_box => "CheckBox",
+            Kind::Lines if has_box => "CheckBox",
             _ => "ListItem",
         };
-        let open = if has(STATE_OPEN) {
-            Some(IS_OPEN)
-        } else if has(STATE_CLOSED) {
-            Some(IS_CLOSED)
-        } else {
-            None
+        let checked = match has(STATE_TICKED) {
+            _ if !has_box => None,
+            _ if has(STATE_PARTLY) => Some(Checked::Partly),
+            true => Some(Checked::Yes),
+            false => Some(Checked::No),
         };
-        let patterns = [Some("Select"), open].into_iter().flatten();
+        let open = match has(STATE_OPEN) {
+            true => Some(true),
+            false => has(STATE_CLOSED).then_some(false),
+        };
+        let says_open = open.map(|open| if open { IS_OPEN } else { IS_CLOSED });
+        let patterns = [Some("Select"), says_open].into_iter().flatten();
         ElementNode {
             name: row.name().trim().to_string(),
             control_type: kind.to_string(),
@@ -620,6 +642,11 @@ impl Open {
             image_rect: place,
             is_enabled: !has(STATE_DISABLED),
             is_interactive: true,
+            state: ControlState {
+                checked,
+                selected: has(STATE_SELECTED),
+                open,
+            },
             source: "uia".to_string(),
             patterns: patterns.map(str::to_string).collect(),
             hwnd: get_root_window_hwnd(self.list.hwnd),
@@ -680,6 +707,9 @@ const ROLE_TABLE: u32 = 24;
 const ROLE_ROW: u32 = 28;
 const ROLE_CHECK_BOX: u32 = 44;
 const STATE_DISABLED: u32 = 0x1;
+const STATE_SELECTED: u32 = 0x2;
+const STATE_TICKED: u32 = 0x10;
+const STATE_PARTLY: u32 = 0x20;
 const STATE_OPEN: u32 = 0x200;
 const STATE_CLOSED: u32 = 0x400;
 

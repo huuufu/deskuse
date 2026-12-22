@@ -451,7 +451,7 @@ Every `tools/call` that is answered returns a JSON-RPC result, also when the too
 | Field | Meaning |
 | --- | --- |
 | `ok`, `method`, `detail` | What was done and how: `uia_…` through UI Automation, `bg_…` with a message to the control or its window, `menu_command` for an entry of a menu that was not opened, `send_input…` with the real mouse or keyboard, `guest_…` through a guest agent. |
-| `hit` | The control that was hit: `type`, `name` (at most 80 characters, never for a password field), and `enabled: false` when it is disabled. Missing when nothing is known about it. |
+| `hit` | The control that was hit: `type`, `name` (at most 80 characters, never for a password field), and `enabled: false` when it is disabled. In the answers of `wait` and of `scroll` with `find` also its state as in [`observe`](#desktop_observe); after a click the picture shows it, or `find` tells. Missing when nothing is known about it. |
 | `note` | Something to know, for example that the control had moved and was found at its new place, or that a picture from the background can be old. |
 | `shows` | After `type`: what the field says now, when that is not the text that was typed. A field can have a limit, change what it gets, or not take all of it. |
 | `background`, `window` | Only for an action [in the background](#working-in-the-background): `true`, and the window that was used (`hwnd`, `title`, `process_name`), or `closed` when it is gone. |
@@ -553,7 +553,10 @@ Each entry of `elements` holds what is needed to choose and use the control:
 | `type` | The kind of control, for example `Button`, `Edit` or `OcrText` (text read from pixels). |
 | `name` | What it says: its name, else the words in it, else its tool tip. A password field is called `[PASSWORD_FIELD]`. |
 | `aid` | The automation ID; only when there is no name. |
-| `value` | Its content, when it has any that differs from the name. For a row of a list with columns, what stands in the other columns. Never for a password field. |
+| `value` | Its content, when it has any that differs from the name: the first 200 characters, with `…` when there is more. For a row of a list with columns, what stands in the other columns. Never for a password field. |
+| `checked` | Of a box, a switch or a button that stays down: `true`, `false`, or `"partly"` when only some of what it stands for is ticked. Missing when the program does not tell. |
+| `selected` | `true` for the radio button, the tab or the entry that is chosen. Otherwise missing. |
+| `open` | `true` when its branch, section, list or menu is open; `false` for a branch or a section that is closed. |
 | `enabled` | `false` for a disabled control. Otherwise missing. |
 | `bbox` | Its place in the picture: left, top, right, bottom, in pixels. |
 | `src` | Where it comes from, when that is not UI Automation: `ocr`. |
@@ -580,7 +583,7 @@ Lists the controls of a window that say something, the best fit first. It touche
 - **Policy level:** L0. Sensitive windows and the server's own windows are refused with `POLICY_DENIED`.
 - **Annotations:** `readOnlyHint` true, `destructiveHint` false.
 - **Result** (inside the untrusted-content marker): `found` (how many fit), `elements` (the first 20), `window` (`hwnd`, `title`, `process_name`), and `note` when nothing was found or a place is missing. When nothing on the screen fits but an entry in the closed menus does, `in_menus` lists the ways to it, for example `["File > Export as PDF"]`; use one with [`click` and `menu`](#entries-of-menus).
-- **Each element** has `nth` (to use in the next call), `type`, `name`, `value` when it has content, `enabled: false` when it is disabled, and `bbox` in the pixels of the last picture. A control that the last picture does not show, for example after `zoom` or on another monitor, has no `bbox`; use it with `find` and `nth`.
+- **Each element** has `nth` (to use in the next call), `type`, `name`, `value` when it has content, `checked`, `selected`, `open` and `enabled` as in [`observe`](#desktop_observe), and `bbox` in the pixels of the last picture. A control that the last picture does not show, for example after `zoom` or on another monitor, has no `bbox`; use it with `find` and `nth`.
 - **Nothing found is not an error:** `found` is 0. That answer comes 2.5 seconds after the last action at the earliest, because what that action opens may still come. The control may be scrolled out of sight; [`scroll`](#desktop_scroll) with the same `find` brings it into view.
 - **Text in pixels** is found too, also in a window behind others. A browser that is covered completely does not draw, so its pixels can be old.
 - **Notable errors:** `INVALID_PARAMS` (no `find`, an unknown `role`), `FOCUS_FAILED` (no window matches, or none is in front), `AMBIGUOUS` (for `target_window`), `WINDOW_NOT_FOUND`, `POLICY_DENIED`.
@@ -614,7 +617,7 @@ Returns the text of a window (a page, a document, the output of a terminal), of 
 - **Policy level:** L0. The text is redacted. Sensitive windows and the server's own windows are refused with `POLICY_DENIED`. While a sensitive dialog of a window is open, the text of that window as a whole is refused too; one control of it can still be read with `find`.
 - **Annotations:** `readOnlyHint` true, `destructiveHint` false.
 - **What is read:** with `selection`, what is selected in the control with the keyboard focus; else the control named with `element_id`, `find` or `x` and `y`; else the whole window.
-- **A whole window** is read in one of two ways, and `text_of` says which. When it is there for one text, the answer is that text (`document`): the page of a browser, or a document that fills at least half of the window. Everything else, a form, a chat, a mail program with a list next to the mail, gives what all controls in view say, row by row, with the texts of long fields behind the rows (`window`). A form stays one however large its field for notes is: two other fields that are filled in are enough, or three that are empty. An open dialog or menu comes first, under its name.
+- **A whole window** is read in one of two ways, and `text_of` says which. When it is there for one text, the answer is that text (`document`): the page of a browser, or a document that fills at least half of the window. Everything else, a form, a chat, a mail program with a list next to the mail, gives what all controls in view say, row by row, with the texts of long fields behind the rows (`window`). A box that is ticked is `[x] Gift`, one that is not `[ ] Gift`, and the radio button that is chosen `(x) Small`. A form stays one however large its field for notes is: two other fields that are filled in are enough, or three that are empty. An open dialog or menu comes first, under its name.
 - **A browser** prepares the text of a page when somebody asks for the first time, so the first call can take up to half a second longer.
 - **Long texts** come in parts. `next_offset` in the answer is the `offset` for the next part. A terminal is read from its end by default, everything else from the beginning. At most 400,000 characters of a text are taken into account.
 - **Result** (inside the untrusted-content marker): one line of JSON, then the text itself.

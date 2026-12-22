@@ -16,7 +16,7 @@ use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetForegroundWindow, GetWindow, WindowFromPoint, GA_ROOT, GW_HWNDPREV,
 };
-use winuse_common::{ElementNode, Rect};
+use winuse_common::{Checked, ControlState, ElementNode, Rect};
 
 use super::lists::{List, Rows};
 use super::parts::{find_all, remember_slow, Care, Part};
@@ -164,6 +164,8 @@ impl Questions {
             UIA_NativeWindowHandlePropertyId,
             UIA_ValueValuePropertyId,
             UIA_ExpandCollapseExpandCollapseStatePropertyId,
+            UIA_ToggleToggleStatePropertyId,
+            UIA_SelectionItemIsSelectedPropertyId,
             UIA_HelpTextPropertyId,
         ]
         .into_iter()
@@ -944,10 +946,69 @@ pub(super) unsafe fn reveal(
     Ok(Revealed::Nothing)
 }
 
-/// What is in a control, as an answer shows it.
+/// What is in a control, as an answer shows it: the beginning of a long text.
 pub(super) fn cut(value: &str) -> Option<String> {
-    let fits = !value.is_empty() && value.chars().count() <= VALUE_MAX_CHARS;
-    fits.then(|| value.to_string())
+    if value.is_empty() {
+        return None;
+    }
+    let mut left = value.chars();
+    let mut shown: String = left.by_ref().take(VALUE_MAX_CHARS).collect();
+    if left.next().is_some() {
+        shown.push('\u{2026}');
+    }
+    Some(shown)
+}
+
+/// What a control of this type and id tells of its state.
+fn state_of(
+    kind: i32,
+    id: &str,
+    property: impl Fn(UIA_PROPERTY_ID) -> Option<VARIANT>,
+) -> ControlState {
+    let number = |id| property(id).and_then(|told| i32::try_from(&told).ok());
+    let is = |state: Option<i32>, wanted: ExpandCollapseState| state == Some(wanted.0);
+    let ticked = [
+        (ToggleState_On, Checked::Yes),
+        (ToggleState_Off, Checked::No),
+        (ToggleState_Indeterminate, Checked::Partly),
+    ];
+    let toggled = number(UIA_ToggleToggleStatePropertyId);
+    let checked = ticked
+        .into_iter()
+        .find(|(state, _)| toggled == Some(state.0));
+    let checked = checked.map(|(_, checked)| checked);
+    let selected = property(UIA_SelectionItemIsSelectedPropertyId);
+    let selected = selected.and_then(|told| bool::try_from(&told).ok()) == Some(true);
+    let branch = number(UIA_ExpandCollapseExpandCollapseStatePropertyId);
+    let open = if is(branch, ExpandCollapseState_Expanded) {
+        Some(true)
+    } else if is(branch, ExpandCollapseState_Collapsed)
+        || is(branch, ExpandCollapseState_PartiallyExpanded)
+    {
+        Some(false)
+    } else {
+        None
+    };
+    // The button at the head of a section, and the small one of a branch, in WPF.
+    if kind == UIA_ButtonControlTypeId.0 && matches!(id, "HeaderSite" | "Expander") {
+        return ControlState {
+            open: checked.map(|checked| checked == Checked::Yes),
+            ..ControlState::default()
+        };
+    }
+    // Qt tells of a radio button and of a tab that it is ticked.
+    let is_chosen = [UIA_RadioButtonControlTypeId.0, UIA_TabItemControlTypeId.0].contains(&kind);
+    ControlState {
+        checked: checked.filter(|_| !is_chosen),
+        selected: selected || (is_chosen && checked == Some(Checked::Yes)),
+        open,
+    }
+}
+
+/// Whether the value of a box is only "True" or "False".
+fn repeats_the_state(value: &str, state: ControlState) -> bool {
+    let is_state = ["true", "false"].contains(&value.to_ascii_lowercase().as_str());
+    state.checked.is_some() && is_state
 }
 
 /// The tool tip of a control that has no name, as its words.
@@ -985,24 +1046,19 @@ pub(super) unsafe fn describe(
             .and_then(|v| bool::try_from(&v).ok())
             .unwrap_or(false)
     };
+    let id = text(el.CachedAutomationId());
     // Without the default value, which would pass for the answer of one that has no such state.
-    let state = el
-        .GetCachedPropertyValueEx(UIA_ExpandCollapseExpandCollapseStatePropertyId, true)
-        .ok()
-        .and_then(|v| i32::try_from(&v).ok());
-    let is = |wanted: ExpandCollapseState| state == Some(wanted.0);
-    let state = if is(ExpandCollapseState_Expanded) {
-        Some(IS_OPEN)
-    } else if is(ExpandCollapseState_Collapsed) || is(ExpandCollapseState_PartiallyExpanded) {
-        Some(IS_CLOSED)
-    } else {
-        None
-    };
+    let state = state_of(kind, &id, |property| {
+        el.GetCachedPropertyValueEx(property, true).ok()
+    });
+    let open = state
+        .open
+        .map(|open| if open { IS_OPEN } else { IS_CLOSED });
     let patterns: Vec<String> = PATTERNS
         .iter()
         .filter(|(id, _)| is_interactive && has(*id))
         .map(|(_, name)| *name)
-        .chain(state)
+        .chain(open)
         .map(str::to_string)
         .collect();
     let value = (is_interactive && !is_password)
@@ -1020,7 +1076,7 @@ pub(super) unsafe fn describe(
         words: tool_tip(tips.into_iter().filter(|_| nameless).filter_map(property)),
         name,
         control_type: control_type_name(kind).to_string(),
-        automation_id: text(el.CachedAutomationId()),
+        automation_id: id,
         class_name: match text(el.CachedClassName()) {
             class
                 if class.is_empty()
@@ -1031,12 +1087,13 @@ pub(super) unsafe fn describe(
             }
             class => class,
         },
-        value,
+        value: value.filter(|value| !repeats_the_state(value, state)),
         rect,
         image_rect: rect,
         is_enabled: el.CachedIsEnabled().map(|b| b.as_bool()).unwrap_or(true),
         is_password,
         is_interactive,
+        state,
         source: "uia".to_string(),
         patterns,
         hwnd: window_of(native_hwnd, window, rect),
@@ -1169,6 +1226,15 @@ pub(super) unsafe fn describe_live(
         .flatten()
         .and_then(|v| BSTR::try_from(&v).ok())
         .and_then(|v| cut(&v.to_string()));
+    let id = text(el.CurrentAutomationId());
+    let can_have_one = patterns.iter().any(|p| p == "Toggle" || p == "Select")
+        || kind == UIA_TreeItemControlTypeId.0;
+    let state = match can_have_one {
+        true => state_of(kind, &id, |property| {
+            el.GetCurrentPropertyValueEx(property, true).ok()
+        }),
+        false => ControlState::default(),
+    };
     let name = text(el.CurrentName());
     let property = |id| {
         let told = el.GetCurrentPropertyValue(id).ok();
@@ -1181,14 +1247,15 @@ pub(super) unsafe fn describe_live(
         words: tool_tip(tips.into_iter().filter(|_| nameless).filter_map(property)),
         name,
         control_type: control_type_name(kind).to_string(),
-        automation_id: text(el.CurrentAutomationId()),
+        automation_id: id,
         class_name: text(el.CurrentClassName()),
-        value,
+        value: value.filter(|value| !repeats_the_state(value, state)),
         rect,
         image_rect: rect,
         is_enabled: el.CurrentIsEnabled().map(|b| b.as_bool()).unwrap_or(true),
         is_password,
         is_interactive,
+        state,
         source: "uia".to_string(),
         patterns,
         hwnd: window_of(native_hwnd, window, rect),
@@ -1413,6 +1480,61 @@ mod tests {
             "DatePicker Until",
         ];
         assert_eq!(labels(&found.elements), told);
+    }
+
+    /// It was left out, as if there was nothing in the field.
+    #[test]
+    fn of_a_long_text_the_beginning_is_told() {
+        assert_eq!(cut(""), None);
+        assert_eq!(cut("short").as_deref(), Some("short"));
+        let long = "\u{6587}".repeat(VALUE_MAX_CHARS);
+        assert_eq!(cut(&long), Some(long.clone()));
+        assert_eq!(cut(&format!("{long}more")), Some(format!("{long}\u{2026}")));
+    }
+
+    #[test]
+    fn the_state_is_told_as_a_person_would_say_it() {
+        let state = |kind: UIA_CONTROLTYPE_ID, id: &str, told: &[(UIA_PROPERTY_ID, VARIANT)]| {
+            state_of(kind.0, id, |property| {
+                let told = told.iter().find(|(known, _)| *known == property);
+                told.map(|(_, value)| value.clone())
+            })
+        };
+        let toggled =
+            |state: ToggleState| (UIA_ToggleToggleStatePropertyId, VARIANT::from(state.0));
+        let chosen = (UIA_SelectionItemIsSelectedPropertyId, VARIANT::from(true));
+        let nothing = state(UIA_CheckBoxControlTypeId, "", &[]);
+        assert_eq!(nothing, ControlState::default());
+        let part = state(
+            UIA_CheckBoxControlTypeId,
+            "",
+            &[toggled(ToggleState_Indeterminate)],
+        );
+        assert_eq!(part.checked, Some(Checked::Partly));
+        // Qt tells of a radio button that it is ticked as well.
+        let radio = [toggled(ToggleState_On), chosen];
+        let radio = state(UIA_RadioButtonControlTypeId, "", &radio);
+        assert_eq!((radio.selected, radio.checked), (true, None));
+        let tab = state(UIA_TabItemControlTypeId, "", &[toggled(ToggleState_On)]);
+        assert_eq!((tab.selected, tab.checked), (true, None));
+        // A section of WPF is opened with a button that stays down.
+        let section = [toggled(ToggleState_On)];
+        let section = state(UIA_ButtonControlTypeId, "HeaderSite", &section);
+        assert_eq!((section.open, section.checked), (Some(true), None));
+        let closed = (
+            UIA_ExpandCollapseExpandCollapseStatePropertyId,
+            VARIANT::from(ExpandCollapseState_Collapsed.0),
+        );
+        let leaf = (
+            UIA_ExpandCollapseExpandCollapseStatePropertyId,
+            VARIANT::from(ExpandCollapseState_LeafNode.0),
+        );
+        assert_eq!(
+            state(UIA_TreeItemControlTypeId, "", &[closed]).open,
+            Some(false)
+        );
+        assert_eq!(state(UIA_TreeItemControlTypeId, "", &[leaf]).open, None);
+        assert!(repeats_the_state("False", part) && !repeats_the_state("False", radio));
     }
 
     #[test]

@@ -80,7 +80,8 @@ UI Automation 是 Windows 的无障碍接口，用来描述按钮、输入框和
 - **保留哪些元素。** 属于以下控件类型之一的元素会被保留：Button、CheckBox、ComboBox、DataItem、Document、Edit、HeaderItem（列标题，报告为 `Header`）、Hyperlink（报告为 `Link`）、ListItem、MenuItem、RadioButton、Slider、Spinner、SplitButton、TabItem、TreeItem；Windows 的日期字段（报告为 `DatePicker`）；或者是有名称的 Text 元素。它还必须至少有 6 × 6 像素，与截取区域有重叠，覆盖面积小于截取区域的 90%，并且具有名称、自动化 ID，或某个受支持的、对应操作的控件模式。
 - **跳过。** 不在屏幕上的控件，例如列表中滚动到可见范围之外的条目。[用名称指定](#naming-a-control-instead)这类控件的操作，会先让它进入可见范围。按钮上与按钮名称相同的文字，以及只用来计数的行标题，也会跳过。
 - **名称。** 没有名称的控件，用它里面的文字或它的工具提示来称呼。如果一行或一个选项卡的名称与它显示的内容无关，也是如此：WPF 会用数据的类名来称呼许多列表中的行。
-- **值。** 对于有值的非密码元素，读取不超过 200 个字符的值。密码框的值从不读取；只记录它们的矩形区域，用于遮蔽。
+- **状态。** 哪个复选框已勾选（`checked`），哪个单选按钮、选项卡或条目被选中（`selected`），哪个分支或区段处于展开状态（`open`）。
+- **值。** 对于有值的非密码元素，读取值的前 200 个字符，后面还有内容时在末尾加上“…”。密码框的值从不读取；只记录它们的矩形区域，用于遮蔽。
 
 通过 UI Automation 暴露信息很少的应用（游戏、一些基于画布或自绘界面的应用）只会返回很少的元素。这时就要靠 OCR。
 
@@ -135,7 +136,7 @@ JSON 包含：
 { "id": 7, "type": "Button", "name": "Save", "bbox": [412, 88, 470, 112] }
 ```
 
-`bbox` 以返回图像的像素为单位，依次是左、上、右、下。元素有值时会出现 `value`；元素被禁用时会出现 `enabled: false`；`src` 只出现在非 UI Automation 元素上（`"ocr"`）。没有名称的元素会改用 `aid`，即它的 UI Automation 自动化 ID。
+`bbox` 以返回图像的像素为单位，依次是左、上、右、下。元素有值时会出现 `value`；有相应状态时会出现 `checked`、`selected` 和 `open`（见[工具参考](../reference/tools.md#desktop_observe)）；元素被禁用时会出现 `enabled: false`；`src` 只出现在非 UI Automation 元素上（`"ocr"`）。没有名称的元素会改用 `aid`，即它的 UI Automation 自动化 ID。
 
 AI 客户端如何处理图像，由客户端决定。有些客户端可能不会把图像传给模型。Gemini 应用是否会传，目前未核实；如果不传，模型只能依靠元素列表工作。参见 [Gemini 应用页面](../clients/gemini-app.md)。
 

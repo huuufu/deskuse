@@ -80,7 +80,8 @@ UI Automation is the Windows accessibility interface that describes buttons, fie
 - **What is kept.** An element is kept when it is one of these control types: Button, CheckBox, ComboBox, DataItem, Document, Edit, HeaderItem (the head of a column, reported as `Header`), Hyperlink (reported as `Link`), ListItem, MenuItem, RadioButton, Slider, Spinner, SplitButton, TabItem, TreeItem; a date field of Windows (reported as `DatePicker`); or a Text element that has a name. It must also be at least 6 × 6 pixels, overlap the captured area, cover less than 90 % of it, and have a name, an automation ID or a supported action pattern.
 - **Skipped.** Controls that are not on the screen, for example entries of a list that are scrolled out of sight. An action that [names](#naming-a-control-instead) such a control brings it into view. The text on a button that says the same as the button, and the heads of rows, which only count them.
 - **Names.** A control without a name is called by the words in it, or by its tool tip. So is a row, or a tab, whose name says nothing of what it shows: WPF calls the rows of many lists after the class of their data.
-- **Values.** For non-password elements with a value, values of up to 200 characters are read. Password fields are never read; their rectangles are recorded for masking.
+- **States.** Which box is ticked (`checked`), which radio button, tab or entry is chosen (`selected`), and which branch or section is open (`open`).
+- **Values.** For non-password elements with a value, the first 200 characters are read, with "…" at the end when there are more. Password fields are never read; their rectangles are recorded for masking.
 
 Apps that expose little through UI Automation (games, some canvas-based or custom-drawn apps) return few elements. That is when OCR helps.
 
@@ -135,7 +136,7 @@ Each element is compact JSON, for example:
 { "id": 7, "type": "Button", "name": "Save", "bbox": [412, 88, 470, 112] }
 ```
 
-`bbox` is in the returned image's pixels: left, top, right, bottom. `value` appears when the element has one, `enabled: false` when it is disabled, and `src` only for elements that do not come from UI Automation (`"ocr"`). An element without a name has `aid` instead, its UI Automation ID.
+`bbox` is in the returned image's pixels: left, top, right, bottom. `value` appears when the element has one, `checked`, `selected` and `open` when it has such a state (see the [tool reference](../reference/tools.md#desktop_observe)), `enabled: false` when it is disabled, and `src` only for elements that do not come from UI Automation (`"ocr"`). An element without a name has `aid` instead, its UI Automation ID.
 
 What the AI client does with the image is up to the client. Some clients may not pass images on to the model. Whether the Gemini app does is unverified; if it does not, the model works from the element list alone. See [the Gemini app page](../clients/gemini-app.md).
 

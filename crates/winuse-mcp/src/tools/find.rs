@@ -942,6 +942,9 @@ impl ToolRegistry {
                 if let Some(value) = el.value.as_deref().filter(|v| !v.is_empty()) {
                     out["value"] = json!(value);
                 }
+                for (key, value) in el.state_json() {
+                    out[key] = value;
+                }
                 if !el.is_enabled {
                     out["enabled"] = json!(false);
                 }

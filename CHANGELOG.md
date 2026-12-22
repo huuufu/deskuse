@@ -52,6 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - What tells no name is called by what a person reads on it: a button by the word
   next to its picture or by its tool tip, a row of a list by its texts when its
   name is only the class of its data. The policy looks at these words as well.
+- `observe` and `find` say which box is ticked (`checked`), which radio button, tab
+  or entry is chosen (`selected`), and which branch or section is open (`open`).
 - The heads of columns are listed, found and clicked like other controls (`role:
   "header"`), and a date field of Windows is a field with its date.
 - What a call names is waited for when the action before it may only be about to
@@ -77,7 +79,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   terminal), of one control, or of what is selected, also what is scrolled out
   of sight. Programs that keep their text from UI Automation, many editors and
   chats, are asked in other ways; at last it is read from the pixels. Of a form
-  it returns what all fields and buttons say, with an open dialog before them.
+  it returns what all fields and buttons say and which boxes are ticked, with an
+  open dialog before them.
 - `zoom` returns a small part of the screen enlarged, for what is too small to
   read in a screenshot. Coordinates in that picture can be used in the next
   call.
@@ -373,6 +376,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A row of a list with columns is one element: the first column is its name, the
   others are its value. A click on it by name also hits lists in which only the
   name can be clicked.
+- Of a text field with more than 200 characters `observe` tells the beginning. It
+  looked like an empty one.
 - An entry of a classic tree that was out of sight ended UI Automation for the
   whole window, until its program was closed.
 - A command that had ended was looked after until DeskUse itself ended when its

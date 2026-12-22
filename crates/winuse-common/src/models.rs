@@ -124,6 +124,30 @@ pub struct WindowInfo {
     pub is_responding: bool,
 }
 
+/// Whether a box is ticked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Checked {
+    Yes,
+    No,
+    /// Some of what it stands for is, and some is not.
+    Partly,
+}
+
+/// What a control tells of its state. What it does not tell is missing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ControlState {
+    /// Of a box, a switch, or a button that stays down.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checked: Option<Checked>,
+    /// The radio button, the tab or the entry that is chosen.
+    pub selected: bool,
+    /// Whether the branch, the section, the list or the menu of it is open.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open: Option<bool>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ElementNode {
     pub element_id: u32,
@@ -138,6 +162,8 @@ pub struct ElementNode {
     pub is_enabled: bool,
     pub is_password: bool,
     pub is_interactive: bool,
+    #[serde(default)]
+    pub state: ControlState,
     pub source: String, // "uia" | "ocr"
     pub patterns: Vec<String>,
     /// Top-level root window HWND (`GA_ROOT`) owning this element (used for freshness & occlusion checks).
@@ -173,6 +199,31 @@ impl ElementNode {
         }
     }
 
+    /// The state of a control in an answer. What says nothing new is left out: that something is
+    /// not chosen, and that a list or a menu is closed, as they nearly always are.
+    pub fn state_json(&self) -> Vec<(&'static str, Value)> {
+        let has_a_branch = matches!(
+            self.control_type.as_str(),
+            "TreeItem" | "ListItem" | "DataItem" | "Button"
+        );
+        let state = self.state;
+        let checked = state.checked.map(|checked| match checked {
+            Checked::Yes => Value::from(true),
+            Checked::No => Value::from(false),
+            Checked::Partly => Value::from("partly"),
+        });
+        let open = state.open.filter(|&open| open || has_a_branch);
+        let selected = state.selected.then_some(Value::from(true));
+        [
+            ("checked", checked),
+            ("selected", selected),
+            ("open", open.map(Value::from)),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| Some((key, value?)))
+        .collect()
+    }
+
     /// What the model gets to know about a control. Every character of it is read by the
     /// model again and again, so it holds what is needed to choose and use the control:
     /// number, kind, name, what is in it, where it is. The id of its programmer is added
@@ -190,6 +241,9 @@ impl ElementNode {
         let value = self.value.as_deref().unwrap_or("");
         if !value.is_empty() && value != label && !self.is_password {
             map.insert("value".into(), Value::from(value));
+        }
+        for (key, value) in self.state_json() {
+            map.insert(key.into(), value);
         }
         if !self.is_enabled {
             map.insert("enabled".into(), Value::from(false));
@@ -632,6 +686,47 @@ mod tests {
         el.name = "[PASSWORD_FIELD]".into();
         el.is_password = true;
         assert!(el.to_compact_json().get("value").is_none());
+    }
+
+    /// With a picture that is covered or old, nothing else tells which box is ticked.
+    #[test]
+    fn a_control_tells_its_state_in_few_words() {
+        let told = |kind: &str, checked, selected, open| {
+            let el = ElementNode {
+                control_type: kind.into(),
+                state: ControlState {
+                    checked,
+                    selected,
+                    open,
+                },
+                ..Default::default()
+            };
+            let told: serde_json::Map<String, Value> = el
+                .state_json()
+                .into_iter()
+                .map(|(k, v)| (k.into(), v))
+                .collect();
+            Value::Object(told).to_string()
+        };
+        let (yes, no) = (Some(Checked::Yes), Some(Checked::No));
+        assert_eq!(told("CheckBox", yes, false, None), r#"{"checked":true}"#);
+        // That a box is empty is said: without it the program tells nothing.
+        assert_eq!(told("CheckBox", no, false, None), r#"{"checked":false}"#);
+        let partly = told("CheckBox", Some(Checked::Partly), false, None);
+        assert_eq!(partly, r#"{"checked":"partly"}"#);
+        assert_eq!(
+            told("RadioButton", None, true, None),
+            r#"{"selected":true}"#
+        );
+        assert_eq!(told("TabItem", None, false, None), "{}");
+        let branch = told("TreeItem", no, true, Some(false));
+        assert_eq!(branch, r#"{"checked":false,"open":false,"selected":true}"#);
+        // A closed list is what one expects.
+        assert_eq!(told("ComboBox", None, false, Some(false)), "{}");
+        assert_eq!(
+            told("ComboBox", None, false, Some(true)),
+            r#"{"open":true}"#
+        );
     }
 
     /// Every row of a list was called "Plain", which is the class of what it stands for.
