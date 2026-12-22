@@ -102,7 +102,7 @@ use windows::Win32::UI::Accessibility::{
     UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_DataItemControlTypeId,
     UIA_ExpandCollapsePatternId, UIA_InvokePatternId, UIA_IsOffscreenPropertyId,
     UIA_IsPasswordPropertyId, UIA_IsTextPatternAvailablePropertyId, UIA_LegacyIAccessiblePatternId,
-    UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
+    UIA_ListItemControlTypeId, UIA_MenuBarControlTypeId, UIA_MenuItemControlTypeId,
     UIA_ScrollHorizontallyScrollablePropertyId, UIA_ScrollPatternId, UIA_ScrollPatternNoScroll,
     UIA_ScrollVerticallyScrollablePropertyId, UIA_SelectionItemPatternId, UIA_TextPatternId,
     UIA_TogglePatternId, UIA_TreeItemControlTypeId, UIA_ValuePatternId, UIA_E_TIMEOUT,
@@ -1256,21 +1256,30 @@ unsafe fn invoke_impl(
         }
         // Invoke opens a menu, closes it and mostly opens it again. Sometimes it stays closed.
         let menu = pattern::<IUIAutomationExpandCollapsePattern>(&el, UIA_ExpandCollapsePatternId);
-        if let Some(menu) = menu {
-            let state = menu.CurrentExpandCollapseState();
-            if state == Ok(ExpandCollapseState_Expanded) {
-                begin("collapse")?;
-                went("Collapse", menu.Collapse())?;
-                return Ok("uia_collapse");
-            }
-            // Any other state is that of an entry without a menu of its own.
-            if state == Ok(ExpandCollapseState_Collapsed)
-                || state == Ok(ExpandCollapseState_PartiallyExpanded)
-            {
-                begin("expand")?;
-                went("Expand", menu.Expand())?;
-                return Ok("uia_expand");
-            }
+        let state = menu.as_ref().map(|m| m.CurrentExpandCollapseState());
+        let is_closed = state.as_ref().is_some_and(|state| {
+            *state == Ok(ExpandCollapseState_Collapsed)
+                || *state == Ok(ExpandCollapseState_PartiallyExpanded)
+        });
+        // Asked to do what it is for, an entry of Qt leaves its menu on the screen, and when it
+        // opens a dialog the program says nothing more until that is closed. Qt also takes no
+        // click in a menu at the place where the last one was before the menu opened. So it gets
+        // the clicks of a person, but for a menu in a menu, which opens for no click of a message.
+        if framework == "Qt" && (!is_closed || is_in_menu_bar(uia, &el)) {
+            return Err(UiaActionError::FallbackAllowed(
+                "an entry of a Qt menu is clicked".into(),
+            ));
+        }
+        if let Some(menu) = menu.as_ref().filter(|_| is_closed) {
+            begin("expand")?;
+            went("Expand", menu.Expand())?;
+            return Ok("uia_expand");
+        }
+        // Any other state is that of an entry without a menu of its own.
+        if let Some(menu) = menu.filter(|_| state == Some(Ok(ExpandCollapseState_Expanded))) {
+            begin("collapse")?;
+            went("Collapse", menu.Collapse())?;
+            return Ok("uia_collapse");
         }
     }
     if let Some(p) = pattern::<IUIAutomationInvokePattern>(&el, UIA_InvokePatternId) {
@@ -1306,6 +1315,13 @@ unsafe fn invoke_impl(
     Err(UiaActionError::FallbackAllowed(
         "element does not expose Invoke/Toggle/SelectionItem pattern".into(),
     ))
+}
+
+/// Whether an entry of a menu is in the bar of its window, and not in an open menu.
+#[cfg(windows)]
+unsafe fn is_in_menu_bar(uia: &IUIAutomation, el: &IUIAutomationElement) -> bool {
+    let parent = uia.ControlViewWalker().and_then(|w| w.GetParentElement(el));
+    parent.is_ok_and(|parent| parent.CurrentControlType() == Ok(UIA_MenuBarControlTypeId))
 }
 
 /// A control pattern, when the control has it.

@@ -358,8 +358,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   but the first say that they are not on the screen.
 - A button that opens a dialog ended with `TIMEOUT` in programs made with
   Windows Forms or Qt, because their controls answer only when the dialog is
-  closed. They are clicked with the mouse now. For the same time, up to 20
-  seconds, no control of the dialog was found; that is over as well.
+  closed. They are clicked with the mouse now, and so are the menus of Qt. For
+  the same time, up to 20 seconds, no control of the dialog was found; that is
+  over as well.
 - `read` with `find` or `element_id` returns what the control says when it has
   no text document, for example a label. It tried to read the pixels, which
   fails for small letters.
