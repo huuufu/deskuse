@@ -87,6 +87,16 @@ pub trait IsolationDriver: Send + Sync {
     async fn clipboard_write(&self, text: &str) -> WinUseResult<()>;
 }
 
+/// A control in which Ctrl+End goes behind the last character. In the cell of a table it goes
+/// somewhere else.
+fn is_text_field(control: &ElementNode) -> bool {
+    control.source != "ocr"
+        && matches!(
+            control.control_type.as_str(),
+            "Edit" | "ComboBox" | "Document"
+        )
+}
+
 /// After a click that puts the focus somewhere: is it where text may go? The label of a field
 /// passes the focus on to it, so the control that was clicked says nothing about that. A
 /// password field is refused, and so is a control nobody can tell anything about.
@@ -201,9 +211,10 @@ impl IsolationDriver for HostDriver {
         let give_back = self.policy.restore_cursor_after_fallback();
         blocking(session, move || {
             let may_go_on = || rt.ensure_may_go_on().is_ok();
-            // 1. Cursorless UIA Invoke/Toggle/Select for single left-click
+            // 1. Cursorless UIA Invoke/Toggle/Select for single left-click. Text that was read
+            //    from the pixels is no control: at its place there is only the whole window.
             if input.prefer_cursorless && input.is_plain() {
-                if let Some(el) = input.element.as_ref() {
+                if let Some(el) = input.element.as_ref().filter(|el| el.source != "ocr") {
                     let control = ControlAt::new(el, input.screen_xy);
                     match uia_invoke_element(control, &el.name, &may_go_on) {
                         Ok(method) => {
@@ -378,8 +389,9 @@ impl IsolationDriver for HostDriver {
             if input.clear_first {
                 press(&["ctrl", "a"])?;
                 press(&["backspace"])?;
-            } else if has_text {
-                // Text that is added to what is there goes to the end of it.
+            } else if input.element.as_ref().is_some_and(is_text_field) {
+                // The click put the cursor into the middle of what is there; text that is
+                // added goes to the end of it. Without a control the place was chosen.
                 press(&["ctrl", "end"])?;
             }
             send_unicode_text(&rt, text, input.press_enter)?;
