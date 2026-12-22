@@ -28,7 +28,11 @@ fn acts_on_the_screen(action: &str) -> bool {
 
 /// Whether an action depends on what is on the screen now.
 fn needs_the_screen(action: &str) -> bool {
-    acts_on_the_screen(action) || action == "observe"
+    let looks = matches!(
+        action,
+        "observe" | "find" | "read" | "zoom" | "point" | "list_windows"
+    );
+    looks || acts_on_the_screen(action)
 }
 
 /// What to do when a step fails.
@@ -69,6 +73,8 @@ impl ToolRegistry {
         let mut report: Vec<Value> = Vec::with_capacity(steps.len());
         let mut last_hwnd = arg_hwnd(args);
         let mut failures = 0usize;
+        // Whether something was done that the screen may still react to.
+        let mut acted = false;
 
         for (index, step) in steps.iter().enumerate() {
             let number = index + 1;
@@ -98,6 +104,7 @@ impl ToolRegistry {
             let mut entry = json!({ "step": number, "action": asked });
             let failure = match outcome {
                 Ok(out) if !out.is_error => {
+                    acted |= !step_only_reads(step);
                     entry["ok"] = json!(true);
                     entry["summary"] = json!(out.summary);
                     if let Some(text) = extract_text_preview(&out.content, PREVIEW_CHARS) {
@@ -140,8 +147,9 @@ impl ToolRegistry {
                 if still_in_control && OnFail::of(step)? == OnFail::Continue {
                     continue;
                 }
+                let patience = patience_after(acted);
                 return Ok(self
-                    .batch_stopped(args, number, asked, code, why, report, last_hwnd)
+                    .batch_stopped(args, number, asked, code, why, report, last_hwnd, patience)
                     .await);
             }
             report.push(entry);
@@ -182,7 +190,7 @@ impl ToolRegistry {
                 payload,
                 None,
                 last_hwnd,
-                Some(Patience::AfterClick),
+                Some(patience_after(acted)),
                 true,
             )
             .await;
@@ -207,6 +215,7 @@ impl ToolRegistry {
         why: String,
         report: Vec<Value>,
         hwnd: Option<isize>,
+        patience: Patience,
     ) -> DispatchOutput {
         let done = report.iter().filter(|s| s["ok"] == true).count();
         let mut payload = json!({
@@ -226,7 +235,7 @@ impl ToolRegistry {
             payload["hint"] = json!(CONTROL_RETURNED_HINT);
         }
         let content = self
-            .finalize_gui_result(args, payload, None, hwnd, Some(Patience::AfterClick), true)
+            .finalize_gui_result(args, payload, None, hwnd, Some(patience), true)
             .await;
         DispatchOutput::err_with_content(
             content,
@@ -237,10 +246,27 @@ impl ToolRegistry {
     }
 }
 
-fn step_needs_turn(step: &Value) -> bool {
+/// The name of the tool that a step is for.
+fn tool_of(step: &Value) -> String {
     let action = step.get("action").and_then(Value::as_str).unwrap_or("");
-    let action = action.trim().to_ascii_lowercase();
-    needs_turn(map_unified_action_name(&action), step)
+    map_unified_action_name(&action.trim().to_ascii_lowercase()).to_string()
+}
+
+fn step_needs_turn(step: &Value) -> bool {
+    needs_turn(&tool_of(step), step)
+}
+
+fn step_only_reads(step: &Value) -> bool {
+    only_reads(&tool_of(step), step)
+}
+
+/// How long the screen is waited for at the end. After steps that only read, nothing is still
+/// to come of them.
+fn patience_after(acted: bool) -> Patience {
+    match acted {
+        true => Patience::AfterClick,
+        false => Patience::BetweenSteps,
+    }
 }
 
 /// The steps of a batch as they are carried out: with the window and the reason of the batch
@@ -353,6 +379,12 @@ mod tests {
     #[test]
     fn the_screen_is_waited_for_only_where_it_matters() {
         assert!(acts_on_the_screen("click") && needs_the_screen("observe"));
+        // They looked at once and told what was there before the click.
+        for looks in ["find", "read", "zoom", "point", "list_windows"] {
+            assert!(needs_the_screen(looks), "{looks}");
+        }
+        assert!(step_only_reads(&json!({"action": "Status"})));
+        assert!(!step_only_reads(&json!({"action": "shell_start"})));
         // A wait or a file action after a click needs no extra moment, and nothing on the
         // screen moves because of a file action.
         assert!(!needs_the_screen("wait") && !needs_the_screen("fs_read"));

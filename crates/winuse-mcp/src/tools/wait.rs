@@ -120,11 +120,11 @@ impl ToolRegistry {
             .unwrap_or(TIMEOUT_DEFAULT_MS)
             .clamp(*TIMEOUT_MS.start(), *TIMEOUT_MS.end());
         let until = started + Duration::from_millis(timeout);
-        let window = match &goal {
-            Goal::Time(_) | Goal::Window { .. } | Goal::File { .. } => None,
+        let mut window = match &goal {
+            // The window of a control is looked up with every look: it may open or close.
+            Goal::Time(_) | Goal::Window { .. } | Goal::Control { .. } | Goal::File { .. } => None,
             _ => self.window_of_call(args).await?,
         };
-        let hwnd = window.as_ref().map(|w| w.hwnd);
 
         // Whether it happened, and what the answer says about it.
         let mut hint = "";
@@ -134,10 +134,13 @@ impl ToolRegistry {
                 (true, json!({}))
             }
             Goal::Window { .. } | Goal::Control { .. } => {
-                let check = self.check_until(&goal, window.as_ref(), until).await?;
-                if check == Check::CannotTell {
-                    hint = " The program did not answer, or its window is behind others and shows its text only in the picture: bring it to the front with focus_window.";
+                let (check, last) = self.check_until(&goal, args, until).await?;
+                match &check {
+                    Check::CannotTell => hint = " The program did not answer, or its window is behind others and shows its text only in the picture: bring it to the front with focus_window.",
+                    Check::NoWindow => hint = " There was no window of the name in 'target_window'; list_windows shows which ones there are.",
+                    _ => {}
                 }
+                window = last;
                 match check {
                     Check::Yes(about) => (true, about),
                     _ => (false, Value::Null),
@@ -162,6 +165,14 @@ impl ToolRegistry {
                 goal.missed()
             )));
         }
+        if matches!(
+            goal,
+            Goal::Change | Goal::Window { gone: false, .. } | Goal::Control { gone: false, .. }
+        ) {
+            // What has come may not be complete: a window opens before anything is in it.
+            *self.acted.lock() = Some(Instant::now());
+        }
+        let hwnd = window.as_ref().map(|w| w.hwnd);
         let mut payload = json!({ "waited_ms": waited_ms });
         let for_something = !matches!(goal, Goal::Time(_));
         // A file says nothing about the screen.
@@ -278,26 +289,29 @@ impl ToolRegistry {
     }
 
     /// Check until it is so: after every change on the screen, and now and then without one.
+    /// Returns also the window in which the last look was.
     async fn check_until(
         &self,
         goal: &Goal,
-        window: Option<&WindowInfo>,
+        args: &Value,
         until: Instant,
-    ) -> WinUseResult<Check> {
+    ) -> WinUseResult<(Check, Option<WindowInfo>)> {
         self.before_action().await;
+        let mut window = None;
         loop {
-            let asked = Instant::now();
+            let looked = Instant::now();
             let check = match goal {
                 Goal::Window { title, gone } => self.window_is_there(title, *gone).await?,
                 Goal::Control { wanted, gone } => {
-                    self.control_is_there(window, wanted, *gone).await?
+                    self.control_is_there(args, &mut window, wanted, *gone)
+                        .await?
                 }
                 _ => Check::No,
             };
             if matches!(check, Check::Yes(_)) || Instant::now() >= until {
-                return Ok(check);
+                return Ok((check, window));
             }
-            self.next_look_at(window, asked, until).await?;
+            self.next_look_at(window.as_ref(), looked, until).await?;
         }
     }
 
@@ -345,22 +359,55 @@ impl ToolRegistry {
         })
     }
 
-    /// The same for a control or a text.
+    /// The same for a control or a text. `last` is the window of the look before, and becomes
+    /// the one of this look.
     async fn control_is_there(
         &self,
-        asked: Option<&WindowInfo>,
+        args: &Value,
+        last: &mut Option<WindowInfo>,
         wanted: &Wanted,
         gone: bool,
     ) -> WinUseResult<Check> {
-        if gone && asked.is_some_and(|w| get_window_info(w.hwnd).is_none()) {
-            // Its window is closed, and everything in it with it.
-            return Ok(Check::Yes(json!({ "window": "closed" })));
-        }
+        let title = text_arg(args, "target_window");
+        let asked = match title {
+            Some(title) => match self.windows_called(title).await? {
+                open if open.is_empty() => {
+                    // It opens after a while, or it has closed and everything in it with it.
+                    // A name that never fitted would mean the same, so the answer says so.
+                    let about = match last.take() {
+                        Some(_) => json!({ "window": "closed" }),
+                        None => json!({
+                            "window": "not_found",
+                            "note": "No window of the name in 'target_window' is open."
+                        }),
+                    };
+                    return Ok(if gone {
+                        Check::Yes(about)
+                    } else {
+                        Check::NoWindow
+                    });
+                }
+                open => Some(self.the_one_window(title, open)?),
+            },
+            None => match self.window_of_call(args).await {
+                Err(WinUseError::WindowNotFound(_)) if gone => {
+                    return Ok(Check::Yes(json!({ "window": "closed" })));
+                }
+                asked => asked?,
+            },
+        };
         // Without a window in the call it is the one in front, which may be another one by
-        // now: a dialog has opened.
-        let window = self.window_to_search(asked)?;
+        // now: a dialog has opened. While one closes there may be none for a moment.
+        let window = match self.window_to_search(asked.as_ref()) {
+            Ok(window) => window,
+            Err(WinUseError::FocusFailed(_) | WinUseError::WindowNotFound(_)) => {
+                return Ok(if gone { Check::CannotTell } else { Check::No });
+            }
+            Err(e) => return Err(e),
+        };
         let in_front = self.is_in_front(&window);
         let fits = self.look_for(&window, wanted, in_front).await?;
+        *last = Some(window);
         Ok(Check::of(fits, gone))
     }
 
@@ -448,6 +495,8 @@ enum Check {
     No,
     /// The program did not answer, or its text could not be seen.
     CannotTell,
+    /// No window has the name that the call asks for.
+    NoWindow,
 }
 
 impl Check {
@@ -518,6 +567,39 @@ fn fits(pattern: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A window that had closed before the wait began, or that opened after a while, ended the
+    /// call with FOCUS_FAILED, whatever its time limit was.
+    #[tokio::test]
+    async fn the_window_of_a_wait_can_open_and_close() {
+        let (tools, _) = crate::tools::tests::make_registry();
+        let call = |gone: bool| {
+            json!({
+                "find": "Installing", "target_window": "DeskUse test: no window has this name",
+                "gone": gone, "timeout_ms": 700, "return_screenshot": false
+            })
+        };
+        let text = |answer: &Value| answer["content"][0]["text"].as_str().unwrap().to_string();
+        let gone = tools.call("desktop_wait", call(true)).await;
+        assert_eq!(gone["isError"], false, "{gone}");
+        assert!(text(&gone).contains("not_found"), "{gone}");
+        let began = Instant::now();
+        let missing = tools.call("desktop_wait", call(false)).await;
+        assert!(began.elapsed() >= Duration::from_millis(650));
+        let why = text(&missing);
+        assert!(
+            why.contains("TIMEOUT") && why.contains("target_window"),
+            "{why}"
+        );
+        // A handle that is closed does not come back.
+        let mut handle = call(false);
+        handle["target_window"] = Value::Null;
+        handle["hwnd"] = json!(0x7fff_fff0);
+        let began = Instant::now();
+        let closed = tools.call("desktop_wait", handle).await;
+        assert!(text(&closed).contains("WINDOW_NOT_FOUND"), "{closed}");
+        assert!(began.elapsed() < Duration::from_millis(500));
+    }
 
     /// A program that is busy does not answer. Waiting for its "Cancel" button to go away
     /// ended at once then, and the batch went on while the work was still being done.

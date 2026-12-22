@@ -2084,7 +2084,8 @@ mod tests {
         assert!(instructions.starts_with("Windows 11 computer use, terminal, filesystem"));
         assert!(instructions.contains("Call the unified 'deskuse' tool"));
         assert!(instructions
-            .contains("USER_CONTROL, EMERGENCY_STOPPED, POLICY_DENIED, or FOCUS_FAILED"));
+            .contains("if USER_CONTROL, HUMAN_TAKEOVER, EMERGENCY_STOPPED or POLICY_DENIED"));
+        assert!(instructions.contains("After FOCUS_FAILED send no input"));
 
         let sse_res = app
             .clone()

@@ -783,12 +783,19 @@ impl ToolRegistry {
             WinUseError::InvalidParams("find needs 'find': what the control says".into())
         })?;
         let asked = self.window_of_call(args).await?;
-        let window = self.window_to_search(asked.as_ref())?;
-        // The pixels of a window behind others are not its own.
-        let all = self
-            .look_for(&window, &wanted, self.is_in_front(&window))
-            .await?
-            .all;
+        let until = self.last_effects_until();
+        let (window, all) = loop {
+            let looked = Instant::now();
+            let window = self.window_to_search(asked.as_ref())?;
+            // The pixels of a window behind others are not its own.
+            let in_front = self.is_in_front(&window);
+            let all = self.look_for(&window, &wanted, in_front).await?.all;
+            // What the last action opens may still come.
+            if !all.is_empty() || !self.is_host_desktop() || Instant::now() >= until {
+                break (window, all);
+            }
+            self.next_look_at(Some(&window), looked, until).await?;
+        };
         let mut elsewhere = false;
         let elements: Vec<Value> = all
             .iter()

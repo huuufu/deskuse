@@ -152,7 +152,11 @@ fn screen_report(settled: &Settled, obs: &ObservationResult) -> Value {
     if !settled.at_rest {
         report["still_changing"] = json!(true);
     }
-    if let Some(place) = settled.changed {
+    let shown = |place: &Rect| place.intersection(obs.capture_rect).is_some();
+    if settled.changed.is_some_and(|place| !shown(&place)) {
+        report["note"] = json!("What changed is on another monitor than this picture.");
+    }
+    if let Some(place) = settled.changed.filter(shown) {
         let x = |v: i32| (f64::from(v - obs.capture_rect.left) / obs.scale_x).round() as i32;
         let y = |v: i32| (f64::from(v - obs.capture_rect.top) / obs.scale_y).round() as i32;
         let (w, h) = (obs.image_width as i32, obs.image_height as i32);
@@ -561,7 +565,11 @@ impl ToolRegistry {
         }
     }
 
-    fn the_one_window(&self, q: &str, candidates: Vec<WindowInfo>) -> WinUseResult<WindowInfo> {
+    pub(super) fn the_one_window(
+        &self,
+        q: &str,
+        candidates: Vec<WindowInfo>,
+    ) -> WinUseResult<WindowInfo> {
         match candidates.len() {
             0 => Err(WinUseError::FocusFailed(format!(
                 "No visible window matched target_window='{q}'. Call list_windows to inspect available windows."
@@ -1532,6 +1540,7 @@ impl ToolRegistry {
             modifiers: Vec::new(),
         };
         let until = Instant::now() + LONGEST;
+        let effects = self.last_effects_until();
         let mut turns = 0;
         let mut at_the_end = false;
         while fits.none() && Instant::now() < until {
@@ -1540,9 +1549,15 @@ impl ToolRegistry {
             self.isolation.active().scroll(&input).await?;
             let settled = self.settle(Some(window.hwnd), Patience::AfterInput).await;
             turns += 1;
-            if settled.is_some_and(|s| s.changed.is_none()) {
+            let still = settled.is_some_and(|s| s.changed.is_none());
+            if still && Instant::now() >= effects {
                 at_the_end = true;
                 break;
+            }
+            if still {
+                // The view that the last action opens may not be there yet.
+                self.next_look_at(Some(&window), Instant::now(), effects)
+                    .await?;
             }
             fits = self.look_for(&window, wanted, true).await?;
             how = format!("turned the wheel {turns} times ({})", input.direction);
