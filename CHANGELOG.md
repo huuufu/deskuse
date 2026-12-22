@@ -275,6 +275,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   element, the answer names it (`covered_by`).
 - `chrome_type` by reference refuses an element that does not take the keyboard
   focus. The text used to go to whatever had the focus.
+- A Chrome screenshot with nothing to black out, taken at the size it is returned
+  in, goes to the AI as Chrome made it. It used to be decoded and encoded again
+  every time. On a screen scaled above 100% Chrome scales the picture itself when
+  the tab is behind another one.
+- A screenshot of a tab behind another one no longer waits for frames that come
+  once a second.
 - `chrome_open` and `chrome_navigate` return when Chrome reports that the page has
   loaded. They looked every 150 ms before. A "leave page?" dialog, or one that
   the new page opens, is reported at once; the call used to wait 20 seconds.

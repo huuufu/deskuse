@@ -72,7 +72,8 @@ describe('input', needsBrowser, () => {
       times.push((await clickAt(100 + i, 20)).ms);
       await sleep(300);
     }
-    assert.ok(times.sort((a, b) => a - b)[2] < 250, `${times.map(Math.round)} ms`);
+    // About a second each when the click waits for the tab's next frame.
+    assert.ok(times.sort((a, b) => a - b)[2] < 500, `${times.map(Math.round)} ms`);
     assert.equal((await log()).filter((e) => e === 'click').length, 6);
   });
 

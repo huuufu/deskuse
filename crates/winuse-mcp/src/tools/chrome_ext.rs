@@ -30,6 +30,7 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(45);
 const JS_TIMEOUT: Duration = Duration::from_secs(60);
 /// Screenshots wider than this are scaled down (coordinates are then given in the scaled image).
 const MAX_SCREENSHOT_WIDTH: u32 = 1600;
+const JPEG_QUALITY: u8 = 80;
 
 /// Version of the request protocol between this server and the extension. The extension sends
 /// its own with `tab_info`, `resolve`, `tabs_list`, `tab_create` and `hello`, and every tool call
@@ -1390,15 +1391,15 @@ impl ToolRegistry {
         let res = self
             .chrome_call(
                 "screenshot",
-                tab.params(json!({ "quality": 80 })),
+                tab.params(json!({ "quality": JPEG_QUALITY, "max_width": MAX_SCREENSHOT_WIDTH })),
                 CALL_TIMEOUT,
             )
             .await?;
         // The tab may have moved on while the screenshot was taken: judge what was captured.
         self.chrome_judge_tab(tab.id, &res, Use::Read)?;
-        let data = res["data"].as_str().unwrap_or("");
+        let data = res["data"].as_str().unwrap_or("").to_string();
         let bytes = B64
-            .decode(data)
+            .decode(&data)
             .map_err(|e| WinUseError::Internal(format!("screenshot is not base64: {e}")))?;
         let css_w = res["css_width"].as_f64().unwrap_or(0.0);
         let css_h = res["css_height"].as_f64().unwrap_or(0.0);
@@ -1440,8 +1441,11 @@ impl ToolRegistry {
                 }
             }
         }
-        let (jpeg, width, height, scale) = tokio::task::spawn_blocking(move || {
-            prepare_chrome_screenshot(&bytes, css_w, css_h, &rects)
+        let (data, width, height, scale) = tokio::task::spawn_blocking(move || {
+            let shot = prepare_chrome_screenshot(&bytes, css_w, css_h, &rects)?;
+            // Unchanged: the very text that came from the extension.
+            let data = shot.jpeg.map(|jpeg| B64.encode(jpeg)).unwrap_or(data);
+            Ok::<_, WinUseError>((data, shot.width, shot.height, shot.scale))
         })
         .await
         .map_err(|e| WinUseError::Internal(e.to_string()))??;
@@ -1467,7 +1471,7 @@ impl ToolRegistry {
             meta["opened_note"] = json!(OPENED_TABS_NOTE);
         }
         Ok(vec![
-            json!({ "type": "image", "data": B64.encode(&jpeg), "mimeType": "image/jpeg" }),
+            json!({ "type": "image", "data": data, "mimeType": "image/jpeg" }),
             self.chrome_wrapped(&meta),
         ])
     }
@@ -2301,26 +2305,52 @@ impl ToolRegistry {
     }
 }
 
-/// Decode the extension's JPEG, black out password fields and hidden frames, scale it to CSS
-/// pixels (at most MAX_SCREENSHOT_WIDTH wide) and encode it again. Returns the JPEG, its size
-/// and the CSS pixels per image pixel.
+/// A screenshot as the model gets it.
+struct PreparedScreenshot {
+    /// The new JPEG; none when the extension's own is fine as it is.
+    jpeg: Option<Vec<u8>>,
+    width: u32,
+    height: u32,
+    /// CSS pixels per image pixel.
+    scale: f64,
+}
+
+/// Black out password fields and hidden frames in the extension's JPEG, and scale it to CSS
+/// pixels (at most MAX_SCREENSHOT_WIDTH wide). A picture with nothing to hide that has that size
+/// already is not decoded: it stays as Chrome made it.
 fn prepare_chrome_screenshot(
     bytes: &[u8],
     css_w: f64,
     css_h: f64,
     hidden_rects: &[[f64; 4]],
-) -> WinUseResult<(Vec<u8>, u32, u32, f64)> {
-    let img = image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg)
-        .map_err(|e| WinUseError::Internal(format!("cannot decode the screenshot: {e}")))?;
-    let mut rgb = img.to_rgb8();
-    let (iw, ih) = rgb.dimensions();
+) -> WinUseResult<PreparedScreenshot> {
+    let unreadable =
+        |e: image::ImageError| WinUseError::Internal(format!("cannot decode the screenshot: {e}"));
+    let (iw, ih) =
+        image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Jpeg)
+            .into_dimensions()
+            .map_err(unreadable)?;
+    let css_w = if css_w > 0.0 { css_w } else { iw as f64 };
+    let css_h = if css_h > 0.0 { css_h } else { ih as f64 };
+    let scale = ToolRegistry::chrome_image_scale(css_w);
+    let target_w = (css_w / scale).round().max(1.0) as u32;
+    let target_h = (css_h / scale).round().max(1.0) as u32;
+    // Chrome rounds the size of a scaled capture its own way.
+    let fits = iw.abs_diff(target_w) <= 1 && ih.abs_diff(target_h) <= 1;
+    if fits && hidden_rects.is_empty() {
+        return Ok(PreparedScreenshot {
+            jpeg: None,
+            width: iw,
+            height: ih,
+            scale,
+        });
+    }
+    let mut rgb = image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg)
+        .map_err(unreadable)?
+        .to_rgb8();
     // Device pixels per CSS pixel, from the image itself (the capture may differ by a pixel).
-    let ratio_x = if css_w > 0.0 { iw as f64 / css_w } else { 1.0 };
-    let ratio_y = if css_h > 0.0 {
-        ih as f64 / css_h
-    } else {
-        ratio_x
-    };
+    let ratio_x = iw as f64 / css_w;
+    let ratio_y = ih as f64 / css_h;
     for r in hidden_rects {
         let pad = 2.0;
         let x0 = ((r[0] - pad) * ratio_x).floor().max(0.0) as u32;
@@ -2333,26 +2363,26 @@ fn prepare_chrome_screenshot(
             }
         }
     }
-    let css_w = if css_w > 0.0 { css_w } else { iw as f64 };
-    let css_h = if css_h > 0.0 { css_h } else { ih as f64 };
-    let scale = ToolRegistry::chrome_image_scale(css_w);
-    let target_w = (css_w / scale).round().max(1.0) as u32;
-    let target_h = (css_h / scale).round().max(1.0) as u32;
-    let out = if (target_w, target_h) != (iw, ih) {
+    let out = if fits {
+        rgb
+    } else {
         image::imageops::resize(
             &rgb,
             target_w,
             target_h,
             image::imageops::FilterType::Triangle,
         )
-    } else {
-        rgb
     };
     let mut jpeg = Vec::new();
-    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 80);
+    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY);
     enc.encode_image(&out)
         .map_err(|e| WinUseError::Internal(format!("cannot encode the screenshot: {e}")))?;
-    Ok((jpeg, target_w, target_h, scale))
+    Ok(PreparedScreenshot {
+        jpeg: Some(jpeg),
+        width: out.width(),
+        height: out.height(),
+        scale,
+    })
 }
 
 /// Model-facing tool definitions of the chrome_* tools this configuration offers (full tool
@@ -2555,19 +2585,61 @@ mod tests {
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 95)
             .encode_image(&src)
             .unwrap();
-        let (jpeg, w, h, scale) =
-            prepare_chrome_screenshot(&bytes, 200.0, 100.0, &[[50.0, 20.0, 40.0, 10.0]]).unwrap();
-        assert_eq!((w, h), (200, 100));
-        assert!((scale - 1.0).abs() < 1e-9);
-        let out = image::load_from_memory(&jpeg).unwrap().to_rgb8();
-        assert!(
-            out.get_pixel(70, 25)[0] < 40,
-            "password field is not blacked out"
-        );
-        assert!(
-            out.get_pixel(10, 80)[0] > 200,
-            "the rest of the page is changed"
-        );
+        // The same picture taken at the size that is needed: nothing is scaled, all else holds.
+        let small = image::RgbImage::from_pixel(200, 100, image::Rgb([255, 255, 255]));
+        let mut small_bytes = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut small_bytes, 95)
+            .encode_image(&small)
+            .unwrap();
+        for bytes in [bytes, small_bytes] {
+            let shot = prepare_chrome_screenshot(&bytes, 200.0, 100.0, &[[50.0, 20.0, 40.0, 10.0]])
+                .unwrap();
+            assert_eq!((shot.width, shot.height), (200, 100));
+            assert!((shot.scale - 1.0).abs() < 1e-9);
+            let out = image::load_from_memory(&shot.jpeg.expect("a new picture"))
+                .unwrap()
+                .to_rgb8();
+            assert_eq!(out.dimensions(), (200, 100));
+            assert!(
+                out.get_pixel(70, 25)[0] < 40,
+                "password field is not blacked out"
+            );
+            assert!(
+                out.get_pixel(10, 80)[0] > 200,
+                "the rest of the page is changed"
+            );
+        }
+    }
+
+    /// Nothing to hide and the right size: the picture stays as Chrome made it. Anything else
+    /// must not slip through that way.
+    #[test]
+    fn a_screenshot_that_needs_no_change_is_passed_on_as_it_came() {
+        let jpeg = |w, h| {
+            let mut bytes = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 80)
+                .encode_image(&image::RgbImage::new(w, h))
+                .unwrap();
+            bytes
+        };
+        // At a scale of 125 % Chrome's picture can be a pixel off: its real size is reported.
+        for (w, h) in [(1229, 700), (1228, 701)] {
+            let shot = prepare_chrome_screenshot(&jpeg(w, h), 1229.0, 700.0, &[]).unwrap();
+            assert!(shot.jpeg.is_none(), "{w}x{h}");
+            assert_eq!((shot.width, shot.height), (w, h));
+        }
+        let wide = prepare_chrome_screenshot(&jpeg(1600, 500), 3200.0, 1000.0, &[]).unwrap();
+        assert!(wide.jpeg.is_none());
+        assert!((wide.scale - 2.0).abs() < 1e-9);
+        // Too large, or something to hide, however small.
+        let large = prepare_chrome_screenshot(&jpeg(1300, 700), 1229.0, 700.0, &[]).unwrap();
+        assert!(large.jpeg.is_some());
+        let hidden =
+            prepare_chrome_screenshot(&jpeg(1229, 700), 1229.0, 700.0, &[[5.0, 5.0, 1.0, 1.0]])
+                .unwrap();
+        assert!(hidden.jpeg.is_some());
+        // No picture at all is an error, not something to pass on.
+        assert!(prepare_chrome_screenshot(b"<html>", 10.0, 10.0, &[]).is_err());
     }
 
     #[test]
@@ -2577,10 +2649,10 @@ mod tests {
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 80)
             .encode_image(&src)
             .unwrap();
-        let (_, w, h, scale) = prepare_chrome_screenshot(&bytes, 3200.0, 1000.0, &[]).unwrap();
-        assert_eq!(w, MAX_SCREENSHOT_WIDTH);
-        assert_eq!(h, 500);
-        assert!((scale - 2.0).abs() < 1e-9);
+        let shot = prepare_chrome_screenshot(&bytes, 3200.0, 1000.0, &[]).unwrap();
+        assert_eq!(shot.width, MAX_SCREENSHOT_WIDTH);
+        assert_eq!(shot.height, 500);
+        assert!((shot.scale - 2.0).abs() < 1e-9);
     }
 
     #[test]

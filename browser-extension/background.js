@@ -1825,7 +1825,7 @@ const DRAW_MS = 1500;
 
 async function drawTab(tabId) {
   try {
-    await captureScreenshot(tabId, { format: 'jpeg', quality: 1 }, { alone: true, timeoutMs: DRAW_MS });
+    await captureScreenshot(tabId, { format: 'jpeg', quality: 1 }, { alone: true, behind: true, timeoutMs: DRAW_MS });
   } catch (_) {
     // A minimized window is not drawn at all.
   }
@@ -1869,35 +1869,44 @@ async function press(call, tabId, x, y, button, clickCount, mods) {
   }
 }
 
-// A tab that Chrome does not draw (behind the tab in front, or under another window) does not
-// produce a new frame on its own, and Page.captureScreenshot waits for one. Asking for
-// another, tiny capture makes Chrome draw.
+// A tab that Chrome does not draw (behind the tab in front, or under another window) produces a
+// new frame only now and then, and Page.captureScreenshot waits for one. Two things make Chrome
+// draw:
 //
-// Measured on a hidden tab (Chromium 145): without nudging about half of the captures time out;
-// with another capture after 250 ms and every 150 ms they take about 0.3-1.3 s (a hidden tab
-// gets about one frame a second). A tab in front is captured at once.
+// * Waking the tab (see wakeTab), again and again while the capture waits. A tab behind that has
+//   dropped to one frame a second is captured in 0.15-0.5 s this way, and took 1-3 s before
+//   (Chromium 151). A tab in front needs none of it, and is left alone for the first quarter of
+//   a second.
+// * Asking for another capture, should that not help within a second: without it, about half of
+//   the captures of hidden tabs timed out (Chromium 145). It has to be the very same capture:
+//   Chrome can answer the waiting request with the image of another one under way, and a 1x1
+//   capture then came back as the screenshot.
 //
-// The nudge asks for the very same capture: Chrome can answer the waiting request with the
-// image of another one under way, and a 1x1 nudge then came back as the screenshot (Chromium
-// 145, with the debugger already attached).
-//
-// `alone`: answer only when no nudge is under way any more, so that the next capture cannot
-// be answered with the image of one of them.
-async function captureScreenshot(tabId, params, { alone = false, timeoutMs = SCREENSHOT_TIMEOUT_MS } = {}) {
+// `alone`: answer only when nothing of that is under way any more, so that the next capture
+// cannot be answered with the image of one of these.
+const WAKE_AFTER_MS = 250;
+const WAKE_STEP_MS = 60;
+const CAPTURE_AGAIN_AFTER_MS = 1000;
+
+async function captureScreenshot(tabId, params, { alone = false, behind = false, timeoutMs = SCREENSHOT_TIMEOUT_MS } = {}) {
   let done = false;
   const main = cdp(tabId, 'Page.captureScreenshot', params).finally(() => {
     done = true;
   });
-  const nudge = params;
   const nudging = (async () => {
-    await sleep(250);
+    const started = Date.now();
+    if (!behind) await sleep(WAKE_AFTER_MS);
     while (!done) {
-      try {
-        await withTimeout(cdp(tabId, 'Page.captureScreenshot', nudge), 1500, () => new Error('nudge timeout'));
-      } catch (_) {
-        // Keep trying until the real capture answers or times out.
+      if (Date.now() - started < CAPTURE_AGAIN_AFTER_MS) {
+        await wakeTab(tabId);
+      } else {
+        try {
+          await withTimeout(cdp(tabId, 'Page.captureScreenshot', params), 1500, () => new Error('nudge timeout'));
+        } catch (_) {
+          // Keep trying until the real capture answers or times out.
+        }
       }
-      if (!done) await sleep(150);
+      if (!done) await sleep(WAKE_STEP_MS);
     }
   })();
   try {
@@ -1907,6 +1916,20 @@ async function captureScreenshot(tabId, params, { alone = false, timeoutMs = SCR
   } finally {
     done = true;
   }
+}
+
+// The part of the capture request that has Chrome scale the picture to the size DeskUse returns:
+// one pixel per CSS pixel, and at most `maxWidth` wide. A screen with a scale of 200% otherwise
+// sends four times the pixels, which DeskUse then has to scale.
+//
+// Only for a tab that nobody sees: for a scaled capture Chrome really draws the page at that size
+// for a moment, and in a tab in front it would shrink into a corner before the person's eyes. And
+// only for a page without frames of other processes, which are drawn on their own.
+function scaledCapture(tab, info, maxWidth) {
+  const wanted = Math.min(info.width, Number(maxWidth) || Infinity) / (info.width * info.dpr);
+  const [x, y] = info.scroll;
+  if (!maxWidth || tab.active || info.frames.length || x !== 0 || wanted > 0.99) return {};
+  return { clip: { x, y, width: info.width, height: info.height, scale: wanted } };
 }
 
 // For an answer that comes with a picture (`picture_follows`): let the page show what the input
@@ -2084,6 +2107,7 @@ const HANDLERS = {
     const quality = Math.max(30, Math.min(95, Number(params.quality) || 80));
     const capture = { format: 'jpeg', quality, fromSurface: true, captureBeyondViewport: false };
     const inFront = !!(tab.active && win.focused);
+    const behind = !tab.active;
     let quick = await inPage(tab.id, 'screenInfo');
     let again = false;
     return withDebugger(call, tab.id, async () => {
@@ -2096,14 +2120,14 @@ const HANDLERS = {
       // 158). A capture makes them draw, so take one, throw it away, and only then look where
       // the password fields are and take the picture that is returned.
       if (!inFront && quick.frames && quick.frames.length) {
-        await captureScreenshot(tab.id, capture, { alone: true });
+        await captureScreenshot(tab.id, capture, { alone: true, behind });
         quick = await inPage(tab.id, 'screenInfo');
       }
       // Frames of other origins in view: look into them for password fields, and tell DeskUse
       // where they are and what they show (it blacks out the ones it must not show).
       const info = quick.frames && quick.frames.length ? await screenThroughFrames(tab.id, quick) : quick;
       const t0 = Date.now();
-      const shot = await captureScreenshot(tab.id, capture);
+      const shot = await captureScreenshot(tab.id, { ...capture, ...scaledCapture(tab, quick, params.max_width) }, { behind });
       const captureMs = Date.now() - t0;
       const fresh = await chrome.tabs.get(tab.id);
       return {

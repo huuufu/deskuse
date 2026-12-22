@@ -878,6 +878,7 @@
       width: window.innerWidth,
       height: window.innerHeight,
       dpr: window.devicePixelRatio || 1,
+      scroll: [window.scrollX, window.scrollY],
       password_rects: rects,
       frames,
     };
