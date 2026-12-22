@@ -481,15 +481,19 @@ fn text_and_keys_arrive_complete_and_with_scan_codes() {
     let started = Instant::now();
     send_unicode_text(runtime, &text, false).unwrap();
     println!("{} characters: {:.1} ms", text.chars().count(), ms(started));
-    pause(250);
-    let units: Vec<u16> = window
-        .take()
-        .into_iter()
-        .filter_map(|g| match g {
+    // On a busy PC the window comes to them later.
+    let mut units: Vec<u16> = Vec::new();
+    let _ = until(|| {
+        units.extend(window.take().into_iter().filter_map(|g| match g {
             Got::Char(c) => Some(c),
             _ => None,
-        })
-        .collect();
+        }));
+        units.len() >= text.encode_utf16().count()
+    });
+    // Nothing comes twice, either.
+    pause(100);
+    let more = window.take();
+    assert!(!more.iter().any(|g| matches!(g, Got::Char(_))), "{more:?}");
     assert_eq!(String::from_utf16_lossy(&units), text);
 
     send_hotkey(
@@ -883,14 +887,17 @@ fn a_wait_ends_when_the_screen_is_at_rest_and_says_what_changed() {
     config.overlay.linger_sec = 1;
     config.overlay.motion = "full".into();
     start_live_overlay(runtime, &config);
-    let live = Arc::clone(runtime);
-    let flown_over = settle(Patience::AfterClick, move || {
+    let press = |live: &RuntimeState, point| {
         live.cue(LiveCue::Press {
-            point: (640, 420),
+            point,
             button: PointerButton::Left,
             clicks: 1,
         });
-    });
+    };
+    press(runtime, (900, 600));
+    assert!(until(|| !covered_rects().is_empty()), "it is shown");
+    let live = Arc::clone(runtime);
+    let flown_over = settle(Patience::AfterClick, move || press(&live, (640, 420)));
     assert!(!covered_rects().is_empty(), "the overlay is there");
     assert_eq!(flown_over.changed, None, "{flown_over:?}");
     runtime.cue(LiveCue::Done {
@@ -930,42 +937,52 @@ fn a_wait_says_when_a_picture_can_be_made_and_whether_it_still_holds() {
     let window = Window::open();
     warm_up();
     let hwnd = window.hwnd;
-    let settle_and_look = |changes_at: &'static [u64]| {
+    // To paint in the colour that is there changes nothing.
+    let mut colour = 0x0020_C040;
+    let mut settle_and_look = |changes: bool, changes_again: bool| {
+        colour += 0x40_0000;
+        let paint = move |colour| {
+            let window = std::mem::ManuallyDrop::new(Window { hwnd, thread: None });
+            window.paint([50, 40, 300, 300], colour);
+        };
         assert!(watch_from_now());
         let started = Instant::now();
         let acting = std::thread::spawn(move || {
-            let window = std::mem::ManuallyDrop::new(Window { hwnd, thread: None });
-            for (n, at) in changes_at.iter().enumerate() {
-                pause(at.saturating_sub(ms(started) as u64));
-                window.paint([50, 40, 300, 300], 0x0020_C040 + 0x40 * n as u32);
+            pause(20);
+            if changes {
+                paint(colour);
             }
         });
         let looks = Mutex::new(Vec::new());
         let look = || {
             // As a real one does, in the middle of the wait.
             let _ = capture_screen_or_window(None, 0).unwrap();
-            looks.lock().unwrap().push(ms(started));
+            let mut looks = looks.lock().unwrap();
+            looks.push(ms(started));
+            if changes_again && looks.len() == 1 {
+                paint(colour + 0x40);
+            }
         };
         let after = Patience::AfterClick;
         let settled = wait_until_settled(PLACE, None, after, || false, || true, look).unwrap();
         acting.join().unwrap();
         let looks = looks.into_inner().unwrap();
-        println!("changes at {changes_at:?} ms, looked at {looks:.0?} ms: {settled:?}");
+        println!("changes: {changes}, {changes_again}, looked at {looks:.0?} ms: {settled:?}");
         (looks, settled)
     };
 
-    let (looks, settled) = settle_and_look(&[]);
+    let (looks, settled) = settle_and_look(false, false);
     assert_eq!(looks.len(), 1);
     assert!(settled.as_it_was && settled.changed.is_none());
 
-    let (looks, settled) = settle_and_look(&[20]);
+    let (looks, settled) = settle_and_look(true, false);
     assert_eq!(looks.len(), 1);
     assert!(settled.as_it_was && looks[0] < 120.0, "{settled:?}");
 
     // What comes after the first look makes a second one necessary.
-    let (looks, settled) = settle_and_look(&[20, 110]);
+    let (looks, settled) = settle_and_look(true, true);
     assert_eq!(looks.len(), 2);
-    assert!(settled.as_it_was && looks[1] > 110.0, "{settled:?}");
+    assert!(settled.as_it_was, "{settled:?}");
 }
 
 /// A screenshot takes in what has changed, and whoever waits for a change still hears of it.

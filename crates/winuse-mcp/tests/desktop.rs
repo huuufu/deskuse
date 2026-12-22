@@ -33,6 +33,7 @@ mod form {
     use windows::core::{w, HSTRING};
     use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::*;
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         EnableWindow, SendInput, INPUT, INPUT_MOUSE,
     };
@@ -110,9 +111,19 @@ mod form {
                     ..Default::default()
                 };
                 SendInput(&[nothing], std::mem::size_of::<INPUT>() as i32);
-                let _ = SetForegroundWindow(hwnd);
-                println!("in front: {}", GetForegroundWindow() == hwnd);
+                if !SetForegroundWindow(hwnd).as_bool() {
+                    // The way of programs that insist.
+                    let own = GetCurrentThreadId();
+                    let front = GetWindowThreadProcessId(GetForegroundWindow(), None);
+                    let _ = AttachThreadInput(own, front, true);
+                    let _ = SetForegroundWindow(hwnd);
+                    let _ = AttachThreadInput(own, front, false);
+                }
                 LRESULT(0)
+            }
+            WM_ACTIVATE if wparam.0 as u32 & 0xFFFF != WA_INACTIVE => {
+                println!("is active");
+                DefWindowProcW(hwnd, msg, wparam, lparam)
             }
             WM_TIMER => {
                 let _ = KillTimer(hwnd, DELAY);
@@ -905,7 +916,7 @@ async fn quietly_the_front_goes_back_to_the_person() {
     ] {
         tools.form.hush();
         tools.ok(call.clone()).await;
-        assert_eq!(tools.form.says("in front:"), "true", "{call}");
+        tools.form.says("is active");
         tokio::time::sleep(Duration::from_millis(250)).await;
         assert_eq!(theirs().0, before, "{call}");
     }
