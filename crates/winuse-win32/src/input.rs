@@ -2,9 +2,12 @@ use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use winuse_common::{clamp_drag_duration_ms, RuntimeState, WinUseError, WinUseResult};
+use parking_lot::Mutex;
+use winuse_common::{
+    clamp_drag_duration_ms, PointerButton, RuntimeState, WinUseError, WinUseResult,
+};
 
 #[cfg(windows)]
 use windows::core::{PCWSTR, PWSTR};
@@ -24,15 +27,16 @@ use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessId, OpenProcessToken};
 #[cfg(windows)]
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
-    KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL,
-    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
-    MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK,
-    MOUSEEVENTF_WHEEL, MOUSEINPUT, VIRTUAL_KEY, VK_APPS, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN,
-    VK_END, VK_ESCAPE, VK_F1, VK_F10, VK_F11, VK_F12, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7,
-    VK_F8, VK_F9, VK_HOME, VK_INSERT, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU,
-    VK_NEXT, VK_PAUSE, VK_PRIOR, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RSHIFT, VK_RWIN,
-    VK_SHIFT, VK_SNAPSHOT, VK_SPACE, VK_TAB, VK_UP,
+    GetAsyncKeyState, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
+    KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC,
+    MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+    MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
+    MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT, MOUSE_EVENT_FLAGS,
+    VIRTUAL_KEY, VK_APPS, VK_BACK, VK_CONTROL, VK_DELETE, VK_DIVIDE, VK_DOWN, VK_END, VK_ESCAPE,
+    VK_F1, VK_F10, VK_F11, VK_F12, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7, VK_F8, VK_F9, VK_HOME,
+    VK_INSERT, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NEXT, VK_NUMLOCK,
+    VK_PAUSE, VK_PRIOR, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
+    VK_SNAPSHOT, VK_SPACE, VK_TAB, VK_UP,
 };
 #[cfg(windows)]
 use windows::Win32::UI::Shell::{
@@ -56,7 +60,128 @@ pub struct LaunchAppResult {
     pub pid: Option<u32>,
 }
 
-/// Release all commonly stuck modifier keys immediately (called on Emergency Stop / Human Yield).
+/// Marks the events this program sends (`dwExtraInfo`), so that hooks, also those of another
+/// DeskUse on the same desktop, can tell them from input that other programs inject.
+#[cfg(windows)]
+const INPUT_TAG: usize = 0x4B53_4544;
+
+/// How long the pointer stays where the server clicked before it goes back to the person.
+/// Programs read its position while they handle a click: to open a menu there, or to see
+/// whether the button was released over the control.
+#[cfg(windows)]
+const GIVE_BACK_AFTER: Duration = Duration::from_millis(60);
+/// Pause before a dragged object is dropped, so that the target under it notices.
+#[cfg(windows)]
+const DROP_REST: Duration = Duration::from_millis(40);
+/// Time between two positions of a drag.
+#[cfg(windows)]
+const DRAG_STEP_MS: u64 = 12;
+/// Events of typed text that go out as one batch. Between two batches a person can take over.
+#[cfg(windows)]
+const TEXT_BATCH: usize = 128;
+
+/// Send one batch of input. Nothing else can come between its events, neither from a person
+/// nor from another program.
+#[cfg(windows)]
+fn send(runtime: &Arc<RuntimeState>, inputs: &[INPUT]) -> WinUseResult<()> {
+    let sent = {
+        let _own = runtime.enter_synthetic_input();
+        // SAFETY: a valid slice of INPUT structures and their size.
+        unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) }
+    };
+    if sent as usize == inputs.len() {
+        return Ok(());
+    }
+    Err(WinUseError::InputBlocked(
+        "Windows did not take the mouse or keyboard input. The desktop is locked or \
+         disconnected, shows a UAC prompt, or another program blocks input. Nobody but the \
+         person at the PC can change that."
+            .into(),
+    ))
+}
+
+/// Stop in the middle of a longer input when the person has taken over or stopped the AI
+/// since it began, even if control has come back in the meantime.
+#[cfg(windows)]
+fn still_in_control(runtime: &RuntimeState, generation: u64) -> WinUseResult<()> {
+    runtime.ensure_can_act()?;
+    if runtime.stop_generation() != generation {
+        return Err(WinUseError::UserControlYielded {
+            reason: "the person stopped the AI in the middle of this action".into(),
+        });
+    }
+    Ok(())
+}
+
+/// Something the server keeps pressed between two batches of input. A click and a chord are
+/// one batch that ends with everything released; a drag is not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    Button(PointerButton),
+}
+
+static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
+
+#[cfg(windows)]
+impl Held {
+    fn input(self, up: bool, at: Option<(i32, i32)>) -> INPUT {
+        match self {
+            Self::Button(button) => mouse_input(button_flag(button, up), at, 0),
+        }
+    }
+}
+
+/// Press something at `at` and remember it, so that a stop can let go of it.
+#[cfg(windows)]
+fn hold(runtime: &Arc<RuntimeState>, held: Held, at: (i32, i32)) -> WinUseResult<()> {
+    // The lock is never kept while input is sent: the hook that sees the input may be waiting
+    // for it.
+    HELD.lock().push(held);
+    let sent = send(runtime, &[held.input(false, Some(at))]);
+    if sent.is_err() {
+        HELD.lock().retain(|h| *h != held);
+    } else if !HELD.lock().contains(&held) {
+        // Let go by `release_held_input` before it was really down.
+        send(runtime, &[held.input(true, None)])?;
+    }
+    sent
+}
+
+/// Release it again, unless a stop already did. With `at` it is released there, wherever the
+/// pointer has got to, so a drop cannot miss its place.
+#[cfg(windows)]
+fn let_go(runtime: &Arc<RuntimeState>, held: Held, at: Option<(i32, i32)>) -> WinUseResult<()> {
+    let was_held = {
+        let mut all = HELD.lock();
+        let before = all.len();
+        all.retain(|h| *h != held);
+        all.len() != before
+    };
+    if was_held {
+        send(runtime, &[held.input(true, at)])?;
+    }
+    Ok(())
+}
+
+/// Let go of everything the server holds down. Called when a person takes over and on every
+/// stop; costs nothing when nothing is held.
+#[cfg(windows)]
+pub fn release_held_input() {
+    let held = std::mem::take(&mut *HELD.lock());
+    if held.is_empty() {
+        return;
+    }
+    let ups: Vec<INPUT> = held.iter().rev().map(|h| h.input(true, None)).collect();
+    // SAFETY: a valid slice of INPUT structures and their size.
+    unsafe {
+        SendInput(&ups, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn release_held_input() {}
+
+/// Release every modifier key that is down, whoever pressed it (called on an emergency stop).
 #[cfg(windows)]
 pub fn release_all_modifiers() {
     let mods = [
@@ -72,42 +197,174 @@ pub fn release_all_modifiers() {
         VK_LWIN,
         VK_RWIN,
     ];
-    let inputs: Vec<INPUT> = mods
-        .iter()
-        .map(|&vk| INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: vk,
-                    dwFlags: KEYEVENTF_KEYUP,
-                    ..Default::default()
-                },
-            },
-        })
-        .collect();
+    // SAFETY: plain calls; the slice of INPUT structures is valid.
     unsafe {
-        SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        let ups: Vec<INPUT> = mods
+            .iter()
+            .filter(|vk| GetAsyncKeyState(i32::from(vk.0)) < 0)
+            .map(|&vk| vk_input(vk, true))
+            .collect();
+        if !ups.is_empty() {
+            SendInput(&ups, std::mem::size_of::<INPUT>() as i32);
+        }
     }
 }
 
 #[cfg(not(windows))]
 pub fn release_all_modifiers() {}
 
-/// Convert physical virtual-desktop pixel coordinates to SendInput absolute [0..65535] coordinates.
+/// SendInput wants a position as a part of the virtual desktop in steps of 1/65536 and cuts
+/// off the rest when it turns that back into a pixel. One step more than the start of the
+/// pixel lands in it on every desktop size.
+fn absolute_position(at: i32, origin: i32, size: i32) -> i32 {
+    let size = i64::from(size.max(1));
+    let inside = (i64::from(at) - i64::from(origin)).clamp(0, size - 1);
+    (inside * 65_536 / size + 1) as i32
+}
+
+/// Convert physical virtual-desktop pixel coordinates to SendInput absolute coordinates.
 #[cfg(windows)]
 fn to_absolute_coords(x: i32, y: i32) -> (i32, i32) {
+    // SAFETY: reads system metrics.
     unsafe {
-        let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
-        let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1);
-        let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1);
-        let nx = (((x - vx) as i64 * 65535) / (vw as i64 - 1).max(1)).clamp(0, 65535) as i32;
-        let ny = (((y - vy) as i64 * 65535) / (vh as i64 - 1).max(1)).clamp(0, 65535) as i32;
-        (nx, ny)
+        (
+            absolute_position(
+                x,
+                GetSystemMetrics(SM_XVIRTUALSCREEN),
+                GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            ),
+            absolute_position(
+                y,
+                GetSystemMetrics(SM_YVIRTUALSCREEN),
+                GetSystemMetrics(SM_CYVIRTUALSCREEN),
+            ),
+        )
     }
 }
 
-/// Click at physical desktop coordinates via native SendInput, optionally restoring user cursor instantly.
+/// One mouse event; with `at` the pointer moves there first, as part of the same event.
+#[cfg(windows)]
+fn mouse_input(flags: MOUSE_EVENT_FLAGS, at: Option<(i32, i32)>, data: i32) -> INPUT {
+    let mut mi = MOUSEINPUT {
+        mouseData: data as u32,
+        dwFlags: flags,
+        dwExtraInfo: INPUT_TAG,
+        ..Default::default()
+    };
+    if let Some((x, y)) = at {
+        (mi.dx, mi.dy) = to_absolute_coords(x, y);
+        mi.dwFlags |= MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+    }
+    INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 { mi },
+    }
+}
+
+#[cfg(windows)]
+fn move_input(to: (i32, i32)) -> INPUT {
+    mouse_input(MOUSE_EVENT_FLAGS(0), Some(to), 0)
+}
+
+#[cfg(windows)]
+fn button_flag(button: PointerButton, up: bool) -> MOUSE_EVENT_FLAGS {
+    match (button, up) {
+        (PointerButton::Left, false) => MOUSEEVENTF_LEFTDOWN,
+        (PointerButton::Left, true) => MOUSEEVENTF_LEFTUP,
+        (PointerButton::Right, false) => MOUSEEVENTF_RIGHTDOWN,
+        (PointerButton::Right, true) => MOUSEEVENTF_RIGHTUP,
+        (PointerButton::Middle, false) => MOUSEEVENTF_MIDDLEDOWN,
+        (PointerButton::Middle, true) => MOUSEEVENTF_MIDDLEUP,
+    }
+}
+
+/// Where the pointer is. `None` when Windows does not tell, for example on a locked desktop.
+#[cfg(windows)]
+fn pointer_position() -> Option<(i32, i32)> {
+    let mut p = POINT::default();
+    // SAFETY: fills in the point.
+    unsafe { GetCursorPos(&mut p) }.ok().map(|()| (p.x, p.y))
+}
+
+/// Where the person's pointer was before the server used it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Borrowed {
+    home: (i32, i32),
+    /// Where the server left it. If it is somewhere else now, the person has moved it.
+    left: (i32, i32),
+    /// Counts the uses: only the last one gives the pointer back.
+    turn: u64,
+}
+
+impl Borrowed {
+    /// The pointer is at `now` and is about to be used. Several clicks in a row borrow it
+    /// once: until it was given back, the place to return to stays the same.
+    fn again(before: Option<Self>, now: (i32, i32)) -> Self {
+        let turn = before.map_or(0, |b| b.turn) + 1;
+        let home = match before {
+            Some(b) if b.left == now => b.home,
+            _ => now,
+        };
+        Self {
+            home,
+            left: now,
+            turn,
+        }
+    }
+}
+
+static BORROWED: Mutex<Option<Borrowed>> = Mutex::new(None);
+
+/// Call before the pointer is moved for a click that ends with `give_back_pointer`.
+#[cfg(windows)]
+fn borrow_pointer() {
+    if let Some(now) = pointer_position() {
+        let mut borrowed = BORROWED.lock();
+        *borrowed = Some(Borrowed::again(*borrowed, now));
+    }
+}
+
+/// Put the pointer back where the person had it, a moment from now. Not when they have moved
+/// it, and not when the server has used it again in the meantime.
+#[cfg(windows)]
+fn give_back_pointer() {
+    let turn = {
+        let mut borrowed = BORROWED.lock();
+        let (Some(b), Some(now)) = (borrowed.as_mut(), pointer_position()) else {
+            return;
+        };
+        b.left = now;
+        b.turn
+    };
+    let put_back = move || {
+        thread::sleep(GIVE_BACK_AFTER);
+        let home = {
+            let mut borrowed = BORROWED.lock();
+            match *borrowed {
+                Some(b) if b.turn == turn => {
+                    *borrowed = None;
+                    (pointer_position() == Some(b.left)).then_some(b.home)
+                }
+                _ => None,
+            }
+        };
+        if let Some((x, y)) = home {
+            // SAFETY: plain call.
+            unsafe {
+                let _ = SetCursorPos(x, y);
+            }
+        }
+    };
+    // Without a thread the pointer stays where it is, which harms nothing.
+    let _ = thread::Builder::new()
+        .name("deskuse-pointer".into())
+        .spawn(put_back);
+}
+
+/// Click at physical desktop coordinates. The press and the release carry the position
+/// themselves: whatever moves the pointer in between, a hand on the mouse or a remote desktop
+/// client that repeats an old position, cannot redirect them. With `restore_cursor` the
+/// pointer then returns to where the person had it.
 #[cfg(windows)]
 pub fn send_mouse_click(
     runtime: &Arc<RuntimeState>,
@@ -118,70 +375,25 @@ pub fn send_mouse_click(
     restore_cursor: bool,
 ) -> WinUseResult<()> {
     runtime.ensure_can_act()?;
-    let _synth = runtime.enter_synthetic_input();
-
-    let mut saved_pos = POINT::default();
-    let has_saved = restore_cursor && unsafe { GetCursorPos(&mut saved_pos).is_ok() };
-
-    let (ax, ay) = to_absolute_coords(x, y);
-    let (down_flag, up_flag) = match button {
-        "right" => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
-        "middle" => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
-        _ => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
-    };
-
-    let move_in = INPUT {
-        r#type: INPUT_MOUSE,
-        Anonymous: INPUT_0 {
-            mi: MOUSEINPUT {
-                dx: ax,
-                dy: ay,
-                dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-                ..Default::default()
-            },
-        },
-    };
-    unsafe {
-        SendInput(&[move_in], std::mem::size_of::<INPUT>() as i32);
+    let button = PointerButton::from_arg(button);
+    if restore_cursor {
+        borrow_pointer();
     }
-
-    for i in 0..clicks.clamp(1, 3) {
-        let pair = [
-            INPUT {
-                r#type: INPUT_MOUSE,
-                Anonymous: INPUT_0 {
-                    mi: MOUSEINPUT {
-                        dx: ax,
-                        dy: ay,
-                        dwFlags: down_flag | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-                        ..Default::default()
-                    },
-                },
-            },
-            INPUT {
-                r#type: INPUT_MOUSE,
-                Anonymous: INPUT_0 {
-                    mi: MOUSEINPUT {
-                        dx: ax,
-                        dy: ay,
-                        dwFlags: up_flag | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-                        ..Default::default()
-                    },
-                },
-            },
-        ];
-        unsafe {
-            SendInput(&pair, std::mem::size_of::<INPUT>() as i32);
-        }
-        if i + 1 < clicks {
+    let at = Some((x, y));
+    let click = [
+        mouse_input(button_flag(button, false), at, 0),
+        mouse_input(button_flag(button, true), at, 0),
+    ];
+    let clicks = clicks.clamp(1, 3);
+    for n in 0..clicks {
+        if n > 0 {
             thread::sleep(Duration::from_millis(25));
+            runtime.ensure_can_act()?;
         }
+        send(runtime, &click)?;
     }
-
-    if has_saved {
-        unsafe {
-            let _ = SetCursorPos(saved_pos.x, saved_pos.y);
-        }
+    if restore_cursor {
+        give_back_pointer();
     }
     Ok(())
 }
@@ -229,7 +441,9 @@ pub fn post_background_text(hwnd_val: isize, text: &str) -> bool {
     true
 }
 
-/// High-speed batched Unicode text typing via a single Win32 `SendInput` call (< 2ms for full sentences, CJK/Emoji safe).
+/// Type text as Unicode characters, independent of the keyboard layout and of input methods.
+/// It goes out in batches; a person who touches the mouse or the keyboard stops it between
+/// two of them.
 #[cfg(windows)]
 pub fn send_unicode_text(
     runtime: &Arc<RuntimeState>,
@@ -237,51 +451,69 @@ pub fn send_unicode_text(
     press_enter: bool,
 ) -> WinUseResult<()> {
     runtime.ensure_can_act()?;
-    let _synth = runtime.enter_synthetic_input();
+    let generation = runtime.stop_generation();
+    let unit = |unit: u16, up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wScan: unit,
+                dwFlags: if up {
+                    KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
+                } else {
+                    KEYEVENTF_UNICODE
+                },
+                dwExtraInfo: INPUT_TAG,
+                ..Default::default()
+            },
+        },
+    };
 
-    let utf16: Vec<u16> = text.encode_utf16().collect();
-    let mut inputs: Vec<INPUT> = Vec::with_capacity(utf16.len() * 2 + 2);
-    for unit in utf16 {
-        if unit == b'\n' as u16 {
-            inputs.push(vk_input(VK_RETURN, false));
-            inputs.push(vk_input(VK_RETURN, true));
-        } else if unit == b'\r' as u16 {
-            continue;
-        } else {
-            inputs.push(INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wScan: unit,
-                        dwFlags: KEYEVENTF_UNICODE,
-                        ..Default::default()
-                    },
+    let total = text.chars().count();
+    let mut typed = 0usize;
+    let mut batch: Vec<INPUT> = Vec::with_capacity(TEXT_BATCH + 4);
+    let mut in_batch = 0usize;
+    let mut batches = 0usize;
+    let mut flush = |batch: &mut Vec<INPUT>, chars: &mut usize| -> WinUseResult<()> {
+        if batches > 0 {
+            still_in_control(runtime, generation).map_err(|err| match err {
+                WinUseError::UserControlYielded { reason } => WinUseError::UserControlYielded {
+                    reason: format!("{reason}; {typed} of {total} characters were typed"),
                 },
-            });
-            inputs.push(INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wScan: unit,
-                        dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
-                        ..Default::default()
-                    },
-                },
-            });
+                other => other,
+            })?;
+        }
+        send(runtime, batch)?;
+        batches += 1;
+        typed += *chars;
+        batch.clear();
+        *chars = 0;
+        Ok(())
+    };
+    for ch in text.chars() {
+        match ch {
+            '\n' => {
+                batch.push(vk_input(VK_RETURN, false));
+                batch.push(vk_input(VK_RETURN, true));
+            }
+            '\r' => {}
+            _ => {
+                for code in ch.encode_utf16(&mut [0; 2]) {
+                    batch.push(unit(*code, false));
+                    batch.push(unit(*code, true));
+                }
+            }
+        }
+        in_batch += 1;
+        if batch.len() >= TEXT_BATCH {
+            flush(&mut batch, &mut in_batch)?;
         }
     }
     if press_enter {
-        inputs.push(vk_input(VK_RETURN, false));
-        inputs.push(vk_input(VK_RETURN, true));
+        batch.push(vk_input(VK_RETURN, false));
+        batch.push(vk_input(VK_RETURN, true));
     }
-
-    if !inputs.is_empty() {
-        // Send in chunks of 128 events to keep target message queues responsive.
-        for chunk in inputs.chunks(128) {
-            unsafe {
-                SendInput(chunk, std::mem::size_of::<INPUT>() as i32);
-            }
-        }
+    if !batch.is_empty() {
+        flush(&mut batch, &mut in_batch)?;
     }
     Ok(())
 }
@@ -299,19 +531,10 @@ pub fn send_hotkey(runtime: &Arc<RuntimeState>, keys: &[String]) -> WinUseResult
     if vks.is_empty() {
         return Err(WinUseError::InvalidParams("empty keys sequence".into()));
     }
-
-    let _synth = runtime.enter_synthetic_input();
-    let mut inputs: Vec<INPUT> = Vec::with_capacity(vks.len() * 2);
-    for &vk in &vks {
-        inputs.push(vk_input(vk, false));
-    }
-    for &vk in vks.iter().rev() {
-        inputs.push(vk_input(vk, true));
-    }
-    unsafe {
-        SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-    }
-    Ok(())
+    let downs = vks.iter().map(|&vk| vk_input(vk, false));
+    let ups = vks.iter().rev().map(|&vk| vk_input(vk, true));
+    let chord: Vec<INPUT> = downs.chain(ups).collect();
+    send(runtime, &chord)
 }
 
 /// Scroll mouse wheel at `(x, y)` (or current cursor if omitted).
@@ -325,167 +548,97 @@ pub fn send_mouse_scroll(
     restore_cursor: bool,
 ) -> WinUseResult<()> {
     runtime.ensure_can_act()?;
-    let _synth = runtime.enter_synthetic_input();
-
-    let mut saved_pos = POINT::default();
-    let has_saved =
-        restore_cursor && x.is_some() && unsafe { GetCursorPos(&mut saved_pos).is_ok() };
-
-    if let (Some(px), Some(py)) = (x, y) {
-        let (ax, ay) = to_absolute_coords(px, py);
-        let mv = INPUT {
-            r#type: INPUT_MOUSE,
-            Anonymous: INPUT_0 {
-                mi: MOUSEINPUT {
-                    dx: ax,
-                    dy: ay,
-                    dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-                    ..Default::default()
-                },
-            },
-        };
-        unsafe {
-            SendInput(&[mv], std::mem::size_of::<INPUT>() as i32);
-        }
+    let at = x.zip(y);
+    let restore = restore_cursor && at.is_some();
+    if restore {
+        borrow_pointer();
     }
-
-    let delta = 120 * amount.clamp(1, 20);
-    let (flag, wheel_val) = match direction {
-        "up" => (MOUSEEVENTF_WHEEL, delta),
-        "down" => (MOUSEEVENTF_WHEEL, -delta),
-        "right" => (MOUSEEVENTF_HWHEEL, delta),
-        "left" => (MOUSEEVENTF_HWHEEL, -delta),
-        _ => (MOUSEEVENTF_WHEEL, -delta),
+    let (flag, notch) = match direction {
+        "up" => (MOUSEEVENTF_WHEEL, 120),
+        "right" => (MOUSEEVENTF_HWHEEL, 120),
+        "left" => (MOUSEEVENTF_HWHEEL, -120),
+        _ => (MOUSEEVENTF_WHEEL, -120),
     };
-    let scroll_in = INPUT {
-        r#type: INPUT_MOUSE,
-        Anonymous: INPUT_0 {
-            mi: MOUSEINPUT {
-                mouseData: wheel_val as u32,
-                dwFlags: flag,
-                ..Default::default()
-            },
-        },
-    };
-    unsafe {
-        SendInput(&[scroll_in], std::mem::size_of::<INPUT>() as i32);
-    }
-    if has_saved {
-        unsafe {
-            let _ = SetCursorPos(saved_pos.x, saved_pos.y);
-        }
+    // One event per notch, as a wheel sends them: some programs look only at the direction.
+    let notches = amount.clamp(1, 20) as usize;
+    let mut inputs = Vec::with_capacity(notches + 1);
+    inputs.extend(at.map(move_input));
+    inputs.extend(std::iter::repeat_n(mouse_input(flag, None, notch), notches));
+    send(runtime, &inputs)?;
+    if restore {
+        give_back_pointer();
     }
     Ok(())
 }
 
-/// Smooth interpolated mouse drag between `(sx, sy)` and `(ex, ey)`.
+/// The point after `part` (0..=1) of the way along `path`, at an even speed.
+fn along(path: &[(i32, i32)], part: f64) -> (i32, i32) {
+    let length = |w: &[(i32, i32)]| f64::from(w[1].0 - w[0].0).hypot(f64::from(w[1].1 - w[0].1));
+    let Some(&end) = path.last() else {
+        return (0, 0);
+    };
+    if part >= 1.0 {
+        return end;
+    }
+    let mut left = path.windows(2).map(length).sum::<f64>() * part.max(0.0);
+    for leg in path.windows(2) {
+        let len = length(leg);
+        if len > 0.0 && left <= len {
+            let t = left / len;
+            let between = |a: i32, b: i32| a + (f64::from(b - a) * t).round() as i32;
+            return (between(leg[0].0, leg[1].0), between(leg[0].1, leg[1].1));
+        }
+        left -= len;
+    }
+    end
+}
+
+/// Drag with the mouse button held along `path`, in `duration_ms`.
+///
+/// Between two steps a person can take over: the hook lets go of the button at once, and the
+/// drag ends with `USER_CONTROL`.
 #[cfg(windows)]
 pub fn send_mouse_drag(
     runtime: &Arc<RuntimeState>,
-    sx: i32,
-    sy: i32,
-    ex: i32,
-    ey: i32,
+    path: &[(i32, i32)],
     button: &str,
     duration_ms: u64,
 ) -> WinUseResult<()> {
+    let (Some(&start), true) = (path.first(), path.len() >= 2) else {
+        return Err(WinUseError::InvalidParams(
+            "a drag needs a start and an end".into(),
+        ));
+    };
     runtime.ensure_can_act()?;
-    let _synth = runtime.enter_synthetic_input();
+    let generation = runtime.stop_generation();
+    let held = Held::Button(PointerButton::from_arg(button));
+    // The pointer stays at the end of a drag.
+    *BORROWED.lock() = None;
 
-    let (down_flag, up_flag) = match button {
-        "right" => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
-        "middle" => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
-        _ => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
-    };
-
-    let (ax0, ay0) = to_absolute_coords(sx, sy);
-    unsafe {
-        let start = [
-            INPUT {
-                r#type: INPUT_MOUSE,
-                Anonymous: INPUT_0 {
-                    mi: MOUSEINPUT {
-                        dx: ax0,
-                        dy: ay0,
-                        dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-                        ..Default::default()
-                    },
-                },
-            },
-            INPUT {
-                r#type: INPUT_MOUSE,
-                Anonymous: INPUT_0 {
-                    mi: MOUSEINPUT {
-                        dx: ax0,
-                        dy: ay0,
-                        dwFlags: down_flag | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-                        ..Default::default()
-                    },
-                },
-            },
-        ];
-        SendInput(&start, std::mem::size_of::<INPUT>() as i32);
-    }
-
-    let clamped_ms = clamp_drag_duration_ms(Some(duration_ms));
-    let steps = (clamped_ms.div_ceil(25).clamp(4, 200)) as i32;
-    let step_delay = Duration::from_millis((clamped_ms / steps as u64).clamp(5, 50));
-    let mut cur_x = sx;
-    let mut cur_y = sy;
-    let mut aborted_err: Option<WinUseError> = None;
-
-    for i in 1..=steps {
-        if let Err(err) = runtime.ensure_can_act() {
-            aborted_err = Some(err);
-            break;
-        }
-        let t = (i as f64) / (steps as f64);
-        let cx = sx + ((ex - sx) as f64 * t).round() as i32;
-        let cy = sy + ((ey - sy) as f64 * t).round() as i32;
-        let (ax, ay) = to_absolute_coords(cx, cy);
-        let mv = INPUT {
-            r#type: INPUT_MOUSE,
-            Anonymous: INPUT_0 {
-                mi: MOUSEINPUT {
-                    dx: ax,
-                    dy: ay,
-                    dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-                    ..Default::default()
-                },
-            },
+    hold(runtime, held, start)?;
+    let glide = || -> WinUseResult<()> {
+        let length = clamp_drag_duration_ms(Some(duration_ms));
+        let steps = length.div_ceil(DRAG_STEP_MS).max(4);
+        let began = Instant::now();
+        let wait_until = |due: Duration| {
+            if let Some(rest) = due.checked_sub(began.elapsed()) {
+                thread::sleep(rest);
+            }
         };
-        unsafe {
-            SendInput(&[mv], std::mem::size_of::<INPUT>() as i32);
+        let whole = Duration::from_millis(length);
+        for step in 1..=steps {
+            still_in_control(runtime, generation)?;
+            let part = step as f64 / steps as f64;
+            send(runtime, &[move_input(along(path, part))])?;
+            wait_until(whole.mul_f64(part));
         }
-        cur_x = cx;
-        cur_y = cy;
-        thread::sleep(step_delay);
-    }
-
-    let (release_x, release_y) = if aborted_err.is_some() {
-        (cur_x, cur_y)
-    } else {
-        (ex, ey)
+        wait_until(whole + DROP_REST);
+        still_in_control(runtime, generation)
     };
-    let (ax1, ay1) = to_absolute_coords(release_x, release_y);
-    unsafe {
-        let up = INPUT {
-            r#type: INPUT_MOUSE,
-            Anonymous: INPUT_0 {
-                mi: MOUSEINPUT {
-                    dx: ax1,
-                    dy: ay1,
-                    dwFlags: up_flag | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-                    ..Default::default()
-                },
-            },
-        };
-        SendInput(&[up], std::mem::size_of::<INPUT>() as i32);
-    }
-    if let Some(err) = aborted_err {
-        return Err(err);
-    }
-    Ok(())
+    let result = glide();
+    let drop_at = path.last().copied().filter(|_| result.is_ok());
+    let released = let_go(runtime, held, drop_at);
+    result.and(released)
 }
 
 /// Detect whether the current process is running elevated (Administrator).
@@ -1047,6 +1200,8 @@ pub fn clipboard_write_text(text: &str) -> WinUseResult<()> {
     }
 }
 
+/// One key event. It carries the scan code of the key as a keyboard would: remote desktop
+/// clients, virtual machines and games read that and not the virtual key.
 #[cfg(windows)]
 fn vk_input(vk: VIRTUAL_KEY, key_up: bool) -> INPUT {
     let mut flags = if key_up {
@@ -1066,15 +1221,27 @@ fn vk_input(vk: VIRTUAL_KEY, key_up: bool) -> INPUT {
             | VK_NEXT
             | VK_INSERT
             | VK_DELETE
+            | VK_RCONTROL
+            | VK_RMENU
+            | VK_LWIN
+            | VK_RWIN
+            | VK_APPS
+            | VK_SNAPSHOT
+            | VK_DIVIDE
+            | VK_NUMLOCK
     ) {
         flags |= KEYEVENTF_EXTENDEDKEY;
     }
+    // SAFETY: looks up a table of the keyboard layout.
+    let scan = unsafe { MapVirtualKeyW(u32::from(vk.0), MAPVK_VK_TO_VSC) };
     INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
                 wVk: vk,
+                wScan: scan as u16,
                 dwFlags: flags,
+                dwExtraInfo: INPUT_TAG,
                 ..Default::default()
             },
         },
@@ -1193,6 +1360,65 @@ fn _keep_pwstr(_: PWSTR) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 2.1.1 lost a pixel near the left and the top edge of the desktop: Windows cuts the
+    /// fraction off when it turns the absolute position back into a pixel.
+    #[test]
+    fn an_absolute_position_lands_on_its_own_pixel_on_every_desktop_size() {
+        let sizes = [
+            800, 1080, 1366, 1440, 1920, 2160, 2560, 3440, 3840, 4480, 5120, 7680, 11_520, 15_360,
+        ];
+        for size in sizes {
+            for origin in [0, -1920, -2560, 1080] {
+                for at in origin..origin + size {
+                    let sent = absolute_position(at, origin, size);
+                    let pixel = i64::from(sent) * i64::from(size) / 65_536;
+                    assert_eq!(pixel as i32 + origin, at, "{size} wide from {origin}");
+                }
+            }
+        }
+        // Outside: the nearest edge.
+        assert_eq!(
+            absolute_position(-50, 0, 1920),
+            absolute_position(0, 0, 1920)
+        );
+        assert_eq!(
+            absolute_position(9_999, 0, 1920),
+            absolute_position(1919, 0, 1920)
+        );
+    }
+
+    #[test]
+    fn a_drag_goes_along_its_path_at_an_even_speed_and_ends_on_the_last_point() {
+        let straight = [(100, 100), (200, 50)];
+        assert_eq!(along(&straight, 0.0), (100, 100));
+        assert_eq!(along(&straight, 0.5), (150, 75));
+        assert_eq!(along(&straight, 1.0), (200, 50));
+        // 100 pixels across, then 300 down: a quarter of the way is the corner.
+        let bent = [(0, 0), (100, 0), (100, 300)];
+        assert_eq!(along(&bent, 0.25), (100, 0));
+        assert_eq!(along(&bent, 0.5), (100, 100));
+        assert_eq!(along(&bent, 1.0), (100, 300));
+        // A press that stays in one place.
+        assert_eq!(along(&[(7, 8), (7, 8)], 0.5), (7, 8));
+    }
+
+    #[test]
+    fn the_pointer_returns_to_where_the_person_had_it_after_several_clicks() {
+        let first = Borrowed::again(None, (10, 10));
+        assert_eq!((first.home, first.turn), ((10, 10), 1));
+        // Clicked at (500, 500) and not given back yet: the next click must not take that
+        // place for the person's.
+        let left = Borrowed {
+            left: (500, 500),
+            ..first
+        };
+        let second = Borrowed::again(Some(left), (500, 500));
+        assert_eq!((second.home, second.turn), ((10, 10), 2));
+        // The person moved the mouse in between: their new place counts.
+        let third = Borrowed::again(Some(left), (640, 480));
+        assert_eq!(third.home, (640, 480));
+    }
 
     #[test]
     fn resolves_non_pe_scripts_and_system_handlers_to_explicit_trackable_hosts() {

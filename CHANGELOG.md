@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Clicks near the left and the top edge of the desktop could land one pixel off:
+  27 columns of a screen 1,920 pixels wide could not be hit at all.
+- A click is sent as one batch that moves the pointer, presses and releases, and
+  a drag ends with one that moves it to the end and lets go. A hand on the mouse,
+  or a remote desktop client that repeats an old position, can no longer get
+  between the steps and redirect them.
+- A person can interrupt a drag and a long text. Until now their input was not
+  noticed before the whole action had been sent. The error says how much of the
+  text was typed.
+- `INPUT_BLOCKED` when Windows does not take the input (a locked or disconnected
+  desktop, a UAC prompt). The action used to report success.
+- Key presses carry their scan codes, so remote desktop clients, virtual machines
+  and games see them, and the right-hand Ctrl and Alt keys are the right-hand
+  ones.
+- The pointer returns to the person 60 ms after a click instead of at once:
+  programs read its position while they handle the click.
+- Scrolling sends one wheel event per notch.
+
 ## [2.1.1] - 2026-12-15
 
 ### Added

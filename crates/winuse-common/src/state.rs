@@ -101,7 +101,8 @@ pub struct RuntimeState {
     state: AtomicU8,
     isolation_mode: RwLock<IsolationMode>,
     locked_hwnd: AtomicIsize,
-    ai_input_active: AtomicBool,
+    /// Batches of input that are being sent right now; see `enter_synthetic_input`.
+    synthetic_input: AtomicU32,
     ai_control_epoch: AtomicU64,
     total_actions: AtomicU64,
     last_human_input_ms: AtomicU64,
@@ -143,7 +144,7 @@ impl RuntimeState {
             state: AtomicU8::new(EngineState::Ready.to_u8()),
             isolation_mode: RwLock::new(default_mode),
             locked_hwnd: AtomicIsize::new(0),
-            ai_input_active: AtomicBool::new(false),
+            synthetic_input: AtomicU32::new(0),
             ai_control_epoch: AtomicU64::new(0),
             total_actions: AtomicU64::new(0),
             last_human_input_ms: AtomicU64::new(0),
@@ -413,7 +414,7 @@ impl RuntimeState {
         if self.active_control_sessions.load(Ordering::Acquire) == 0 {
             return;
         }
-        if self.ai_input_active.load(Ordering::Acquire) {
+        if self.is_synthetic_input_active() {
             return;
         }
         let mut cur = self.state.load(Ordering::Acquire);
@@ -530,9 +531,12 @@ impl RuntimeState {
         )
     }
 
-    /// RAII guard marking synthetic SendInput injection so hooks never mistake AI input for user input.
+    /// Marks one batch of input while it is sent, so that the hooks do not take it for a
+    /// person's. Hold it for the send call and no longer: input that arrives in the meantime
+    /// is not counted as a person's either, so a guard around a whole drag or a long text
+    /// would leave no way to interrupt them.
     pub fn enter_synthetic_input(self: &Arc<Self>) -> SyntheticInputGuard {
-        self.ai_input_active.store(true, Ordering::Release);
+        self.synthetic_input.fetch_add(1, Ordering::AcqRel);
         SyntheticInputGuard {
             runtime: Arc::clone(self),
         }
@@ -545,7 +549,7 @@ impl RuntimeState {
 
     #[inline]
     pub fn is_synthetic_input_active(&self) -> bool {
-        self.ai_input_active.load(Ordering::Acquire)
+        self.synthetic_input.load(Ordering::Acquire) > 0
     }
 
     pub fn isolation_mode(&self) -> IsolationMode {
@@ -872,7 +876,7 @@ fn own_input_precedes(
 
 impl Drop for SyntheticInputGuard {
     fn drop(&mut self) {
-        self.runtime.ai_input_active.store(false, Ordering::Release);
+        self.runtime.synthetic_input.fetch_sub(1, Ordering::AcqRel);
     }
 }
 

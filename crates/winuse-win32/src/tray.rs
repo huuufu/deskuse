@@ -7,7 +7,9 @@ use winuse_common::{EngineState, RuntimeState};
 #[cfg(windows)]
 use crate::autostart::{is_autostart_enabled, set_autostart_enabled};
 #[cfg(windows)]
-use crate::input::{clipboard_write_text, launch_app_smart, release_all_modifiers};
+use crate::input::{
+    clipboard_write_text, launch_app_smart, release_all_modifiers, release_held_input,
+};
 
 pub struct TrayCallbacks {
     pub local_ui_url: String,
@@ -328,6 +330,7 @@ mod win_impl {
                 ctx.runtime.clear_user_yield();
             }
             CMD_ESTOP => {
+                release_held_input();
                 release_all_modifiers();
                 ctx.runtime
                     .trigger_emergency_stop("Triggered from system tray menu");

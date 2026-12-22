@@ -404,7 +404,7 @@ impl IsolationDriver for HostDriver {
         let btn = button.to_string();
         let rt = Arc::clone(&self.runtime);
         tokio::task::spawn_blocking(move || {
-            send_mouse_drag(&rt, sx, sy, ex, ey, &btn, duration_ms)?;
+            send_mouse_drag(&rt, &[(sx, sy), (ex, ey)], &btn, duration_ms)?;
             Ok(ActionOutcome::new(
                 "send_input_drag",
                 format!("Dragged ({sx},{sy}) -> ({ex},{ey})"),

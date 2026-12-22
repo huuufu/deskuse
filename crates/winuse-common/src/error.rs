@@ -38,6 +38,9 @@ pub enum WinUseError {
     #[error("FOCUS_FAILED: {0}")]
     FocusFailed(String),
 
+    #[error("INPUT_BLOCKED: {0}")]
+    InputBlocked(String),
+
     #[error("AMBIGUOUS: {0}")]
     AmbiguousWindow(String),
 
@@ -72,6 +75,7 @@ impl WinUseError {
             Self::StaleObservation(_) => "STALE_OBSERVATION_ID",
             Self::WindowNotFound(_) => "WINDOW_NOT_FOUND",
             Self::FocusFailed(_) => "FOCUS_FAILED",
+            Self::InputBlocked(_) => "INPUT_BLOCKED",
             Self::AmbiguousWindow(_) => "AMBIGUOUS",
             Self::InvalidParams(_) => "INVALID_PARAMS",
             Self::Timeout(_) => "TIMEOUT",
