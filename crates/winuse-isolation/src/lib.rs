@@ -225,10 +225,7 @@ impl IsolationDriver for HostDriver {
                         Ok(method) => {
                             return Ok(ActionOutcome::new(
                                 method.to_string(),
-                                format!(
-                                    "Cursorless {method} on element #{} '{}'",
-                                    el.element_id, el.name
-                                ),
+                                format!("Cursorless {method} on '{}'", el.name),
                             ));
                         }
                         Err(UiaActionError::InFlightOrCommitted(msg)) => {
@@ -332,7 +329,7 @@ impl IsolationDriver for HostDriver {
                         Ok(method) => {
                             return Ok(ActionOutcome::new(
                                 method.to_string(),
-                                format!("Cursorless UIA SetValue into element #{}", el.element_id),
+                                format!("Cursorless UIA SetValue into '{}'", el.name),
                             ));
                         }
                         Err(UiaActionError::InFlightOrCommitted(msg)) => {

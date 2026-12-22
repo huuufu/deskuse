@@ -183,7 +183,7 @@ impl ToolRegistry {
                 let all = self.controls_of(&window, only).await.all;
                 let now = self.now_in(&el, all).ok_or_else(|| {
                     let what = match el.element_id {
-                        0 => "What was found".to_string(),
+                        0 => "The control that was found".to_string(),
                         id => format!("Element #{id}"),
                     };
                     WinUseError::StaleElement(format!(

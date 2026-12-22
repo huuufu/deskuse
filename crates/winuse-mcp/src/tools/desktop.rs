@@ -84,6 +84,15 @@ impl Allowances {
     }
 }
 
+/// A control in a message. Only one that a call has named by its number has one that means
+/// something to whoever made the call.
+fn called(control: &ElementNode) -> String {
+    match control.element_id {
+        0 => "The control that was found".to_string(),
+        id => format!("SoM element #{id}"),
+    }
+}
+
 /// A text argument that is not empty.
 pub(super) fn arg_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key)
@@ -490,8 +499,8 @@ impl ToolRegistry {
         let cur_mode = self.runtime.isolation_mode();
         if som_obs.mode != cur_mode {
             return Err(WinUseError::StaleElement(format!(
-                "SoM element #{} was captured in mode '{}' but active mode is '{}'; call observe again.",
-                target_el.element_id,
+                "{} was captured in mode '{}' but active mode is '{}'; call observe again.",
+                called(target_el),
                 som_obs.mode.as_str(),
                 cur_mode.as_str()
             )));
@@ -499,8 +508,10 @@ impl ToolRegistry {
         let age_sec = UtcTimestamp::now().seconds_since(som_obs.timestamp);
         if age_sec > SOM_OBSERVATION_TTL_SEC {
             return Err(WinUseError::StaleElement(format!(
-                "SoM element #{} is stale ({}s old, max {}s); call observe again.",
-                target_el.element_id, age_sec, SOM_OBSERVATION_TTL_SEC
+                "{} is stale ({}s old, max {}s); call observe again.",
+                called(target_el),
+                age_sec,
+                SOM_OBSERVATION_TTL_SEC
             )));
         }
         Ok(())
@@ -523,8 +534,8 @@ impl ToolRegistry {
             Err(probe_err) => {
                 if self.is_host_desktop() {
                     return Err(WinUseError::StaleElement(format!(
-                        "Real-time UIA freshness probe failed for SoM element #{} ({probe_err}); call observe again.",
-                        target_el.element_id
+                        "Real-time UIA freshness probe failed for {} ({probe_err}); call observe again.",
+                        called(target_el)
                     )));
                 }
                 None
@@ -544,14 +555,14 @@ impl ToolRegistry {
                 Some(lh) if is_part_of(lh, expected_hwnd) => {}
                 Some(lh) => {
                     return Err(WinUseError::StaleElement(format!(
-                        "SoM element #{} belongs to hwnd={} but live window at target coordinates is hwnd={}; call observe again.",
-                        target_el.element_id, expected_hwnd, lh
+                        "{} belongs to hwnd={} but live window at target coordinates is hwnd={}; call observe again.",
+                        called(target_el), expected_hwnd, lh
                     )));
                 }
                 None => {
                     return Err(WinUseError::StaleElement(format!(
-                        "SoM element #{} belongs to hwnd={} but no live window was found at target coordinates; call observe again.",
-                        target_el.element_id, expected_hwnd
+                        "{} belongs to hwnd={} but no live window was found at target coordinates; call observe again.",
+                        called(target_el), expected_hwnd
                     )));
                 }
             }
@@ -559,8 +570,8 @@ impl ToolRegistry {
         if let Some(live) = live_el {
             if live.is_password && !target_el.is_password {
                 return Err(WinUseError::StaleElement(format!(
-                    "SoM element #{} is now a password input; refusing stale action.",
-                    target_el.element_id
+                    "{} is now a password input; refusing stale action.",
+                    called(target_el)
                 )));
             }
             // Text that was read from pixels says nothing about the control behind it: in a
@@ -581,8 +592,8 @@ impl ToolRegistry {
                 // No names here: the live control's name is text from the screen that the
                 // model has not been shown through an observation.
                 return Err(WinUseError::StaleElement(format!(
-                    "SoM element #{} no longer matches the control at its position; call observe again.",
-                    target_el.element_id
+                    "{} no longer matches the control at its position; call observe again.",
+                    called(target_el)
                 )));
             }
         }

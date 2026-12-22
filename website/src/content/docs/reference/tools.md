@@ -430,7 +430,7 @@ Every `tools/call` that is answered returns a JSON-RPC result, also when the too
 {
   "ok": true,
   "method": "uia_invoke",
-  "detail": "Cursorless uia_invoke on element #3 'Save'",
+  "detail": "Cursorless uia_invoke on 'Save'",
   "hit": { "type": "Button", "name": "Save" },
   "foreground_window": { "hwnd": 1573420, "title": "Save As", "process_name": "notepad.exe" },
   "observation_id": "<observation_id>",

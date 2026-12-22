@@ -704,7 +704,11 @@ impl ToolRegistry {
         fits: Fits,
     ) -> WinUseResult<ElementNode> {
         match wanted.choose(fits) {
-            Found::One(el) => Ok(*el),
+            // Its number is one of this look, and nothing that the call knows of.
+            Found::One(el) => Ok(ElementNode {
+                element_id: 0,
+                ..*el
+            }),
             Found::Several(all) => {
                 let p = &wanted.prefix;
                 let why = WinUseError::Ambiguous(format!(

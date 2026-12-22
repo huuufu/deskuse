@@ -445,7 +445,7 @@ impl ToolRegistry {
         let hwnd = Some(window.hwnd).filter(|&h| h != 0);
         let is_here = self.is_host_desktop() && hwnd.is_some();
         let called = args.get("target_window").and_then(Value::as_str);
-        // Its number is one of this look, and nothing that the call knows of.
+        // As in `find`: its number is one of this look.
         let entry = ElementNode {
             element_id: 0,
             ..entry.clone()
