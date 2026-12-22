@@ -29,7 +29,7 @@ agent-desktop、Cua Driver 和 clawdcursor 为 AI 智能体提供 Windows、macO
 | MCP 传输方式 | stdio | stdio | stdio；`127.0.0.1` 上的 HTTP，使用 Bearer 令牌 | stdio；面向远程客户端的 Streamable HTTP，带 OAuth |
 | 如何读取屏幕 | 带元素引用的无障碍树；“without screenshots or pixel matching”（不用截图或像素匹配）；也有 `screenshot` 命令 | 包含树和截图的窗口状态；为拒绝处理图片的模型提供 `--text-only` 模式 | 先无障碍树，再 OCR，最后截图；浏览器页面通过它自己用 Playwright 控制的浏览器读取 | 前台窗口或目标窗口的 UI Automation 列表，带编号标记的截图 |
 | OCR | 未找到 | 可选的感知扩展（采用单独的许可证，含一个 AGPL-3.0 组件） | Windows 上用 `Windows.Media.Ocr`，另有 Apple Vision、Tesseract | `Windows.Media.Ocr`，仅限已安装的语言 |
-| 不移动指针的操作 | 默认支持（“headless”）；`--headed` 允许物理输入 | 在应用和平台支持时 | 通过无障碍树按名称操作；在 Windows 上通过窗口消息 | 点击元素和输入时优先使用 UI Automation 的控件模式；否则使用真实输入 |
+| 不移动指针的操作 | 默认支持（“headless”）；`--headed` 允许物理输入 | 在应用和平台支持时 | 通过无障碍树按名称操作；在 Windows 上通过窗口消息 | 点击元素和输入时优先使用 UI Automation 的控件模式；否则使用真实输入，[在后台](../guides/work-in-background.md)工作时除外 |
 | Shell 和文件 | 在其命令列表中未找到 | Cua Driver 未核实 | 不在其工具列表中 | Shell 会话、文件工具、Excel / Word / PDF / CSV 读取 |
 | 你已登录的浏览器 | 未核实 | 要附加到已登录的现有 Chromium 配置文件，需要显式指定 `--grant existing-profile` | 通过 Playwright 使用它自己的浏览器配置文件；你自己的浏览器通过无障碍树读取 | 通过 CDP 操作标签页、导航、读取页面文本，仅限你自己用调试端口启动的 Chrome |
 | 执行前询问 | 未找到 | 权限模式：`standard`（不提示，默认）、`bounded`（只允许经过审核的清单中的工具）、`unrestricted` | 没有策略引擎；一次性同意；可选的确认模式（`CLAWD_CONFIRM=1`），在发送、删除、付款或关闭前等待确认 | 审批提示**默认关闭**；`--strict-approvals` 为一份高风险操作清单开启提示 |
@@ -44,7 +44,7 @@ agent-desktop、Cua Driver 和 clawdcursor 为 AI 智能体提供 Windows、macO
 
 - **平台。** 三者除了 Windows，都还能在 macOS 和 Linux 上运行。DeskUse 只支持 Windows；它的屏幕读取、输入和策略都建立在 Windows API 之上。
 - **背后的支持和发布节奏。** agent-desktop 是 Vercel Labs 的产品，cua 背后是一家有文档网站和基准测试的公司。agent-desktop 和 clawdcursor 各有 50 多个 GitHub 发布版本。DeskUse 是新项目，没有发布历史。
-- **和你同时工作。** agent-desktop 默认通过无障碍树操作，不移动指针。clawdcursor 会在你使用电脑时等待，之后自行恢复。DeskUse 回退到真实输入时会和你共用鼠标键盘，并把它正在操作的窗口切到最前面；被你打断后，默认等待 10 秒。
+- **和你同时工作。** agent-desktop 默认通过无障碍树操作，不移动指针。clawdcursor 会在你使用电脑时等待，之后自行恢复。DeskUse 默认会把要操作的窗口切到最前面，回退到真实输入时会和你共用鼠标键盘；被你打断后，它会等待 10 秒。如果调用或设置要求，它可以[在后台工作](../guides/work-in-background.md)。
 - **把安全上的限制写清楚。** clawdcursor 的 README 把它强制执行的和不强制执行的分开说明，并解释了它为什么在 2.0 中去掉策略关卡：“a click by coordinates went around it.”（按坐标点击绕过了它。）DeskUse 的拒绝规则也有同类限制：它们匹配的是文本模式，不是沙箱。
 - **分发渠道。** npm、Homebrew、Claude Code 插件和 `.mcpb` 扩展让这些工具更容易安装和更新。clawdcursor 还收录于 MCP Registry。
 

@@ -28,7 +28,7 @@ DeskUse 是一款 Windows MCP 服务器（MCP 是 AI 客户端调用工具所用
 
 ![一次工具调用的示意图：AI 客户端通过 stdio，或者经由可选的隧道、通过带 OAuth 的 HTTPS，连接到你电脑上的 MCP 服务器；调用要先通过各项检查（停止状态、你最近的输入、窗口焦点、元素是否仍然有效）和策略（始终拒绝、询问、直接执行）；被允许的调用会交给桌面（观测：截图、UI Automation、OCR、编号标记；执行：先用 UI Automation，再用窗口消息，最后用鼠标和键盘），或者交给 Shell、文件、文档和 Chrome；结果和一张截图返回给客户端。属于你的那一行包括紧急停止 Ctrl+Alt+F12、用于配对、审批和恢复的控制台与托盘，以及由你的鼠标或键盘输入引起的暂停。](../../../../assets/docs/concepts/how-it-works.png)
 
-*示意图，不是截图。图中有所简化：你自己的鼠标或键盘输入只在 AI 发送输入期间才会让 AI 暂停（你刚刚输入之后，下一个输入操作会等到你停下满 1.5 秒），而且“询问”只有在加上 `--strict-approvals` 时才会变成提示，正如图中的虚线所示。*
+*示意图，不是截图。图中有所简化：你自己的鼠标或键盘输入只在 AI 发送输入期间才会让 AI 暂停（你刚刚输入之后，下一个输入操作会等到你停下满 1.5 秒；在后台工作时，这两点都不适用），而且“询问”只有在加上 `--strict-approvals` 时才会变成提示，正如图中的虚线所示。*
 
 ### 传输方式
 
@@ -55,22 +55,22 @@ DeskUse 是一款 Windows MCP 服务器（MCP 是 AI 客户端调用工具所用
 
 | # | 检查 | 失败时的错误 | 代码位置 |
 | --- | --- | --- | --- |
-| 0 | 同一时间只运行一个桌面操作。使用鼠标、键盘、窗口或剪贴板的操作还要等待其他应用的 DeskUse 服务器，最多 45 秒（[一次一个](./human-control.md#in-stdio-mode-and-with-several-ai-apps)）。 | `TIMEOUT` | `ToolRegistry::desktop`，`crates/winuse-mcp/src/tools.rs`；`take_turn`，`crates/winuse-win32/src/neighbours.rs` |
+| 0 | 同一时间只运行一个桌面操作。使用鼠标、键盘、窗口或剪贴板的操作还要等待其他应用的 DeskUse 服务器，最多 45 秒（[一次一个](./human-control.md#in-stdio-mode-and-with-several-ai-apps)）；在后台工作时，只有打开程序、窗口控制和剪贴板需要等待。 | `TIMEOUT` | `ToolRegistry::desktop`，`crates/winuse-mcp/src/tools.rs`；`take_turn`，`crates/winuse-win32/src/neighbours.rs` |
 | 1 | AI 可以做出改动，而不是只能查看。 | `LOOK_ONLY` | `only_reads`，`tools.rs`；`RuntimeState::ensure_may_touch`，`crates/winuse-common/src/state.rs` |
 | 2 | 引擎没有处于停止或接管状态。如果是会自行结束的暂停，就等它结束，最多 45 秒。 | `EMERGENCY_STOPPED`、`HUMAN_TAKEOVER`、`USER_CONTROL`、`CONTROL_RETURNED` | `RuntimeState::ensure_can_act`，`state.rs`；`ToolRegistry::call`，`tools.rs` |
-| 3 | 你已有 1.5 秒没有使用鼠标或键盘。不足的时间会等待补足，最多约 4 秒（仅针对 `click`、`move`、`type`、`hotkey`、`scroll` 和 `drag`）。 | `USER_CONTROL` | `wait_for_the_person`，`tools/desktop.rs` |
+| 3 | 你已有 1.5 秒没有使用鼠标或键盘。不足的时间会等待补足，最多约 4 秒。这适用于 `click`、`move`、`type`、`hotkey`、`scroll` 和 `drag`，以及所有会把窗口切到前台的操作，但不适用于后台操作。 | `USER_CONTROL` | `wait_for_the_person`，`tools/desktop.rs` |
 | 4 | `observation_id` 和 `element_id` 存在，而且足够新。 | `STALE_OBSERVATION_ID`、`ELEMENT_NOT_FOUND` | `aim`，`tools/aim.rs` |
-| 5 | `target_window` 恰好匹配一个窗口（如果上一个操作还在打开它，会等它出现），该窗口会被切到前台并经过确认。未指定目标时，拒绝向 AI 聊天所在的浏览器标签页发送键盘输入。 | `AMBIGUOUS`、`FOCUS_FAILED`、`WINDOW_NOT_FOUND` | `ensure_target_window_foreground`，`tools/desktop.rs`；`is_ai_host_browser_window`，`crates/winuse-win32/src/dpi.rs` |
+| 5 | `target_window` 恰好匹配一个窗口（如果上一个操作还在打开它，会等它出现），该窗口会被切到前台并经过确认；使用 `background` 时则留在原处。未指定目标时，拒绝向 AI 聊天所在的浏览器标签页发送键盘输入。 | `AMBIGUOUS`、`FOCUS_FAILED`、`WINDOW_NOT_FOUND` | `ensure_target_window_foreground`，`tools/desktop.rs`；`is_ai_host_browser_window`，`crates/winuse-win32/src/dpi.rs` |
 | 6 | 用 `find` 指定的控件存在，而且恰好有一个最匹配。如果上一个操作可能还会让它出现，或者它仍是灰色，会一直等到该操作之后 2.5 秒。 | `ELEMENT_NOT_FOUND`、`AMBIGUOUS` | `find_one`，`tools/find.rs` |
 | 7 | 目标点位于真实的显示器上，没有被其他窗口遮挡，而且该位置的实时元素仍与编号元素一致。已移动的控件会重新查找，被部分遮挡的控件会在露出的地方点击。如果该位置现在落在服务器自己的某个窗口或某个敏感窗口中，调用会在比对实时元素之前就被拒绝。 | `INVALID_PARAMS`、`STALE_ELEMENT`、`POLICY_DENIED` | `aim_at_control`，`tools/aim.rs`；`validate_element_freshness`，`tools/desktop.rs` |
 | 8 | 目标不是服务器自己的窗口（控制台、登录页面、授权页面和错误页面、审批对话框、HTTP 模式下服务器的终端，以及标题中含有 `DeskUse · ` 的其他任何窗口；托盘）。 | `POLICY_DENIED` | `ensure_not_self_or_control_window`，`tools/desktop.rs` |
 | 9 | 由策略决定：允许、询问（高风险）或拒绝。开启严格审批模式时，带 Enter 或空格键的快捷键会先向 UI Automation 询问哪个控件拥有键盘焦点，并按这个控件评级。 | `POLICY_DENIED` | `PolicyEngine::evaluate_*`，`crates/winuse-security/src/policy.rs` |
 | 10 | 默认情况下，判定为“询问”的操作会无需确认直接执行。开启严格审批模式后，它最多等你 60 秒，然后重复检查第 2 步和第 4 步到第 8 步：如果目标已经不是你批准的那个，就什么都不做。 | `APPROVAL_DENIED`、`APPROVAL_TIMEOUT`、`STALE_ELEMENT` | `enforce_policy`，`tools.rs`；`aim_again`，`tools/aim.rs`；`ApprovalBroker`，`crates/winuse-security/src/approval.rs` |
-| 11 | Windows 允许真实的鼠标和键盘输入通过。以管理员身份运行的程序在最前面时，或桌面锁定时，Windows 不允许。 | `INPUT_BLOCKED` | `crates/winuse-win32/src/rights.rs`、`input.rs` |
+| 11 | Windows 允许真实的鼠标和键盘输入通过。以管理员身份运行的程序在最前面时，或桌面锁定时，Windows 不允许。在后台工作时，只看目标窗口所属的程序。 | `INPUT_BLOCKED` | `crates/winuse-win32/src/rights.rs`、`input.rs` |
 
 Shell、文件、文档和浏览器操作会跳过窗口检查。它们要通过第 1 步和第 2 步，并检查自己的工具组是否已在 `config.json` 中启用。大多数随后进入策略检查（第 9 步和第 10 步）。例外情况：`fs_list`、`shell_read`、`shell_kill`、`sys_list_processes`、`browser_list_tabs` 和 `browser_dom_snapshot` 不调用策略（`browser_dom_snapshot` 会拒绝标题敏感的标签页）；`browser_scrape` 只做固定的 URL 检查（只允许 `http` 或 `https`，并且绝不能是环回地址，也不能是解析到环回地址的主机名）。`browser_navigate` 由策略评级，方式与用 `launch_app` 打开同一个 URL 相同：只允许 `http` 或 `https`，绝不能是服务器自己的控制台、API 或 OAuth 页面，环回地址或解析到环回地址的主机名属于高风险。策略级别 L0 到 L4 以及每种操作的评级，见[安全模型](./security-model.md)和[策略参考](../reference/policy.md)。
 
-输入操作运行期间会开启一个“控制会话”：你在物理鼠标或键盘上的输入会结束这个操作，并把引擎切换为“已让位”状态，直到控制权交还（[保持掌控](./human-control.md)）。负责监视这些输入的守护组件和 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 紧急停止快捷键运行在独立的线程上（`DesktopGuardHandle`，`crates/winuse-win32/src/guards.rs`）。同一个线程还接收桌面上其他服务器传来的消息：停止、恢复、“只看不动”和更改后的设置（`neighbours.rs`）。[实时浮层](./human-control.md#the-live-overlay)另有自己的线程。它会收到关于当前情况的简短通知（`LiveCue`，`crates/winuse-common/src/live.rs`），只负责绘制；没有操作会等它。
+使用真实输入的操作运行期间，会开启一个“控制会话”：你在物理鼠标或键盘上的输入会结束这个操作，并把引擎切换为“已让位”状态，直到控制权交还（[保持掌控](./human-control.md)）。负责监视这些输入的守护组件和 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 紧急停止快捷键运行在独立的线程上（`DesktopGuardHandle`，`crates/winuse-win32/src/guards.rs`）。同一个线程还接收桌面上其他服务器传来的消息：停止、恢复、“只看不动”和更改后的设置（`neighbours.rs`）。[实时浮层](./human-control.md#the-live-overlay)另有自己的线程。它会收到关于当前情况的简短通知（`LiveCue`，`crates/winuse-common/src/live.rs`），只负责绘制；没有操作会等它。
 
 调用运行或等待期间，客户端可以[撤回它](./human-control.md#taking-a-call-back)。操作会立即中止，并松开所有按键和鼠标按钮。
 
@@ -80,17 +80,19 @@ Shell、文件、文档和浏览器操作会跳过窗口检查。它们要通过
 
 | 操作 | 依次尝试的方式 |
 | --- | --- |
-| 点击用编号或名称指定的控件（单次左键点击，不带 `modifiers` 或 `hold_ms`，`prefer_cursorless` 开启，即默认值） | 1. UI Automation `Invoke`、`Toggle` 或 `SelectionItem`；带有子菜单的菜单项会被展开，如果已经展开则会收起（不移动光标）。2. 对于拥有自己窗口句柄的 Win32 按钮：发送后台点击消息。3. 真实的 `SendInput` 点击。如果第 1 种方式已经开始、随后超时，就不再尝试回退，以免点击两次。 |
+| 点击用编号或名称指定的控件（单次左键点击，不带 `modifiers` 或 `hold_ms`，`prefer_cursorless` 开启，即默认值） | 1. UI Automation `Invoke`、`Toggle` 或 `SelectionItem`；带有子菜单的菜单项会被展开，如果已经展开则会收起（不移动光标）。列表、表格或树中的条目留给第 3 种方式，像人手点击一样选中它。2. 对于拥有自己窗口句柄的 Win32 按钮：发送后台点击消息。3. 真实的 `SendInput` 点击。如果第 1 种方式已经开始、随后超时，就不再尝试回退，以免点击两次。 |
 | 按坐标点击，或点击 OCR 找到的文字；右键、中键或双击；按住按键或鼠标按钮的点击 | 真实的 `SendInput` 点击。 |
 | 向用编号或名称指定的控件输入 | 1. UI Automation `SetValue`（仅在没有 `press_enter`，并且输入框为空或由 `clear_first` 替换原有文字时）。2. 对于拥有自己窗口句柄、内容为空且没有 `clear_first` 的 Win32 编辑框：后台字符消息。3. 聚焦窗口，点击该控件，确认键盘焦点不在密码框中；有 `clear_first` 时全选并删除，没有时移到末尾，然后用 `SendInput` 输入（并按 Enter）。 |
 | 不指定控件输入 | 如果给了 `x` 和 `y`，先在该点真实点击一次；如果没有给，先检查当前拥有键盘焦点的控件，向密码框输入会被拒绝。然后用 `SendInput` 向当前拥有焦点的窗口输入。 |
 | 快捷键 | `SendInput` 组合键；调用中有要求时，会重复按或按住。 |
 | 移动指针 | 移动真实的指针并停在那里，用于会自动弹出的菜单和提示。 |
-| 滚动 | 尽可能对元素使用 UI Automation 滚动，否则使用鼠标滚轮。 |
+| 滚动 | 尽可能对元素使用 UI Automation 滚动，否则使用鼠标滚轮：给了位置就在该位置滚动；没有给时，指针在窗口上就在指针处滚动，否则在窗口中央滚动。 |
 | 拖拽 | 从起点到终点真实移动鼠标，途经 `via` 中的各点；如果拖拽过程中你使用鼠标或键盘、触发停止或接管，就会松开按钮。 |
 | 启动应用或 URL、窗口控制、剪贴板 | `crates/winuse-win32/src/input.rs` 和 `dpi.rs` 中的 Win32 调用。 |
 
 结果中会注明所用的方法（例如 `send_input` 或 UI Automation 的某个控件模式）。真实输入运行期间，你的鼠标和键盘是与 AI 共用的。点击、滚动或输入之后，指针会回到你原来放置的位置（策略中的 `restore_cursor_after_fallback`）。
+
+**在后台。** 使用 `background: true` 时，窗口留在你的窗口后面，在原处接受操作。目标在这个窗口内部查找，而不是按屏幕上的某个点查找。UI Automation 请控件自己执行操作，不会让它获得焦点。传统控件和浏览器页面收到的是窗口消息，也就是 Windows 把点击、按键或滚轮转换成的那种消息。图片取自窗口本身。只有真实输入才能完成的事，会以 `NOT_SUPPORTED` 被拒绝，不会执行任何操作，也不会回退到鼠标，除非你在设置中选择了优先在后台工作，而调用没有写明 `background`。策略和审批所用的代码与操作最前面的窗口时相同。相关代码在 `crates/winuse-mcp/src/tools/behind.rs` 和 `crates/winuse-win32/src/behind.rs`；它能做什么、不能做什么，见[操作指南](../guides/work-in-background.md)。
 
 Shell 会话（PowerShell、`pwsh` 或 `cmd`）、文件工具以及文档读写器位于 `crates/winuse-sys`。Chrome DevTools 客户端和网页抓取器位于 `crates/winuse-browser`。它们始终在宿主机上运行，任何隔离模式下都是如此（[隔离模式](./isolation-modes.md)）。Shell 会话和被跟踪的启动进程会放进 Windows 作业对象（Job Object），以便紧急停止、接管或服务器关闭时能结束它们；这只是为了结束进程，不是沙箱。
 
@@ -99,7 +101,7 @@ Shell 会话（PowerShell、`pwsh` 或 `cmd`）、文件工具以及文档读写
 每个工具结果都是普通的 MCP 结果：一个 `content` 列表和 `isError`。
 
 - **成功：** 文本（JSON），对于 `observe` 和图形界面操作还会附带一张图片。屏幕文字、窗口列表、`find` 和 `read` 的返回内容、剪贴板文本、Chrome 标签页列表和浏览器页面文本会用 `<UNTRUSTED_DESKTOP_OBSERVATION>` 包裹。文件、文档和 Shell 输出不包裹。
-- **图形界面操作之后：** 一张在画面稳定后截取的新截图（[如何判断](./observation.md#the-screenshot-after-each-action)），以及它的 `observation_id`、`image_size`、`capture_rect` 和前台窗口；`hit` 写明用到了哪个控件，`screen` 说明是否有变化、变化在哪里。这张截图会遮蔽敏感窗口；密码框则只有在 UI Automation 及时响应，或者不久前见过这些密码框时才会遮蔽（[详情](./observation.md#the-screenshot-after-each-action)）。
+- **图形界面操作之后：** 一张在画面稳定后截取的新截图（[如何判断](./observation.md#the-screenshot-after-each-action)），以及它的 `observation_id`、`image_size`、`capture_rect` 和前台窗口（在后台工作时，则是所操作的窗口）；`hit` 写明用到了哪个控件，`screen` 说明是否有变化、变化在哪里。这张截图会遮蔽敏感窗口；密码框则只有在 UI Automation 及时响应，或者不久前见过这些密码框时才会遮蔽（[详情](./observation.md#the-screenshot-after-each-action)）。
 - **失败：** 一个文本项，内容为 `{"error": "<CODE>", "message": "...", "elapsed_ms": ...}`，并带有 `isError: true`。如果有多个控件符合同一个名称，会用第二个文本项列出它们，并标记为不可信内容。错误码见[错误码参考](../reference/error-codes.md)。
 - **脱敏：** 元素名称和值、窗口标题、剪贴板读取结果，文件、文档和 CSV 内容，搜索结果、Shell 输出、浏览器页面文本和抓取的文本，在返回之前都会按策略中的密钥格式以及服务器自己的令牌和密钥进行脱敏。Chrome 标签页的标题和地址同样会被脱敏，标签页列表中也不会返回 Chrome 的 DevTools WebSocket 地址；不过 AI 可以在标签页中打开 Chrome 的调试地址并读取它。参见[隐私](./privacy.md)。
 
@@ -127,7 +129,7 @@ Shell 会话（PowerShell、`pwsh` 或 `cmd`）、文件工具以及文档读写
 | --- | --- | --- |
 | `winuse-common` | 配置（`AppConfig`）、运行时状态、数据模型、错误码、界面文字、技能包构建器 | 不依赖其他 crate |
 | `winuse-security` | 策略引擎、审批代理、OAuth 2.1 服务器和配对码、文本脱敏、不可信内容标记 | `winuse-common` |
-| `winuse-win32` | 截屏、UI Automation、OCR、编号标记、输入、DPI 和显示器、守护组件（快捷键、钩子、审批对话框）、同一桌面上多个服务器之间的消息传递、实时浮层、托盘、开机自启动、单实例锁 | `winuse-common`、`winuse-security` |
+| `winuse-win32` | 截屏、UI Automation、OCR、编号标记、输入、在后台工作、DPI 和显示器、守护组件（快捷键、钩子、审批对话框）、同一桌面上多个服务器之间的消息传递、实时浮层、托盘、开机自启动、单实例锁 | `winuse-common`、`winuse-security` |
 | `winuse-sys` | Shell 会话、文件工具、Excel/Word/PDF/CSV | `winuse-common` |
 | `winuse-browser` | Chrome DevTools 客户端、HTML 抓取器 | `winuse-common` |
 | `winuse-isolation` | `IsolationDriver` trait、宿主驱动、Guest Agent（来宾代理）驱动 | `winuse-common`、`winuse-security`、`winuse-win32` |

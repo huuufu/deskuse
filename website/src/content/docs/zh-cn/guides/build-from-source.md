@@ -98,7 +98,7 @@ cargo build --release --locked -p winuse-cli --no-default-features   # English o
    cargo test --workspace --locked
    ```
 
-需要真实桌面的测试默认会被忽略。它们会移动鼠标、显示窗口并输入文字，所以只应在没有人使用的桌面上运行：
+需要真实桌面的测试默认会被忽略。它们会移动鼠标、显示窗口并输入文字，所以只应在没有人使用的桌面上运行。第二条命令包含的测试中，名称以 `quietly` 开头的既不会移动鼠标，也不会把窗口切到前台；在 `--` 之前加上 `quietly`，就只运行这些测试：
 
 ```powershell
 cargo test -p winuse-win32 --test desktop -- --ignored --test-threads=1 --nocapture

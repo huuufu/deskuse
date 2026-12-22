@@ -97,7 +97,7 @@ DeskUse 为你的 AI 客户端提供六个文档操作，可以直接读取 Exce
 - 处理读取器不支持的文件格式，例如 `.doc`；
 - 读取扫描版 PDF（屏幕观测可以使用离线 OCR）。
 
-这样需要更多步骤，也不够精确，因为 AI 依据的是截图和编号标记。它还会移动你的鼠标，并在你的窗口中输入。见[截图与屏幕识别](../concepts/observation.md)和[工作原理](../concepts/how-it-works.md)。
+这样需要更多步骤，也不够精确，因为 AI 依据的是截图和编号标记。它还会移动你的鼠标，并在你的窗口中输入，除非 AI [在后台工作](./work-in-background.md)。见[截图与屏幕识别](../concepts/observation.md)和[工作原理](../concepts/how-it-works.md)。
 
 ## 相关页面
 

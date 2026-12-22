@@ -31,7 +31,7 @@ Windows-MCP 和 DeskUse 都是开源 MCP 服务器，都能让 AI 客户端操�
 | 读取屏幕 | 带元素 ID 的 UI Automation 树（`Snapshot`）、可选的截图（`use_vision`）、`Screenshot` 工具、面向浏览器的 DOM 模式 | 前台窗口或目标窗口的 UI Automation 列表（最多 120 个元素），外加一张截图；也可以直接用名称指定控件；还能读取窗口中的文字（`read`） | README “MCP Tools” |
 | 截图上的编号标记 | 未核实 | 支持 | README |
 | OCR | 未找到 | UI Automation 找到的元素很少时使用 Windows OCR；仅限已安装的语言 | README |
-| 鼠标和键盘 | 支持 | 支持；点击元素和输入时优先尝试 UI Automation 的控件模式 | README |
+| 鼠标和键盘 | 支持 | 支持；点击元素和输入时优先尝试 UI Automation 的控件模式；可以[在你窗口后面的窗口里工作](../guides/work-in-background.md)，不占用鼠标和键盘，但有限制 | README |
 | Shell 和文件 | `PowerShell` 和 `FileSystem` 工具 | PowerShell 和 cmd 会话；文件读取、写入、编辑、列出、搜索 | README |
 | Office 文档 | 未找到 | 读取 Excel、Word、PDF 和 CSV；新建 `.xlsx` 和 `.docx` 文件（不编辑已有文件） | README |
 | 浏览器 | 基于 UI Automation 的 DOM 模式，支持 Chrome、Edge 和 Firefox；`Scrape` 工具 | 通过 Chrome DevTools Protocol 操作标签页、导航和读取页面文本，仅限你自己用调试端口启动的 Chrome；普通 HTTP 抓取 | README |

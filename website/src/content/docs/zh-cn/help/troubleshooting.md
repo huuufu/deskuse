@@ -97,10 +97,11 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### `INPUT_BLOCKED: …`
 
-**解决**：把另一个窗口切到最前面，解锁桌面，或者答复 UAC 提示，然后让 AI 重试。**原因**：Windows 没有让鼠标或键盘输入通过。有两种情况：
+**解决**：把另一个窗口切到最前面，解锁桌面，或者答复 UAC 提示，然后让 AI 重试。**原因**：Windows 没有让鼠标或键盘输入通过。有三种情况：
 
-- `The window in front belongs to '…', which runs with administrator rights, …`：这样的窗口在最前面时，无论输入指向哪里，Windows 都会丢弃没有管理员权限的程序发出的输入。查看仍然可用。以管理员身份启动 DeskUse 可以解除这个限制，但那样 AI 启动的一切也都会以管理员身份运行。
+- `The window in front belongs to '…', which runs with administrator rights, …`：这样的窗口在最前面时，无论输入指向哪里，Windows 都会丢弃没有管理员权限的程序发出的输入。查看仍然可用，[在后台](../guides/work-in-background.md)操作其他窗口也可以。以管理员身份启动 DeskUse 可以解除这个限制，但那样 AI 启动的一切也都会以管理员身份运行。
 - `Windows did not take the mouse or keyboard input. …`：桌面已锁定或已断开、正在显示 UAC 提示，或者另一个程序阻止了输入。
+- `'…' runs with administrator rights, and Windows lets no program without them use its windows. …`：AI 想在后台操作这类程序的窗口。这一步请你自己来做。
 
 **详见**：[`INPUT_BLOCKED`](../reference/error-codes.md#input_blocked)。
 
@@ -117,7 +118,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### 带 `target_window` 的 `observe` 返回了整个屏幕
 
-**解决**：让 AI 用窗口的 `hwnd`（从 `list_windows` 获得）来观测，或者用 `window_control` 的 `lock_target` 锁定该窗口。**原因**：这是文档中写明的行为，不是故障：`target_window` 只会把窗口切到最前面，截取的仍然是整个显示器。**详见**：[截屏](../concepts/observation.md#1-capture)、[`desktop_observe`](../reference/tools.md#desktop_observe)。
+**解决**：让 AI 用窗口的 `hwnd`（从 `list_windows` 获得）来观测，或者用 `window_control` 的 `lock_target` 锁定该窗口。**原因**：这是文档中写明的行为，不是故障：`target_window` 只会把窗口切到最前面，截取的仍然是整个显示器。加上 `background: true` 时，则只截取这个窗口。**详见**：[截屏](../concepts/observation.md#1-capture)、[`desktop_observe`](../reference/tools.md#desktop_observe)。
 
 ### `ELEMENT_NOT_FOUND`、`STALE_ELEMENT` 或 `STALE_OBSERVATION_ID`
 
@@ -143,9 +144,17 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### `TIMEOUT: Waited … s: …`
 
-**解决**：模型应当查看屏幕上现在是什么；只有程序仍在工作时，才等得更久一些（`timeout_ms`，最多 30 秒）。**原因**：`wait` 结束时，没有等到它要等的东西。在 2.1.1 及更早版本中，这样的调用算作成功，并带有 `matched: false`；现在它是一个错误，这样批量步骤就会停在那里。如果信息后面接着 `The program did not answer, or its window is behind others …`，就要先把那个窗口切到最前面。视频永远不会稳定下来，所以 `until: "rest"` 在那里等不到结果。
+**解决**：模型应当查看屏幕上现在是什么；只有程序仍在工作时，才等得更久一些（`timeout_ms`，最多 30 秒）。**原因**：`wait` 结束时，没有等到它要等的东西。在 2.1.1 及更早版本中，这样的调用算作成功，并带有 `matched: false`；现在它是一个错误，这样批量步骤就会停在那里。如果信息后面接着 `The program did not answer, or its text could not be read.`，说明 DeskUse 无法判断要等的事是否已经发生。如果信息说浏览器被其他窗口完全遮住了，请让它露出窄窄一条。视频永远不会稳定下来，所以 `until: "rest"` 在那里等不到结果。
 
 `TIMEOUT: Another AI app has been using this desktop for 45 s, so nothing was done. …` 是另一种情况：有多个应用在使用 DeskUse，而同一时间只有一个能使用鼠标和键盘。请等另一个应用完成，或者停止它的任务。如果另一个应用在等你审批，请先答复那个询问。**详见**：[`TIMEOUT`](../reference/error-codes.md#timeout)。
+
+### `NOT_SUPPORTED: … cannot be done in the background, so nothing was done. …`
+
+**解决**：你不需要做任何事；模型应当用 `background: false` 重新调用，这会把窗口切到前台。如果你不想让出前台，请自己完成这一步。**原因**：AI 正在你窗口后面的窗口里工作，而它想做的事只有真实输入才能完成，例如拖拽、右键点击，或者 Windows 绘制的菜单。**详见**：[哪些事做不到](../guides/work-in-background.md#what-it-cannot-do)、[`NOT_SUPPORTED`](../reference/error-codes.md#not_supported)。
+
+### 浏览器的画面是旧的
+
+**解决**：移动你的窗口，让浏览器露出窄窄一条，或者让 AI 把它切到最前面。**原因**：浏览器以及基于浏览器的应用被其他窗口完全遮住时会停止绘制。这时 AI 在后台得到的是最后一次绘制的画面；返回结果中的 `note` 会说明这一点。对于 Chrome，[Chrome 扩展](../guides/chrome-extension.md)没有这个限制。**详见**：[限制](../guides/work-in-background.md#limits)。
 
 ### AI 看得见某个程序，却点击不了
 
@@ -159,7 +168,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### `USER_CONTROL: Physical mouse or keyboard input detected …`
 
-**解决**：按屏幕顶部状态条里的**恢复**，或者在本地控制台或托盘菜单中恢复；也可以 10 秒不碰鼠标和键盘。**原因**：AI 正在点击或输入时你使用了鼠标或键盘，于是它让出了控制权。无输入 10 秒后，控制权会自动交还，但以下情况除外：你在短时间内打断了两次，`control_guard.resume_after_idle_sec` 为 `0`，或者状态条已关闭。如果信息中有 `the person is typing or moving the mouse`，说明操作到达时你正在使用电脑；没有任何东西被暂停，AI 直接重试即可。**详见**：[人工让位](../concepts/human-control.md#human-yield)、[`USER_CONTROL`](../reference/error-codes.md#user_control)。
+**解决**：按屏幕顶部状态条里的**恢复**，或者在本地控制台或托盘菜单中恢复；也可以 10 秒不碰鼠标和键盘。**原因**：AI 正在点击或输入时你使用了鼠标或键盘，于是它让出了控制权。无输入 10 秒后，控制权会自动交还，但以下情况除外：你在短时间内打断了两次，`control_guard.resume_after_idle_sec` 为 `0`，或者状态条已关闭。如果信息中有 `the person is typing or moving the mouse`，或者说你正在为另一个 AI 应用做某件事，说明操作到达时你正在使用电脑；没有任何东西被暂停，AI 直接重试即可。**详见**：[人工让位](../concepts/human-control.md#human-yield)、[`USER_CONTROL`](../reference/error-codes.md#user_control)。
 
 ### `CONTROL_RETURNED: The person used the PC …`
 
@@ -171,11 +180,11 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### AI 没有察觉我在用鼠标
 
-**解决**：如果你通过远程控制软件或辅助输入工具使用这台电脑，在控制台的**设置**视图中开启**远程输入也算我的**，它立即生效。如果没有控制台，请在 `config.json` 中把 `control_guard.count_remote_input` 设为 `true`，然后重启服务器。**原因**：默认情况下，其他程序发送的输入不算你的输入。AI 只是在查看或运行 Shell 命令时，你的输入同样不起作用；<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 可以连这些一起停下。使用 `--no-guards` 时，没有任何机制会察觉到你。**详见**：[远程控制软件](../concepts/human-control.md#remote-control-software-and-input-aids)。
+**解决**：如果你通过远程控制软件或辅助输入工具使用这台电脑，在控制台的**设置**视图中开启**远程输入也算我的**，它立即生效。如果没有控制台，请在 `config.json` 中把 `control_guard.count_remote_input` 设为 `true`，然后重启服务器。**原因**：默认情况下，其他程序发送的输入不算你的输入。AI 只是在查看、运行 Shell 命令或在后台工作时（这时状态条上的文字以“后台”开头），你的输入同样不起作用；<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 可以连这些一起停下。使用 `--no-guards` 时，没有任何机制会察觉到你。**详见**：[远程控制软件](../concepts/human-control.md#remote-control-software-and-input-aids)。
 
 ### 看不到指针、发光的边缘或状态条
 
-**解决**：检查控制台**设置**视图中的**桌面上的显示**，或者 `config.json` 中 `control_guard.overlay` 下的键和 `enable_amber_border`，并确认服务器不是用 `--no-guards` 启动的。**原因**：只有 AI 操作桌面期间以及之后的 12 秒内，才会画出浮层。它不显示 Shell、文件或 `browser_*` 操作；在来宾模式下，也不显示来宾系统里发生的事。录屏或共享的屏幕中没有它，这是有意为之，除非开启了 `control_guard.overlay.show_in_recordings`。**详见**：[实时浮层](../concepts/human-control.md#the-live-overlay)。
+**解决**：检查控制台**设置**视图中的**桌面上的显示**，或者 `config.json` 中 `control_guard.overlay` 下的键和 `enable_amber_border`，并确认服务器不是用 `--no-guards` 启动的。**原因**：只有 AI 操作桌面期间以及之后的 12 秒内，才会画出浮层。它不显示 Shell、文件或 `browser_*` 操作；在来宾模式下，也不显示来宾系统里发生的事。AI 在后台工作时，只显示状态条。录屏或共享的屏幕中没有它，这是有意为之，除非开启了 `control_guard.overlay.show_in_recordings`。**详见**：[实时浮层](../concepts/human-control.md#the-live-overlay)。
 
 ### `EMERGENCY_STOPPED: Global kill switch is active. Reset emergency stop before resuming.`
 
@@ -187,7 +196,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### 按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 没有反应
 
-**解决**：使用控制台中的**停止**或托盘中的**紧急停止**，或者在 AI 点击或输入时动一下鼠标，再按随即出现的状态条里的**停止**；然后找出是哪个程序占用了这个快捷键，关闭它，或者给它换一个快捷键。DeskUse 每 5 秒重新向 Windows 申请一次快捷键，所以不需要重启。**原因**：Windows 只把一个快捷键分配给一个程序。多份 DeskUse 共用它：由其中一份持有，并转达停止。如果它被其他类型的程序占用，或者被 2.1.1 及更早版本的 DeskUse 占用，这个组合键就只在 AI 工作期间以及之后的一分钟内能让 AI 停下（设置了 `control_guard.enable_human_yield: false` 时则完全无效）。这时控制台会显示“另一个程序占用了 Ctrl+Alt+F12，在这里它只在 AI 工作时能停止 AI。”，启动横幅的 `Emergency Stop` 一行也会说明这一点。设置 `control_guard.enable_global_hotkey: false` 会关闭快捷键；用 `--no-guards` 启动的服务器则不会被任何快捷键停下。**详见**：[紧急停止的限制](../concepts/human-control.md#emergency-stop)、[stdio 模式的限制](../clients/index.md#limits-of-stdio-mode)。
+**解决**：使用控制台中的**停止**或托盘中的**紧急停止**，或者在 AI 点击或输入时动一下鼠标，再按随即出现的状态条里的**停止**；然后找出是哪个程序占用了这个快捷键，关闭它，或者给它换一个快捷键。DeskUse 每 5 秒重新向 Windows 申请一次快捷键，所以不需要重启。**原因**：Windows 只把一个快捷键分配给一个程序。多份 DeskUse 共用它：由其中一份持有，并转达停止。如果它被其他类型的程序占用，或者被 2.1.1 及更早版本的 DeskUse 占用，这个组合键就只在 AI 工作期间（直到正在运行的命令结束）以及最后一次操作之后的一分钟内能让 AI 停下（设置了 `control_guard.enable_human_yield: false` 时则完全无效）。这时控制台会显示“另一个程序占用了 Ctrl+Alt+F12，在这里它只在 AI 工作时能停止 AI。”，启动横幅的 `Emergency Stop` 一行也会说明这一点。设置 `control_guard.enable_global_hotkey: false` 会关闭快捷键；用 `--no-guards` 启动的服务器则不会被任何快捷键停下。**详见**：[紧急停止的限制](../concepts/human-control.md#emergency-stop)、[stdio 模式的限制](../clients/index.md#limits-of-stdio-mode)。
 
 ### `APPROVAL_TIMEOUT: User approval timed out after 60s (fail-closed).`
 
