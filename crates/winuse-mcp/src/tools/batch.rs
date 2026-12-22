@@ -257,14 +257,18 @@ impl ToolRegistry {
 
     /// What a batch answers, with a picture of what its last step has led to.
     async fn batch_answer(&self, args: &Value, payload: Value, end: End<'_>) -> Vec<Value> {
-        let Shows::Page(tab) = end.shows else {
-            let shows = end.shows == Shows::Screen;
-            let patience = Some(end.patience);
-            return self
-                .finalize_gui_result(args, payload, None, end.hwnd, patience, shows)
-                .await;
-        };
         let wanted = args.get("return_screenshot").and_then(Value::as_bool);
+        let tab = match end.shows {
+            Shows::Page(tab) => tab,
+            // Which window the person uses has nothing to do with files and commands.
+            Shows::Nothing if wanted != Some(true) => return vec![self.chrome_wrapped(&payload)],
+            _ => {
+                let patience = Some(end.patience);
+                return self
+                    .finalize_gui_result(args, payload, None, end.hwnd, patience, true)
+                    .await;
+            }
+        };
         let mut content = vec![self.chrome_wrapped(&payload)];
         if wanted != Some(false) && self.runtime.ensure_can_act().is_ok() {
             match self.chrome_picture_of(tab).await {

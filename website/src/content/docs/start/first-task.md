@@ -139,7 +139,7 @@ It can wait for a control or a text, for a window with a certain title, for a fi
 
 ## Batch
 
-Several steps can go in one call with `action` set to `batch`: up to 50 steps, run in order, with one screenshot at the end. Between two steps the server waits until the screen has reacted. The screenshot shows what the last step has led to: the whole monitor, the one window that is locked with `lock_target` or used in the background, or the page when the step was one in Chrome. A batch of only files and commands returns none, unless the model asks for one. Except after a step in Chrome, the result also names a window by program and title: the one in front, or the one that was used in the background.
+Several steps can go in one call with `action` set to `batch`: up to 50 steps, run in order, with one screenshot at the end. Between two steps the server waits until the screen has reacted. The screenshot shows what the last step has led to: the whole monitor, the one window that is locked with `lock_target` or used in the background, or the page when the step was one in Chrome. A batch of only files and commands returns none, unless the model asks for one. After steps on the desktop, the result also names a window by program and title: the one in front, or the one that was used in the background.
 
 ```json
 {

@@ -142,7 +142,7 @@ Most local clients take this block in their MCP configuration file; [exceptions 
 | **Browser** | List tabs, open an address, read page text in Chrome | Only a Chrome you start with a debugging port, which Chrome 136 and later open only for a separate profile: not your everyday Chrome (for that, see the next row). Untested. [Guide][docs-chrome]. |
 | **Your Chrome** | Open, read, click, type, fill in forms and take screenshots in your everyday, signed-in Chrome, in the background | Needs the DeskUse extension (2.1.0 or later): off until you run `deskuse.exe chrome-install` and load the extension in Chrome (Developer mode, Load unpacked). Works only in tabs of the "DeskUse" tab group; banking, payment and crypto-exchange sites and password fields are refused; running JavaScript stays off unless you turn it on. Tested on one PC with Chrome 158. [Guide][docs-chrome-ext]. |
 
-By default the client sees one tool, `deskuse`, so allowing it once allows every action, shell commands included. With `--full-tools` the server lists 41 tools: `deskuse` plus 40 fine-grained ones ([reference][docs-tools]). A `batch` of steps ends, by default, with a picture of what the last step led to; one with only files and commands returns no picture, but still names the window in front.
+By default the client sees one tool, `deskuse`, so allowing it once allows every action, shell commands included. With `--full-tools` the server lists 41 tools: `deskuse` plus 40 fine-grained ones ([reference][docs-tools]). A `batch` of steps ends, by default, with a picture of what the last step led to; one with only files and commands returns no picture.
 
 ## Safety
 
