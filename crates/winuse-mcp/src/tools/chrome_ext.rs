@@ -106,6 +106,17 @@ pub(super) fn chrome_ext_client_for(
 /// What the schemas say about `wait` (see [`load_wait`]).
 pub(super) const WAIT_DESCRIPTION: &str = "How far the page has to be when the call returns: complete (default) = loaded with its pictures and frames; interactive = the document is there and can be read and used, while the rest still loads.";
 
+const OPENED_TABS_NOTE: &str =
+    "The page opened these tabs in the DeskUse group, behind; use their tab_id.";
+
+/// Does the call ask for a screenshot along with its answer? The extension then lets the page
+/// show what the input did before it answers.
+fn wants_picture(args: &Value) -> bool {
+    args.get("return_screenshot")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
 const DIALOG_NEXT: &str =
     "The page is blocked by this dialog until it is answered with chrome_dialog.";
 
@@ -956,13 +967,19 @@ impl ToolRegistry {
             .chrome_call("tab_info", json!({ "tab_id": id }), CALL_TIMEOUT)
             .await?;
         check_bridge_protocol(&info)?;
-        let url = info["url"].as_str().unwrap_or("").to_string();
-        let title = info["title"].as_str().unwrap_or("").to_string();
-        self.chrome_guard(&url, &title, purpose)?;
+        self.chrome_judge_tab(id, &info, purpose)
+    }
+
+    /// Apply the page rules to a tab as the extension has just described it (`facts`: its `url`
+    /// and `title`).
+    fn chrome_judge_tab(&self, id: i64, facts: &Value, purpose: Use) -> WinUseResult<CheckedTab> {
+        let url = facts["url"].as_str().unwrap_or("");
+        let title = facts["title"].as_str().unwrap_or("");
+        self.chrome_guard(url, title, purpose)?;
         Ok(CheckedTab {
             id,
-            pin: tab_pin(&url),
-            title,
+            pin: tab_pin(url),
+            title: title.to_string(),
         })
     }
 
@@ -1000,8 +1017,31 @@ impl ToolRegistry {
             if !loaded {
                 out["load_state"] = tab["load_state"].clone();
             }
+        } else if tab["status"] == "loading" {
+            out["loaded"] = json!(false);
         }
         out
+    }
+
+    /// The tabs a page has opened that no answer has named yet: what the extension put into
+    /// `res`, for the model.
+    fn chrome_opened_tabs(&self, res: &Value) -> Option<Value> {
+        let opened = res["opened_tabs"].as_array().filter(|a| !a.is_empty())?;
+        Some(
+            opened
+                .iter()
+                .map(|t| self.chrome_tab_for_model(t))
+                .collect(),
+        )
+    }
+
+    /// Add them to the answer of a call that has no other place for them.
+    fn push_opened_tabs(&self, content: &mut Vec<Value>, res: &Value) {
+        if let Some(opened) = self.chrome_opened_tabs(res) {
+            content.push(self.chrome_wrapped(
+                &json!({ "opened_tabs": opened, "opened_note": OPENED_TABS_NOTE }),
+            ));
+        }
     }
 
     fn chrome_wrapped(&self, payload: &Value) -> Value {
@@ -1174,7 +1214,8 @@ impl ToolRegistry {
             payload["dialog_opened"] = res["dialog"].clone();
             payload["next"] = json!(DIALOG_NEXT);
         }
-        let content = vec![self.chrome_wrapped(&payload)];
+        let mut content = vec![self.chrome_wrapped(&payload)];
+        self.push_opened_tabs(&mut content, &res);
         Ok((content, format!("navigated Chrome tab {}", tab.id), risk))
     }
 
@@ -1274,6 +1315,10 @@ impl ToolRegistry {
                 "note": note,
             });
         }
+        if let Some(opened) = self.chrome_opened_tabs(&res) {
+            meta["opened_tabs"] = opened;
+            meta["opened_note"] = json!(OPENED_TABS_NOTE);
+        }
         Ok(vec![
             json!({ "type": "image", "data": B64.encode(&jpeg), "mimeType": "image/jpeg" }),
             self.chrome_wrapped(&meta),
@@ -1364,27 +1409,16 @@ impl ToolRegistry {
         res: &Value,
         detail: Value,
     ) -> WinUseResult<Vec<Value>> {
-        let tab_view = if self
-            .chrome_guard(
-                res["url"].as_str().unwrap_or(""),
-                res["title"].as_str().unwrap_or(""),
-                Use::Read,
-            )
-            .is_ok()
-        {
+        let now = self.chrome_judge_tab(tab.id, res, Use::Read);
+        let tab_view = if now.is_ok() {
             self.chrome_tab_for_model(res)
         } else {
             json!({ "tab_id": tab.id, "note": "the tab now shows a page DeskUse may not read" })
         };
         let mut payload = json!({ "ok": true, "action": detail, "tab": tab_view });
-        if let Some(opened) = res["opened_tabs"].as_array().filter(|a| !a.is_empty()) {
-            let shown: Vec<Value> = opened
-                .iter()
-                .map(|t| self.chrome_tab_for_model(t))
-                .collect();
-            payload["opened_tabs"] = json!(shown);
-            payload["opened_note"] =
-                json!("The page opened these tabs in the DeskUse group, behind; use their tab_id.");
+        if let Some(opened) = self.chrome_opened_tabs(res) {
+            payload["opened_tabs"] = opened;
+            payload["opened_note"] = json!(OPENED_TABS_NOTE);
         }
         let dialog_opened = !res["dialog"].is_null();
         if dialog_opened {
@@ -1392,23 +1426,31 @@ impl ToolRegistry {
             payload["next"] = json!(DIALOG_NEXT);
         }
         let mut content = vec![self.chrome_wrapped(&payload)];
-        if !dialog_opened
-            && args
-                .get("return_screenshot")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-        {
-            match self.chrome_check_tab(args, Use::Read).await {
-                Ok(fresh) => match self.chrome_screenshot_content(&fresh).await {
-                    Ok(mut shot) => content.append(&mut shot),
-                    Err(e) => {
-                        content.push(text_content(json!({ "screenshot_error": e.to_string() })))
-                    }
-                },
+        if wants_picture(args) && !dialog_opened {
+            let shot = match now {
+                Ok(now) => self.chrome_picture_after(&now).await,
+                Err(e) => Err(e),
+            };
+            match shot {
+                Ok(mut shot) => content.append(&mut shot),
                 Err(e) => content.push(text_content(json!({ "screenshot_error": e.to_string() }))),
             }
         }
         Ok(content)
+    }
+
+    /// The screenshot that an action brings along. Its answer said which page the tab shows; if
+    /// the tab has gone on to another site since, it is checked anew, once.
+    async fn chrome_picture_after(&self, tab: &CheckedTab) -> WinUseResult<Vec<Value>> {
+        match self.chrome_screenshot_content(tab).await {
+            Err(WinUseError::StaleElement(_)) => {
+                let now = self
+                    .chrome_check_tab(&json!({ "tab_id": tab.id }), Use::Read)
+                    .await?;
+                self.chrome_screenshot_content(&now).await
+            }
+            shot => shot,
+        }
     }
 
     async fn chrome_click(&self, args: &Value) -> WinUseResult<(Vec<Value>, String, RiskLevel)> {
@@ -1454,6 +1496,7 @@ impl ToolRegistry {
                     "click_count": clicks,
                     "modifiers": modifier_bits(args),
                     "expect_frames": expect_frames(&element),
+                    "picture_follows": wants_picture(args),
                 })),
                 CALL_TIMEOUT,
             )
@@ -1532,6 +1575,7 @@ impl ToolRegistry {
                     "clear_first": args.get("clear_first").and_then(|v| v.as_bool()).unwrap_or(false),
                     "press_enter": press_enter,
                     "expect_frames": expect_frames(&element),
+                    "picture_follows": wants_picture(args),
                 })),
                 CALL_TIMEOUT,
             )
@@ -1596,7 +1640,12 @@ impl ToolRegistry {
         let res = self
             .chrome_call(
                 "key",
-                tab.params(json!({ "keys": keys, "repeat": repeat, "expect_frames": expect_frames(&focused) })),
+                tab.params(json!({
+                    "keys": keys,
+                    "repeat": repeat,
+                    "expect_frames": expect_frames(&focused),
+                    "picture_follows": wants_picture(args),
+                })),
                 CALL_TIMEOUT,
             )
             .await?;
@@ -1688,8 +1737,10 @@ impl ToolRegistry {
             res["tree"].as_str().unwrap_or(""),
         );
         let safe = wrap_untrusted_screen_text(&self.policy.redact_text(&text));
+        let mut content = vec![raw_text_content(safe)];
+        self.push_opened_tabs(&mut content, &res);
         Ok((
-            vec![raw_text_content(safe)],
+            content,
             format!("read Chrome tab {}", tab.id),
             RiskLevel::L0ReadOnly,
         ))
@@ -1737,8 +1788,10 @@ impl ToolRegistry {
             },
         );
         let safe = wrap_untrusted_screen_text(&self.policy.redact_text(&text));
+        let mut content = vec![raw_text_content(safe)];
+        self.push_opened_tabs(&mut content, &res);
         Ok((
-            vec![raw_text_content(safe)],
+            content,
             format!("searched Chrome tab {}", tab.id),
             RiskLevel::L0ReadOnly,
         ))
@@ -1772,8 +1825,10 @@ impl ToolRegistry {
             res["text"].as_str().unwrap_or(""),
         );
         let safe = wrap_untrusted_screen_text(&self.policy.redact_text(&text));
+        let mut content = vec![raw_text_content(safe)];
+        self.push_opened_tabs(&mut content, &res);
         Ok((
-            vec![raw_text_content(safe)],
+            content,
             format!("read text of Chrome tab {}", tab.id),
             RiskLevel::L0ReadOnly,
         ))
@@ -1848,7 +1903,8 @@ impl ToolRegistry {
             payload["dialog_opened"] = res["dialog"].clone();
             payload["next"] = json!(DIALOG_NEXT);
         }
-        let content = vec![self.chrome_wrapped(&payload)];
+        let mut content = vec![self.chrome_wrapped(&payload)];
+        self.push_opened_tabs(&mut content, &res);
         Ok((
             content,
             format!("set a form field in Chrome tab {}", tab.id),
@@ -1932,9 +1988,10 @@ impl ToolRegistry {
                 CALL_TIMEOUT,
             )
             .await?;
-        let content = vec![self.chrome_wrapped(
+        let mut content = vec![self.chrome_wrapped(
             &json!({ "ok": true, "files": res["files"], "element": res["element"] }),
         )];
+        self.push_opened_tabs(&mut content, &res);
         Ok((
             content,
             format!("uploaded {} file(s) in Chrome tab {}", paths.len(), tab.id),
@@ -1993,7 +2050,8 @@ impl ToolRegistry {
             payload["dialog_opened"] = res["dialog"].clone();
             payload["next"] = json!(DIALOG_NEXT);
         }
-        let content = vec![self.chrome_wrapped(&payload)];
+        let mut content = vec![self.chrome_wrapped(&payload)];
+        self.push_opened_tabs(&mut content, &res);
         Ok((
             content,
             format!("ran JavaScript in Chrome tab {}", tab.id),
@@ -2063,7 +2121,11 @@ impl ToolRegistry {
         let res = self
             .chrome_call(
                 "dialog",
-                tab.params(json!({ "accept": accept, "prompt_text": args.get("text").and_then(|v| v.as_str()) })),
+                tab.params(json!({
+                    "accept": accept,
+                    "prompt_text": args.get("text").and_then(|v| v.as_str()),
+                    "picture_follows": wants_picture(args),
+                })),
                 CALL_TIMEOUT,
             )
             .await?;
@@ -2121,6 +2183,10 @@ impl ToolRegistry {
             let (kept, total) = filter_console_messages(&all, Some(re), limit as usize);
             res["messages"] = json!(kept);
             res["total"] = json!(total);
+        }
+        if let Some(opened) = self.chrome_opened_tabs(&res) {
+            res["opened_tabs"] = opened;
+            res["opened_note"] = json!(OPENED_TABS_NOTE);
         }
         if res["started_now"].as_bool().unwrap_or(false) {
             res["note"] = json!("Recording started with this call; it covers what happens from now on (reload the page to see its loading). It stops 20 seconds after DeskUse's last call on this tab.");
@@ -2363,6 +2429,20 @@ mod tests {
             received_arg_names(&json!({"tab_id": 1, "action": "chrome_find"})),
             "action, tab_id"
         );
+    }
+
+    /// A white 8x8 picture, as the extension sends pictures.
+    #[cfg(windows)]
+    fn tiny_jpeg() -> String {
+        let mut bytes = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 80)
+            .encode_image(&image::RgbImage::from_pixel(
+                8,
+                8,
+                image::Rgb([255, 255, 255]),
+            ))
+            .unwrap();
+        B64.encode(bytes)
     }
 
     #[test]
@@ -2732,12 +2812,7 @@ mod tests {
         for code in ["EMERGENCY_STOPPED", "HUMAN_TAKEOVER", "STALE_ELEMENT"] {
             let (reg, runtime) = chrome_registry(|_| {});
             let _extension = FakeExtension::start(&reg, move |method, _| match method {
-                "tab_info" => Ok(json!({
-                    "tab_id": 1,
-                    "url": "https://example.com/",
-                    "title": "Example",
-                    "bridge_protocol": BRIDGE_PROTOCOL,
-                })),
+                "tab_info" => Ok(fake_tab("https://example.com/")),
                 "read_page" => {
                     match code {
                         "EMERGENCY_STOPPED" => {
@@ -2763,18 +2838,7 @@ mod tests {
     async fn a_navigation_waits_as_long_as_the_call_says() {
         let (reg, _) = chrome_registry(|_| {});
         let mut extension = FakeExtension::start(&reg, |method, params| {
-            let tab = |extra: Value| {
-                let mut tab = json!({
-                    "tab_id": 1,
-                    "url": "https://example.com/",
-                    "title": "Example",
-                    "bridge_protocol": BRIDGE_PROTOCOL,
-                });
-                tab.as_object_mut()
-                    .unwrap()
-                    .extend(extra.as_object().unwrap().clone());
-                Ok(tab)
-            };
+            let tab = |extra: Value| Ok(with(fake_tab("https://example.com/"), extra));
             match (method, params["wait"].as_str()) {
                 ("navigate" | "tab_create", Some("interactive")) => {
                     tab(json!({ "loaded": false, "load_state": "interactive" }))
@@ -2830,6 +2894,124 @@ mod tests {
                 .call(name, json!({ "tab_id": 1, "wait": "forever" }))
                 .await;
             assert_eq!(result_json(&res)["error"], "INVALID_PARAMS", "{name}");
+        }
+    }
+
+    /// A tab as the extension describes it.
+    #[cfg(windows)]
+    fn fake_tab(url: &str) -> Value {
+        json!({ "tab_id": 1, "url": url, "title": "Example", "bridge_protocol": BRIDGE_PROTOCOL })
+    }
+
+    /// `base` with the fields of `extra`.
+    #[cfg(windows)]
+    fn with(mut base: Value, extra: Value) -> Value {
+        base.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        base
+    }
+
+    /// The JSON of every text part of a tool result.
+    #[cfg(windows)]
+    fn all_json(res: &Value) -> Vec<Value> {
+        let parts = res["content"].as_array().unwrap();
+        parts
+            .iter()
+            .filter(|part| part["text"].as_str().is_some_and(|t| t.contains('{')))
+            .map(|part| result_json(&json!({ "content": [part] })))
+            .collect()
+    }
+
+    /// A tab that a page opened is named in whatever answer the extension puts it into, with its
+    /// title and address scrubbed like any other.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn every_answer_passes_on_the_tabs_a_page_opened() {
+        let (reg, _) = chrome_registry(|c| c.system_tools.chrome_allow_javascript = true);
+        let _extension = FakeExtension::start(&reg, |method, _| {
+            let tab = fake_tab("https://example.com/");
+            if matches!(
+                method,
+                "tab_info" | "hit_test" | "ref_point" | "focused_info"
+            ) {
+                return Ok(with(
+                    tab,
+                    json!({ "x": 1, "y": 1, "element": { "role": "button" } }),
+                ));
+            }
+            let opened = json!([{ "tab_id": 2, "url": "https://example.com/new", "title": "New" }]);
+            let shot = json!({ "data": tiny_jpeg(), "css_width": 8, "css_height": 8 });
+            Ok(with(with(tab, shot), json!({ "opened_tabs": opened })))
+        })
+        .await;
+        for (tool, args) in [
+            ("chrome_click", json!({ "x": 1, "y": 1 })),
+            ("chrome_type", json!({ "text": "a" })),
+            ("chrome_key", json!({ "keys": ["a"] })),
+            ("chrome_scroll", json!({})),
+            ("chrome_form_input", json!({ "ref": "e1", "value": "a" })),
+            ("chrome_javascript", json!({ "code": "1" })),
+            ("chrome_navigate", json!({ "history": "reload" })),
+            ("chrome_screenshot", json!({})),
+            ("chrome_read_page", json!({})),
+            ("chrome_find", json!({ "query": "a" })),
+            ("chrome_get_text", json!({})),
+            ("chrome_console", json!({})),
+            ("chrome_network", json!({})),
+        ] {
+            let res = reg.call(tool, with(args, json!({ "tab_id": 1 }))).await;
+            let named: Vec<Value> = all_json(&res)
+                .into_iter()
+                .filter_map(|part| part.get("opened_tabs").cloned())
+                .collect();
+            assert_eq!(
+                named,
+                [json!([{ "tab_id": 2, "url": "https://example.com/new", "title": "New" }])],
+                "{tool}: {res}"
+            );
+        }
+    }
+
+    /// The screenshot that comes with an action is taken of the page the action's answer names;
+    /// only when the tab has gone on to another site is it looked at again first.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_screenshot_after_an_action_takes_no_extra_look_at_the_tab() {
+        for moved in [false, true] {
+            let (reg, _) = chrome_registry(|_| {});
+            let mut extension = FakeExtension::start(&reg, move |method, params| {
+                let first = params["expect_origin"] != "https://next.example";
+                match method {
+                    "screenshot" if moved && first => Err("TAB_CHANGED"),
+                    "screenshot" => Ok(with(
+                        fake_tab("https://next.example/"),
+                        json!({ "data": tiny_jpeg(), "css_width": 8, "css_height": 8 }),
+                    )),
+                    "tab_info" if !first || moved => Ok(fake_tab("https://next.example/")),
+                    _ => Ok(with(
+                        fake_tab("https://example.com/"),
+                        json!({ "element": { "role": "textbox" } }),
+                    )),
+                }
+            })
+            .await;
+            let res = reg
+                .call(
+                    "chrome_key",
+                    json!({ "tab_id": 1, "keys": ["a"], "return_screenshot": true }),
+                )
+                .await;
+            assert!(res.to_string().contains("image/jpeg"), "{moved}: {res}");
+            let asked = extension.asked();
+            let key = asked.iter().position(|(m, _)| m == "key").unwrap();
+            assert_eq!(asked[key].1["picture_follows"], true);
+            let after: Vec<&str> = asked[key + 1..].iter().map(|(m, _)| m.as_str()).collect();
+            if moved {
+                assert_eq!(after, ["screenshot", "tab_info", "screenshot"]);
+            } else {
+                assert_eq!(after, ["screenshot"]);
+            }
         }
     }
 

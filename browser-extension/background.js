@@ -181,7 +181,12 @@ async function handle(method, params) {
   const call = new Call(params.tab_id);
   running.add(call);
   try {
-    return await handler(params, call);
+    const result = await handler(params, call);
+    if (NAMES_OPENED_TABS.has(method)) {
+      const tabs = await takeOpenedTabs(call.tabId);
+      if (tabs.length) result.opened_tabs = tabs;
+    }
+    return result;
   } finally {
     running.delete(call);
     call.end(new BridgeError('CALL_OVER', 'This request has been answered.'));
@@ -334,8 +339,9 @@ async function documentIn(tabId, { parsed = false } = {}) {
 async function watchLoad(tabId, wait) {
   const early = wait === 'interactive';
   // What the tab shows now. It stays there until the new page's first bytes arrive, and must not
-  // be taken for the new page.
-  const old = early ? await documentIn(tabId) : undefined;
+  // be taken for the new page. (A page behind a dialog does not answer.)
+  const session = sessions.get(tabId);
+  const old = early && !(session && session.dialog) ? await documentIn(tabId) : undefined;
   let reported = false;
   let parsed = false;
   let asking = false;
@@ -401,8 +407,12 @@ chrome.tabs.onCreated.addListener((tab) => {
   // in front before the new one either way. Read it now, before any await.
   const entry = frontTabs.get(tab.windowId);
   const previous = entry ? (entry.current === tab.id ? entry.previous : entry.current) : undefined;
-  adoptOpenedTab(tab, previous);
+  const joined = joinsGroup(tab.id);
+  noteOpenedTab(tab.id, joined);
+  sendBehind(tab.id, previous, joined);
 });
+
+chrome.tabs.onRemoved.addListener((tabId) => openedTabs.delete(tabId));
 
 const debugLog = [];
 function note(text) {
@@ -426,35 +436,88 @@ async function retryTabEdit(fn) {
 }
 
 // A page in a DeskUse tab opened a tab (a link with target=_blank, window.open). Chrome puts
-// such a tab into the opener's tab group (the opener it reports is the tab that was in front,
-// so it is not used), and may put it in front of the person's tab: send it behind.
-async function adoptOpenedTab(tab, previous) {
+// such a tab into the opener's tab group, usually before it reports the tab. (The opener it
+// reports is the tab that was in front, so it is not used.)
+async function joinsGroup(tabId) {
+  const ids = await groupIds();
+  if (!ids.size) return false;
+  for (const wait of [0, 50, 150, 300]) {
+    if (wait) await sleep(wait);
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (!tab) return false;
+    if (ids.has(tab.groupId)) return true;
+  }
+  return false;
+}
+
+// Chrome may put a tab that a DeskUse page opened in front of the person's tab: send it behind.
+async function sendBehind(tabId, previous, joined) {
   try {
-    const ids = await groupIds();
-    if (!ids.size) return;
-    let fresh = await chrome.tabs.get(tab.id);
-    for (const wait of [50, 150, 300]) {
-      if (ids.has(fresh.groupId)) break;
-      await sleep(wait);
-      fresh = await chrome.tabs.get(tab.id);
-    }
-    if (!ids.has(fresh.groupId)) return;
-    note(`DeskUse tab opened ${tab.id}; previous front ${previous}`);
-    if (previous === undefined || previous === tab.id) return;
+    if (!(await joined)) return;
+    note(`DeskUse tab opened ${tabId}; previous front ${previous}`);
+    if (previous === undefined || previous === tabId) return;
     const before = await chrome.tabs.get(previous).catch(() => undefined);
     // A DeskUse tab was in front (the person is watching it): leave the new one in front.
-    if (!before || ids.has(before.groupId)) return;
+    if (!before || (await groupIds()).has(before.groupId)) return;
     for (const wait of [0, 100, 300, 600]) {
       await sleep(wait);
-      const now = await chrome.tabs.get(tab.id);
+      const now = await chrome.tabs.get(tabId);
       if (!now.active) continue;
       await retryTabEdit(() => chrome.tabs.update(previous, { active: true }));
       note(`put ${previous} back in front`);
       return;
     }
   } catch (e) {
-    note(`adopt ${tab.id} failed: ${(e && e.message) || e}`);
+    note(`adopt ${tabId} failed: ${(e && e.message) || e}`);
   }
+}
+
+// ---------------------------------------------------------------------------------------
+// Tabs that pages open
+//
+// A click can open a tab at once, or a moment later (a page that asks its server first). An
+// answer does not wait for what may never come: it names the tabs that are there, and the next
+// answer about the same tab names the ones that came later.
+// ---------------------------------------------------------------------------------------
+
+// How long after an input a page can still open a tab: about as long as Chrome lets it.
+const MAY_OPEN_MS = 5000;
+// The answers DeskUse passes on to the model with the tabs they name.
+const NAMES_OPENED_TABS = new Set([
+  'click', 'type', 'key', 'scroll', 'form_input', 'dialog', 'evaluate', 'upload', 'navigate',
+  'screenshot', 'read_page', 'find', 'get_text', 'console_log', 'network_log',
+]);
+
+let lastInput = { tabId: undefined, at: 0 };
+const openedTabs = new Map(); // tab id -> [{ tabId, joined }], the tabs its page opened, not named yet
+const openWaiters = new Map(); // tab id -> functions to call when its page opens a tab
+
+// A new tab in the group was opened by the page that got the latest input.
+function noteOpenedTab(tabId, joined) {
+  const from = lastInput.tabId;
+  if (from === undefined || Date.now() - lastInput.at > MAY_OPEN_MS) return;
+  openedTabs.set(from, [...(openedTabs.get(from) || []), { tabId, joined }]);
+  for (const wake of openWaiters.get(from) || []) wake();
+}
+
+// Wait until the page of `tabId` has opened a tab, or `ms` have passed.
+async function tabOpened(tabId, ms) {
+  if (openedTabs.has(tabId)) return;
+  let wake;
+  const opened = new Promise((resolve) => { wake = resolve; });
+  const waiters = openWaiters.get(tabId) || new Set();
+  openWaiters.set(tabId, waiters.add(wake));
+  await Promise.race([opened, sleep(ms)]);
+  waiters.delete(wake);
+  if (!waiters.size) openWaiters.delete(tabId);
+}
+
+async function takeOpenedTabs(tabId) {
+  const list = openedTabs.get(tabId);
+  if (!list) return [];
+  openedTabs.delete(tabId);
+  const tabs = await Promise.all(list.map(async (o) => ((await o.joined) ? chrome.tabs.get(o.tabId).catch(() => null) : null)));
+  return tabs.filter(Boolean).map(summary);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -530,7 +593,15 @@ function cdp(tabId, method, params = {}) {
 // it must not stay down when the call ends in between.)
 async function act(call, method, params) {
   call.ensureLive();
+  lastInput = { tabId: call.tabId, at: Date.now() };
   return cdp(call.tabId, method, params);
+}
+
+// The same for a script of dom.js that acts on the page.
+async function actInPage(call, op, args) {
+  call.ensureLive();
+  lastInput = { tabId: call.tabId, at: Date.now() };
+  return inPage(call.tabId, op, args);
 }
 
 // Chrome lets no extension debug a tab while the page shows a frame of another extension (a
@@ -1633,14 +1704,62 @@ const BUTTON_MASK = { left: 1, right: 2, middle: 4 };
 // that the extension's world cannot read are not slowed down.
 const SETTLE_BEFORE_PRESS_MS = 150;
 
+// Does the page show frames the extension's world cannot read (of another origin, or cut off by
+// a sandbox)? Chrome's own list of frames mostly says so without a walk through the page. It
+// gives no origin for about:blank and srcdoc: only then the page is asked.
+async function hasClosedFrames(tabId) {
+  const session = sessions.get(tabId);
+  if (session && session.frameSessions.size) return true;
+  const { frameTree } = await cdp(tabId, 'Page.getFrameTree');
+  const own = frameTree.frame.securityOrigin;
+  let unknown = false;
+  const other = (node) => (node.childFrames || []).some((child) => {
+    if (/^about:/i.test(child.frame.url)) unknown = true;
+    else if (child.frame.securityOrigin !== own) return true;
+    return other(child);
+  });
+  return other(frameTree) || (unknown && (await inPage(tabId, 'closedFrameCount')) > 0);
+}
+
+// A tab behind another one draws only about once a second, a few seconds after its first input
+// (Chromium 151). A screencast that starts, and ends at once, has it draw at full speed again for
+// a while; the page does not notice.
+async function wakeTab(tabId) {
+  try {
+    await cdp(tabId, 'Page.startScreencast', { format: 'jpeg', quality: 1, maxWidth: 16, maxHeight: 16 });
+    await cdp(tabId, 'Page.stopScreencast');
+  } catch (_) {
+    // It then takes until the tab's next frame.
+  }
+}
+
+// Move the mouse to (x, y), and return when the page has seen it: what it does then (a menu that
+// opens, a label that changes) must have happened before the last look at the point.
+//
+// Chrome hands a move to the page with the next frame it draws: up to 32 ms later in a tab in
+// front, up to a second later in one behind. Any other input makes it hand over what waits. The
+// character of the Escape key is such an input that no page ever gets: Chrome drops it between
+// the key's down and up events, which are not sent here.
+async function moveTo(call, x, y, modifiers) {
+  const moved = act(call, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers, button: 'none', buttons: 0 });
+  moved.catch(() => {});
+  await act(call, 'Input.dispatchKeyEvent', { type: 'char', windowsVirtualKeyCode: 27 });
+  await moved;
+}
+
+// How long an answer waits, after the input, for a dialog the page opens or a tab: a frame or two.
+const SETTLE_MS = 40;
+// A link that asks for a new tab gets one: how long to wait for it.
+const NEW_TAB_MS = 300;
+
 // Move to (x, y), let Chrome settle if `settle`, then run beforePress (the last check; it
 // returns the modifiers to press with) and click.
 async function clickAt(call, tabId, x, y, button, clickCount, modifiers, settle, beforePress) {
   const b = BUTTON_MASK[button] ? button : 'left';
   const n = Math.max(1, Math.min(3, Number(clickCount) || 1));
-  await act(call, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers, button: 'none', buttons: 0 });
+  await moveTo(call, x, y, modifiers);
   if (settle) await sleep(SETTLE_BEFORE_PRESS_MS);
-  const mods = beforePress ? await beforePress() : modifiers;
+  const mods = await beforePress();
   for (let i = 1; i <= n; i++) {
     await act(call, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: b, buttons: BUTTON_MASK[b], clickCount: i, modifiers: mods });
     await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: b, buttons: 0, clickCount: i, modifiers: mods });
@@ -1681,6 +1800,51 @@ async function captureScreenshot(tabId, params, { alone = false } = {}) {
   const shot = await withTimeout(main, SCREENSHOT_TIMEOUT_MS, () => new BridgeError('SCREENSHOT_TIMEOUT', 'Chrome did not draw the tab in time.'));
   if (alone) await nudging;
   return shot;
+}
+
+// For an answer that comes with a picture (`picture_follows`): let the page show what the input
+// did. If it loads another page, until that one is parsed; otherwise until its document stops
+// changing. Never long: a page may not come to rest at all.
+const NEXT_PAGE_MS = 3000;
+const REST_MS = 400;
+const REST_STEP_MS = 50;
+
+async function pageAtRest(tabId, load) {
+  if ((await chrome.tabs.get(tabId)).status === 'loading') await load.until(NEXT_PAGE_MS);
+  const deadline = Date.now() + REST_MS;
+  try {
+    let seen = await inPage(tabId, 'changes');
+    for (let quiet = 0; quiet < 2 && Date.now() < deadline;) {
+      await sleep(REST_STEP_MS);
+      const now = await inPage(tabId, 'changes');
+      quiet = now === seen ? quiet + 1 : 0;
+      seen = now;
+    }
+    await inPage(tabId, 'changes', { stop: true });
+  } catch (_) {
+    // A page that cannot be read, or a dialog that has opened since: the picture shows it.
+  }
+}
+
+// What the requests that act on a page have in common: the checks before, and the answer with
+// the tab as it is afterwards. `action` gets the tab.
+async function actOnTab(params, call, action) {
+  await ensureNotPaused();
+  await armFocusGuard();
+  const tab = await ownTab(params.tab_id);
+  checkExpected(tab, params);
+  // Watched from before the input on. Not when the page was still loading then: its end is not
+  // what the input did.
+  const load = params.picture_follows && tab.status !== 'loading' ? await watchLoad(tab.id, 'interactive') : null;
+  try {
+    const result = await action(tab);
+    if (load && !result.dialog) await pageAtRest(tab.id, load);
+    const now = await chrome.tabs.get(tab.id).catch(() => null);
+    if (!now) throw new BridgeError('NO_TAB', 'The input was sent, and the tab is closed now.');
+    return { ...summary(now), ...result };
+  } finally {
+    if (load) load.stop();
+  }
 }
 
 // A read's result with the tab's address and title as Chrome reports them now (url and title
@@ -1740,6 +1904,8 @@ const HANDLERS = {
       }
     }
     call.ensureLive();
+    // The tab is DeskUse's own, not one that the page of the latest input opened.
+    lastInput = { tabId: undefined, at: 0 };
     if (windowId === undefined) {
       const win = await chrome.windows.create({ url, focused: false, type: 'normal' });
       tab = win.tabs[0];
@@ -1878,52 +2044,40 @@ const HANDLERS = {
   },
 
   async click(params, call) {
-    await ensureNotPaused();
-    await armFocusGuard();
-    const tab = await ownTab(params.tab_id);
-    checkExpected(tab, params);
-    const x = Number(params.x);
-    const y = Number(params.y);
-    const modifiers = Number(params.modifiers) || 0;
-    const before = new Set((await groupTabs()).map((t) => t.id));
-    return withDebugger(call, tab.id, async () => {
-      const session = sessions.get(tab.id);
-      const settle = (session && session.frameSessions.size > 0) || (await inPage(tab.id, 'closedFrameCount')) > 0;
+    return actOnTab(params, call, (tab) => withDebugger(call, tab.id, async () => {
+      const x = Number(params.x);
+      const y = Number(params.y);
+      const button = params.button || 'left';
+      const modifiers = Number(params.modifiers) || 0;
+      const settle = await hasClosedFrames(tab.id);
+      if (!tab.active) await wakeTab(tab.id);
+      let opensTab = false;
       // After the move (the page sees the pointer arrive and may react) and right before the
       // press: is the point still in the frames DeskUse checked?
       const lastCheck = async () => {
         await recheckTab(tab.id, params);
         const { element } = await hitAt(call, tab.id, x, y);
         checkFrames(element, params.expect_frames, 'The point to click');
+        const link = element && element.tag === 'a' && element.href && !/^javascript:/i.test(element.href);
         // A plain click on a link that opens a new tab makes Chrome bring its window to the
         // front. Ctrl+click opens the same link in a tab behind, without touching the window.
-        if (!modifiers && (params.button || 'left') === 'left' && (Number(params.click_count) || 1) === 1 &&
-          element && element.tag === 'a' && element.target) {
-          return 2;
-        }
-        return modifiers;
+        const plain = !modifiers && button === 'left' && (Number(params.click_count) || 1) === 1;
+        const pressWith = plain && link && element.target ? 2 : modifiers;
+        // Shift opens a window, not a tab.
+        opensTab = !!link && !(pressWith & 8) && (button === 'middle' || (button === 'left' && (pressWith & (2 | 4)) !== 0));
+        return pressWith;
       };
       const r = await untilDialog(
         tab.id,
-        clickAt(call, tab.id, x, y, params.button, params.click_count, modifiers, settle, lastCheck).then(() => sleep(120)),
+        clickAt(call, tab.id, x, y, button, params.click_count, modifiers, settle, lastCheck).then(() => sleep(SETTLE_MS)),
       );
-      // Tabs the click opened (they join the group, behind): tell the caller.
-      let opened = [];
-      for (const wait of [0, 250]) {
-        await sleep(wait);
-        opened = (await groupTabs()).filter((t) => !before.has(t.id));
-        if (opened.length) break;
-      }
-      return { ...summary(await chrome.tabs.get(tab.id)), dialog: r.dialog || null, opened_tabs: opened.map(summary) };
-    });
+      if (opensTab && !r.dialog) await tabOpened(tab.id, NEW_TAB_MS);
+      return { dialog: r.dialog || null };
+    }));
   },
 
   async type(params, call) {
-    await ensureNotPaused();
-    await armFocusGuard();
-    const tab = await ownTab(params.tab_id);
-    checkExpected(tab, params);
-    return withDebugger(call, tab.id, async () => {
+    return actOnTab(params, call, (tab) => withDebugger(call, tab.id, async () => {
       // Every step checks, right before it, where the focus is now (see checkFocus). When a
       // dialog interrupts the typing, the call is answered and the steps left are dropped.
       const guard = async () => {
@@ -1931,14 +2085,10 @@ const HANDLERS = {
         await checkFocus(call, tab.id, params.expect_frames, false, '');
       };
       // Focus after attaching: focus emulation makes a tab that is not in front take it.
-      if (params.ref) {
-        call.ensureLive();
-        await inPage(tab.id, 'focusRef', { ref: params.ref });
-      }
+      if (params.ref) await actInPage(call, 'focusRef', { ref: params.ref });
       if (params.clear_first) {
         await guard();
-        call.ensureLive();
-        const selected = await inPage(tab.id, 'selectAllIn', { ref: params.ref || '' });
+        const selected = await actInPage(call, 'selectAllIn', { ref: params.ref || '' });
         if (!selected || !selected.ok) {
           // A field in a frame of another origin: select its text with the keyboard instead.
           const { element } = await focusNow(call, tab.id);
@@ -1955,23 +2105,19 @@ const HANDLERS = {
           await act(call, 'Input.insertText', { text });
         }
         if (params.press_enter) await pressKeys(call, tab.id, ['Enter'], guard);
-        await sleep(80);
+        await sleep(SETTLE_MS);
       })());
-      return { ...summary(await chrome.tabs.get(tab.id)), dialog: r.dialog || null };
-    });
+      return { dialog: r.dialog || null };
+    }));
   },
 
   async key(params, call) {
-    await ensureNotPaused();
-    await armFocusGuard();
-    const tab = await ownTab(params.tab_id);
-    checkExpected(tab, params);
     const keys = Array.isArray(params.keys) ? params.keys : String(params.keys || '').split('+');
     const repeat = Math.max(1, Math.min(50, Number(params.repeat) || 1));
     // Tab, Shift+Tab and Escape are pressed anywhere; when repeated, the focus they move is
     // checked only before the first press.
     const moveAway = isMoveAwayKeys(keys);
-    return withDebugger(call, tab.id, async () => {
+    return actOnTab(params, call, (tab) => withDebugger(call, tab.id, async () => {
       let done = 0;
       const r = await untilDialog(tab.id, (async () => {
         for (let i = 0; i < repeat; i++) {
@@ -1982,10 +2128,10 @@ const HANDLERS = {
           });
           done++;
         }
-        await sleep(80);
+        await sleep(SETTLE_MS);
       })());
-      return { ...summary(await chrome.tabs.get(tab.id)), dialog: r.dialog || null, pressed: done };
-    });
+      return { dialog: r.dialog || null, pressed: done };
+    }));
   },
 
   async scroll(params, call) {
@@ -2000,8 +2146,7 @@ const HANDLERS = {
     // Chrome does not draw a hidden tab, and a wheel scroll waits for frames: scroll it by
     // script. A visible tab gets a real wheel event (pages may react to the wheel itself).
     if (before.visibility !== 'visible') {
-      call.ensureLive();
-      await inPage(tab.id, 'scrollByScript', { x, y, dx, dy });
+      await actInPage(call, 'scrollByScript', { x, y, dx, dy });
       return { ...summary(await chrome.tabs.get(tab.id)), method: 'script' };
     }
     return withDebugger(call, tab.id, async () => {
@@ -2010,8 +2155,7 @@ const HANDLERS = {
       const after = await inPage(tab.id, 'scrollState', { x, y, vertical: dy !== 0 });
       let method = 'wheel';
       if (after.left === before.left && after.top === before.top) {
-        call.ensureLive();
-        await inPage(tab.id, 'scrollByScript', { x, y, dx, dy });
+        await actInPage(call, 'scrollByScript', { x, y, dx, dy });
         method = 'script';
       }
       return { ...summary(await chrome.tabs.get(tab.id)), method };
@@ -2035,15 +2179,10 @@ const HANDLERS = {
   },
 
   async form_input(params, call) {
-    await ensureNotPaused();
-    await armFocusGuard();
-    const tab = await ownTab(params.tab_id);
-    checkExpected(tab, params);
-    return withDebugger(call, tab.id, async () => {
-      call.ensureLive();
-      const r = await untilDialog(tab.id, inPage(tab.id, 'formInput', { ref: params.ref, value: params.value }));
+    return actOnTab(params, call, (tab) => withDebugger(call, tab.id, async () => {
+      const r = await untilDialog(tab.id, actInPage(call, 'formInput', { ref: params.ref, value: params.value }));
       return r.dialog ? { element: null, dialog: r.dialog } : { ...r.value, dialog: null };
-    });
+    }));
   },
 
   async get_text(params) {
@@ -2055,11 +2194,7 @@ const HANDLERS = {
   },
 
   async evaluate(params, call) {
-    await ensureNotPaused();
-    await armFocusGuard();
-    const tab = await ownTab(params.tab_id);
-    checkExpected(tab, params);
-    return withDebugger(call, tab.id, async () => {
+    return actOnTab(params, call, (tab) => withDebugger(call, tab.id, async () => {
       const run = await untilDialog(tab.id, act(call, 'Runtime.evaluate', {
         expression: String(params.code || ''),
         awaitPromise: true,
@@ -2067,7 +2202,7 @@ const HANDLERS = {
         userGesture: true,
         replMode: true,
       }));
-      if (run.dialog) return { url: (await chrome.tabs.get(tab.id)).url, type: 'dialog', value: null, dialog: run.dialog };
+      if (run.dialog) return { type: 'dialog', value: null, dialog: run.dialog };
       const res = run.value;
       if (res.exceptionDetails) {
         const d = res.exceptionDetails;
@@ -2078,8 +2213,8 @@ const HANDLERS = {
       if (r.value !== undefined) value = r.value;
       else if (r.unserializableValue !== undefined) value = r.unserializableValue;
       else value = r.description || r.type;
-      return { url: (await chrome.tabs.get(tab.id)).url, type: r.type, value };
-    });
+      return { type: r.type, value };
+    }));
   },
 
   async console_log(params, call) {
@@ -2187,20 +2322,19 @@ const HANDLERS = {
   },
 
   async dialog(params, call) {
-    await ensureNotPaused();
-    await armFocusGuard();
-    const tab = await ownTab(params.tab_id);
-    checkExpected(tab, params);
-    const session = await attach(call, tab.id);
-    if (!session.dialog) throw new BridgeError('NO_DIALOG', 'The page shows no dialog.');
-    const answered = session.dialog;
-    const args = { accept: !!params.accept };
-    if (params.prompt_text !== undefined && params.prompt_text !== null) args.promptText = String(params.prompt_text);
-    await act(call, 'Page.handleJavaScriptDialog', args);
-    session.dialog = null;
-    touch(tab.id);
-    await sleep(150);
-    return { ...summary(await chrome.tabs.get(tab.id)), answered, accepted: args.accept };
+    return actOnTab(params, call, async (tab) => {
+      const session = await attach(call, tab.id);
+      const answered = session.dialog;
+      if (!answered) throw new BridgeError('NO_DIALOG', 'The page shows no dialog.');
+      const args = { accept: !!params.accept };
+      if (params.prompt_text !== undefined && params.prompt_text !== null) args.promptText = String(params.prompt_text);
+      await act(call, 'Page.handleJavaScriptDialog', args);
+      // The page goes on, and may already have opened its next one.
+      if (session.dialog === answered) session.dialog = null;
+      touch(tab.id);
+      const next = session.dialog || (await untilDialog(tab.id, sleep(SETTLE_MS))).dialog;
+      return { answered, accepted: args.accept, dialog: next || null };
+    });
   },
 
   // DeskUse's emergency stop, or the person took over there.

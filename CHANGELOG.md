@@ -256,6 +256,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `control_guard.enable_amber_border` now switches the lit screen edges. The old
   border was on the main screen only, and so late that short actions ended before
   it appeared.
+- Chrome clicks, text and keys no longer end with a fixed pause (370 ms after
+  every click). A dialog or a tab that opens within about 40 ms is in the answer;
+  a tab that opens later is named in the next answer about the same tab,
+  whichever tool that is.
+- A click in a tab behind another one no longer waits for that tab's next frame.
+  A few seconds after its first click such a tab draws only once a second.
+- `return_screenshot` in Chrome waits until the page has stopped changing (0.4
+  seconds at most), or until the next page can be read (3 seconds at most), and
+  then takes the picture.
 - `chrome_open` and `chrome_navigate` return when Chrome reports that the page has
   loaded. They looked every 150 ms before. A "leave page?" dialog, or one that
   the new page opens, is reported at once; the call used to wait 20 seconds.

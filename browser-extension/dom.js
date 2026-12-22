@@ -715,6 +715,21 @@
     return count;
   }
 
+  // How often the document has changed since the first call; `stop` ends the counting.
+  let changeWatcher = null;
+  let changeCount = 0;
+
+  function changes({ stop = false } = {}) {
+    if (stop && changeWatcher) {
+      changeWatcher.disconnect();
+      changeWatcher = null;
+    } else if (!stop && !changeWatcher) {
+      changeWatcher = new MutationObserver(() => { changeCount++; });
+      changeWatcher.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    }
+    return changeCount;
+  }
+
   // Viewport size and where password fields are, for the screenshot; and the frames in view
   // that this world cannot read (`frames`: rect = the frame's border box, box = its content
   // box, both in this viewport), kept under `slot` in the same order.
@@ -806,6 +821,6 @@
     version: VERSION,
     readPage, find, pointOf, hitTest, focused, focusRef, selectAllIn, formInput, pageText,
     screenInfo, markFileInput, unmarkFileInput, scrollState, scrollByScript, take,
-    closedFrameCount, adoptRoot, adoptOwner,
+    closedFrameCount, changes, adoptRoot, adoptOwner,
   };
 })();
