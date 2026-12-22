@@ -10,7 +10,9 @@ use winuse_common::{
 };
 use winuse_security::{redact_image_regions, PolicyEngine};
 
-use crate::capture::{capture_screen_or_window, encode_image, resize_fast};
+use image::RgbImage;
+
+use crate::capture::{capture_screen_or_window, encode_image, shrink, RawCapture};
 use crate::dpi::{floating_popups, get_foreground_window_info, get_window_info, list_windows};
 use crate::ocr::run_winrt_ocr_bgra;
 use crate::som::draw_som_overlay;
@@ -118,28 +120,6 @@ fn password_rects_for_fast_visual(
     }
 }
 
-/// Rectangles to black out in a post-action screenshot, relative to the capture origin:
-/// sensitive windows and password fields, the same two kinds a full observation masks.
-fn fast_visual_mask_rects(
-    capture_rect: Rect,
-    sensitive_window_rects: &[Rect],
-    password_rects: &[Rect],
-) -> Vec<Rect> {
-    sensitive_window_rects
-        .iter()
-        .chain(password_rects.iter())
-        .filter(|r| r.intersects(&capture_rect))
-        .map(|r| {
-            Rect::new(
-                r.left - capture_rect.left,
-                r.top - capture_rect.top,
-                r.right - capture_rect.left,
-                r.bottom - capture_rect.top,
-            )
-        })
-        .collect()
-}
-
 /// The sensitive and protected windows that exist right now: handle and screen rectangle.
 fn sensitive_windows_now(policy: &PolicyEngine) -> Vec<(isize, Rect)> {
     list_windows()
@@ -226,6 +206,55 @@ pub fn should_run_ocr(
     match include_ocr {
         Some(flag) => flag,
         None => cfg.enable_ocr_fallback && uia_element_count < cfg.ocr_min_uia_elements,
+    }
+}
+
+/// A captured picture that is made ready for the model: scaled down, with a black box over
+/// everything that must not be seen.
+struct Picture {
+    image: RgbImage,
+    scale_x: f64,
+    scale_y: f64,
+    capture_rect: Rect,
+}
+
+impl Picture {
+    fn of(raw: &RawCapture, max_edge: u32) -> Self {
+        let (image, scale_x, scale_y) = shrink(&raw.bgra, raw.width, raw.height, max_edge);
+        Self {
+            image,
+            scale_x,
+            scale_y,
+            capture_rect: raw.capture_rect,
+        }
+    }
+
+    /// Black out `rects` (screen coordinates); the number of boxes. A pixel of the scaled
+    /// picture mixes the pixels around it, so every box is two pixels wider on each side than
+    /// the place itself: nothing of it shines through at the border.
+    fn black_out(&mut self, rects: &[Rect]) -> usize {
+        let boxes: Vec<Rect> = rects
+            .iter()
+            .filter(|r| r.intersects(&self.capture_rect))
+            .map(|r| {
+                let x = |v: i32| f64::from(v - self.capture_rect.left) / self.scale_x;
+                let y = |v: i32| f64::from(v - self.capture_rect.top) / self.scale_y;
+                Rect::new(
+                    x(r.left).floor() as i32 - 2,
+                    y(r.top).floor() as i32 - 2,
+                    x(r.right).ceil() as i32 + 2,
+                    y(r.bottom).ceil() as i32 + 2,
+                )
+            })
+            .collect();
+        redact_image_regions(&mut self.image, &boxes)
+    }
+
+    /// Where a place on the screen is in the scaled picture.
+    fn place(&self, r: Rect) -> Rect {
+        let x = |v: i32| (f64::from(v - self.capture_rect.left) / self.scale_x).round() as i32;
+        let y = |v: i32| (f64::from(v - self.capture_rect.top) / self.scale_y).round() as i32;
+        Rect::new(x(r.left), y(r.top), x(r.right), y(r.bottom))
     }
 }
 
@@ -365,32 +394,18 @@ pub fn observe_desktop(
 
     let t_redact = Instant::now();
 
-    // Collect all sensitive window & password control rects for in-place visual masking BEFORE downscale.
-    let mut mask_rects_raw: Vec<Rect> = sensitive_mask_rects_rel;
-    for pr in &uia_resp.password_rects {
-        mask_rects_raw.push(Rect::new(
-            pr.left - capture_rect.left,
-            pr.top - capture_rect.top,
-            pr.right - capture_rect.left,
-            pr.bottom - capture_rect.top,
-        ));
-    }
-
-    let mut rgb = raw.rgb;
-    let redacted_regions = redact_image_regions(&mut rgb, &mask_rects_raw);
-
-    // SIMD downscale to max_image_edge.
-    let (mut resized, scale_x, scale_y) = resize_fast(&rgb, cfg.max_image_edge);
-    let (img_w, img_h) = resized.dimensions();
+    // Everything that must not be seen goes black before anything is drawn on the picture.
+    let mut picture = Picture::of(&raw, cfg.max_image_edge);
+    let hidden: Vec<Rect> = sensitive_screen_rects
+        .iter()
+        .chain(&uia_resp.password_rects)
+        .copied()
+        .collect();
+    let redacted_regions = picture.black_out(&hidden);
 
     // Map element rects into resized screenshot coordinate space & redact PII text.
     for el in &mut elements {
-        el.image_rect = Rect::new(
-            (((el.rect.left - capture_rect.left) as f64) / scale_x).round() as i32,
-            (((el.rect.top - capture_rect.top) as f64) / scale_y).round() as i32,
-            (((el.rect.right - capture_rect.left) as f64) / scale_x).round() as i32,
-            (((el.rect.bottom - capture_rect.top) as f64) / scale_y).round() as i32,
-        );
+        el.image_rect = picture.place(el.rect);
         if el.is_password {
             el.value = None;
             el.name = "[PASSWORD_FIELD]".to_string();
@@ -403,12 +418,12 @@ pub fn observe_desktop(
     }
 
     if params.include_som {
-        draw_som_overlay(&mut resized, &elements, params.draw_grid);
+        draw_som_overlay(&mut picture.image, &elements, params.draw_grid);
     }
     let redact_and_som_ms = t_redact.elapsed().as_secs_f64() * 1000.0;
 
     let t_enc = Instant::now();
-    let (image_bytes, mime_type) = encode_image(&resized, cfg)?;
+    let (image_bytes, mime_type) = encode_image(&picture.image, cfg)?;
     let encode_ms = t_enc.elapsed().as_secs_f64() * 1000.0;
 
     let total_ms = total_t0.elapsed().as_secs_f64() * 1000.0;
@@ -420,10 +435,10 @@ pub fn observe_desktop(
         target_hwnd: params.hwnd,
         active_window,
         capture_rect,
-        image_width: img_w,
-        image_height: img_h,
-        scale_x,
-        scale_y,
+        image_width: picture.image.width(),
+        image_height: picture.image.height(),
+        scale_x: picture.scale_x,
+        scale_y: picture.scale_y,
         mime_type,
         image_bytes,
         elements,
@@ -484,21 +499,18 @@ pub fn observe_fast_visual(
         live_answer,
         uia_last_password_field_answer(root_hwnd),
     );
-    let mask_rects_raw =
-        fast_visual_mask_rects(capture_rect, &sensitive_window_rects, &password_rects);
-
-    let mut rgb = raw.rgb;
-    let redacted_regions = redact_image_regions(&mut rgb, &mask_rects_raw);
-    let (mut resized, scale_x, scale_y) = resize_fast(&rgb, cfg.max_image_edge);
-    let (img_w, img_h) = resized.dimensions();
+    let mut picture = Picture::of(&raw, cfg.max_image_edge);
+    let mut hidden = sensitive_window_rects;
+    hidden.extend(password_rects);
+    let redacted_regions = picture.black_out(&hidden);
 
     if draw_grid {
-        draw_som_overlay(&mut resized, &[], true);
+        draw_som_overlay(&mut picture.image, &[], true);
     }
     let redact_and_som_ms = t_redact.elapsed().as_secs_f64() * 1000.0;
 
     let t_enc = Instant::now();
-    let (image_bytes, mime_type) = encode_image(&resized, cfg)?;
+    let (image_bytes, mime_type) = encode_image(&picture.image, cfg)?;
     let encode_ms = t_enc.elapsed().as_secs_f64() * 1000.0;
     let total_ms = total_t0.elapsed().as_secs_f64() * 1000.0;
 
@@ -509,10 +521,10 @@ pub fn observe_fast_visual(
         target_hwnd: hwnd,
         active_window,
         capture_rect,
-        image_width: img_w,
-        image_height: img_h,
-        scale_x,
-        scale_y,
+        image_width: picture.image.width(),
+        image_height: picture.image.height(),
+        scale_x: picture.scale_x,
+        scale_y: picture.scale_y,
         mime_type,
         image_bytes,
         elements: Vec::new(),
@@ -566,12 +578,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn som_and_resize_fast_pipeline_works() {
-        let mut img = image::RgbImage::from_pixel(1920, 1080, image::Rgb([30, 40, 55]));
-        let (mut resized, sx, sy) = resize_fast(&img, 1440);
-        assert_eq!(resized.width(), 1440);
-        assert!((sx - 1920.0 / 1440.0).abs() < 0.01);
-        assert!((sy - 1080.0 / 810.0).abs() < 0.01);
+    fn a_picture_is_scaled_marked_and_encoded() {
+        let mut picture = Picture::of(&captured(Rect::new(0, 0, 1920, 1080), [55, 40, 30]), 1440);
+        assert_eq!(picture.image.width(), 1440);
+        assert!((picture.scale_x - 1920.0 / 1440.0).abs() < 0.01);
+        assert!((picture.scale_y - 1080.0 / 810.0).abs() < 0.01);
+        assert_eq!(
+            picture.place(Rect::new(400, 200, 800, 300)),
+            Rect::new(300, 150, 600, 225)
+        );
         let el = ElementNode {
             element_id: 42,
             name: "OK".into(),
@@ -579,11 +594,27 @@ mod tests {
             image_rect: Rect::new(100, 100, 220, 140),
             ..Default::default()
         };
-        draw_som_overlay(&mut resized, &[el], true);
-        let (bytes, mime) = encode_image(&resized, &CaptureConfig::default()).unwrap();
+        draw_som_overlay(&mut picture.image, &[el], true);
+        assert_ne!(
+            picture.image.get_pixel(101, 120).0,
+            [30, 40, 55],
+            "the mark"
+        );
+        let (bytes, mime) = encode_image(&picture.image, &CaptureConfig::default()).unwrap();
         assert_eq!(mime, "image/jpeg");
         assert!(!bytes.is_empty());
-        img.put_pixel(0, 0, image::Rgb([0, 0, 0]));
+    }
+
+    /// A capture in one colour, given as Windows stores it: blue, green, red.
+    fn captured(rect: Rect, [b, g, r]: [u8; 3]) -> RawCapture {
+        let (width, height) = (rect.width() as u32, rect.height() as u32);
+        RawCapture {
+            bgra: [b, g, r, 0].repeat((width * height) as usize),
+            width,
+            height,
+            capture_rect: rect,
+            elapsed_ms: 0.0,
+        }
     }
 
     /// Security review S-15: the window list was read once, after the pixels. A sensitive
@@ -631,14 +662,12 @@ mod tests {
         assert_eq!(hwnds, HashSet::from([11, 22, 33, 44]));
 
         // The pixels: both places of the moved window are filled, the rest is untouched.
-        let masks = fast_visual_mask_rects(capture, &rects, &[]);
-        let mut rgb = image::RgbImage::from_pixel(1920, 1080, image::Rgb([200, 200, 200]));
-        let regions = redact_image_regions(&mut rgb, &masks);
-        assert_eq!(regions, 4);
+        let mut picture = Picture::of(&captured(capture, [200, 200, 200]), 0);
+        assert_eq!(picture.black_out(&rects), 4);
         for (x, y) in [(400, 300), (1200, 500), (250, 750), (1500, 120)] {
-            assert_eq!(rgb.get_pixel(x, y).0, [14, 14, 18], "({x}, {y})");
+            assert_eq!(picture.image.get_pixel(x, y).0, [14, 14, 18], "({x}, {y})");
         }
-        assert_eq!(rgb.get_pixel(800, 50).0, [200, 200, 200]);
+        assert_eq!(picture.image.get_pixel(800, 50).0, [200, 200, 200]);
 
         // A capture that does not start at the screen origin.
         let window_capture = Rect::new(1000, 200, 1800, 800);
@@ -662,44 +691,41 @@ mod tests {
         let capture = Rect::new(1920, 100, 1920 + 800, 100 + 600);
         let password_field = Rect::new(1920 + 300, 100 + 200, 1920 + 500, 100 + 230);
         let sensitive_window = Rect::new(1920 + 600, 100 + 400, 1920 + 900, 100 + 700);
-        let elsewhere = Rect::new(0, 0, 400, 300); // on another monitor: not in this capture
+        let elsewhere = Rect::new(0, 0, 400, 300); // on another monitor
 
-        let masks = fast_visual_mask_rects(
-            capture,
-            &[sensitive_window, elsewhere],
-            &[password_field, elsewhere],
-        );
-        assert_eq!(
-            masks,
-            vec![Rect::new(600, 400, 900, 700), Rect::new(300, 200, 500, 230)]
-        );
-        // Before the fix the password field was simply not part of the list.
-        assert_eq!(
-            fast_visual_mask_rects(capture, &[sensitive_window], &[]),
-            vec![Rect::new(600, 400, 900, 700)]
-        );
-
-        let mut img = image::RgbImage::from_pixel(800, 600, image::Rgb([255, 255, 255]));
-        let redacted = redact_image_regions(&mut img, &masks);
-        assert_eq!(redacted, 2);
-        let dark = image::Rgb([14, 14, 18]);
-        let white = image::Rgb([255, 255, 255]);
-        assert_eq!(*img.get_pixel(400, 215), dark, "inside the password field");
-        assert_eq!(
-            *img.get_pixel(700, 500),
-            dark,
-            "inside the sensitive window"
-        );
-        assert_eq!(
-            *img.get_pixel(400, 190),
-            white,
-            "just above the password field"
-        );
-        assert_eq!(
-            *img.get_pixel(100, 100),
-            white,
-            "ordinary content stays visible"
-        );
+        // White everywhere; a secret in the password field, to see whether any of it shows.
+        let mut raw = captured(capture, [255, 255, 255]);
+        for y in 200..230 {
+            for x in 300..500 {
+                let at = (y * 800 + x) * 4;
+                raw.bgra[at..at + 3].copy_from_slice(&[0, 0, 255]);
+            }
+        }
+        // At full size and scaled down, where every pixel mixes its neighbours.
+        for max_edge in [0, 500, 320] {
+            let mut picture = Picture::of(&raw, max_edge);
+            let count = picture.black_out(&[sensitive_window, elsewhere, password_field]);
+            assert_eq!(
+                count, 2,
+                "the one on another monitor is not in this capture"
+            );
+            let at = |x: f64, y: f64| {
+                let (x, y) = (x / picture.scale_x, y / picture.scale_y);
+                picture.image.get_pixel(x as u32, y as u32).0
+            };
+            let dark = [14, 14, 18];
+            assert_eq!(at(400.0, 215.0), dark, "inside the password field");
+            assert_eq!(at(700.0, 500.0), dark, "inside the sensitive window");
+            assert_eq!(at(400.0, 185.0), [255; 3], "just above the password field");
+            assert_eq!(at(100.0, 100.0), [255; 3], "ordinary content stays visible");
+            // The secret was pure red. The border of a black box is a darker red.
+            let shows = picture
+                .image
+                .pixels()
+                .filter(|p| p.0[0] > 225 && p.0[1] < 200)
+                .count();
+            assert_eq!(shows, 0, "{max_edge}: the secret shines through");
+        }
     }
 
     #[test]

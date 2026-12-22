@@ -33,6 +33,7 @@ futures-util = "0.3"
 globset = "0.4"
 ignore = "0.4"
 image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png"] }
+jpeg-encoder = { version = "0.6.1", features = ["simd"] }
 lopdf = { version = "0.47", default-features = false, features = ["rayon"] }
 parking_lot = "0.12"
 quick-xml = "0.42"

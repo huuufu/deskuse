@@ -45,7 +45,9 @@ allow = [
     "0BSD",
 ]
 confidence-threshold = 0.8
-exceptions = []
+# jpeg-encoder contains the integer transform of libjpeg, which has a licence of its own: free
+# to use, with the acknowledgement that THIRD_PARTY_NOTICES.md carries.
+exceptions = [{ allow = ["IJG"], crate = "jpeg-encoder" }]
 
 [licenses.private]
 # Workspace crates are not published to crates.io. This only takes effect for

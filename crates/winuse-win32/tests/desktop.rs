@@ -404,7 +404,9 @@ fn foreign_to_deskuse(rect: Rect) -> usize {
     for y in rect.top..rect.bottom {
         for x in rect.left..rect.right {
             let (px, py) = (x - shot.capture_rect.left, y - shot.capture_rect.top);
-            if shot.rgb.get_pixel(px as u32, py as u32).0 != BLUE {
+            let at = (py as usize * shot.width as usize + px as usize) * 4;
+            let [b, g, r] = [shot.bgra[at], shot.bgra[at + 1], shot.bgra[at + 2]];
+            if [r, g, b] != BLUE {
                 foreign += 1;
             }
         }

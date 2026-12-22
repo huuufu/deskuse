@@ -1,6 +1,8 @@
 pub mod autostart;
 pub mod capture;
 pub mod dpi;
+#[cfg(windows)]
+mod duplication;
 pub mod guards;
 pub mod input;
 pub mod locale;

@@ -2,18 +2,18 @@ use std::io::Cursor;
 use std::time::Instant;
 
 use fast_image_resize::images::{Image as FirImage, ImageRef as FirImageRef};
-use fast_image_resize::{PixelType, ResizeAlg, ResizeOptions, Resizer};
-use image::codecs::jpeg::JpegEncoder;
+use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
 use image::{ImageFormat, RgbImage};
+use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
 use winuse_common::{CaptureConfig, Rect, WinUseError, WinUseResult};
 
 #[cfg(windows)]
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{HANDLE, HWND, RECT};
 #[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
-    ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS,
-    SRCCOPY,
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject,
+    GdiFlush, GetDC, GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+    DIB_RGB_COLORS, SRCCOPY,
 };
 #[cfg(windows)]
 use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
@@ -26,7 +26,7 @@ use crate::dpi::{
 };
 
 pub struct RawCapture {
-    pub rgb: RgbImage,
+    /// Four bytes per pixel (blue, green, red, unused), lines without padding.
     pub bgra: Vec<u8>,
     pub width: u32,
     pub height: u32,
@@ -34,10 +34,10 @@ pub struct RawCapture {
     pub elapsed_ms: f64,
 }
 
-/// Ultra-fast native Win32 GDI/DIB screen or window capture.
-/// For visible, non-minimized target windows we prefer composited screen BitBlt over the
-/// union of the window and its same-process floating popups/dropdowns (e.g. WeChat search
-/// results popup, context menus) so independent popup HWNDs are NEVER missing from the frame.
+/// Pixels of a monitor (`monitor_index`, or all of them for a negative one) or of a window.
+/// For a visible window the picture is taken from the screen, over the union of the window and
+/// the floating popups and dropdowns of its process (search results, context menus), so that a
+/// popup with a window of its own is never missing.
 pub fn capture_screen_or_window(
     target_hwnd: Option<isize>,
     monitor_index: i32,
@@ -56,7 +56,7 @@ pub fn capture_screen_or_window(
         if win.is_visible && !win.is_minimized {
             if !is_window_occluded(hwnd_val, win.rect, win.pid) {
                 let capture_rect = union_process_visible_rect(hwnd_val).unwrap_or(win.rect);
-                if let Ok(raw) = capture_region_bitblt(capture_rect, t0) {
+                if let Ok(raw) = capture_region(capture_rect, t0) {
                     return Ok(raw);
                 }
             } else if let Ok(raw) = capture_hwnd_print_window(hwnd_val, win.rect, t0) {
@@ -67,7 +67,7 @@ pub fn capture_screen_or_window(
         if let Ok(raw) = capture_hwnd_print_window(hwnd_val, win.rect, t0) {
             return Ok(raw);
         }
-        return capture_region_bitblt(win.rect, t0);
+        return capture_region(win.rect, t0);
     }
 
     let rect = if monitor_index < 0 {
@@ -81,87 +81,83 @@ pub fn capture_screen_or_window(
             .unwrap_or_else(virtual_screen_rect)
     };
 
-    capture_region_bitblt(rect, t0)
+    capture_region(rect, t0)
 }
 
+/// The pixels of `rect` in screen coordinates: from the duplicated desktop when that is open,
+/// else with GDI.
 #[cfg(windows)]
-fn capture_region_bitblt(rect: Rect, t0: Instant) -> WinUseResult<RawCapture> {
-    let w = rect.width().max(1) as u32;
-    let h = rect.height().max(1) as u32;
-
-    unsafe {
-        let hdc_screen = GetDC(HWND::default());
-        if hdc_screen.is_invalid() {
-            return Err(WinUseError::Internal(
-                "GetDC(NULL) failed (non-interactive desktop?)".into(),
-            ));
-        }
-        let hdc_mem = CreateCompatibleDC(hdc_screen);
-        let hbm = CreateCompatibleBitmap(hdc_screen, w as i32, h as i32);
-        let old = SelectObject(hdc_mem, hbm);
-
-        let blt_ok = BitBlt(
-            hdc_mem,
-            0,
-            0,
-            w as i32,
-            h as i32,
-            hdc_screen,
-            rect.left,
-            rect.top,
-            SRCCOPY | CAPTUREBLT,
-        )
-        .is_ok();
-
-        let mut bgra = vec![0u8; (w as usize) * (h as usize) * 4];
-        let mut bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w as i32,
-                biHeight: -(h as i32), // top-down DIB
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-
-        let lines = if blt_ok {
-            GetDIBits(
-                hdc_mem,
-                hbm,
-                0,
-                h,
-                Some(bgra.as_mut_ptr() as *mut std::ffi::c_void),
-                &mut bmi,
-                DIB_RGB_COLORS,
-            )
-        } else {
-            0
-        };
-
-        SelectObject(hdc_mem, old);
-        let _ = DeleteObject(hbm);
-        let _ = DeleteDC(hdc_mem);
-        ReleaseDC(HWND::default(), hdc_screen);
-
-        if lines == 0 {
-            return Err(WinUseError::Internal(
-                "BitBlt/GetDIBits captured 0 scanlines (screen locked or non-interactive session)"
+fn capture_region(rect: Rect, t0: Instant) -> WinUseResult<RawCapture> {
+    let bgra = crate::duplication::grab(rect)
+        .or_else(|| copy_with_gdi(rect))
+        .ok_or_else(|| {
+            WinUseError::Internal(
+                "Windows gave no picture of the screen (it is locked, or this session has no interactive desktop)"
                     .into(),
-            ));
-        }
+            )
+        })?;
+    Ok(RawCapture {
+        bgra,
+        width: rect.width() as u32,
+        height: rect.height() as u32,
+        capture_rect: rect,
+        elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+    })
+}
 
-        let rgb = bgra_to_rgb_image(&bgra, w, h);
-        Ok(RawCapture {
-            rgb,
-            bgra,
-            width: w,
-            height: h,
-            capture_rect: rect,
-            elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
-        })
+/// Copy `rect` of the screen with GDI, as BGRA. The desktop window manager composes layered
+/// windows into the screen, so they are in the copy without `CAPTUREBLT`, which costs as much
+/// again and makes the mouse pointer flicker.
+#[cfg(windows)]
+pub(crate) fn copy_with_gdi(rect: Rect) -> Option<Vec<u8>> {
+    if !rect.is_valid() {
+        return None;
+    }
+    let (w, h) = (rect.width(), rect.height());
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w,
+            biHeight: -h, // top-down
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    // SAFETY: every object is checked before it is used and freed afterwards; the bitmap
+    // holds `w` x `h` pixels of four bytes and lives until they are copied.
+    unsafe {
+        let screen = GetDC(HWND::default());
+        if screen.is_invalid() {
+            return None;
+        }
+        let memory = CreateCompatibleDC(screen);
+        let mut bits = std::ptr::null_mut();
+        let bitmap = CreateDIBSection(
+            screen,
+            &info,
+            DIB_RGB_COLORS,
+            &mut bits,
+            HANDLE::default(),
+            0,
+        );
+        let mut copy = None;
+        if let Ok(bitmap) = bitmap {
+            let before = SelectObject(memory, bitmap);
+            let copied = BitBlt(memory, 0, 0, w, h, screen, rect.left, rect.top, SRCCOPY);
+            let _ = GdiFlush();
+            if copied.is_ok() && !bits.is_null() {
+                let bytes = w as usize * h as usize * 4;
+                copy = Some(std::slice::from_raw_parts(bits.cast::<u8>(), bytes).to_vec());
+            }
+            SelectObject(memory, before);
+            let _ = DeleteObject(bitmap);
+        }
+        let _ = DeleteDC(memory);
+        ReleaseDC(HWND::default(), screen);
+        copy
     }
 }
 
@@ -258,9 +254,7 @@ fn capture_hwnd_print_window(
             cropped
         };
 
-        let rgb = bgra_to_rgb_image(&bgra, dst_w, dst_h);
         Ok(RawCapture {
-            rgb,
             bgra,
             width: dst_w,
             height: dst_h,
@@ -271,11 +265,10 @@ fn capture_hwnd_print_window(
 }
 
 #[cfg(not(windows))]
-fn capture_region_bitblt(rect: Rect, t0: Instant) -> WinUseResult<RawCapture> {
+fn capture_region(rect: Rect, t0: Instant) -> WinUseResult<RawCapture> {
     let w = rect.width().max(1) as u32;
     let h = rect.height().max(1) as u32;
     Ok(RawCapture {
-        rgb: RgbImage::new(w, h),
         bgra: vec![0u8; (w as usize) * (h as usize) * 4],
         width: w,
         height: h,
@@ -290,70 +283,111 @@ fn capture_hwnd_print_window(
     rect: Rect,
     t0: Instant,
 ) -> WinUseResult<RawCapture> {
-    capture_region_bitblt(rect, t0)
+    capture_region(rect, t0)
 }
 
-#[inline]
-fn bgra_to_rgb_image(bgra: &[u8], w: u32, h: u32) -> RgbImage {
-    let mut rgb_buf = Vec::with_capacity((w as usize) * (h as usize) * 3);
-    for px in bgra.as_chunks::<4>().0 {
-        rgb_buf.push(px[2]);
-        rgb_buf.push(px[1]);
-        rgb_buf.push(px[0]);
-    }
-    RgbImage::from_raw(w, h, rgb_buf).expect("valid rgb buffer dimensions")
-}
-
-/// SIMD-accelerated downscale via `fast_image_resize` to fit within `max_edge`.
-pub fn resize_fast(img: &RgbImage, max_edge: u32) -> (RgbImage, f64, f64) {
-    let (w, h) = img.dimensions();
-    let longest = w.max(h);
-    if max_edge == 0 || longest <= max_edge {
-        return (img.clone(), 1.0, 1.0);
-    }
-    let ratio = (max_edge as f64) / (longest as f64);
-    let dst_w = ((w as f64) * ratio).round().max(1.0) as u32;
-    let dst_h = ((h as f64) * ratio).round().max(1.0) as u32;
-
-    let src = FirImageRef::new(w, h, img.as_raw(), PixelType::U8x3);
-    if let Ok(src_img) = src {
-        let mut dst_img = FirImage::new(dst_w, dst_h, PixelType::U8x3);
-        let mut resizer = Resizer::new();
-        let opts = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(
-            fast_image_resize::FilterType::Bilinear,
-        ));
-        if resizer.resize(&src_img, &mut dst_img, Some(&opts)).is_ok() {
-            if let Some(out) = RgbImage::from_raw(dst_w, dst_h, dst_img.into_vec()) {
-                return (
-                    out,
-                    (w as f64) / (dst_w as f64),
-                    (h as f64) / (dst_h as f64),
-                );
-            }
+/// A captured picture made to fit: no edge longer than `max_edge` (0: as it is). Also returns
+/// how many captured pixels one pixel of the result stands for, across and down.
+pub fn shrink(bgra: &[u8], width: u32, height: u32, max_edge: u32) -> (RgbImage, f64, f64) {
+    let longest = width.max(height);
+    if max_edge > 0 && longest > max_edge {
+        let ratio = f64::from(max_edge) / f64::from(longest);
+        let fit = |edge: u32| (f64::from(edge) * ratio).round().max(1.0) as u32;
+        let (w, h) = (fit(width), fit(height));
+        let mut small = FirImage::new(w, h, PixelType::U8x4);
+        // The fourth byte is no transparency.
+        let options = ResizeOptions::new()
+            .resize_alg(ResizeAlg::Convolution(FilterType::Bilinear))
+            .use_alpha(false);
+        let done = FirImageRef::new(width, height, bgra, PixelType::U8x4).is_ok_and(|from| {
+            Resizer::new()
+                .resize(&from, &mut small, Some(&options))
+                .is_ok()
+        });
+        if done {
+            return (
+                rgb_image(small.buffer(), w, h),
+                f64::from(width) / f64::from(w),
+                f64::from(height) / f64::from(h),
+            );
         }
     }
-
-    let fallback =
-        image::imageops::resize(img, dst_w, dst_h, image::imageops::FilterType::Triangle);
-    (
-        fallback,
-        (w as f64) / (dst_w as f64),
-        (h as f64) / (dst_h as f64),
-    )
+    (rgb_image(bgra, width, height), 1.0, 1.0)
 }
 
-/// Fast JPEG/PNG encoder returning `(bytes, mime_type)`.
+fn rgb_image(bgra: &[u8], width: u32, height: u32) -> RgbImage {
+    let mut image = RgbImage::new(width, height);
+    let pixels = image.as_chunks_mut::<3>().0.iter_mut();
+    for (to, from) in pixels.zip(bgra.as_chunks::<4>().0) {
+        *to = [from[2], from[1], from[0]];
+    }
+    image
+}
+
+/// The picture as a JPEG or PNG file, and its type.
 pub fn encode_image(img: &RgbImage, cfg: &CaptureConfig) -> WinUseResult<(Vec<u8>, String)> {
-    let mut out = Vec::with_capacity(128 * 1024);
+    let mut out = Vec::with_capacity(256 * 1024);
     if cfg.image_format.eq_ignore_ascii_case("PNG") {
-        let mut cursor = Cursor::new(&mut out);
-        img.write_to(&mut cursor, ImageFormat::Png)
+        img.write_to(&mut Cursor::new(&mut out), ImageFormat::Png)
             .map_err(|e| WinUseError::Internal(format!("PNG encode failed: {e}")))?;
-        Ok((out, "image/png".to_string()))
-    } else {
-        let mut enc = JpegEncoder::new_with_quality(&mut out, cfg.jpeg_quality.clamp(40, 98));
-        enc.encode_image(img)
-            .map_err(|e| WinUseError::Internal(format!("JPEG encode failed: {e}")))?;
-        Ok((out, "image/jpeg".to_string()))
+        return Ok((out, "image/png".to_string()));
+    }
+    let too_large = || WinUseError::Internal("the picture is too large for a JPEG file".into());
+    let width = u16::try_from(img.width()).map_err(|_| too_large())?;
+    let height = u16::try_from(img.height()).map_err(|_| too_large())?;
+    let mut encoder = Encoder::new(&mut out, cfg.jpeg_quality.clamp(40, 98));
+    // Full colour resolution: coloured text on a coloured ground gets unreadable without.
+    encoder.set_sampling_factor(SamplingFactor::F_1_1);
+    encoder
+        .encode(img.as_raw(), width, height, ColorType::Rgb)
+        .map_err(|e| WinUseError::Internal(format!("JPEG encode failed: {e}")))?;
+    Ok((out, "image/jpeg".to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_is_made_to_fit_with_its_colours_in_the_right_order() {
+        // Orange, as Windows stores it: blue, green, red.
+        let bgra = [20u8, 140, 250, 0].repeat(1920 * 1080);
+        let (small, sx, sy) = shrink(&bgra, 1920, 1080, 1280);
+        assert_eq!(small.dimensions(), (1280, 720));
+        assert_eq!((sx, sy), (1.5, 1.5));
+        assert!(small.pixels().all(|p| p.0 == [250, 140, 20]));
+
+        // Small enough, or no limit: untouched.
+        for limit in [0, 1920, 4000] {
+            let (same, sx, sy) = shrink(&bgra, 1920, 1080, limit);
+            assert_eq!(same.dimensions(), (1920, 1080), "{limit}");
+            assert_eq!((sx, sy), (1.0, 1.0));
+        }
+        // Tall pictures are measured along their height.
+        let (tall, ..) = shrink(&bgra, 1080, 1920, 1280);
+        assert_eq!(tall.dimensions(), (720, 1280));
+    }
+
+    #[test]
+    fn an_encoded_picture_can_be_read_again_and_keeps_coloured_edges() {
+        let mut img = RgbImage::from_pixel(320, 200, image::Rgb([255, 255, 255]));
+        for y in 0..200 {
+            for x in (0..320).filter(|x| x % 8 < 2) {
+                img.put_pixel(x, y, image::Rgb([200, 0, 0]));
+            }
+        }
+        for (format, kind) in [("JPEG", "image/jpeg"), ("PNG", "image/png")] {
+            let cfg = CaptureConfig {
+                image_format: format.into(),
+                ..CaptureConfig::default()
+            };
+            let (bytes, mime) = encode_image(&img, &cfg).unwrap();
+            assert_eq!(mime, kind);
+            let read = image::load_from_memory(&bytes).unwrap().to_rgb8();
+            assert_eq!(read.dimensions(), (320, 200));
+            // A red line two pixels wide stays red; with halved colour resolution it is grey.
+            let [r, g, b] = read.get_pixel(80, 100).0;
+            assert!(r > 150 && g < 70 && b < 70, "{format}: {r} {g} {b}");
+        }
     }
 }
