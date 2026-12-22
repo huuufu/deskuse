@@ -351,17 +351,15 @@ impl ToolRegistry {
                     None,
                     Some(msg.clone()),
                 ));
-                json!({
-                    "content": [{
-                        "type": "text",
-                        "text": serde_json::to_string(&json!({
-                            "error": code,
-                            "message": msg,
-                            "elapsed_ms": elapsed_ms
-                        })).unwrap_or(msg)
-                    }],
-                    "isError": true
-                })
+                let about = json!({ "error": code, "message": msg, "elapsed_ms": elapsed_ms });
+                let mut content = vec![raw_text_content(
+                    serde_json::to_string(&about).unwrap_or(msg),
+                )];
+                if let Some(screen) = err.screen_text() {
+                    let screen = self.policy.redact_text(screen);
+                    content.push(raw_text_content(wrap_untrusted_screen_text(&screen)));
+                }
+                json!({ "content": content, "isError": true })
             }
         }
     }
@@ -1848,7 +1846,7 @@ mod tests {
 
     /// A registry that works on the real desktop but may only look at it: whatever a test
     /// calls, no key and no click reaches the windows of the person who runs the tests.
-    fn make_registry() -> (Arc<ToolRegistry>, Arc<RuntimeState>) {
+    pub(super) fn make_registry() -> (Arc<ToolRegistry>, Arc<RuntimeState>) {
         make_registry_with(AppConfig::default())
     }
 

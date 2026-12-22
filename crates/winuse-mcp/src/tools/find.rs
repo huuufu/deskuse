@@ -546,13 +546,16 @@ impl ToolRegistry {
     ) -> WinUseResult<ElementNode> {
         match wanted.choose(fits) {
             Found::One(el) => Ok(*el),
-            Found::Several(all) => Err(WinUseError::Ambiguous(format!(
-                "{} controls fit {} in window '{}'. Say which one: with 'nth', with 'near' (a text next to it), with 'role', or with more of its name. {}",
-                all.len(),
-                wanted.describe(),
-                self.safe_window_title(window),
-                self.listed(&all)
-            ))),
+            Found::Several(all) => {
+                let p = &wanted.prefix;
+                let why = WinUseError::Ambiguous(format!(
+                    "{} controls fit {} in window '{}'. Say which one: with '{p}nth', with '{p}near' (a text next to it), with '{p}role', or with more of its name.",
+                    all.len(),
+                    wanted.describe(),
+                    self.safe_window_title(window)
+                ));
+                Err(why.with_screen_text(self.listed(&all)))
+            }
             Found::Nothing => Err(WinUseError::ElementNotFound(format!(
                 "Nothing in window '{}' ({}) says {}. Call observe to see what is there.",
                 self.safe_window_title(window),
@@ -594,18 +597,16 @@ impl ToolRegistry {
     fn listed(&self, all: &[ElementNode]) -> String {
         let mut out = String::new();
         for (n, el) in all.iter().take(LISTED_MAX).enumerate() {
-            let at = self.in_picture(el.rect);
             out.push_str(&format!(
-                "{}nth={}: {} '{}' at [{}, {}, {}, {}]",
+                "{}nth={}: {} '{}'",
                 if n > 0 { "; " } else { "" },
                 n + 1,
                 el.control_type,
-                truncate(&el.name, 80),
-                at[0],
-                at[1],
-                at[2],
-                at[3]
+                truncate(&el.name, 80)
             ));
+            if let Some([left, top, right, bottom]) = self.in_picture(el.rect) {
+                out.push_str(&format!(" at [{left}, {top}, {right}, {bottom}]"));
+            }
         }
         if all.len() > LISTED_MAX {
             out.push_str(&format!("; and {} more", all.len() - LISTED_MAX));
@@ -614,17 +615,27 @@ impl ToolRegistry {
     }
 
     /// A place on the screen in the coordinates that `x` and `y` of a call have now: those of
-    /// the last picture, or of the screen when there was none.
-    fn in_picture(&self, r: Rect) -> [i32; 4] {
-        let picture = self.resolve_observation_for_coords(None).ok().flatten();
-        match picture {
-            Some(o) if o.capture_rect.intersects(&r) => {
-                let x = |v: i32| (f64::from(v - o.capture_rect.left) / o.scale_x).round() as i32;
-                let y = |v: i32| (f64::from(v - o.capture_rect.top) / o.scale_y).round() as i32;
-                [x(r.left), y(r.top), x(r.right), y(r.bottom)]
-            }
-            _ => [r.left, r.top, r.right, r.bottom],
+    /// the last picture, or of the screen when there was none. `None` when the last picture,
+    /// an enlarged part of the screen for example, does not show it: any number would be read
+    /// as another place then.
+    fn in_picture(&self, r: Rect) -> Option<[i32; 4]> {
+        let Some(o) = self.resolve_observation_for_coords(None).ok().flatten() else {
+            return Some([r.left, r.top, r.right, r.bottom]);
+        };
+        let (x, y) = r.center();
+        let shown = o.capture_rect;
+        if x < shown.left || x >= shown.right || y < shown.top || y >= shown.bottom {
+            return None;
         }
+        let x = |v: i32| (f64::from(v - shown.left) / o.scale_x).round() as i32;
+        let y = |v: i32| (f64::from(v - shown.top) / o.scale_y).round() as i32;
+        Some([x(r.left), y(r.top), x(r.right), y(r.bottom)])
+    }
+
+    /// Whether the pixels at the place of a window are its own.
+    pub(super) fn is_in_front(&self, window: &WindowInfo) -> bool {
+        !self.is_host_desktop()
+            || get_foreground_window_info().is_some_and(|w| w.hwnd == window.hwnd)
     }
 
     /// The action `find`: what fits, without touching anything.
@@ -635,9 +646,12 @@ impl ToolRegistry {
         })?;
         let asked = self.window_of_call(args).await?;
         let window = self.window_to_search(asked.as_ref())?;
-        let in_front = get_foreground_window_info().is_some_and(|w| w.hwnd == window.hwnd);
         // The pixels of a window behind others are not its own.
-        let all = self.look_for(&window, &wanted, in_front).await?.all;
+        let all = self
+            .look_for(&window, &wanted, self.is_in_front(&window))
+            .await?
+            .all;
+        let mut elsewhere = false;
         let elements: Vec<Value> = all
             .iter()
             .take(LISTED_MAX)
@@ -646,9 +660,12 @@ impl ToolRegistry {
                 let mut out = json!({
                     "nth": n + 1,
                     "type": el.control_type,
-                    "name": truncate(&el.name, 200),
-                    "bbox": self.in_picture(el.rect)
+                    "name": truncate(&el.name, 200)
                 });
+                match self.in_picture(el.rect) {
+                    Some(place) => out["bbox"] = json!(place),
+                    None => elsewhere = true,
+                }
                 if let Some(value) = el.value.as_deref().filter(|v| !v.is_empty()) {
                     out["value"] = json!(value);
                 }
@@ -658,17 +675,20 @@ impl ToolRegistry {
                 out
             })
             .collect();
-        let mut payload = json!({
-            "found": all.len(),
-            "window": {
+        let mut payload = json!({ "found": all.len(), "elements": elements });
+        if window.hwnd != 0 {
+            payload["window"] = json!({
                 "hwnd": window.hwnd,
                 "title": self.safe_window_title(&window),
                 "process_name": window.process_name
-            },
-            "elements": elements
-        });
+            });
+        }
         if all.is_empty() {
             payload["note"] = json!("Nothing on the screen fits. It may be scrolled out of sight: scroll with the same 'find' brings it into view.");
+        } else if elsewhere {
+            payload["note"] = json!(
+                "What has no 'bbox' is not in the last picture. Use it with 'find' and 'nth'."
+            );
         }
         let summary = format!("found {} for {}", all.len(), wanted.describe());
         shown.done();
@@ -876,6 +896,43 @@ mod tests {
         assert_eq!(first(&all), 100);
         // A program that does not say what its fields are is still typed into.
         assert_eq!(first(&all[..1]), 0);
+    }
+
+    /// After `zoom` the last picture is a small part of the screen. The numbers of a control
+    /// outside of it were given in screen pixels, and a click with them hit something else.
+    #[tokio::test]
+    async fn a_place_that_the_last_picture_does_not_show_has_no_coordinates() {
+        let (reg, runtime) = crate::tools::tests::make_registry();
+        let button = Rect::new(1460, 880, 1540, 920);
+        assert_eq!(reg.in_picture(button), Some([1460, 880, 1540, 920]));
+        let picture = |capture_rect: Rect, scale: f64| {
+            Arc::new(ObservationResult {
+                observation_id: "picture".into(),
+                timestamp: winuse_common::UtcTimestamp::now(),
+                mode: IsolationMode::Host,
+                target_hwnd: None,
+                active_window: None,
+                capture_rect,
+                image_width: 1_000,
+                image_height: 1_000,
+                scale_x: scale,
+                scale_y: scale,
+                mime_type: "image/jpeg".into(),
+                image_bytes: Vec::new(),
+                elements: Vec::new(),
+                redacted_regions: 0,
+                ocr_used: false,
+                timing_ms: Default::default(),
+            })
+        };
+        runtime.record_visual_observation(picture(Rect::new(0, 0, 1920, 1080), 1.5));
+        assert_eq!(reg.in_picture(button), Some([973, 587, 1027, 613]));
+        runtime.record_visual_observation(picture(Rect::new(1400, 800, 1600, 1000), 0.25));
+        assert_eq!(reg.in_picture(button), Some([240, 320, 560, 480]));
+        runtime.record_visual_observation(picture(Rect::new(0, 0, 300, 200), 0.25));
+        assert_eq!(reg.in_picture(button), None);
+        let listed = reg.listed(&[placed("Submit", "Button", button)]);
+        assert_eq!(listed, "nth=1: Button 'Submit'");
     }
 
     #[test]

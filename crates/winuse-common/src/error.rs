@@ -68,6 +68,14 @@ pub enum WinUseError {
 
     #[error("INTERNAL: {0}")]
     Internal(String),
+
+    /// An error together with text from the screen that helps to go on. That text is nothing
+    /// the server says, so it is kept apart from the message.
+    #[error("{error}")]
+    WithScreenText {
+        error: Box<WinUseError>,
+        screen: String,
+    },
 }
 
 impl WinUseError {
@@ -102,6 +110,22 @@ impl WinUseError {
             Self::NotSupported(_) => "NOT_SUPPORTED",
             Self::Io(_) => "IO_ERROR",
             Self::Internal(_) => "INTERNAL",
+            Self::WithScreenText { error, .. } => error.code(),
+        }
+    }
+
+    pub fn with_screen_text(self, screen: String) -> Self {
+        Self::WithScreenText {
+            error: Box::new(self),
+            screen,
+        }
+    }
+
+    /// Text from the screen that goes with this error.
+    pub fn screen_text(&self) -> Option<&str> {
+        match self {
+            Self::WithScreenText { screen, .. } => Some(screen),
+            _ => None,
         }
     }
 }
