@@ -32,7 +32,7 @@
 
 <p align="center">
   <img src="assets/readme/demo.webp" width="830" alt="Animação. Um ponteiro com uma luz âmbar voa até um campo de busca e digita, exporta as duas faturas encontradas, solta o controle quando a pessoa move o mouse, continua depois de Resume e aponta para uma das faturas.">
-  <br><sub><b>O que você vê enquanto a IA trabalha.</b> Ela encontra o campo, digita, exporta o resultado, solta o controle assim que você toca no mouse e continua quando você clica em <b>Resume</b>. Desenhado pelo código da sobreposição do DeskUse; o aplicativo é um exemplo.</sub>
+  <br><sub><b>O que você vê enquanto a IA trabalha.</b> Ela encontra o campo, digita, exporta o resultado, solta o controle assim que você toca no mouse e continua quando você clica em <b>Resume</b> ou dez segundos depois da sua última ação. Desenhado pelo código da sobreposição do DeskUse; o aplicativo é um exemplo.</sub>
 </p>
 
 <p align="center">
@@ -166,7 +166,7 @@ Este é o comportamento padrão ([tabela completa][docs-defaults]).
 **Conheça estes limites antes de instalar**
 
 - **As solicitações de aprovação vêm desativadas por padrão.** Com `--strict-approvals`, uma caixa de diálogo do Windows pergunta antes de ações de alto risco, e o Console também pergunta quando o servidor é iniciado de forma independente.
-- **As aprovações estritas nunca cobrem gravações de arquivos nem comandos de shell comuns.** Escrever um script e depois executá-lo nunca gera uma pergunta sobre o conteúdo dele.
+- **As aprovações estritas não cobrem gravações de arquivos nem comandos de shell comuns.** Escrever um script e depois executá-lo nunca gera uma pergunta sobre o conteúdo dele. A exceção são os arquivos que dizem a um cliente de IA quais programas iniciar.
 - **"Bloqueado" é um filtro de padrões, não uma sandbox.** Os caminhos são lidos exatamente como foram escritos: `Remove-Item C:\projects\build -Recurse -Force` é bloqueado, mas o mesmo comando com `.\build` não é. A regra das pastas do sistema vale apenas para as ferramentas de arquivo, e algumas regras não olham dentro de `cmd /c …` ou `powershell -Command …`.
 - **Campos de senha:** atalhos de teclado e colar em um campo de senha com foco não são verificados.
 - **O modo de túnel padrão é `auto`.** Quando é iniciado de forma independente, e não via stdio, mesmo com um clique duplo, o programa pode colocar na internet um endpoint do seu PC protegido por OAuth; `--tunnel none` o mantém local.

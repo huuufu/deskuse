@@ -113,7 +113,7 @@ export default ({ name, binary, license }: LandingContext): Landing => ({
 		points: [
 			{ title: 'Stop it', body: 'Press Ctrl+Alt+F12, or use the stop control in the Console or the tray. Everything halts until you resume.' },
 			{ title: 'Take over', body: 'Use your mouse or keyboard while the AI is acting and it lets go. It goes on when you have been idle for 10 seconds, or when you press Resume.' },
-			{ title: 'Know the limits', body: 'Approvals are opt-in, need the server running in HTTP mode, and cover the high-risk list only. The deny rules match text patterns; they are not a sandbox: the system-folder rule covers the file tools, not shell commands, and some rules do not look inside `cmd /c` or `powershell -Command`. Hotkeys and pasting into a focused password field are not checked. Anything visible on your screen is sent to the AI client as an image.' },
+			{ title: 'Know the limits', body: 'Approvals are opt-in and cover the high-risk list only. The deny rules match text patterns; they are not a sandbox: the system-folder rule covers the file tools, not shell commands, and some rules do not look inside `cmd /c` or `powershell -Command`. Hotkeys and pasting into a focused password field are not checked. Anything visible on your screen is sent to the AI client as an image.' },
 		],
 		links: [
 			{ label: 'Security model', href: 'concepts/security-model/' },

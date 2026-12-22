@@ -132,8 +132,8 @@ Every tool call is classified by a local policy engine into five levels:
 | ----- | -------- | ---------------- | ------------------------- |
 | L0 read-only | screenshots, list windows, read files | runs | runs |
 | L1 low | normal clicks and typing, launching an allow-listed app, opening an `http(s)` address | runs | runs |
-| L2 medium | shell commands that match no high-risk pattern, file and document writes outside protected folders | runs | **runs: never asks** |
-| L3 high | typing into a terminal, pressing Enter in a chat app, clicking a "Pay", "Delete" or "Submit" button, `Remove-Item`, `taskkill`, launching a script interpreter or an app that is not allow-listed, opening a loopback address | **runs without asking** | waits for a person to approve; denied after 60 s |
+| L2 medium | shell commands that match no high-risk pattern, file and document writes outside protected folders | runs | **runs: never asks**, except about the configuration of an AI client |
+| L3 high | typing into a terminal, pressing Enter in a chat app, clicking a "Pay", "Delete" or "Submit" button, `Remove-Item`, `taskkill`, launching a script interpreter or an app that is not allow-listed, opening a loopback address, changing the configuration of an AI client | **runs without asking** | waits for a person to approve; denied after 60 s |
 | L4 deny | `format C:`, `diskpart`, deleting shadow copies, writing to `C:\Windows` or `C:\Program Files` with the file tools, touching the server's own secrets | denied | denied |
 
 `autonomous_mode` is `true` in a new `config.json`, so **L3 actions run without
@@ -154,9 +154,9 @@ action. Further limits of the approval flow:
   emergency stop and human takeover, also when the answer and the stop arrive at
   the same moment; resuming does not bring it back.
 - Shell commands that send keyboard or mouse input or drive other windows
-  (`input_control_shell_patterns`), a change of isolation mode, and Enter or
-  Space when the focused control cannot be determined are asked every time,
-  with no "allow similar". With strict approvals, on the host desktop, Enter
+  (`input_control_shell_patterns`), a change of isolation mode or of the
+  configuration of an AI client, and Enter or Space when the focused control
+  cannot be determined are asked every time, with no "allow similar". With strict approvals, on the host desktop, Enter
   and Space, in whatever chord, are rated by the control that has the keyboard
   focus, like a click on it; so they are in a page of the Chrome extension. For a
   window in the background the focus is not known for certain, so they are always
@@ -197,7 +197,8 @@ action. Further limits of the approval flow:
   the file and document tools, and shell commands that match no high-risk
   pattern (running a script, `Copy-Item`, `Invoke-WebRequest`, `git push`),
   never ask, even with `--strict-approvals`. Writing a script to a file and
-  running it therefore never asks.
+  running it therefore never asks. Only what tells an AI client which programs
+  to start is asked about.
 
 ### One policy for every language
 
@@ -333,8 +334,9 @@ rated, and asks if it has to. Adding DeskUse to an AI client (also with
 starts this `deskuse.exe` with `serve --stdio`. It knows eight clients and their
 files, and changes no others. Nothing is written when the result differs from
 the file in more than that entry. The file as it was before DeskUse came into it
-stays next to it, with `.before-deskuse` at the end of its name; it holds
-whatever the file held, also keys of other servers. Claude Code is told with its
+stays next to it, with `.before-deskuse` at the end of its name, and so does each
+file whose entry had something of yours in it; such a copy holds whatever the
+file held, also keys of other servers. Claude Code is told with its
 own command instead, and there is such a copy only when Claude Code refuses the
 new entry and does not take the old one back.
 
@@ -667,7 +669,8 @@ item is removed when its fix is merged, and the fix is recorded in
 
 - Approval prompts are off by default.
 - File and document writes, and shell commands that match no high-risk
-  pattern, never ask for approval, even with `--strict-approvals`.
+  pattern, never ask for approval, even with `--strict-approvals`, except when
+  they change the configuration of an AI client.
 - In stdio mode only the Windows dialog can ask. Started with
   `--no-native-dialog`, such a server denies every L3 action after 60 seconds.
 - The approval prompt for typing shows the number of characters, the field if it
@@ -711,9 +714,11 @@ item is removed when its fix is merged, and the fix is recorded in
 - Your mouse and keyboard do not pause what the AI does in the background. A
   window that a program pushes to the front meanwhile goes back behind yours
   within moments, but what you type until then can end up in it. It stays in
-  front when you clicked, or pressed Alt+Tab, Alt+Esc or the Windows key, in that
-  moment. A program that the AI has just started can also stay there when you
-  only typed, because the input hooks may not be installed yet.
+  front when you went to another window in that moment: with a click on it or on
+  the taskbar, Alt+Tab, Alt+Esc or the Windows key. A click in your own window
+  does not count. With `--no-guards`, and while a window of a program that runs
+  as administrator is in front, any input of yours counts. A window of another
+  program than the one the AI works with stays in front, too.
 - While another program owns Ctrl+Alt+F12, the keys are seen by the input hooks
   only. They do not work then while a window of a program that runs as
   administrator is in front, or with human yield turned off.

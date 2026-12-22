@@ -97,7 +97,7 @@ DeskUse 2.2.0 确实存在不足：审批提示默认关闭，隔离模式能力
 
 **暂停会自行结束。** 你的输入让 AI 暂停之后，只要你空闲满 10 秒，控制权就会交还给它，随后可能不经询问就执行高风险操作。如果要让 AI 等你，请用**暂停 AI** 接管，或者按**停止**。见[保持掌控](../concepts/human-control.md)。
 
-**文件和文档的写入从不询问。** `fs_write`、`fs_edit`、`doc_excel_write` 和 `doc_word_write` 要么被策略允许（L2），要么被拒绝（L4）。即使加上 `--strict-approvals`，它们也从不弹出提示；不匹配任何高风险模式的 Shell 命令同样如此，例如运行脚本、`Copy-Item`、`Invoke-WebRequest` 或 `git push`。见[哪些操作仍然无需确认直接执行](../guides/strict-approvals.md#what-still-runs-without-asking)。
+**文件和文档的写入从不询问。** `fs_write`、`fs_edit`、`doc_excel_write` 和 `doc_word_write` 要么被策略允许（L2），要么被拒绝（L4）。即使加上 `--strict-approvals`，它们也不会弹出提示；不匹配任何高风险模式的 Shell 命令同样如此，例如运行脚本、`Copy-Item`、`Invoke-WebRequest` 或 `git push`。唯一的例外是决定 AI 客户端启动哪些程序的配置：在严格审批模式下，每次修改都会询问。见[哪些操作仍然无需确认直接执行](../guides/strict-approvals.md#what-still-runs-without-asking)。
 
 **每次操作后的截图可能漏掉密码框。** 完整的观测会把密码框涂黑。点击、输入或其他输入类操作之后附带的截图也会遮蔽密码框，依据的是一次 UI Automation 查询，最多等待约 0.4 秒。响应更慢的窗口会按它上一次响应中找到的密码框来遮蔽，所以操作刚结束时才出现的登录表单，仍可能在那一张截图里未经遮蔽地露出来。滚动过的密码框会按它现在的位置遮蔽；而当一次密码框查询卡在某个停止响应的窗口上时，其他窗口如果没有记录过密码框，截图里这些窗口的密码框就不会被遮蔽。见[每次操作后的截图](../concepts/observation.md#the-screenshot-after-each-action)。
 

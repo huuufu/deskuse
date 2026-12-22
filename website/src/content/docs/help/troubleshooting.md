@@ -208,7 +208,7 @@ If the command starts, it prints log lines and waits; end it with <kbd>Ctrl</kbd
 
 - The `.vbs` and `.bat` launchers and autostart do not pass `--strict-approvals`; set `"autonomous_mode": false` in `config.json` instead and restart.
 - `doctor` shows the value in `config.json`, not a flag given to a running server.
-- Only high-risk (L3) actions ask. File writes, the Excel and Word writers and shell commands that match no risk pattern never ask.
+- Only high-risk (L3) actions ask. File writes, the Excel and Word writers and shell commands that match no risk pattern never ask, except when they change what an AI client starts.
 - An **Allow similar for 10 min** answer in the console lets matching actions run without a prompt until it expires, or until an emergency stop, a pause or **Ask again** in the console's **Approvals** view ends it.
 
 **More:** [what still runs without asking](../guides/strict-approvals.md#what-still-runs-without-asking).

@@ -67,7 +67,8 @@ What the AI client may do by default
   account. High-risk actions, such as clicking a "Delete" button or running
   Remove-Item, also run without asking.
 - --strict-approvals adds a prompt for the high-risk list only. File writes and shell
-  commands that match no high-risk pattern still run without asking. The question comes
+  commands that match no high-risk pattern still run without asking, except when they
+  change what an AI client starts. The question comes
   as a dialog of Windows, and also in the Console when you have started the server
   yourself. Without an answer the action is denied after 60 seconds.
 - A short list of destructive actions is always denied (formatting a drive, diskpart,

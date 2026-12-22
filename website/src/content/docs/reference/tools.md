@@ -62,8 +62,8 @@ Policy level: L0 read-only, L1 low risk, L2 medium risk, L3 high risk (asks only
 | [`sys_list_processes`](#sys_list_processes) | `sys_list_processes` | List running processes | L0 |
 | [`fs_list`](#fs_list) | `fs_list` | List a directory tree | L0 (no policy check) |
 | [`fs_read`](#fs_read) | `fs_read` | Read a text file | L0 or L4 |
-| [`fs_write`](#fs_write) | `fs_write` | Write or append a text file | L2 or L4 |
-| [`fs_edit`](#fs_edit) | `fs_edit` | Replace exact text in a file | L2 or L4 |
+| [`fs_write`](#fs_write) | `fs_write` | Write or append a text file | L2 to L4 |
+| [`fs_edit`](#fs_edit) | `fs_edit` | Replace exact text in a file | L2 to L4 |
 | [`fs_search`](#fs_search) | `fs_search` | Search file contents | L0 or L4 |
 | [`doc_excel_read`](#doc_excel_read) | `doc_excel_read` | Read a spreadsheet | L0 or L4 |
 | [`doc_excel_write`](#doc_excel_write) | `doc_excel_write` | Create a new .xlsx file | L2 or L4 |
@@ -887,7 +887,7 @@ Halves and quarters leave the taskbar free. The visible edges of the window are 
 Starts an application or opens an `http` or `https` URL, and waits for its window.
 
 - **`deskuse` action:** `launch_app` (aliases `launch`, `open_app`)
-- **Policy level:** L1 for web URLs and allow-listed apps; L3 for loopback URLs, script interpreters and script files, allow-listed apps with risky arguments, and apps not on the allow-list; L4 for deny patterns, the server's own secrets or console URL, blocked processes, and starting this program as a server or guest agent. The allow-list: [policy reference](./policy.md). With strict approvals the prompt shows the arguments whole up to 6,000 characters, a longer list with its first 4,000 and last 1,500 characters; the Windows dialog shows at most 900 characters of it.
+- **Policy level:** L1 for web URLs and allow-listed apps; L3 for loopback URLs, script interpreters and script files, allow-listed apps with risky arguments, apps not on the allow-list, and a command line that changes what an AI client starts, such as `code --add-mcp`; L4 for deny patterns, the server's own secrets or console URL, blocked processes, and starting this program as a server or guest agent or with `connect`. The allow-list: [policy reference](./policy.md). With strict approvals the prompt shows the arguments whole up to 6,000 characters, a longer list with its first 4,000 and last 1,500 characters; the Windows dialog shows at most 900 characters of it.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
 - **Waiting for the window:** the call returns as soon as the window is there, and after `timeout_ms` at the latest. If no window has opened by then, the call still succeeds and `note` says so.
 - **Which window counts:** one that has opened since and belongs to the program or is in front; an existing one that came to the front; or the one that was in front already, if it belongs to the program, its title now names the opened file, or a browser opened the address in it.
@@ -1084,7 +1084,7 @@ These tools are present when `system_tools.enable_shell` is `true` (the default)
 Runs a PowerShell, PowerShell 7 or cmd command. A command that is still running after `timeout_ms` keeps running in the background and is read with `shell_read`.
 
 - **`deskuse` action:** `shell_start` (aliases `shell`, `run`, `cmd`, `powershell`)
-- **Policy level:** L2; L3 for commands matching the policy's high-risk patterns, and for commands that send keyboard or mouse input or drive other windows (`input_control_shell_patterns`, asked every time with strict approvals, no "allow similar"); L4 for always-denied commands, for starting this program as a server or guest agent, and for a `cwd` inside the server's own data or configuration folder. With strict approvals the prompt names the shell and the folder, and shows the whole command up to 6,000 characters; a longer one is shown with its first 4,000 and last 1,500 characters and cannot be answered with "allow similar"; the Windows dialog shows at most 900 characters of it.
+- **Policy level:** L2; L3 for commands matching the policy's high-risk patterns, and for commands that send keyboard or mouse input or drive other windows (`input_control_shell_patterns`) or change what an AI client starts, both asked every time with strict approvals, with no "allow similar"; L4 for always-denied commands, for starting this program as a server or guest agent or with `connect`, and for a `cwd` inside the server's own data or configuration folder. With strict approvals the prompt names the shell and the folder, and shows the whole command up to 6,000 characters; a longer one is shown with its first 4,000 and last 1,500 characters and cannot be answered with "allow similar"; the Windows dialog shows at most 900 characters of it.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` true.
 - **Working folder:** `cwd`, or the server's current folder. If that folder is inside the server's data folder, the command runs in `%USERPROFILE%` (or the temp folder) instead, and the result contains `relocated_cwd`.
 - **Result:** `session_id`, `running`, `exit_code`, `total_bytes`, `offset`, `returned_bytes`, `output` (first 16384 bytes, redacted), `truncated`. Each session keeps the last 512 KiB of output.
@@ -1233,7 +1233,7 @@ Reads a text file with line numbers.
 Writes or appends UTF-8 text to a file. A full write replaces the file atomically.
 
 - **`deskuse` action:** `fs_write`
-- **Policy level:** L2; L4 for protected system paths, the server's own policy and configuration files, and paths outside `allowed_roots` when it is set.
+- **Policy level:** L2; L3 for the configuration of an AI client (`client_config_write`, asked every time with strict approvals, no "allow similar"); L4 for protected system paths, the server's own policy and configuration files, and paths outside `allowed_roots` when it is set.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` true.
 - **Result:** `ok`, `path`, `bytes_written`, `append`.
 - **Notable errors:** `INVALID_PARAMS`, `IO_ERROR`, `LOOK_ONLY`, `POLICY_DENIED`.
@@ -1243,7 +1243,7 @@ Writes or appends UTF-8 text to a file. A full write replaces the file atomicall
 | `path` | string | yes | | File to write. |
 | `content` | string | yes | | Text to write. |
 | `append` | boolean | no | `false` | Append instead of replacing. |
-| `reason` | string | no | | Accepted. File writes are never asked about, so nobody sees it. |
+| `reason` | string | no | | Shown in the approval prompt, which there is only for the configuration of an AI client. |
 
 ```json
 { "name": "deskuse", "arguments": { "action": "fs_write", "path": "C:\\Work\\project\\todo.txt", "content": "Buy milk\n", "append": true } }
@@ -1254,7 +1254,7 @@ Writes or appends UTF-8 text to a file. A full write replaces the file atomicall
 Replaces an exact piece of text in a file and returns a diff.
 
 - **`deskuse` action:** `fs_edit`
-- **Policy level:** L2 or L4, as for `fs_write`.
+- **Policy level:** L2 to L4, as for `fs_write`. The prompt shows what is replaced and by what, and in how many places when `replace_all` changes several.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` true.
 - **Result:** `path`, `replacements`, `diff_preview` (redacted like `fs_read` output).
 - **Notable errors:** `INVALID_PARAMS` (`old_text` empty, not found, or found more than once without `replace_all`), `IO_ERROR`, `LOOK_ONLY`, `POLICY_DENIED`.
@@ -1265,7 +1265,7 @@ Replaces an exact piece of text in a file and returns a diff.
 | `old_text` | string | yes | | Exact text to find. |
 | `new_text` | string | yes | | Replacement text. |
 | `replace_all` | boolean | no | `false` | Replace every occurrence. Without it, `old_text` must occur exactly once. |
-| `reason` | string | no | | Accepted. File writes are never asked about, so nobody sees it. |
+| `reason` | string | no | | Shown in the approval prompt, which there is only for the configuration of an AI client. |
 
 ```json
 { "name": "deskuse", "arguments": { "action": "fs_edit", "path": "C:\\Work\\project\\config.ini", "old_text": "debug=false", "new_text": "debug=true" } }

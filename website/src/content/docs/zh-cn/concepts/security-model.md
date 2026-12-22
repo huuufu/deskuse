@@ -29,7 +29,7 @@ sidebar:
 | 在普通窗口中点击、输入、滚动、按键、移动指针，以及排列窗口（关闭窗口除外） | 直接执行 | 直接执行 |
 | 运行批量步骤或配方 | 每一步单独评级 | 每一步单独评级，需要时询问 |
 | 打开允许列表中的应用（记事本、画图、计算器、资源管理器、Chrome、Edge、Firefox、VS Code、Word、Excel、PowerPoint）且不带有风险的参数，或者打开 `http`/`https` 地址 | 直接执行 | 直接执行 |
-| 在受保护文件夹之外新建、覆盖或编辑文件（`fs_write`、`fs_edit`、新的 `.xlsx` 和 `.docx` 文件） | 直接执行 | **直接执行：从不询问** |
+| 在受保护文件夹之外新建、覆盖或编辑文件（`fs_write`、`fs_edit`、新的 `.xlsx` 和 `.docx` 文件），AI 客户端的配置除外 | 直接执行 | **直接执行：从不询问** |
 | 运行不匹配任何高风险模式的 Shell 命令：运行脚本、`Copy-Item`、`Invoke-WebRequest`、`git push`，以及下面没有列出的其他任何命令 | 直接执行 | **直接执行：从不询问** |
 | 拖拽（拖入或拖出终端或管理工具除外）、把文本或文件写入剪贴板、结束 Shell 会话、在你用调试端口启动的 Chrome 中加载不是环回地址的 `http`/`https` 页面 | 直接执行 | 直接执行 |
 | 在终端或管理工具中点击或输入：命令提示符、PowerShell、Windows 终端、注册表编辑器、MMC、任务管理器 | **无需确认直接执行** | 询问你 |
@@ -39,13 +39,14 @@ sidebar:
 | 关闭任何窗口 | **无需确认直接执行** | 询问你 |
 | 启动不在允许列表中的应用；带命令的脚本解释器（cmd、PowerShell、Python、node 等）；脚本、安装程序或快捷方式文件；`http://127.0.0.1:3000` 这样的环回地址，或在调试用的 Chrome 中加载这样的地址；带可执行文件、脚本或环回地址参数的允许列表应用，或者带任何参数的资源管理器 | **无需确认直接执行** | 询问你 |
 | 运行匹配高风险模式的 Shell 命令：删除、移动或覆盖（`rm`、`del`、`Remove-Item`、`Move-Item`、`Set-Content`、`Out-File` 等，以及 .NET 文件 API、`robocopy /MIR`、Python 和 Node 的删除调用、`git clean`），修改注册表或服务，`Stop-Process`、`taskkill`、`netsh`、`icacls`、`takeown`、`winget`/`choco uninstall`、`git push --force`、`git reset --hard`、`curl … \| sh`、`Invoke-Expression` | **无需确认直接执行** | 询问你 |
+| 修改决定 AI 客户端启动哪些程序的配置（`.claude.json`、`mcp.json`、Codex 的 `config.toml` 等），无论用文件工具，还是用 `claude mcp add` 这样的命令 | **无需确认直接执行** | 每次都询问你，没有“允许同类操作” |
 | 运行发送键盘或鼠标输入、或者操控其他窗口的 Shell 命令（`SendKeys`、`SendInput`、`user32`、`WScript.Shell`、UI Automation、GUI 自动化库、`wscript`、`cscript`、`mshta`）；用 `switch_mode` 更改隔离模式 | **无需确认直接执行** | 每次都询问你，没有“允许同类操作” |
 | 操作敏感窗口：密码管理器，Windows 凭据、UAC 和登录提示，标题敏感的窗口，服务器自己的窗口 | 拒绝，并在截图中涂黑 | 拒绝 |
 | 点击密码框，或向密码框输入：指调用通过元素或位置指向的那个密码框；调用未指定目标时，指当前拥有键盘焦点的控件 | 拒绝 | 拒绝 |
 | 输入、粘贴、运行或启动匹配破坏性模式的文本：格式化磁盘、`diskpart`、磁盘相关 cmdlet、`cipher /w`、删除 HKLM 或 HKCR 注册表项、修改启动设置、删除卷影副本或备份、添加用户或管理员、关机或重启、关闭 Defender 实时监控；递归删除驱动器根目录本身（`C:\`、`D:\` 等；该驱动器上的文件夹不在此列），或者递归删除 `C:\Windows`、`C:\Program Files`、`C:\Users`、`C:\Boot`、`C:\Recovery`、你的用户目录（`~`、`$HOME`、`%USERPROFILE%`）或这些位置之一中的路径，前提是路径以上述形式之一写出（指向那里的相对路径不匹配）；对文本中含有 `C:\`、`Users` 或 `Windows` 的任何路径执行 `Remove-Item`（同时带 `-Recurse` 和 `-Force`）或 `rd /s` | 拒绝 | 拒绝 |
 | 打开不带命令的交互式 Shell 或解释器（`cmd`、`powershell`、`python`、`node`、`bash`、`wsl`） | 拒绝 | 拒绝 |
 | 用文件工具向 `C:\Windows`、`C:\Program Files`、`C:\Program Files (x86)`、`C:\ProgramData\Microsoft\Windows`、`C:\Boot` 或 `C:\Recovery` 下写入；设置了 `allowed_roots` 时，向其范围之外写入 | 拒绝 | 拒绝 |
-| 修改服务器自己的 `policy.yaml`、`config.json`、OAuth 存储或 Tailscale 状态，或读取其中含有密钥的文件（文件工具检查解析后的路径；Shell 和启动操作检查命令文本）；打开本地控制台或它的 API；通过 Shell 或启动工具以服务器或 Guest Agent 身份启动本程序；在你没有配置 Guest Agent 时切换到 `sandbox` 或 `hyperv` 模式 | 拒绝 | 拒绝 |
+| 修改服务器自己的 `policy.yaml`、`config.json`、OAuth 存储或 Tailscale 状态，或读取其中含有密钥的文件（文件工具检查解析后的路径；Shell 和启动操作检查命令文本）；打开本地控制台或它的 API；通过 Shell 或启动工具以服务器或 Guest Agent 身份启动本程序，或者带 `connect` 启动它；在你没有配置 Guest Agent 时切换到 `sandbox` 或 `hyperv` 模式 | 拒绝 | 拒绝 |
 | 一分钟内超过 300 次经策略检查的操作 | 拒绝 | 拒绝 |
 
 “询问你”是指在原生对话框或本地控制台中弹出提示。你有 60 秒时间答复，超时则拒绝该操作。由应用以 stdio 模式启动的服务器没有控制台，会在对话框中询问（参见 [stdio 模式的限制](../clients/index.md#limits-of-stdio-mode)）。开启“只看不动”后，不论表中怎么写，凡是会做出改动的操作都会被拒绝（[只看不动](./human-control.md#look-only)）。
@@ -54,7 +55,7 @@ sidebar:
 
 - **拒绝只作用于被检查的那个工具。** 针对 `C:\Windows` 等文件夹的规则以及 `allowed_roots` 只适用于文件和文档工具。像 `Copy-Item tool.dll C:\Windows\System32\` 这样的 Shell 命令不匹配任何模式；策略把它评为 L2，能否成功只取决于 Windows 的文件权限。
 - **同一条命令，写法不同，结果可能是拒绝，也可能是放行。** 参数顺序无关紧要：`Remove-Item C:\projects\old -Recurse -Force` 和 `Remove-Item -Recurse -Force C:\projects\old` 一样会被拒绝。但 `Remove-Item -Recurse C:\projects\old`（没有 `-Force`）、`Remove-Item D:\work\out -Force -Recurse` 和 `Remove-Item .\build -Recurse -Force` 不匹配任何拒绝规则。它们被评为 L3，所以默认情况下会无需确认直接执行。路径按写出来的样子读取，不做解析：如果 Shell 的工作目录是你的用户目录，`Remove-Item -Recurse -Force Documents` 同样不匹配任何拒绝规则。包在另一条命令里的命令只会被部分检查：`cmd /c vssadmin delete shadows /all` 和 `powershell -Command Set-MpPreference -DisableRealtimeMonitoring $true` 会被当作普通命令通过，因为针对卷影副本、备份、启动配置和 Defender 的规则只读取命令行中每一段的第一条命令。另外，`powershell -Command "Remove-Item -Recurse C:\Users"` 是一个不带 `-Force` 的带引号字符串，它被评为 L3，而不是被拒绝。
-- **严格审批模式并不能拦住所有高风险的事。** 用 `fs_write` 覆盖文件、先写一个脚本再运行它、从 Shell 下载程序再启动它，这些都不在 L3 清单里，永远不会询问。
+- **严格审批模式并不能拦住所有高风险的事。** 用 `fs_write` 覆盖文件、先写一个脚本再运行它、从 Shell 下载程序再启动它，这些都不在 L3 清单里，永远不会询问。文件里只有 AI 客户端的配置会询问。
 - **关键词清单很短。** “OK”“Confirm”“Yes”和“Next”都不匹配。“Submit”“Buy”“Remove”“Install”“Post”“Donate”和“Discard”单独出现时，只有位于简短名称的开头才会匹配（例如“Submit”“Install now”）；在句子中间，只有“buy now”或“submit payment”这类固定短语才会匹配。关键词清单来自 `policy.yaml`：由早期版本创建的文件会保留它自己的清单，其中没有这些英文词，而且只包含写出该文件的那个构建版本的语言。关键词只有英语、日语和中文：用其他语言标注的按钮永远不会匹配。检查读取的是控件的 UI Automation 名称和自动化 ID，所以不暴露名称的应用（画布应用、游戏、部分自绘界面）永远不会被标记。开启严格审批模式时，Enter 或空格键按拥有键盘焦点的控件评级，但只看这一个控件：在文本框中按 Enter 可能会提交一个默认按钮，而这个按钮的标签不会被检查；访问键和 UI Automation 没有描述的控件不会被评级。
 - **严格审批模式不是防范模型的边界。** 在 Shell 工具开启的情况下，严格审批模式仍然不是一道能把模型限制住的边界。发送输入的 Shell 命令和以服务器身份启动本程序的命令都是按文本识别的，所以改了名的程序副本、脚本文件或运行时才拼出来的调用都不会被识别；而且模型启动的程序仍然可以回答审批提示，或者操作受保护的窗口。严格审批模式防的是失误，以及听从你指示的模型。关掉 Shell 工具（在 `config.json` 的 `system_tools` 下设置 `"enable_shell": false`）能去掉一条途径，但文件、启动和图形界面工具仍然可以不经提示就创建并启动程序；所以要防范与你作对的模型，请在虚拟机中运行服务器（[在虚拟机中运行](../guides/run-in-a-vm.md)）。
 - **“允许同类操作”会覆盖带其他参数的同一条命令。** 控制台会完整显示最多 6,000 个字符的 Shell 命令；更长的命令只显示开头和结尾，并且不提供“允许同类操作”；Windows 对话框最多显示 900 个字符（更长的命令显示前 600 个和后 250 个字符）。对 Shell 命令给出的“10 分钟内允许同类操作”，会覆盖之后所有包含相同高风险命令的命令，无论参数是什么：同一个删除命令换一个路径，也会无需确认直接执行。

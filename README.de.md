@@ -32,7 +32,7 @@
 
 <p align="center">
   <img src="assets/readme/demo.webp" width="830" alt="Animation. Ein Zeiger mit bernsteinfarbenem Licht fliegt zu einem Suchfeld und tippt, exportiert die zwei gefundenen Rechnungen, lässt los, als die Person die Maus bewegt, macht nach Resume weiter und zeigt auf eine der Rechnungen.">
-  <br><sub><b>Was du siehst, während die KI arbeitet.</b> Sie findet das Feld, tippt, exportiert das Ergebnis, lässt los, sobald du die Maus berührst, und macht weiter, wenn du auf <b>Resume</b> klickst. Gezeichnet vom Overlay-Code von DeskUse; die Anwendung ist ein Beispiel.</sub>
+  <br><sub><b>Was du siehst, während die KI arbeitet.</b> Sie findet das Feld, tippt, exportiert das Ergebnis, lässt los, sobald du die Maus berührst, und macht weiter, wenn du auf <b>Resume</b> klickst oder zehn Sekunden lang nichts mehr tust. Gezeichnet vom Overlay-Code von DeskUse; die Anwendung ist ein Beispiel.</sub>
 </p>
 
 <p align="center">
@@ -166,7 +166,7 @@ Das sind die Standardeinstellungen ([vollständige Tabelle][docs-defaults]).
 **Diese Grenzen solltest du vor der Installation kennen**
 
 - **Freigabeabfragen sind standardmäßig aus.** Mit `--strict-approvals` fragt vor Hochrisikoaktionen ein Windows-Dialog nach und, wenn der Server eigenständig läuft, auch die Konsole.
-- **Strikte Freigaben decken Dateischreibvorgänge und gewöhnliche Shell-Befehle nie ab.** Ein Skript zu schreiben und dann auszuführen, löst nie eine Abfrage zu seinem Inhalt aus.
+- **Strikte Freigaben decken Dateischreibvorgänge und gewöhnliche Shell-Befehle nicht ab.** Ein Skript zu schreiben und dann auszuführen, löst nie eine Abfrage zu seinem Inhalt aus. Ausgenommen sind die Dateien, die einem KI-Client sagen, welche Programme er startet.
 - **„Abgelehnt“ ist ein Musterfilter, keine Sandbox.** Pfade werden so gelesen, wie sie geschrieben sind: `Remove-Item C:\projects\build -Recurse -Force` wird abgelehnt, derselbe Befehl mit `.\build` nicht. Die Systemordner-Regel gilt nur für die Datei-Tools, und manche Regeln schauen nicht in `cmd /c …` oder `powershell -Command …` hinein.
 - **Passwortfelder:** Tastenkombinationen und Einfügen in ein fokussiertes Passwortfeld werden nicht geprüft.
 - **Der Standard-Tunnelmodus ist `auto`.** Wird das Programm eigenständig statt über stdio gestartet, auch per Doppelklick, kann es einen OAuth-geschützten Endpunkt für deinen PC ins Internet stellen; mit `--tunnel none` bleibt es lokal.

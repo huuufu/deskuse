@@ -28,7 +28,7 @@
 
 <p align="center">
   <img src="assets/readme/demo.webp" width="830" alt="Animation. A pointer with an amber light flies to a search field and types, exports the two invoices that are found, lets go when the person moves the mouse, goes on after Resume, and points at one of the invoices.">
-  <br><sub><b>What you see while the AI works.</b> It finds the field, types, exports the result, lets go the moment you touch the mouse, and goes on when you say so. Drawn by the overlay code of DeskUse; the application is a sample.</sub>
+  <br><sub><b>What you see while the AI works.</b> It finds the field, types, exports the result, lets go the moment you touch the mouse, and goes on when you press Resume, or ten seconds after your last input. Drawn by the overlay code of DeskUse; the application is a sample.</sub>
 </p>
 
 <p align="center">
@@ -162,7 +162,7 @@ These are the defaults ([full table][docs-defaults]).
 **Know these limits before you install**
 
 - **Approval prompts are off by default.** With `--strict-approvals` a Windows dialog asks before high-risk actions, and so does the Console when the server runs on its own.
-- **Strict approvals never cover file writes or ordinary shell commands.** Writing a script and then running it never asks about its contents.
+- **Strict approvals do not cover file writes or ordinary shell commands.** Writing a script and then running it never asks about its contents. The exception are the files that tell an AI client which programs to start.
 - **"Denied" is a pattern filter, not a sandbox.** Paths are read as written: `Remove-Item C:\projects\build -Recurse -Force` is denied, the same command with `.\build` is not. The system-folder rule covers the file tools only, and some rules do not look inside `cmd /c …` or `powershell -Command …`.
 - **Password fields:** hotkeys and pasting into a focused one are not checked.
 - **The tunnel default is `auto`.** Started on its own instead of over stdio, even by a double-click, the program can put an OAuth-protected endpoint for your PC on the internet; `--tunnel none` keeps it local.

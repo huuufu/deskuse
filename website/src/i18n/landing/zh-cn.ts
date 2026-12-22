@@ -114,7 +114,7 @@ export default ({ name, binary, license }: LandingContext): Landing => ({
 		points: [
 			{ title: '叫停', body: '按 Ctrl+Alt+F12，或使用控制台、托盘里的停止控件。一切都会停下，直到你让它恢复。' },
 			{ title: '接管', body: 'AI 正在操作时，你动一下鼠标或键盘，它就会让出控制权。等你空闲满 10 秒，或者你按下“恢复”，它再继续。' },
-			{ title: '了解限制', body: '审批需要你手动开启，要求服务器以 HTTP 模式运行，而且只覆盖高风险清单。拒绝规则匹配的是文本模式，不是沙箱：系统文件夹规则只管文件工具，不管 Shell 命令；有些规则不会检查 `cmd /c` 或 `powershell -Command` 里面的命令。在拥有焦点的密码框里按快捷键或粘贴，不会被检查。屏幕上能看到的内容，都会以图片形式发给 AI 客户端。' },
+			{ title: '了解限制', body: '审批需要你手动开启，而且只覆盖高风险清单。拒绝规则匹配的是文本模式，不是沙箱：系统文件夹规则只管文件工具，不管 Shell 命令；有些规则不会检查 `cmd /c` 或 `powershell -Command` 里面的命令。在拥有焦点的密码框里按快捷键或粘贴，不会被检查。屏幕上能看到的内容，都会以图片形式发给 AI 客户端。' },
 		],
 		links: [
 			{ label: '安全模型', href: 'concepts/security-model/' },

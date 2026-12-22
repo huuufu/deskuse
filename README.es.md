@@ -32,7 +32,7 @@
 
 <p align="center">
   <img src="assets/readme/demo.webp" width="830" alt="Animación. Un puntero con una luz ámbar vuela a un campo de búsqueda y escribe, exporta las dos facturas encontradas, suelta el control cuando la persona mueve el mouse, sigue después de Resume y señala una de las facturas.">
-  <br><sub><b>Lo que ves mientras la IA trabaja.</b> Encuentra el campo, escribe, exporta el resultado, suelta el control en cuanto tocas el mouse y sigue cuando pulsas <b>Resume</b>. Dibujado con el código de la superposición de DeskUse; la aplicación es de muestra.</sub>
+  <br><sub><b>Lo que ves mientras la IA trabaja.</b> Encuentra el campo, escribe, exporta el resultado, suelta el control en cuanto tocas el mouse y sigue cuando pulsas <b>Resume</b> o diez segundos después de tu última acción. Dibujado con el código de la superposición de DeskUse; la aplicación es de muestra.</sub>
 </p>
 
 <p align="center">
@@ -166,7 +166,7 @@ Estos son los valores predeterminados ([tabla completa][docs-defaults]).
 **Conoce estos límites antes de instalarlo**
 
 - **Los avisos de aprobación están desactivados de forma predeterminada.** Con `--strict-approvals`, un cuadro de diálogo de Windows pregunta antes de las acciones de alto riesgo, y también lo hace la Consola cuando el servidor se ejecuta de forma independiente.
-- **Las aprobaciones estrictas nunca cubren las escrituras de archivos ni los comandos de shell normales.** Escribir un script y luego ejecutarlo nunca pide confirmación sobre su contenido.
+- **Las aprobaciones estrictas no cubren las escrituras de archivos ni los comandos de shell normales.** Escribir un script y luego ejecutarlo nunca pide confirmación sobre su contenido. La excepción son los archivos que le dicen a un cliente de IA qué programas iniciar.
 - **«Denegado» es un filtro de patrones, no un sandbox.** Las rutas se leen tal como están escritas: `Remove-Item C:\projects\build -Recurse -Force` se deniega, y el mismo comando con `.\build`, no. La regla de las carpetas del sistema solo cubre las herramientas de archivos, y algunas reglas no miran dentro de `cmd /c …` ni de `powershell -Command …`.
 - **Campos de contraseña:** los atajos de teclado y el pegado en un campo de contraseña con el foco no se comprueban.
 - **El modo de túnel predeterminado es `auto`.** Si el programa se inicia de forma independiente, y no por stdio, aunque sea con un doble clic, puede publicar en internet un endpoint de tu PC protegido con OAuth; `--tunnel none` lo mantiene en local.

@@ -208,7 +208,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 - `.vbs` 和 `.bat` 启动器以及开机自启动都不会传 `--strict-approvals`；请改为在 `config.json` 中设置 `"autonomous_mode": false` 并重启。
 - `doctor` 显示的是 `config.json` 中的值，而不是传给正在运行的服务器的参数。
-- 只有高风险（L3）操作才会询问。文件写入、Excel 和 Word 写入工具，以及不匹配任何风险模式的 Shell 命令，都从不询问。
+- 只有高风险（L3）操作才会询问。文件写入、Excel 和 Word 写入工具，以及不匹配任何风险模式的 Shell 命令，都从不询问，除非它们会改变 AI 客户端启动的程序。
 - 如果你在控制台中选择了 **10 分钟内允许同类操作**，那么在这个临时许可到期之前，或者在紧急停止、暂停或控制台**审批**视图中的**重新询问**结束它之前，同类操作都会直接执行，不再提示。
 
 **详见**：[哪些操作仍然无需确认直接执行](../guides/strict-approvals.md#what-still-runs-without-asking)。
