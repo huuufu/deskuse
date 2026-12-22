@@ -52,16 +52,16 @@ It removes the native messaging host registration and the extension folder, and 
 | Action | What it does |
 | --- | --- |
 | `chrome_tabs` | List the tabs of the DeskUse group. |
-| `chrome_open` | Open a tab in the group, in the background, and wait for it to load. |
-| `chrome_navigate` | Load a URL, or go back, forward or reload. |
+| `chrome_open` | Open a tab in the group, in the background, and wait for it to load. With `wait` set to `interactive` it returns when the page can be read and used, while pictures and frames still load. |
+| `chrome_navigate` | Load a URL, or go back, forward or reload. `wait` works as for `chrome_open`. |
 | `chrome_close` | Close a DeskUse tab. |
 | `chrome_screenshot` | Screenshot of the tab's visible area. Password fields are blacked out, and so are embedded frames that show a refused page or that DeskUse could not look into; the result says what is hidden. |
 | `chrome_read_page` | The page as a list of elements with references such as `[e12] button "Send"`. |
 | `chrome_find` | Elements whose label, text or placeholder contains given words. |
 | `chrome_get_text` | The main text of the page. |
-| `chrome_click` | Click an element (reference) or a point of the screenshot. |
+| `chrome_click` | Click an element (reference) or a point of the screenshot. The answer names what covers the element, if something does. |
 | `chrome_type`, `chrome_key` | Type text, press keys and shortcuts. A password field gets neither; while one has the focus, only Tab, Shift+Tab and Escape are pressed. |
-| `chrome_scroll` | Scroll the page or an element. |
+| `chrome_scroll` | Scroll the page or an element. The answer says whether anything moved. |
 | `chrome_form_input` | Set an input, a select or a checkbox. |
 | `chrome_upload` | Choose local files for a file input, without a file dialog. Offered only while the file tools are on (`system_tools.enable_filesystem`). |
 | `chrome_javascript` | Run JavaScript in the page and return the result. Off unless you turn it on; see [JavaScript is off by default](#javascript-is-off-by-default). |
@@ -70,12 +70,16 @@ It removes the native messaging host registration and the extension folder, and 
 
 Clicks and keys reach the page as real input through Chrome's debugger. While the debugger is attached, Chrome shows the bar "DeskUse Browser Bridge started debugging this browser". DeskUse detaches 20 seconds after its last action, and the bar goes away.
 
-When a page opens a dialog while text is being typed, the rest of that call (for example the Enter after the text) is dropped, and the result reports the dialog.
+A click goes to the element DeskUse checked, where that element is at that moment, and so do text and keys. If the page has put another element in its place, or given it another text, nothing is pressed and the AI is told to look again.
+
+When a page opens a dialog while text is being typed, the rest of that call (for example the Enter after the text) is dropped, and the result reports the dialog. A tab that a page opens is named in the answer to the click that opened it, or, if it takes longer, in the next answer about the same tab.
+
+With `return_screenshot`, a click, text or a key waits before the picture is taken: until the page has stopped changing, at most 0.4 seconds, or until the page it leads to can be read, at most 3 seconds.
 
 ## Stay in control
 
-- **Only the DeskUse group.** Drag a tab into the group to let the AI use it; drag it out to take it back. A tab that a DeskUse tab opens (a link with `target=_blank`) joins the group and is put behind your tab again.
-- **Stop.** Click **Cancel** on Chrome's debugging bar, or **Stop** in the extension's popup. Nothing is done in Chrome until you press **Resume** in the popup. DeskUse's emergency stop and **Pause AI** also stop the Chrome actions and detach the debugger.
+- **Only the DeskUse group.** Drag a tab into the group to let the AI use it; drag it out to take it back: DeskUse lets go of it at once, also in the middle of an action. A tab that a DeskUse tab opens (a link with `target=_blank`) joins the group and is put behind your tab again.
+- **Stop.** Click **Cancel** on Chrome's debugging bar, or **Stop** in the extension's popup. Nothing is done in Chrome until you press **Resume** in the popup. DeskUse's emergency stop and **Pause AI** also stop the Chrome actions and detach the debugger. Each of these also ends an action that is already running.
 - **Pages the AI may not use.** DeskUse's own console and sign-in pages, banking, payment and crypto-exchange sites (`system_tools.chrome_blocked_sites` in `config.json`: `paypal.com` covers that host and its subdomains, `*bank*` any host that contains "bank"; edit the list to change it), and tabs whose title marks them as sensitive (the `sensitive_window_title_patterns` of the policy) are refused. AI chat pages (Gemini, AI Studio, Claude, ChatGPT, Copilot) can be read but not operated, so the AI cannot answer its own approval prompts there.
 - **Embedded frames.** A page can embed a frame from another site (a payment form, a sign-in box). The rules above apply to such a frame as well: before a click or a key, DeskUse finds the frames at the click point or around the keyboard focus, refuses when one of them shows a page the AI may not use, and the extension refuses to act if the point or the focus is in other frames by the time it acts. Where DeskUse cannot look into a frame, it does not type or press keys there (except Tab, Shift+Tab and Escape), and a click there asks first with strict approvals.
 - **Policy.** Opening a URL is rated like `browser_navigate`. Clicks, typing and keys are rated like the desktop actions, by the element's name: with strict approvals, a "Send" or "Delete" button asks first. Password fields get no text and no keys. With strict approvals, `chrome_upload` and `chrome_javascript` ask every time, with the files or the script in the prompt and without "allow similar". A file the AI may not read cannot be uploaded.
@@ -103,7 +107,7 @@ The extension sends nothing to the DeskUse project or to any other server: it ha
 
 ## Limits
 
-- A tab that Chrome does not draw (behind another tab or window) gets about one new frame a second, so a screenshot of it takes up to a second or so. If such a tab shows frames from other sites, DeskUse captures it twice and returns the second picture: in the first one those frames can still look as they did before the last input. A minimized window is not drawn at all: screenshots fail there, while reading and clicking still work.
+- Chrome draws a tab behind another tab or window only now and then. DeskUse makes it draw for a screenshot, which still takes longer than one of a tab in front. If such a tab shows frames from other sites, DeskUse captures it twice and returns the second picture: in the first one those frames can still look as they did before the last input. A minimized window is not drawn at all: screenshots fail there, while reading and clicking still work.
 - A page that opens a popup window (`window.open` with a size) shows it on the screen. DeskUse gives the keyboard focus back, but the popup stays visible, and the AI cannot work in popup windows, only in tabs of the DeskUse group.
 - By default DeskUse does not ask before high-risk actions, in Chrome either: a click on "Pay", an upload, or `chrome_javascript` once you turned it on runs at once. See [strict approvals](./strict-approvals.md).
 - `chrome_read_page`, `chrome_find` and `chrome_get_text` do not read frames from other sites, and element references, `chrome_form_input` and `chrome_upload` do not reach into them. The AI works in such frames with a screenshot and x/y. A frame that DeskUse cannot look into (rotated or scaled, still loading, nested more than four deep) is blacked out in screenshots when it shows a web page.
