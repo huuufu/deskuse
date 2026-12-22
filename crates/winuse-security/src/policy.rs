@@ -1240,7 +1240,8 @@ impl PolicyEngine {
     /// A shell command that starts this program again as a server or as a guest agent
     /// (`serve`, `guest-agent`, or no subcommand at all, which serves too), or runs one of its
     /// Chrome bridge commands (`chrome-install`, `chrome-uninstall`, `chrome-status`, or the
-    /// native messaging host form `chrome-extension://<id>/`).
+    /// native messaging host form `chrome-extension://<id>/`), or changes the AI clients on this
+    /// PC (`connect`).
     ///
     /// A second copy started by the model is a server without this one's approvals, stop
     /// state and window checks, or an agent that sends input for whoever holds its token.
@@ -1263,14 +1264,11 @@ impl PolicyEngine {
             .iter()
             .filter_map(|text| text_runs_own_program(text, own.as_ref(), 0))
             .collect();
-        // An obfuscated bridge command (`chrome-ins`tall`) reads as an unknown subcommand, which
+        // An obfuscated command (`chrome-ins`tall`) reads as an unknown subcommand, which
         // serves, until the backtick is removed: the specific reading names the rule.
-        let run = if runs.contains(&OwnProgramRun::ChromeBridge) {
-            Some(OwnProgramRun::ChromeBridge)
-        } else {
-            runs.first().copied()
-        };
-        run.map(own_program_run_denied)
+        let specific = runs.iter().find(|run| **run != OwnProgramRun::Server);
+        let run = specific.or(runs.first());
+        run.copied().map(own_program_run_denied)
     }
 
     /// `launch_app` with this program as the target (or behind a shell or launcher target).
@@ -1764,6 +1762,11 @@ const NON_SERVING_FIRST_WORDS: &[&str] = &[
 /// `chrome-install` also switches the chrome_* tools on in `config.json`.
 const CHROME_BRIDGE_SUBCOMMANDS: &[&str] = &["chrome-install", "chrome-uninstall", "chrome-status"];
 
+/// Changes what the AI clients on this PC start. That is for the person to decide: with
+/// `--config` it would give every client a DeskUse with a configuration of the AI's own, and
+/// with `--remove` it takes DeskUse out of them.
+const CONNECT_SUBCOMMAND: &str = "connect";
+
 /// The first argument Chrome passes when it starts this program as the extension's native
 /// messaging host (`chrome-extension://<id>/`), compared lower-case.
 const NATIVE_HOST_ORIGIN_PREFIX: &str = "chrome-extension:";
@@ -1776,6 +1779,8 @@ enum OwnProgramRun {
     Server,
     /// A Chrome bridge command, or the native messaging host form.
     ChromeBridge,
+    /// Change the AI clients on this PC: `connect`.
+    Connect,
 }
 
 fn own_program_run_denied(run: OwnProgramRun) -> PolicyDecision {
@@ -1787,6 +1792,10 @@ fn own_program_run_denied(run: OwnProgramRun) -> PolicyDecision {
         OwnProgramRun::ChromeBridge => PolicyDecision::deny(
             "own_chrome_bridge_command_blocked",
             "Running DeskUse's Chrome bridge commands (`chrome-install`, `chrome-uninstall`, `chrome-status`) or starting its Chrome native messaging host (this program with a `chrome-extension://` argument) from the shell or launch tools is forbidden: the person sets up the Chrome extension, not the AI.",
+        ),
+        OwnProgramRun::Connect => PolicyDecision::deny(
+            "own_connect_command_blocked",
+            "Running `deskuse connect` from the shell or launch tools is forbidden: it changes what the AI clients on this PC start, and the person decides that, not the AI.",
         ),
     }
 }
@@ -2072,17 +2081,19 @@ fn token_is_own_executable(token: &str, own: Option<&OwnExecutable>) -> bool {
         })
 }
 
-/// Given the words that follow this program in a command, does the program start serving or
-/// run a Chrome bridge command?
+/// Given the words that follow this program in a command, does the program start serving, run
+/// a Chrome bridge command or change the AI clients?
 ///
 /// The program's own command line is `[--config <file>] [--lang <tag>] [subcommand] ...`,
 /// and without a subcommand it serves; Chrome starts it as the native messaging host with
 /// the extension's origin (`chrome-extension://<id>/`) as the first word. The words of a
 /// launcher (`Start-Process` parameters, a redirection) are not in that form; then any
-/// serving subcommand among them counts, then any bridge command or origin, and then the
-/// absence of every word that would make the program do something else. `help
-/// chrome-install` prints help and is left alone; `chrome-install --help` is refused like
-/// `chrome-install`, since the rule reads the subcommand, not the flags after it.
+/// serving subcommand among them counts, then any bridge command or origin, then `connect`,
+/// and then the absence of every word that would make the program do something else. The same
+/// holds behind an option: its value can have several words when it is quoted, so the word
+/// that follows need not be the subcommand. `help chrome-install` prints help and is left
+/// alone; `chrome-install --help` is refused like `chrome-install`, since the rule reads the
+/// subcommand, not the flags after it.
 fn own_executable_words_run(words: &[ShellToken]) -> Option<OwnProgramRun> {
     let flat: Vec<String> = words
         .iter()
@@ -2116,14 +2127,17 @@ fn own_executable_words_run(words: &[ShellToken]) -> Option<OwnProgramRun> {
     let is_bridge = |w: &String| {
         CHROME_BRIDGE_SUBCOMMANDS.contains(&w.as_str()) || w.starts_with(NATIVE_HOST_ORIGIN_PREFIX)
     };
+    let is_connect = |w: &String| w == CONNECT_SUBCOMMAND;
     let is_other = |w: &String| NON_SERVING_FIRST_WORDS.contains(&w.as_str());
     match flat.get(idx) {
         None => Some(OwnProgramRun::Server),
         Some(first) if is_serving(first) => Some(OwnProgramRun::Server),
         Some(first) if is_bridge(first) => Some(OwnProgramRun::ChromeBridge),
-        Some(first) if is_other(first) => None,
+        Some(first) if is_connect(first) => Some(OwnProgramRun::Connect),
+        Some(first) if idx == 0 && is_other(first) => None,
         Some(_) if flat.iter().any(is_serving) => Some(OwnProgramRun::Server),
         Some(_) if flat.iter().any(is_bridge) => Some(OwnProgramRun::ChromeBridge),
+        Some(_) if flat.iter().any(is_connect) => Some(OwnProgramRun::Connect),
         Some(_) => (!flat.iter().any(is_other)).then_some(OwnProgramRun::Server),
     }
 }
@@ -6039,6 +6053,90 @@ pii_regex_rules:
         }
 
         let _ = fs::remove_dir_all(&exe_dir);
+    }
+
+    /// `deskuse connect` changes what every AI client on this PC starts, with `--config` even
+    /// with a configuration that the AI has written. No word in front of it or behind it, and
+    /// no wrapper, makes it something else.
+    #[test]
+    fn connecting_ai_clients_is_refused_from_shell_and_launch_whatever_stands_around_it() {
+        const RULE: &str = "own_connect_command_blocked";
+        let shell = |cmd: &str| PolicyEngine::from_default().evaluate_shell_command(cmd);
+        for cmd in [
+            "deskuse connect",
+            "deskuse.exe connect --all",
+            r#"& "C:\Tools\deskuse.exe" Connect cursor codex"#,
+            // With a word that names another subcommand.
+            "deskuse.exe connect --config tools --all",
+            "deskuse.exe connect --all --lang help",
+            "deskuse.exe connect --all > help",
+            "deskuse.exe connect --remove --all --lang doctor",
+            "deskuse.exe connect --help",
+            // With options in front, whose value may have several words.
+            r"deskuse.exe --config D:\other\config.json connect --all",
+            r#"deskuse.exe --config "C:\my doctor\c.json" connect --all"#,
+            r#"deskuse.exe --config "D:\x help" connect --all"#,
+            r#"deskuse.exe --lang "en tools" connect --all"#,
+            r#"deskuse.exe --config="D:\x help" connect --all"#,
+            // Wrapped.
+            "cmd /c deskuse.exe connect --all",
+            r#"cmd /c "deskuse.exe connect --config tools --all""#,
+            r#"cmd.exe /d /c start "" /b deskuse.exe connect --all --lang help"#,
+            r#"powershell -NoProfile -Command "& 'C:\Tools\deskuse.exe' connect --all""#,
+            r#"Invoke-Expression "deskuse connect --remove --all""#,
+            "Start-Process deskuse.exe -ArgumentList connect,--all,--lang,help -Wait",
+            "Start-Process -FilePath deskuse.exe -ArgumentList 'connect --config tools --all'",
+            "if ($true) { deskuse.exe connect --all }",
+            "Write-Output setup; deskuse.exe connect --all",
+            // Obfuscated the ways the other rules already undo.
+            "deskuse.exe conn`ect --all",
+            "cmd /c deskuse.exe con^nect --all --lang help",
+            r#"deskuse.exe con"nec"t --all --lang help"#,
+        ] {
+            let d = shell(cmd);
+            assert_eq!(d.action, PolicyAction::Deny, "must be denied: {cmd}");
+            assert_eq!(d.rule, RULE, "{cmd}");
+        }
+        let launch = |target: &str, args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            PolicyEngine::from_default().evaluate_launch_app_with_args(target, &args)
+        };
+        for (target, args) in [
+            ("deskuse.exe", vec!["connect", "--all"]),
+            ("deskuse.exe", vec!["connect", "--config", "tools", "--all"]),
+            ("deskuse", vec!["--config", "x help", "connect", "--all"]),
+            ("cmd.exe", vec!["/c", "deskuse.exe connect --all"]),
+        ] {
+            let d = launch(target, &args);
+            assert_eq!(d.action, PolicyAction::Deny, "launch {target} {args:?}");
+            assert_eq!(d.rule, RULE, "launch {target} {args:?}");
+        }
+
+        // The options do not hide the other subcommands either.
+        for (cmd, rule) in [
+            (
+                r#"deskuse.exe --config "D:\x help" serve"#,
+                "own_server_start_blocked",
+            ),
+            (
+                r#"deskuse.exe --config "D:\x help" chrome-install"#,
+                "own_chrome_bridge_command_blocked",
+            ),
+        ] {
+            assert_eq!(shell(cmd).rule, rule, "{cmd}");
+        }
+
+        for cmd in [
+            "deskuse.exe help connect",
+            r"deskuse.exe --config D:\x\config.json doctor",
+            "echo deskuse.exe connect --all",
+            r#"rg "deskuse connect" docs"#,
+            r#"git commit -m "docs: explain deskuse connect --all""#,
+            "npm run connect",
+            r"notepad C:\notes\connect.txt",
+        ] {
+            assert_eq!(shell(cmd).action, PolicyAction::Allow, "{cmd}");
+        }
     }
 
     /// An invalid pattern in the policy file is logged and dropped when the policy is
