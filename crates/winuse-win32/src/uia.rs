@@ -100,6 +100,8 @@ use windows::Win32::UI::Accessibility::{
     UIA_MenuItemControlTypeId, UIA_ScrollPatternId, UIA_ScrollPatternNoScroll,
     UIA_SelectionItemPatternId, UIA_TextPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
 };
+#[cfg(windows)]
+use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
 
 #[derive(Debug, Clone)]
 pub struct UiaCollectRequest {
@@ -796,15 +798,24 @@ impl IsolatedPasswordQuery {
 #[cfg(windows)]
 const ACTION_LIMIT: Duration = Duration::from_secs(20);
 
+/// When two threads of a program ask UI Automation their first question at the same moment, one
+/// of them gets an error at once. The first picture of a new server had no controls then.
+static FIRST_QUESTION: Mutex<()> = Mutex::new(());
+
 #[cfg(windows)]
 fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let alone = FIRST_QUESTION.lock();
         // The newer object can limit how long an answer takes; Windows 7 has only the older.
         let automation: Option<IUIAutomation> =
             CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)
                 .or_else(|_| CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER))
                 .ok();
+        if let Some(uia) = &automation {
+            let _ = uia.ElementFromHandle(GetDesktopWindow());
+        }
+        drop(alone);
         let questions = automation
             .as_ref()
             .and_then(|uia| collect::Questions::new(uia).ok());
