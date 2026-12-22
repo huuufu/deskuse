@@ -44,3 +44,8 @@ workarounds = [
     "ring",
     "rustls",
 ]
+
+# Contains the integer transform of libjpeg, which has a license of its own. The same exception
+# is in deny.toml, and THIRD_PARTY_NOTICES.md has the sentence that the license asks for.
+[jpeg-encoder]
+accepted = ["MIT", "Apache-2.0", "IJG"]

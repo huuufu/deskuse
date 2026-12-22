@@ -31,13 +31,16 @@ Files in this folder
 First run
 ---------
 
-Local AI client (Claude Code, Cursor, Codex and others):
-  1. Optional check, changes nothing:  C:\Tools\deskuse\deskuse.exe doctor
-  2. Add an MCP server entry to your client that runs
-         C:\Tools\deskuse\deskuse.exe serve --stdio
-     The client starts and stops the server. In this mode there is no HTTP server, no
-     tunnel, no tray icon and no Console. Per-client snippets: see the quick start
-     (link below).
+AI client on this PC (Claude Code, Claude Desktop, Cursor, Codex, VS Code and others),
+in PowerShell:
+      cd C:\Tools\deskuse
+      .\deskuse.exe connect               lists the AI clients on this PC
+      .\deskuse.exe connect claude-code   adds DeskUse to one of them
+  Then start the client again. It starts and stops the server by itself. In this mode
+  there is no HTTP server, no tunnel, no tray icon and no Console.
+  For a client that connect does not know, add an MCP server entry that runs
+      C:\Tools\deskuse\deskuse.exe serve --stdio
+  If something does not work, "deskuse.exe doctor" reports on this PC and changes nothing.
 
 Double-click deskuse.exe or start-deskuse.bat:
   This starts the HTTP server on 127.0.0.1:18765 with a tray icon and opens the Console
@@ -64,9 +67,9 @@ What the AI client may do by default
   account. High-risk actions, such as clicking a "Delete" button or running
   Remove-Item, also run without asking.
 - --strict-approvals adds a prompt for the high-risk list only. File writes and shell
-  commands that match no high-risk pattern still run without asking. Prompts can be
-  answered in HTTP mode only; in stdio mode they time out after 60 seconds and the
-  action is denied.
+  commands that match no high-risk pattern still run without asking. The question comes
+  as a dialog of Windows, and also in the Console when you have started the server
+  yourself. Without an answer the action is denied after 60 seconds.
 - A short list of destructive actions is always denied (formatting a drive, diskpart,
   deleting shadow copies, writing under C:\Windows or C:\Program Files with the file
   tools, touching the server's own settings and secrets). It is a text-pattern filter,
@@ -87,22 +90,28 @@ What the AI client may do by default
 How to stop it
 --------------
 
-- Emergency stop: Ctrl+Alt+F12 (or Ctrl+Alt+Pause) from any window, or "Emergency stop"
-  in the Console or the tray menu. Every tool except a status check is refused; the
-  shell sessions and tracked programs the AI started are ended; "Allow similar for
-  10 min" grants end, and waiting approval requests are denied. Choose "Resume AI
-  control" in the Console or tray to continue; there is no hotkey to resume.
-- To work yourself without the AI acting or watching, choose "Pause AI" in the Console
-  or tray menu (human takeover). It ends grants and denies waiting requests the same
-  way.
-- If you use the mouse or keyboard while the AI is clicking or typing, the AI pauses
-  until you choose "Resume AI control" (human yield).
-- stdio mode has no Console and no tray: after an emergency stop, or after you used the
-  mouse or keyboard during an AI action, restart your AI client so it starts the server
-  again. If a tray copy is already running, the hotkey belongs to that copy and stops
-  it, not the one your client started.
-- If another program owns the hotkey, only the Console and tray work. Try the hotkey
-  once after you install.
+- Emergency stop: Ctrl+Alt+F12 (or Ctrl+Alt+Pause) from any window, or "Stop" in the
+  Console, or "Emergency stop" in the tray menu. It stops every DeskUse on this desktop,
+  whichever app started it. Every tool except a status check is refused; the shell
+  sessions and tracked programs the AI started are ended; "Allow similar for 10 minutes"
+  grants end, and waiting approval requests are denied. To continue, choose "Resume" in
+  the status pill at the top of the screen, in the Console or in the tray; there is no
+  hotkey to resume.
+- If you use the mouse or keyboard while the AI is clicking or typing, the AI lets go and
+  you are in control. After ten seconds without your input, which the pill counts down, the
+  AI goes on BY ITSELF. If you interrupt it again within the next 30 seconds, it waits until
+  you choose "Resume". To make it wait every time, set "resume_after_idle_sec" to 0 in the
+  "control_guard" section of config.json (or in the Settings of the Console).
+- When the AI works in the background, in a window behind yours, your input does not pause
+  it. Use the emergency stop.
+- To work yourself without the AI acting or watching, choose "Pause" in the Console or
+  "Pause AI" in the tray menu (human takeover). It lasts until you resume, ends grants and
+  denies waiting requests. To let the AI look but change nothing, choose "Look, but do not
+  touch".
+- A server that an AI client has started has no Console and no tray. The pill has "Resume"
+  and "Stop" while you are in control, and the hotkey works there, too.
+- If another program owns the hotkey, it works only while the AI is at work and for a
+  minute after. Try the hotkey once after you install.
 - To quit the HTTP server: "Exit DeskUse" in the tray menu, or Ctrl+C in its
   terminal window.
 
@@ -140,6 +149,7 @@ License
 
 MIT License (LICENSE.txt). Third-party components keep their own licenses
 (THIRD-PARTY-LICENSES-*.txt).
+This software is based in part on the work of the Independent JPEG Group.
 
 DeskUse is an independent open-source project. It is not affiliated with,
 endorsed by or sponsored by Google.

@@ -29,12 +29,16 @@ Shell、文件、Office 文档和 Chrome。它是原生 Windows 程序，没有�
 第一次运行
 ----------
 
-本地 AI 客户端（Claude Code、Cursor、Codex 等）：
-  1. 可选的检查，不会做任何改动：C:\Tools\deskuse\deskuse.exe doctor
-  2. 在客户端的 MCP 配置中添加一项，让它运行
-         C:\Tools\deskuse\deskuse.exe serve --stdio
-     服务器由客户端启动和关闭。这种模式下没有 HTTP 服务器、没有隧道，也没有托盘图标和
-     控制台。各客户端的配置写法见下方“快速开始”链接。
+这台电脑上的 AI 客户端（Claude Code、Claude Desktop、Cursor、Codex、VS Code 等），
+在 PowerShell 中运行：
+      cd C:\Tools\deskuse
+      .\deskuse.exe connect               列出这台电脑上的 AI 客户端
+      .\deskuse.exe connect claude-code   把 DeskUse 添加到其中一个
+  然后重新启动该客户端。服务器由客户端启动和关闭。这种模式下没有 HTTP 服务器、没有隧道，
+  也没有托盘图标和控制台。
+  如果 connect 不支持你的客户端，请在它的 MCP 配置中添加一项，让它运行
+      C:\Tools\deskuse\deskuse.exe serve --stdio
+  遇到问题时，可以运行 deskuse.exe doctor：它会报告这台电脑的情况，不会做任何改动。
 
 双击 deskuse.exe 或 start-deskuse.bat：
   会在 127.0.0.1:18765 启动 HTTP 服务器，显示托盘图标，并在浏览器中打开控制台（一个本地
@@ -56,8 +60,8 @@ Shell、文件、Office 文档和 Chrome。它是原生 Windows 程序，没有�
   权限与你的 Windows 账户相同。高风险操作（例如点击“删除”按钮或运行 Remove-Item）
   同样无需确认直接执行。
 - --strict-approvals 只为高风险列表加上审批提示。写文件，以及不匹配任何高风险模式的
-  Shell 命令，仍然无需确认直接执行。审批提示只有在 HTTP 模式下才能回应；在 stdio 模式下
-  会等待 60 秒后超时，操作被拒绝。
+  Shell 命令，仍然无需确认直接执行。询问会以 Windows 对话框的形式弹出；如果服务器是你自己
+  启动的，也会出现在控制台里。60 秒内没有回应，操作就会被拒绝。
 - 一小组破坏性操作始终拒绝（格式化磁盘、diskpart、删除卷影副本、用文件工具写入
   C:\Windows 或 C:\Program Files、改动服务器自己的配置和密钥）。这是基于文本模式的
   过滤，不是沙箱。
@@ -74,18 +78,23 @@ Shell、文件、Office 文档和 Chrome。它是原生 Windows 程序，没有�
 如何让它停下
 ------------
 
-- 紧急停止：在任意窗口按 Ctrl+Alt+F12（或 Ctrl+Alt+Pause），或在控制台、托盘菜单中选择
-  “紧急停止”。之后除状态查询外的所有工具都会被拒绝，AI 启动的 Shell 会话和被跟踪的程序
-  会被结束，10 分钟的临时许可随之失效，等待中的审批请求被拒绝。要继续，请在控制台或托盘
-  中选择“恢复 AI 控制”；没有用于恢复的快捷键。
-- 想自己操作、不让 AI 动作或观看时，在控制台或托盘菜单中选择“暂停 AI”（人工接管）。
-  它同样会让临时许可失效，并拒绝等待中的审批请求。
-- AI 正在点击或输入时，只要你动了鼠标或键盘，AI 就会暂停，直到你选择“恢复 AI 控制”
-  （人工让位）。
-- stdio 模式没有控制台和托盘：紧急停止之后，或在 AI 操作期间你动了鼠标或键盘之后，请重启
-  AI 客户端，让它重新启动服务器。如果托盘中已经有一个副本在运行，快捷键归那个副本所有，
-  按下后停下的是托盘里的副本，而不是客户端启动的那个。
-- 如果快捷键被其他程序占用，就只能用控制台和托盘。安装后请先试一次快捷键。
+- 紧急停止：在任意窗口按 Ctrl+Alt+F12（或 Ctrl+Alt+Pause），或在控制台选择“停止”，或在
+  托盘菜单中选择“紧急停止”。它会停下这个桌面上的所有 DeskUse，不管是哪个应用启动的。之后
+  除状态查询外的所有工具都会被拒绝，AI 启动的 Shell 会话和被跟踪的程序会被结束，10 分钟的
+  临时许可随之失效，等待中的审批请求被拒绝。要继续，请在屏幕顶部的状态条、控制台或托盘中
+  选择恢复；没有用于恢复的快捷键。
+- AI 正在点击或输入时，只要你动了鼠标或键盘，AI 就会松手，由你来控制。你停手 10 秒后
+  （状态条会显示倒计时），AI 会自动继续。如果它继续之后 30 秒内你再次打断，它就会一直等到
+  你选择恢复。如果希望它每次都等你，请把 config.json 中 control_guard 里的
+  resume_after_idle_sec 设为 0（也可以在控制台的设置里改）。
+- AI 在后台操作（使用你窗口后面的窗口）时，你动鼠标键盘不会让它暂停，请用紧急停止。
+- 想自己操作、不让 AI 动作或观看时，在控制台选择“暂停”，或在托盘菜单中选择“暂停 AI”
+  （人工接管）。它会一直持续到你恢复为止，并让临时许可失效、拒绝等待中的审批请求。
+  如果只想让 AI 看、不让它改动任何东西，请选择“只看不动”。
+- 由 AI 客户端启动的服务器没有控制台和托盘。由你控制时，状态条上有恢复和停止按钮；
+  快捷键同样有效。
+- 如果快捷键被其他程序占用，它只在 AI 工作期间以及之后的一分钟内有效。安装后请先试一次
+  快捷键。
 - 退出 HTTP 服务器：在托盘菜单中选择“退出 DeskUse”，或在它的命令行窗口中按 Ctrl+C。
 
 
@@ -119,5 +128,7 @@ deskuse.exe 和 deskuse-tsfunnel.exe 没有做代码签名，Windows SmartScreen
 ------
 
 MIT 许可证（LICENSE.txt）。第三方组件沿用各自的许可证（THIRD-PARTY-LICENSES-*.txt）。
+本软件的一部分基于 Independent JPEG Group 的成果：
+This software is based in part on the work of the Independent JPEG Group.
 
 DeskUse 是独立的开源项目，与 Google 无关联，非官方项目，也未获得 Google 的认可或赞助。

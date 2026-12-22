@@ -35,8 +35,9 @@ package caches. It is not legal advice.
 
 **Rust crates.** Almost all crates are under MIT, Apache-2.0 or a choice of
 the two. Other licenses present: Unicode-3.0 (ICU data crates), Unlicense,
-ISC, Zlib, BSD-2-Clause, BSD-3-Clause, BSL-1.0, 0BSD, CC0-1.0, MIT-0 and
-CDLA-Permissive-2.0 (`webpki-roots`). No GPL, LGPL or AGPL license was found.
+ISC, Zlib, BSD-2-Clause, BSD-3-Clause, BSL-1.0, 0BSD, CC0-1.0, MIT-0,
+CDLA-Permissive-2.0 (`webpki-roots`) and IJG (`jpeg-encoder`, for a part that
+comes from libjpeg). No GPL, LGPL or AGPL license was found.
 Some lock-file entries are used only on other platforms (WebAssembly, Linux,
 macOS, other Windows targets); the generated notices cover only what is built
 for `x86_64-pc-windows-msvc`.
@@ -45,6 +46,8 @@ Five crates are under the **Mozilla Public License 2.0**: `cssparser`,
 `cssparser-macros`, `dtoa-short`, `selectors` and `option-ext`. They are used
 unmodified. Their source code is available from crates.io at the versions
 listed in `Cargo.lock` and in the generated notices.
+
+This software is based in part on the work of the Independent JPEG Group.
 
 **Go modules in the sidecar.** Tailscale and the `golang.org/x` modules are
 under BSD-3-Clause. Other licenses among the dependencies listed in
