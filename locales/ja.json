@@ -690,6 +690,7 @@
   "ask.write": "ファイル {what} に書き込み",
   "ask.append": "ファイル {what} に追記",
   "ask.edit": "ファイル {what} を変更",
+  "ask.edit_places": "ファイル {what} の {n} か所を変更",
   "ask.open": "Chrome で {what} を開く",
   "ask.mode": "デスクトップのモードを {a} から {b} に変更",
   "ask.js": "{site} で JavaScript を実行",

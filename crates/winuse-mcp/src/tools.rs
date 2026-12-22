@@ -1332,14 +1332,32 @@ impl ToolRegistry {
                 let target = Path::new(path_str);
                 let dec = self.policy.evaluate_fs_write(target);
                 let marked = |sign: &'static str, text: &'_ str| {
+                    // A lone one starts a new line on the screen, too.
+                    let text = text.replace("\r\n", "\n").replace('\r', "\n");
                     let lines = text.lines().map(|line| format!("{sign} {line}"));
                     lines.collect::<Vec<_>>()
                 };
                 let change = [marked("-", old_text), marked("+", new_text)].concat();
-                let summary = format!("edit '{path_str}':\n{}", change.join("\n"));
+                let asks = dec.action == PolicyAction::Approve && !self.cfg.autonomous_mode;
+                let places = || {
+                    let text = std::fs::read_to_string(target).unwrap_or_default();
+                    text.matches(old_text).count()
+                };
+                let everywhere = asks && replace_all && !old_text.is_empty();
+                let asked_about = if everywhere { places() } else { 1 };
+                let what = match asked_about {
+                    0 | 1 => format!("edit '{path_str}'"),
+                    n => format!("edit {n} places in '{path_str}'"),
+                };
+                let summary = format!("{what}:\n{}", change.join("\n"));
                 let risk = self
                     .enforce_policy(dec, "fs_edit", &summary, reason, None)
                     .await?;
+                if everywhere && places() != asked_about {
+                    return Err(WinUseError::InvalidParams(format!(
+                        "'{path_str}' changed while the person was asked, so nothing was done. Read it again."
+                    )));
+                }
                 let mut res = fs_edit(target, old_text, new_text, replace_all)?;
                 // The preview quotes the changed lines of the file: scrub it like the
                 // output of `fs_read`, or an edit would show what a read masks.
@@ -4841,10 +4859,21 @@ mod tests {
                 "Add to the file",
                 "// b\n",
             ),
+            // A lone carriage return would hide the sign of the line behind it.
             (
-                json!({"action": "fs_edit", "old_text": "1", "new_text": "2\n3"}),
+                json!({"action": "fs_edit", "old_text": "1", "new_text": "2\r3"}),
                 "Change the file",
                 "- 1\n+ 2\n+ 3",
+            ),
+            (
+                json!({"action": "fs_edit", "old_text": "//", "new_text": "#", "replace_all": true}),
+                "Change the file",
+                "- //\n+ #",
+            ),
+            (
+                json!({"action": "fs_edit", "old_text": "\n", "new_text": "\n\n", "replace_all": true}),
+                "Change 2 places in the file",
+                "- \n+ \n+ ",
             ),
         ];
         for (mut call, said, quote) in calls {
@@ -4870,7 +4899,7 @@ mod tests {
             assert_eq!(done["isError"], false, "{done}");
         }
         let text = std::fs::read_to_string(&file).unwrap();
-        assert_eq!(text, "{\"a\": 2\n3}\n// b\n");
+        assert_eq!(text, "{\"a\": 2\r3}\n\n# b\n\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

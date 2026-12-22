@@ -690,6 +690,7 @@
   "ask.write": "写入文件 {what}",
   "ask.append": "在文件 {what} 末尾追加",
   "ask.edit": "修改文件 {what}",
+  "ask.edit_places": "修改文件 {what} 中的 {n} 处",
   "ask.open": "在 Chrome 中打开 {what}",
   "ask.mode": "将桌面模式从 {a} 改为 {b}",
   "ask.js": "在 {site} 中运行 JavaScript",

@@ -264,6 +264,11 @@ fn forms() -> &'static [Form] {
         add(r"^write (?:xlsx|docx) '(.+)'$", None, |w, m| {
             w.say("ask.write", &[("what", &&m[1])])
         });
+        add(
+            r"^edit (\d+) places in '([^\r\n]+)':\n(.*)$",
+            Some(3),
+            |w, m| w.say("ask.edit_places", &[("n", &&m[1]), ("what", &&m[2])]),
+        );
         // No file has a line break in its name.
         add(
             r"^(write|append to|edit) '([^\r\n]+)':\n(.*)$",
@@ -510,6 +515,11 @@ mod tests {
                 "append to 'D:\\x\\config.toml':\n[a]".into(),
                 "Add to the file D:\\x\\config.toml",
                 "[a]",
+            ),
+            (
+                "edit 3 places in 'D:\\x\\mcp.json':\n- a\n+ b".into(),
+                "Change 3 places in the file D:\\x\\mcp.json",
+                "- a\n+ b",
             ),
             (
                 "edit 'D:\\x\\mcp.json':\n- a\n+ b".into(),
