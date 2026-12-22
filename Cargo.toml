@@ -28,7 +28,7 @@ clap = { version = "4", features = ["derive", "env"] }
 csv = "1"
 dashmap = "6"
 dirs = "6"
-fast_image_resize = { version = "5", features = ["image"] }
+fast_image_resize = { version = "5", features = ["only_u8x4"] }
 futures-util = "0.3"
 globset = "0.4"
 ignore = "0.4"
