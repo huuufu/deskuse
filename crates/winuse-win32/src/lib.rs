@@ -6,6 +6,8 @@ pub mod dpi;
 #[cfg(windows)]
 mod duplication;
 pub mod guards;
+#[cfg(windows)]
+mod hidden;
 pub mod input;
 pub mod locale;
 pub mod observe;

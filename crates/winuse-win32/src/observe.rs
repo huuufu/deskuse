@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -15,9 +14,8 @@ use image::RgbImage;
 use crate::capture::{
     capture_place, capture_screen_or_window, encode_image, enlarge, shrink, RawCapture,
 };
-use crate::dpi::{
-    floating_popups, get_foreground_window_info, get_window_info, list_windows, window_from_point,
-};
+use crate::dpi::{floating_popups, get_foreground_window_info, get_window_info, window_from_point};
+use crate::hidden::Hidden;
 use crate::ocr::{read_text, run_winrt_ocr_bgra, OcrOutcome, TextLine};
 use crate::som::draw_som_overlay;
 use crate::uia::{
@@ -38,17 +36,28 @@ struct PasswordRectMemo {
     rects: Vec<Rect>,
 }
 
-static LAST_PASSWORD_RECTS: Mutex<Option<PasswordRectMemo>> = Mutex::new(None);
+/// The latest windows, the newest last.
+static LAST_PASSWORD_RECTS: Mutex<Vec<PasswordRectMemo>> = Mutex::new(Vec::new());
+const WINDOWS_REMEMBERED: usize = 4;
 
-fn remember_password_rects(memo: &Mutex<Option<PasswordRectMemo>>, hwnd: isize, rects: &[Rect]) {
-    if hwnd == 0 {
-        return;
+fn remember_password_rects(memo: &Mutex<Vec<PasswordRectMemo>>, hwnd: isize, rects: &[Rect]) {
+    if hwnd != 0 {
+        let seen = PasswordRectMemo {
+            hwnd,
+            seen_at: Instant::now(),
+            rects: rects.to_vec(),
+        };
+        remember(memo, seen);
     }
-    *memo.lock() = Some(PasswordRectMemo {
-        hwnd,
-        seen_at: Instant::now(),
-        rects: rects.to_vec(),
-    });
+}
+
+fn remember(memo: &Mutex<Vec<PasswordRectMemo>>, seen: PasswordRectMemo) {
+    let mut windows = memo.lock();
+    windows.retain(|m| m.hwnd != seen.hwnd);
+    if windows.len() >= WINDOWS_REMEMBERED {
+        windows.remove(0);
+    }
+    windows.push(seen);
 }
 
 /// How long a post-action screenshot waits for the live password-field query of a window.
@@ -82,7 +91,7 @@ fn password_query_wait_ms(last_answer: Option<&PasswordFieldAnswer>) -> u64 {
 /// finished after its screenshot had stopped waiting for it. With nothing usable the result is
 /// empty, which is also what a full observation gets when UI Automation does not answer in time.
 fn password_rects_for_fast_visual(
-    memo: &Mutex<Option<PasswordRectMemo>>,
+    memo: &Mutex<Vec<PasswordRectMemo>>,
     hwnd: isize,
     query: Result<Vec<Rect>, String>,
     late_answer: Option<PasswordFieldAnswer>,
@@ -94,23 +103,26 @@ fn password_rects_for_fast_visual(
         }
         Err(reason) => {
             if let Some(answer) = late_answer.filter(|a| hwnd != 0 && a.hwnd == hwnd) {
-                let mut slot = memo.lock();
-                let is_newer = slot
-                    .as_ref()
-                    .map(|m| m.hwnd != hwnd || answer.finished_at > m.seen_at)
-                    .unwrap_or(true);
-                if is_newer {
-                    *slot = Some(PasswordRectMemo {
-                        hwnd,
-                        seen_at: answer.finished_at,
-                        rects: answer.rects,
-                    });
+                let known = memo
+                    .lock()
+                    .iter()
+                    .find(|m| m.hwnd == hwnd)
+                    .map(|m| m.seen_at);
+                if known.is_none_or(|seen_at| answer.finished_at > seen_at) {
+                    remember(
+                        memo,
+                        PasswordRectMemo {
+                            hwnd,
+                            seen_at: answer.finished_at,
+                            rects: answer.rects,
+                        },
+                    );
                 }
             }
             let remembered = memo
                 .lock()
-                .as_ref()
-                .filter(|m| {
+                .iter()
+                .find(|m| {
                     hwnd != 0 && m.hwnd == hwnd && m.seen_at.elapsed() <= PASSWORD_RECT_MEMO_TTL
                 })
                 .map(|m| m.rects.clone())
@@ -122,42 +134,6 @@ fn password_rects_for_fast_visual(
             remembered
         }
     }
-}
-
-/// The sensitive and protected windows that exist right now: handle and screen rectangle.
-fn sensitive_windows_now(policy: &PolicyEngine) -> Vec<(isize, Rect)> {
-    list_windows()
-        .into_iter()
-        .filter(|win| policy.is_sensitive_window(win))
-        .map(|win| (win.hwnd, win.rect))
-        .collect()
-}
-
-/// The sensitive windows a capture has to hide, from several readings of the window list.
-///
-/// The pixels of a capture and the window list cannot be read at the same instant. With one
-/// reading after the capture (what the code did), a sensitive window that moved, was resized
-/// or was closed in between was masked at its new place or not at all, while the picture
-/// showed it at the old one. The list is therefore read before the capture and again after
-/// it, and every rectangle of every reading is masked: a window that moved is covered at both
-/// positions, one that closed or opened in between is covered too. Masking a place where the
-/// window no longer is costs a black rectangle; not masking costs the content.
-///
-/// Returns the handles (elements of these windows are dropped) and the distinct rectangles in
-/// screen coordinates that intersect `capture_rect`.
-fn sensitive_windows_around_capture(
-    readings: &[(isize, Rect)],
-    capture_rect: Rect,
-) -> (HashSet<isize>, Vec<Rect>) {
-    let mut hwnds: HashSet<isize> = HashSet::new();
-    let mut rects: Vec<Rect> = Vec::new();
-    for (hwnd, rect) in readings {
-        hwnds.insert(*hwnd);
-        if rect.intersects(&capture_rect) && !rects.contains(rect) {
-            rects.push(*rect);
-        }
-    }
-    (hwnds, rects)
 }
 
 /// `rects` (screen coordinates) relative to the origin of a capture.
@@ -329,15 +305,13 @@ pub fn observe_desktop(
         .and_then(get_window_info)
         .or_else(get_foreground_window_info);
 
-    // Sensitive / protected windows (password managers, WinUse control console, OAuth
+    // Sensitive / protected windows (password managers, DeskUse's own console, OAuth
     // consent, approval dialogs) are read before the pixels are taken and again after, and
-    // both readings are hidden (see `sensitive_windows_around_capture`), so BOTH OCR pixel
-    // input and UIA element output are scrubbed before anything is returned to the AI.
-    let mut sensitive_readings = sensitive_windows_now(policy);
-    if let Some(ref aw) = active_window {
-        if policy.is_sensitive_window(aw) {
-            sensitive_readings.push((aw.hwnd, aw.rect));
-        }
+    // both readings are hidden (see `Hidden`), so BOTH OCR pixel input and UIA element output
+    // are scrubbed before anything is returned to the AI.
+    let mut hidden = Hidden::before(policy);
+    if let Some(aw) = &active_window {
+        hidden.check(aw);
     }
 
     let mut raw = capture_screen_or_window(params.hwnd, params.monitor_index)?;
@@ -362,17 +336,16 @@ pub fn observe_desktop(
         only: None,
     });
     let password_query = uia_ask_password_fields(root_hwnd, capture_rect);
-    sensitive_readings.extend(sensitive_windows_now(policy));
+    hidden.look_again();
 
     // Mask sensitive window pixels in raw BGRA BEFORE running offline WinRT OCR so pairing codes
     // or credentials visible inside control console / OAuth / password-manager windows can NEVER
     // be extracted via OCR text.
-    let (_, hidden_so_far) = sensitive_windows_around_capture(&sensitive_readings, capture_rect);
     mask_bgra_regions(
         &mut raw.bgra,
         raw.width,
         raw.height,
-        &relative_to_capture(&hidden_so_far, capture_rect),
+        &relative_to_capture(&hidden.places(capture_rect), capture_rect),
     );
     let text_area = ocr_area(
         params.include_ocr == Some(true),
@@ -414,9 +387,8 @@ pub fn observe_desktop(
     // The search takes time: a sensitive window that opened or moved while it ran (an
     // approval dialog, for example) is in this reading, so its controls are dropped from the
     // element list like those of the windows seen earlier.
-    sensitive_readings.extend(sensitive_windows_now(policy));
-    let (sensitive_hwnds, sensitive_screen_rects) =
-        sensitive_windows_around_capture(&sensitive_readings, capture_rect);
+    hidden.look_again();
+    let sensitive_places = hidden.places(capture_rect);
 
     // Password fields: what the search has seen, and what the separate question found. An
     // empty answer of a search that was cut short is not remembered.
@@ -463,13 +435,13 @@ pub fn observe_desktop(
 
     // Drop any UIA/OCR element belonging to a sensitive window (or an unattributed element whose
     // center lies inside a sensitive window rect) so secrets/pairing codes never leak via SoM JSON.
-    if !sensitive_hwnds.is_empty() || !sensitive_screen_rects.is_empty() {
+    if !hidden.windows().is_empty() {
         elements.retain(|el| {
             if el.hwnd != 0 {
-                !sensitive_hwnds.contains(&el.hwnd)
+                !hidden.windows().contains(&el.hwnd)
             } else {
                 let (cx, cy) = el.rect.center();
-                !sensitive_screen_rects
+                !sensitive_places
                     .iter()
                     .any(|r| cx >= r.left && cx < r.right && cy >= r.top && cy < r.bottom)
             }
@@ -477,9 +449,9 @@ pub fn observe_desktop(
     }
 
     // Everything that must not be seen goes black before anything is drawn on the picture.
-    let mut hidden = sensitive_screen_rects;
-    hidden.extend(password_rects);
-    let redacted_regions = picture.black_out(&hidden);
+    let mut black = sensitive_places;
+    black.extend(password_rects);
+    let redacted_regions = picture.black_out(&black);
 
     // Map element rects into resized screenshot coordinate space & redact PII text.
     for el in &mut elements {
@@ -541,20 +513,14 @@ pub fn observe_place(
     mode: IsolationMode,
 ) -> WinUseResult<ObservationResult> {
     let total_t0 = Instant::now();
-    let mut sensitive_readings = sensitive_windows_now(policy);
+    let mut hidden = Hidden::before(policy);
     let raw = capture_place(place)?;
     let (x, y) = place.center();
     let window = window_from_point(x, y);
-    let root_hwnd = window.as_ref().map_or(0, |w| w.hwnd);
-    let password_query = uia_ask_password_fields(root_hwnd, place);
-    sensitive_readings.extend(sensitive_windows_now(policy));
-    if let Some(w) = window.as_ref().filter(|w| policy.is_sensitive_window(w)) {
-        sensitive_readings.push((w.hwnd, w.rect));
-    }
-    let (_, mut hidden) = sensitive_windows_around_capture(&sensitive_readings, place);
+    let at_center = window.as_ref().map_or(0, |w| w.hwnd);
+    let black = everything_to_hide(&mut hidden, at_center, place);
     let mut picture = Picture::large(&raw, cfg.max_image_edge);
-    hidden.extend(password_rects_for(root_hwnd, password_query));
-    let redacted_regions = picture.black_out(&hidden);
+    let redacted_regions = picture.black_out(&black);
     let t_enc = Instant::now();
     let (image_bytes, mime_type) = encode_image(&picture.image, cfg)?;
     Ok(ObservationResult {
@@ -585,15 +551,34 @@ pub fn observe_place(
 /// The text in a part of the screen, read from its pixels: for programs that UI Automation
 /// cannot see into. What an observation hides is left out.
 pub fn read_place(place: Rect, hwnd: isize, policy: &PolicyEngine) -> WinUseResult<Vec<TextLine>> {
-    let mut sensitive_readings = sensitive_windows_now(policy);
-    let raw = capture_place(place)?;
-    let password_query = uia_ask_password_fields(hwnd, place);
-    sensitive_readings.extend(sensitive_windows_now(policy));
-    let (_, mut hidden) = sensitive_windows_around_capture(&sensitive_readings, place);
+    let mut hidden = Hidden::before(policy);
+    let mut raw = capture_place(place)?;
+    let black = everything_to_hide(&mut hidden, hwnd, place);
+    mask_bgra_regions(
+        &mut raw.bgra,
+        raw.width,
+        raw.height,
+        &relative_to_capture(&black, place),
+    );
     let mut lines = read_text(&raw.bgra, raw.width, raw.height, raw.capture_rect, place);
-    hidden.extend(password_rects_for(hwnd, password_query));
-    lines.retain(|line| !hidden.iter().any(|h| h.intersects(&line.rect)));
+    lines.retain(|line| !black.iter().any(|h| h.intersects(&line.rect)));
     Ok(lines)
+}
+
+/// For a picture of a part of the screen that was just taken: the sensitive windows, and the
+/// password fields of window `hwnd` and of the one in front, which need not be the same.
+fn everything_to_hide(hidden: &mut Hidden, hwnd: isize, place: Rect) -> Vec<Rect> {
+    hidden.look_again();
+    let mut black = hidden.places(place);
+    let front = get_foreground_window_info().map_or(0, |w| w.hwnd);
+    let mut windows = vec![hwnd, front];
+    windows.dedup();
+    for window in windows {
+        // One at a time: only one such question can be on its way.
+        let query = uia_ask_password_fields(window, place);
+        black.extend(password_rects_for(window, query));
+    }
+    black
 }
 
 /// Only the picture, for the answer to an action: the screen including popups and dropdowns,
@@ -614,12 +599,10 @@ pub fn observe_fast_visual(
         .or_else(get_foreground_window_info);
 
     // Sensitive windows are read before the pixels are taken and again after; both readings
-    // are masked (see `sensitive_windows_around_capture`).
-    let mut sensitive_readings = sensitive_windows_now(policy);
-    if let Some(ref aw) = active_window {
-        if policy.is_sensitive_window(aw) {
-            sensitive_readings.push((aw.hwnd, aw.rect));
-        }
+    // are masked.
+    let mut hidden = Hidden::before(policy);
+    if let Some(aw) = &active_window {
+        hidden.check(aw);
     }
 
     let raw = capture_screen_or_window(hwnd, monitor_index)?;
@@ -629,11 +612,11 @@ pub fn observe_fast_visual(
     let password_query = uia_ask_password_fields(root_hwnd, capture_rect);
 
     let t_redact = Instant::now();
-    sensitive_readings.extend(sensitive_windows_now(policy));
-    let (_, mut hidden) = sensitive_windows_around_capture(&sensitive_readings, capture_rect);
+    hidden.look_again();
     let mut picture = Picture::of(&raw, cfg.max_image_edge);
-    hidden.extend(password_rects_for(root_hwnd, password_query));
-    let redacted_regions = picture.black_out(&hidden);
+    let mut black = hidden.places(capture_rect);
+    black.extend(password_rects_for(root_hwnd, password_query));
+    let redacted_regions = picture.black_out(&black);
     if draw_grid {
         draw_som_overlay(&mut picture.image, &[], true);
     }
@@ -782,70 +765,13 @@ mod tests {
         assert!(NEEDS_OCR.lock().len() <= 16);
     }
 
-    /// Security review S-15: the window list was read once, after the pixels. A sensitive
-    /// window that moved or closed between the capture and that reading was masked in the
-    /// wrong place or not at all. Every reading (before and after the capture) is now masked.
     #[test]
-    fn a_sensitive_window_is_masked_wherever_it_was_before_and_after_the_capture() {
-        let capture = Rect::new(0, 0, 1920, 1080);
-        let old_place = Rect::new(100, 100, 700, 500);
-        let new_place = Rect::new(900, 300, 1500, 700);
-        let closed_after_capture = Rect::new(50, 600, 450, 900);
-        let opened_after_capture = Rect::new(1200, 20, 1800, 220);
-        let other_monitor = Rect::new(2000, 0, 2600, 400);
-
-        let before = vec![
-            (11, old_place),
-            (22, closed_after_capture),
-            (44, other_monitor),
-        ];
-        let after = vec![
-            (11, new_place),
-            (33, opened_after_capture),
-            (44, other_monitor),
-        ];
-        let mut readings = before.clone();
-        readings.extend(after.clone());
-        let (hwnds, rects) = sensitive_windows_around_capture(&readings, capture);
-
-        // What one reading after the capture gave: the moved window only at its new place,
-        // the closed one not at all.
-        let (_, after_only) = sensitive_windows_around_capture(&after, capture);
-        assert!(!after_only.contains(&old_place) && !after_only.contains(&closed_after_capture));
-
-        for rect in [
-            old_place,
-            new_place,
-            closed_after_capture,
-            opened_after_capture,
-        ] {
-            assert!(rects.contains(&rect), "{rect:?} must be masked");
-        }
-        assert!(!rects.contains(&other_monitor), "outside the capture");
-        assert_eq!(rects.len(), 4, "a rectangle read twice is masked once");
-        // Elements of every window seen in any reading are dropped, also off-capture ones.
-        assert_eq!(hwnds, HashSet::from([11, 22, 33, 44]));
-
-        // The pixels: both places of the moved window are filled, the rest is untouched.
-        let mut picture = Picture::of(&captured(capture, [200, 200, 200]), 0);
-        assert_eq!(picture.black_out(&rects), 4);
-        for (x, y) in [(400, 300), (1200, 500), (250, 750), (1500, 120)] {
-            assert_eq!(picture.image.get_pixel(x, y).0, [14, 14, 18], "({x}, {y})");
-        }
-        assert_eq!(picture.image.get_pixel(800, 50).0, [200, 200, 200]);
-
-        // A capture that does not start at the screen origin.
-        let window_capture = Rect::new(1000, 200, 1800, 800);
-        let (_, rects) = sensitive_windows_around_capture(&readings, window_capture);
-        assert!(rects.contains(&new_place) && rects.contains(&opened_after_capture));
-        assert!(!rects.contains(&old_place));
+    fn places_are_found_again_in_a_capture_that_does_not_start_at_the_origin() {
+        let capture = Rect::new(1000, 200, 1800, 800);
         assert_eq!(
-            relative_to_capture(&[new_place], window_capture),
+            relative_to_capture(&[Rect::new(900, 300, 1500, 700)], capture),
             vec![Rect::new(-100, 100, 500, 500)]
         );
-        // No reading, nothing to mask.
-        let (hwnds, rects) = sensitive_windows_around_capture(&[], capture);
-        assert!(hwnds.is_empty() && rects.is_empty());
     }
 
     /// The screenshot attached after each action masked sensitive windows only. It now masks
@@ -895,7 +821,7 @@ mod tests {
 
     #[test]
     fn password_fields_stay_masked_when_one_live_query_fails() {
-        let memo: Mutex<Option<PasswordRectMemo>> = Mutex::new(None);
+        let memo: Mutex<Vec<PasswordRectMemo>> = Mutex::new(Vec::new());
         let field = Rect::new(10, 10, 110, 40);
         let timeout = || Err::<Vec<Rect>, String>("timed out".to_string());
 
@@ -926,7 +852,7 @@ mod tests {
             password_rects_for_fast_visual(&memo, 700, timeout(), None),
             vec![field]
         );
-        memo.lock().as_mut().unwrap().seen_at =
+        memo.lock().last_mut().unwrap().seen_at =
             Instant::now() - PASSWORD_RECT_MEMO_TTL - Duration::from_secs(1);
         assert!(password_rects_for_fast_visual(&memo, 700, timeout(), None).is_empty());
         // Window handle 0 (no window) never remembers anything.
@@ -974,7 +900,7 @@ mod tests {
 
         let unknown = || Err::<Vec<Rect>, String>("has not finished".to_string());
         // The answer that arrived after an earlier screenshot stopped waiting is used.
-        let memo: Mutex<Option<PasswordRectMemo>> = Mutex::new(None);
+        let memo: Mutex<Vec<PasswordRectMemo>> = Mutex::new(Vec::new());
         assert_eq!(
             password_rects_for_fast_visual(&memo, 500, unknown(), Some(slow.clone())),
             vec![field]
@@ -988,14 +914,14 @@ mod tests {
             password_rects_for_fast_visual(&memo, 501, unknown(), Some(slow.clone())).is_empty()
         );
         // A late answer replaces older knowledge, also when it says "no password field" ...
-        let memo: Mutex<Option<PasswordRectMemo>> = Mutex::new(None);
+        let memo: Mutex<Vec<PasswordRectMemo>> = Mutex::new(Vec::new());
         remember_password_rects(&memo, 500, &[field]);
-        memo.lock().as_mut().unwrap().seen_at = Instant::now() - Duration::from_secs(5);
+        memo.lock().last_mut().unwrap().seen_at = Instant::now() - Duration::from_secs(5);
         let mut none_found = answer(500, budget * 2, fresh);
         none_found.rects.clear();
         assert!(password_rects_for_fast_visual(&memo, 500, unknown(), Some(none_found)).is_empty());
         // ... but not knowledge that is newer than itself.
-        let memo: Mutex<Option<PasswordRectMemo>> = Mutex::new(None);
+        let memo: Mutex<Vec<PasswordRectMemo>> = Mutex::new(Vec::new());
         remember_password_rects(&memo, 500, &[field]);
         let mut older = answer(500, budget * 2, Duration::from_secs(5));
         older.rects.clear();

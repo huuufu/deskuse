@@ -15,8 +15,8 @@ use windows::Win32::Graphics::Dwm::{
 };
 #[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, HDC, HMONITOR, MONITORINFOEXW,
-    MONITOR_DEFAULTTONULL,
+    EnumDisplayMonitors, GetMonitorInfoW, GetWindowRgnBox, MonitorFromPoint, HDC, HMONITOR,
+    MONITORINFOEXW, MONITOR_DEFAULTTONULL,
 };
 #[cfg(windows)]
 use windows::Win32::System::Threading::{
@@ -36,14 +36,16 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetAncestor, GetClassNameW, GetForegroundWindow, GetLastActivePopup,
-    GetSystemMetrics, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
-    GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, IsWindowVisible,
-    IsZoomed, MoveWindow, PostMessageW, SendMessageTimeoutW, SetForegroundWindow, SetWindowPos,
-    ShowWindow, ShowWindowAsync, WindowFromPoint, GA_ROOT, GA_ROOTOWNER, GWL_EXSTYLE, GWL_STYLE,
-    GW_OWNER, HWND_TOP, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+    GetLayeredWindowAttributes, GetSystemMetrics, GetWindow, GetWindowLongW, GetWindowRect,
+    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic,
+    IsWindow, IsWindowVisible, IsZoomed, MoveWindow, PostMessageW, SendMessageTimeoutW,
+    SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync, WindowFromPoint, GA_ROOT,
+    GA_ROOTOWNER, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, HWND_TOP, LAYERED_WINDOW_ATTRIBUTES_FLAGS,
+    LWA_ALPHA, LWA_COLORKEY, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
     SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOSIZE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, WM_CLOSE, WM_NULL, WS_CAPTION,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WS_POPUP,
 };
 
 static DPI_INIT: Once = Once::new();
@@ -395,10 +397,36 @@ pub fn window_from_point(_x: i32, _y: i32) -> Option<WindowInfo> {
 
 #[cfg(windows)]
 pub fn list_windows() -> Vec<WindowInfo> {
+    windows_from_front_to_back(false)
+        .into_iter()
+        .map(|w| w.info)
+        .collect()
+}
+
+/// A top-level window that is on the screen.
+#[cfg(windows)]
+pub(crate) struct ShownWindow {
+    pub info: WindowInfo,
+    /// It is one that [`list_windows`] tells about, with a title and a size of its own.
+    pub listed: bool,
+}
+
+/// Everything that is on the screen, from front to back, also menus, tool windows and windows
+/// without a title.
+#[cfg(windows)]
+pub(crate) fn list_shown_windows() -> Vec<ShownWindow> {
+    windows_from_front_to_back(true)
+}
+
+#[cfg(windows)]
+fn windows_from_front_to_back(all: bool) -> Vec<ShownWindow> {
     init_dpi_awareness();
-    let mut result: Vec<WindowInfo> = Vec::with_capacity(64);
+    struct Collected {
+        all: bool,
+        windows: Vec<ShownWindow>,
+    }
     unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
-        let list = &mut *(lparam.0 as *mut Vec<WindowInfo>);
+        let found = &mut *(lparam.0 as *mut Collected);
         if !IsWindowVisible(hwnd).as_bool() {
             return BOOL(1);
         }
@@ -416,28 +444,86 @@ pub fn list_windows() -> Vec<WindowInfo> {
             return BOOL(1);
         }
         let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-        if (ex_style & WS_EX_TOOLWINDOW.0) != 0 {
-            return BOOL(1);
-        }
-        let title = read_window_title(hwnd);
-        if title.trim().is_empty() {
+        let named =
+            (ex_style & WS_EX_TOOLWINDOW.0) == 0 && !read_window_title(hwnd).trim().is_empty();
+        // Decoration that clicks go through, a shadow for example, is no window for anybody.
+        let decoration = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0;
+        if !named && (!found.all || ex_style & decoration == decoration) {
             return BOOL(1);
         }
         if let Some(info) = get_window_info(hwnd.0 as isize) {
-            if info.rect.width() >= 20 && info.rect.height() >= 20 {
-                list.push(info);
+            let large = info.rect.width() >= 20 && info.rect.height() >= 20;
+            if (named && large) || (found.all && info.rect.is_valid()) {
+                found.windows.push(ShownWindow {
+                    listed: named && large,
+                    info,
+                });
             }
         }
         BOOL(1)
     }
 
+    let mut found = Collected {
+        all,
+        windows: Vec::with_capacity(64),
+    };
+    // SAFETY: the callback gets the structure back that is passed here, only during the call.
     unsafe {
-        let _ = EnumWindows(
-            Some(enum_cb),
-            LPARAM(&mut result as *mut Vec<WindowInfo> as isize),
-        );
+        let _ = EnumWindows(Some(enum_cb), LPARAM(&raw mut found as isize));
     }
-    result
+    found.windows
+}
+
+/// Whether nothing behind this window can be seen through it, for certain. Windows does not say
+/// so for windows that draw their own transparency, so only kinds count that are known not to:
+/// ordinary windows with a title bar, and the windows of browsers and Electron, which have no
+/// title bar when they are transparent. Terminals can be set to let shine through what is
+/// behind them, so they never count.
+#[cfg(windows)]
+pub(crate) fn hides_what_is_behind(window: &WindowInfo) -> bool {
+    const TERMINALS: [&str; 5] = [
+        "windowsterminal.exe",
+        "wezterm-gui.exe",
+        "hyper.exe",
+        "tabby.exe",
+        "warp.exe",
+    ];
+    let program = window.process_name.to_ascii_lowercase();
+    if TERMINALS.contains(&program.as_str()) {
+        return false;
+    }
+    let hwnd = HWND(window.hwnd as *mut std::ffi::c_void);
+    // SAFETY: plain questions about a window; one that is gone answers with an error.
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        let has = |flag: u32| ex_style & flag != 0;
+        if style & WS_CAPTION.0 != WS_CAPTION.0 || window.is_minimized || has(WS_EX_TRANSPARENT.0) {
+            return false;
+        }
+        if has(WS_EX_LAYERED.0) {
+            let mut alpha = 0u8;
+            let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+            let known =
+                GetLayeredWindowAttributes(hwnd, None, Some(&mut alpha), Some(&mut flags)).is_ok();
+            let see_through =
+                flags.contains(LWA_COLORKEY) || (flags.contains(LWA_ALPHA) && alpha != 255);
+            if !known || see_through {
+                return false;
+            }
+        }
+        // With a region it has another shape than its rectangle.
+        let mut shape = RECT::default();
+        if GetWindowRgnBox(hwnd, &mut shape).0 != 0 {
+            return false;
+        }
+        match window.class_name.as_str() {
+            "Chrome_WidgetWin_1" | "MozillaWindowClass" => true,
+            // Toolkits whose windows can be transparent with a title bar.
+            "Window Class" | "GLFW30" => false,
+            _ => !has(WS_EX_NOREDIRECTIONBITMAP.0),
+        }
+    }
 }
 
 #[cfg(not(windows))]

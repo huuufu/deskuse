@@ -207,6 +207,11 @@ pub fn watch_from_now() -> bool {
     watched
 }
 
+/// Whether the screen was seen to be at rest less than `time` ago.
+pub(crate) fn came_to_rest_within(time: Duration) -> bool {
+    AT_REST.lock().is_some_and(|at| at.elapsed() < time)
+}
+
 /// Whose changes are the effect of an action on a window.
 struct Concerned<'a> {
     /// The process, and the main window, of the one that is acted on.

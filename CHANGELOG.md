@@ -180,6 +180,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   large step, so 20 went no further than 5.
 - `clipboard` waits a moment when another program holds the clipboard, a
   clipboard history for example, instead of failing at once.
+- A password manager that is open behind other windows no longer leaves a black
+  hole in every screenshot: a sensitive window is hidden only where it shows.
+  Its menus and windows without a title are hidden now too.
 - The emergency-stop hotkey could fail while an action was running. The keyboard
   hook answered every key press of the person by releasing the modifier keys, and
   so took Ctrl and Alt out of Ctrl+Alt+F12.
