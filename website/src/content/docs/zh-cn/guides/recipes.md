@@ -57,7 +57,7 @@ Run the recipe "Export report" for May.
 { "action": "batch", "recipe": "Export report", "values": { "month": "May" } }
 ```
 
-返回结果与批量调用相同：每一步做了什么，以及一张显示最后一步结果的图片。在 `recipe` 旁边加上 `"background": true`，这些步骤就会在[你窗口后面](./work-in-background.md)的窗口里运行。某一步失败，配方就在那里结束，除非这一步写了 `"on_fail": "continue"`。如果缺少某个值，就什么都不会运行，错误信息会写出需要哪些值。值可以是文本、数字，或者 true、false。
+返回结果与批量调用相同：每一步做了什么，以及一张显示最后一步结果的图片。如果配方是从[后台](./work-in-background.md)运行的批量调用保存下来的，它再次运行时仍在后台，你自己在控制台里运行时也一样；在 `recipe` 旁边写上 `background`（`true` 或 `false`）可以改变这一点。某一步失败，配方就在那里结束，除非这一步写了 `"on_fail": "continue"`。如果缺少某个值，就什么都不会运行，错误信息会写出需要哪些值。值可以是文本、数字，或者 true、false。
 
 `status` 操作会列出各个配方、它们的步骤数和值的名称，模型由此可以知道有哪些配方。在调用中加上 `target_window`，配方就会在另一个窗口里运行，而不是保存时的那个窗口。
 

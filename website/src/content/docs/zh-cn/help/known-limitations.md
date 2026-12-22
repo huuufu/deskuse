@@ -71,7 +71,7 @@ DeskUse 2.2.0 确实存在不足：审批提示默认关闭，隔离模式能力
 
 **Windows 审批对话框。** 它只能允许这一次或拒绝；10 分钟的临时许可只能在控制台中给出，所以 stdio 模式下没有。见[如何回应](../guides/strict-approvals.md#how-you-answer)。
 
-**`deskuse connect`。** 它支持八种 AI 客户端。它不会改动带有注释的 JSON 文件；如果你已有一个名称相同、参数不同的条目，它会把这个条目替换掉。见 [`connect`](../reference/cli.md#connect)。
+**`deskuse connect`。** 它支持八种 AI 客户端。它不会改动带有注释的 JSON 文件。如果你指定的客户端里，名为 `deskuse` 的条目是一个远程地址或另一个程序，这个条目会被替换掉。见 [`connect`](../reference/cli.md#connect)。
 
 **隧道。** 内置的公网地址需要 Tailscale 账号、一次性登录，并为你的 tailnet 启用 Funnel；使用 Cloudflare 隧道则需要 `cloudflared`。Tailscale Funnel 是测试版功能，有带宽限制；Cloudflare 快速隧道每次启动都会换一个新地址。见[远程访问](../guides/remote-access.md#limits)。
 

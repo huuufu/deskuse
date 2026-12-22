@@ -49,6 +49,7 @@ With strict approvals on, these actions wait for you. The full list of rules is 
 - Starting an app that is not on the allow-list, a script interpreter with a command, a script, installer or shortcut file, a loopback address, or an allow-listed app with risky arguments. Navigating Chrome to a loopback address with `browser_navigate`.
 - Shell commands that delete, move or overwrite files (also through the .NET file API, `robocopy /MIR`, Python or Node delete calls, `git clean`), change the registry or services, stop processes, change firewall or file permissions, uninstall software, force-push or hard-reset a git repository, pipe a download into a shell, or use `Invoke-Expression`.
 - Shell commands that send keyboard or mouse input or drive other windows (`SendKeys`, `SendInput`, `user32`, `WScript.Shell`, UI Automation, GUI automation libraries, `wscript`, `cscript`, `mshta`). These ask every time, with no "allow similar".
+- Changing the configuration that tells an AI client which programs to start, for example `.claude.json`, `mcp.json` or the `config.toml` of Codex: with the file tools, or with a command such as `claude mcp add`. The prompt shows what is written. These ask every time, with no "allow similar".
 - Changing the isolation mode with `switch_mode`, every time, with no "allow similar".
 
 ## What still runs without asking
@@ -56,7 +57,7 @@ With strict approvals on, these actions wait for you. The full list of rules is 
 Strict approvals add a prompt to the L3 list only. Everything rated L0 to L2 still runs without asking, including actions that change your data:
 
 - **Putting files on the clipboard.** The AI can copy files (`clipboard` with `paths`) and paste them into a chat or a mail. The step that sends them asks, if it is one that the lists above cover.
-- **Writing files.** `fs_write`, `fs_edit` and the Excel and Word writers create, overwrite and edit files anywhere outside the protected system folders (L2).
+- **Writing files.** `fs_write`, `fs_edit` and the Excel and Word writers create, overwrite and edit files anywhere outside the protected system folders (L2). Only the configuration of an AI client asks.
 - **Shell commands not on the list.** Running a script (`powershell -File cleanup.ps1`, `python cleanup.py`), downloading a file (`Invoke-WebRequest`), copying over files (`Copy-Item`), `git push` without `--force`. A script the AI writes with `fs_write` and then runs is two L2 actions.
 - **Clicks without a matching name.** "Confirm", "OK", "Yes", "Next", a longer text that only contains a word such as "submit" in the middle, and controls without a UI Automation name do not match the keyword list. With a `policy.yaml` from an older version, "Submit", "Buy" (without "now"), "Remove" and "Install" do not match either. The keywords exist in English, Japanese and Chinese only, so a button labeled in another language never matches.
 - **What Enter does around the focused control.** Enter and Space are rated by the control that has the keyboard focus, not by what the key does in the page or dialog around it: Enter in a text field can submit a default button whose label is not looked at. Access keys, and controls that UI Automation does not describe, are not rated.

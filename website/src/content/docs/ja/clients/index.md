@@ -82,7 +82,7 @@ Windows での注意点：
 | `--full-tools` | `deskuse` だけでなく、41 個のツール（`deskuse` と、40 個の個別のツール）を一覧表示します |
 | `--strict-approvals` | 高リスクの操作の前に、パソコン上の Windows ダイアログで確認します。[厳格承認モード](../guides/strict-approvals.md)をご覧ください |
 
-`deskuse connect` は、この 2 つを書き込みません。エントリーに手動で追加しても、あとでそのクライアントに対して `connect` を実行すると取り除かれます。[`config.json`](../reference/config.md) の `"compact_tool_mode": false` と `"autonomous_mode": false` には同じ効果があり、すべてのクライアントに適用されます。
+`deskuse connect` は、この 2 つを書き込みません。エントリーに手動で追加した場合は、そのまま残します。[`config.json`](../reference/config.md) の `"compact_tool_mode": false` と `"autonomous_mode": false` には同じ効果があり、すべてのクライアントに適用されます。
 
 別の設定ファイルを使うには、`"serve"` の前に `"--config", "C:\\path\\to\\config.json"` を入れます。[コマンドラインリファレンス](../reference/cli.md)をご覧ください。
 

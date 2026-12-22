@@ -49,6 +49,7 @@ sidebar:
 - 启动不在允许列表中的应用、带命令的脚本解释器、脚本/安装程序/快捷方式文件、环回地址，或带有风险参数的允许列表内应用。用 `browser_navigate` 让 Chrome 打开环回地址。
 - 以下 Shell 命令：删除、移动或覆盖文件（也包括通过 .NET 文件 API、`robocopy /MIR`、Python 或 Node 的删除调用、`git clean` 进行的此类操作），修改注册表或服务，结束进程，修改防火墙或文件权限，卸载软件，对 git 仓库强制推送或硬重置，把下载内容通过管道直接交给 Shell 执行，或使用 `Invoke-Expression`。
 - 发送键盘或鼠标输入、或者操控其他窗口的 Shell 命令（`SendKeys`、`SendInput`、`user32`、`WScript.Shell`、UI Automation、GUI 自动化库、`wscript`、`cscript`、`mshta`）。这些命令每次都会询问，没有“允许同类操作”。
+- 更改决定 AI 客户端会启动哪些程序的配置文件，例如 `.claude.json`、`mcp.json` 或 Codex 的 `config.toml`：不管是用文件工具，还是用 `claude mcp add` 这样的命令。提示里会显示要写入的内容。每次都会询问，没有“允许同类操作”。
 - 用 `switch_mode` 更改隔离模式：每次都会询问，没有“允许同类操作”。
 
 ## 哪些操作仍然无需确认直接执行
@@ -56,7 +57,7 @@ sidebar:
 严格审批模式只给 L3 清单加上提示。L0 到 L2 级别的操作仍然无需确认直接执行，其中包括会改动你数据的操作：
 
 - **把文件放到剪贴板。** AI 可以复制文件（`clipboard` 加 `paths`），再粘贴到聊天或邮件中。发送文件的那一步如果在上面的清单之内，就会询问。
-- **写文件。** `fs_write`、`fs_edit` 以及 Excel 和 Word 写入器可以在受保护的系统文件夹以外的任何位置新建、覆盖和编辑文件（L2）。
+- **写文件。** `fs_write`、`fs_edit` 以及 Excel 和 Word 写入器可以在受保护的系统文件夹以外的任何位置新建、覆盖和编辑文件（L2）。只有 AI 客户端的配置文件会询问。
 - **清单之外的 Shell 命令。** 运行脚本（`powershell -File cleanup.ps1`、`python cleanup.py`）、下载文件（`Invoke-WebRequest`）、复制覆盖文件（`Copy-Item`）、不带 `--force` 的 `git push`。AI 先用 `fs_write` 写入一个脚本再运行它，算作两个 L2 操作。
 - **名称不匹配的点击。** “Confirm”“OK”“Yes”“Next”、只在中间含有 “submit” 这类词的较长文字，以及没有 UI Automation（UI 自动化）名称的控件，都不匹配关键词列表。如果 `policy.yaml` 来自旧版本，“Submit”“Buy”（不带 “now”）“Remove” 和 “Install” 也不匹配。关键词只有英语、日语和中文，所以用其他语言标注的按钮永远不会匹配。
 - **Enter 在焦点控件之外引起的动作。** Enter 和空格键按拥有键盘焦点的那个控件评级，而不是按这个按键在周围的页面或对话框中实际引起的动作评级：在文本框中按 Enter 可能会提交一个默认按钮，而这个按钮的标签不会被检查。访问键，以及 UI Automation 没有描述的控件，都不会被评级。

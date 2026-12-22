@@ -273,8 +273,8 @@ The console page uses these routes. They are listed for completeness; they are n
 | `GET /api/local/recipes` | | `{"recipes": […]}`, the newest first, at most 100. The fields are described below. |
 | `POST /api/local/recipes/run` | `{"name": "…", "values": {"<gap>": "<value>"}}` (`values` optional) | `{"ok": true}` as soon as the recipe has begun. What becomes of it, also a value that is missing or a name that does not exist, is in the action log and in the event stream. `{"ok": false, "refused": "<code>"}` when the AI may not act now, for example `LOOK_ONLY` or `EMERGENCY_STOPPED`. |
 | `POST /api/local/recipes/delete` | `{"name": "…"}` | `{"ok": true}`, or `false` when there is no such recipe. |
-| `GET /api/local/clients` | | `command` and `args`: what an AI client is to start. `clients`: those that were found on this PC, described below. |
-| `POST /api/local/clients/connect` | `{"id": "cursor"}`; to take DeskUse out, with `"remove": true` | The same as `GET /api/local/clients` after the change, with `ok: true` and `error`: `null`, or why the file could not be changed. `404` for an `id` that DeskUse does not know. |
+| `GET /api/local/clients` | | `command` and `args`: what an AI client is to start. `temporary`: whether this program runs from a temporary folder, so that it cannot be added. `clients`: those that were found on this PC, described below. |
+| `POST /api/local/clients/connect` | `{"id": "cursor"}`; to take DeskUse out, with `"remove": true` | The same as `GET /api/local/clients` after the change, with `ok: true`. When the change was not made, `problem` says what stood in the way, `detail` the reason in English: `by_hand` (the file has a form that DeskUse does not change), `temporary`, `client_refused` (Claude Code's own command did not do it), `busy` (another change is running) or `failed`. `404` for an `id` that DeskUse does not know. |
 | `POST /api/local/pairing/rotate` | | The new pairing code and expiry. Also clears pairing lockouts. |
 | `POST /api/local/control/takeover` | `{"active": true}` | `{"ok": true, "state": "…"}`. Has no effect during an emergency stop. |
 | `POST /api/local/control/emergency-stop` | | `{"ok": true, "state": "…"}`. Stops every DeskUse server on this Windows desktop. |
@@ -350,8 +350,8 @@ An AI client, in `GET /api/local/clients`, has these fields:
 | --- | --- |
 | `id`, `name` | Its name for [`connect`](./cli.md#connect), for example `cursor`, and as people know it. |
 | `file` | The configuration file in which it keeps its servers. |
-| `state` | `not_added`; `added` when it starts this program; `other` when it has an entry of this name that starts something else, or with other arguments; `unreadable` when the file cannot be read, or has a form that DeskUse does not change. |
-| `command` | Only for `other`: the program or the address in that entry. |
+| `state` | `not_added`; `added` when it starts this program with `serve --stdio`, whatever other options it has; `moved` when it starts another `deskuse.exe`, or this one without these words; `other` when its entry of this name is an address or another program; `unreadable` when the file cannot be read. |
+| `command` | Only for `moved` and `other`: the program or the address in that entry. |
 | `why` | Only for `unreadable`: the reason. |
 
 The console pages (`/ui`, `/ui/auth`, the consent page and the error page) are rendered in the server's UI language; their page titles start with `DeskUse · `. `/ui?lang=<tag>` gives the console page in another compiled language.

@@ -39,7 +39,7 @@ Run this, then quit Claude Desktop completely and start it again (step 3 below):
 C:\Tools\deskuse\deskuse.exe connect claude-desktop
 ```
 
-It adds the entry of step 2 to `%APPDATA%\Claude\claude_desktop_config.json` and leaves the rest of the file as it is. Step 4 shows how to check that the server is there. If you have Claude Desktop from the Microsoft Store, read the box below. More about the command: [`connect`](../reference/cli.md#connect).
+It adds the entry of step 2 to `%APPDATA%\Claude\claude_desktop_config.json` and leaves the rest of the file as it is. Step 4 shows how to check that the server is there. When the app comes from a package (MSIX, as from the Microsoft Store) and has a copy of this file of its own, the entry goes there. More about the command: [`connect`](../reference/cli.md#connect).
 
 ### By hand
 
@@ -67,7 +67,7 @@ type "$env:AppData\Claude\logs\mcp*.log"
 ```
 
 :::caution[Microsoft Store and MSIX installs]
-Community reports from 2026 say that Claude Desktop installed as an MSIX package may read its configuration from a copy under `%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Roaming\Claude\` instead of `%APPDATA%\Claude\`. We have not verified this. If the server does not appear after a full restart, check whether that folder exists and contains a `claude_desktop_config.json`.
+Community reports from 2026 say that Claude Desktop installed as an MSIX package may read its configuration from a copy under `%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Roaming\Claude\` instead of `%APPDATA%\Claude\`. `deskuse connect` uses that copy when it is there; we have not tried it with the app itself. If the server does not appear after a full restart, check both files.
 :::
 
 ## Remote setup (claude.ai custom connector)

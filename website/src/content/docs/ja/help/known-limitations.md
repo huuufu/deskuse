@@ -71,7 +71,7 @@ DeskUse 2.2.0 には実際に欠けている部分があります。承認プロ
 
 **Windows の承認ダイアログ。** できるのは今回だけの許可か拒否です。10 分間の一時許可はコンソールでしか与えられないため、stdio モードでは使えません。[応答のしかた](../guides/strict-approvals.md#how-you-answer)を参照してください。
 
-**`deskuse connect`。** 対応している AI クライアントは 8 つです。コメントを含む JSON ファイルは変更しません。また、名前が同じで引数が異なるエントリーがすでにある場合は、それを置き換えます。[`connect`](../reference/cli.md#connect) を参照してください。
+**`deskuse connect`。** 対応している AI クライアントは 8 つです。コメントを含む JSON ファイルは変更しません。クライアントを名前で指定したとき、その `deskuse` のエントリーがリモートのアドレスや別のプログラムであれば、置き換えます。[`connect`](../reference/cli.md#connect) を参照してください。
 
 **トンネル。** 内蔵の公開アドレスには、Tailscale アカウント、1 回のサインイン、tailnet での Funnel の有効化が必要です。Cloudflare のトンネルを使う場合は `cloudflared` が必要です。Tailscale Funnel はベータ版の機能で、帯域の制限があります。Cloudflare のクイックトンネルは、起動するたびにアドレスが変わります。[リモートアクセス](../guides/remote-access.md#limits)を参照してください。
 

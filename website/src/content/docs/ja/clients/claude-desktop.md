@@ -39,7 +39,7 @@ Claude Desktop に Windows パソコンを操作させるには、`C:\Tools\desk
 C:\Tools\deskuse\deskuse.exe connect claude-desktop
 ```
 
-手順 2 のエントリーが `%APPDATA%\Claude\claude_desktop_config.json` に追加されます。ファイルのほかの部分は変わりません。サーバーが追加されたことを確認する方法は、手順 4 にあります。Microsoft Store からインストールした Claude Desktop を使っている場合は、下の囲みをお読みください。コマンドの詳細は [`connect`](../reference/cli.md#connect) をご覧ください。
+手順 2 のエントリーが `%APPDATA%\Claude\claude_desktop_config.json` に追加されます。ファイルのほかの部分は変わりません。サーバーが追加されたことを確認する方法は、手順 4 にあります。アプリがパッケージ（MSIX。Microsoft Store 版など）で、このファイルの独自のコピーを持っている場合は、そちらに追加されます。コマンドの詳細は [`connect`](../reference/cli.md#connect) をご覧ください。
 
 ### 手動で設定する
 
@@ -67,7 +67,7 @@ type "$env:AppData\Claude\logs\mcp*.log"
 ```
 
 :::caution[Microsoft Store や MSIX でインストールした場合]
-2026 年のコミュニティの報告によると、MSIX パッケージとしてインストールされた Claude Desktop は、`%APPDATA%\Claude\` ではなく、`%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Roaming\Claude\` の下にあるコピーから設定を読み込むことがあるようです。この点は未確認です。完全に再起動してもサーバーが表示されない場合は、そのフォルダーが存在し、中に `claude_desktop_config.json` があるかどうかを確認してください。
+2026 年のコミュニティの報告によると、MSIX パッケージとしてインストールされた Claude Desktop は、`%APPDATA%\Claude\` ではなく、`%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Roaming\Claude\` の下にあるコピーから設定を読み込むことがあるようです。`deskuse connect` は、このコピーがあればそちらを使います。実際のアプリでは試していません。完全に再起動してもサーバーが表示されない場合は、両方のファイルを確認してください。
 :::
 
 ## リモート接続の設定（claude.ai のカスタムコネクター）

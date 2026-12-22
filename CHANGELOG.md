@@ -14,18 +14,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shortcuts, scroll, read and run a batch there, and open a program. The pointer
   does not move, no key is pressed, and the window in front stays there.
   Browsers, apps from the Store, the Explorer and classic programs can be used
-  that way. What takes the real mouse, a drag for example, is refused before
-  anything is done. It also works while a window with administrator rights is in
-  front.
+  that way. When a program comes to the front by itself meanwhile, the person's
+  window gets it back at once. What takes the real mouse, a drag for example, is
+  refused before anything is done. It also works while a window with
+  administrator rights is in front.
 - `batch` takes steps in a page of Chrome: `chrome_form_input`, `chrome_click`
   and the other actions that do something there. A whole form is filled in with
   one call, and the picture at the end shows the page.
 - `deskuse connect` adds DeskUse to the AI clients on this PC: Claude Code,
   Claude Desktop, Codex, Cursor, VS Code with GitHub Copilot, Gemini CLI,
   Antigravity and Cline. Without a name it lists what is there. Only its own
-  entry in the file of the client changes, a copy from before stays next to it,
-  and `--remove` takes the entry out again. The Connect view of the console has
-  a button for each of them.
+  entry in the file of the client changes, with the options that a person has
+  added to it left in place. A copy from before stays next to the file, and
+  `--remove` takes the entry out again. After an update into another folder it
+  brings the entries up to date. The Connect view of the console has a button for
+  each client.
 - The console has a view for the recipes: what the AI has kept, step by step,
   with the file word by word. A person can fill in the values and run one
   without an AI, and delete it (`/api/local/recipes`).
@@ -201,6 +204,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- With strict approvals, a change of the configuration that tells an AI client
+  which programs to start is asked about each time, with the text that is to be
+  written: `fs_write` and `fs_edit` on `.claude.json`, `mcp.json`, the
+  `config.toml` of Codex and the like, and commands such as `claude mcp add`.
+  These ran without a question.
 - When you use the mouse or the keyboard while the AI clicks or types, it no
   longer stays paused until you resume it. It goes on by itself after ten
   seconds without your input, and the pill counts them down. When you interrupt

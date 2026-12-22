@@ -82,7 +82,7 @@ Optional arguments, placed after `"--stdio"`:
 | `--full-tools` | List 41 tools (`deskuse` plus 40 fine-grained ones) instead of `deskuse` alone |
 | `--strict-approvals` | Ask before high-risk actions, in a Windows dialog on your PC. See [Strict approvals](../guides/strict-approvals.md) |
 
-`deskuse connect` does not write these two. If you add one to an entry by hand, a later `connect` for that client takes it out again; `"compact_tool_mode": false` and `"autonomous_mode": false` in [`config.json`](../reference/config.md) have the same effects for every client.
+`deskuse connect` does not write these two, and leaves them in place if you add them to an entry by hand. `"compact_tool_mode": false` and `"autonomous_mode": false` in [`config.json`](../reference/config.md) have the same effects for every client.
 
 To use a separate configuration file, put `"--config", "C:\\path\\to\\config.json"` before `"serve"`. See [Command-line reference](../reference/cli.md).
 

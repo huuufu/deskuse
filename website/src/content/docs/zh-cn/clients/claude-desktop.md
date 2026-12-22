@@ -39,7 +39,7 @@ sidebar:
 C:\Tools\deskuse\deskuse.exe connect claude-desktop
 ```
 
-它会把第 2 步中的条目加进 `%APPDATA%\Claude\claude_desktop_config.json`，文件中的其他内容保持不变。第 4 步说明怎样确认服务器已经出现。如果你的 Claude Desktop 是从 Microsoft Store 安装的，请看下面的提示框。这个命令的详细说明见 [`connect`](../reference/cli.md#connect)。
+它会把第 2 步中的条目加进 `%APPDATA%\Claude\claude_desktop_config.json`，文件中的其他内容保持不变。第 4 步说明怎样确认服务器已经出现。如果应用是以软件包（MSIX，例如 Microsoft Store 版本）安装的，并且有这个文件自己的一份副本，条目会加到那份副本里。这个命令的详细说明见 [`connect`](../reference/cli.md#connect)。
 
 ### 手动配置
 
@@ -67,7 +67,7 @@ type "$env:AppData\Claude\logs\mcp*.log"
 ```
 
 :::caution[Microsoft Store 和 MSIX 安装]
-2026 年的一些社区反馈称，以 MSIX 包安装的 Claude Desktop 可能从 `%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Roaming\Claude\` 下的一份副本读取配置，而不是从 `%APPDATA%\Claude\` 读取。我们没有核实过这一点。如果彻底重启后服务器仍未出现，请检查那个文件夹是否存在，以及里面有没有 `claude_desktop_config.json`。
+2026 年的一些社区反馈称，以 MSIX 包安装的 Claude Desktop 可能从 `%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Roaming\Claude\` 下的一份副本读取配置，而不是从 `%APPDATA%\Claude\` 读取。只要这份副本存在，`deskuse connect` 就会使用它；我们还没有用应用本身试过。如果彻底重启后服务器仍未出现，请检查这两个文件。
 :::
 
 ## 远程配置（claude.ai 自定义连接器）

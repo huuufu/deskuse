@@ -71,7 +71,7 @@ This list describes version 2.2.0. Each item links to the page with the details.
 
 **The approval dialog of Windows.** It can only allow once or deny; the 10-minute permission is granted in the console only, so there is none over stdio. See [how you answer](../guides/strict-approvals.md#how-you-answer).
 
-**`deskuse connect`.** It knows eight AI clients. It does not touch a JSON file with comments in it, and it replaces an entry of yours that has the same name and other arguments. See [`connect`](../reference/cli.md#connect).
+**`deskuse connect`.** It knows eight AI clients. It does not change a JSON file with comments in it. When you name a client whose `deskuse` entry is a remote address or another program, that entry is replaced. See [`connect`](../reference/cli.md#connect).
 
 **Tunnels.** The built-in public address needs a Tailscale account, a one-time sign-in and Funnel enabled for your tailnet, or `cloudflared` for a Cloudflare tunnel. Tailscale Funnel is a beta feature with bandwidth limits, and a Cloudflare quick tunnel gets a new address at every start. See [remote access](../guides/remote-access.md#limits).
 

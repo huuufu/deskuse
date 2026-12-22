@@ -221,6 +221,8 @@ The same reading refuses this program's Chrome bridge commands
 (`chrome-install`, `chrome-uninstall`, `chrome-status`) and its start as
 Chrome's native messaging host (a `chrome-extension://` argument), under the
 rule `own_chrome_bridge_command_blocked`: you set up the extension, not the AI.
+`connect`, which changes what your AI clients start, is refused the same way
+under `own_connect_command_blocked`.
 
 - **Each rule applies to the channel that checks it.** The protected folders
   (`C:\Windows`, `C:\Program Files` and the others) and `allowed_roots` are
@@ -329,10 +331,19 @@ A recipe that you run in the Console goes the way of any batch: every step is
 rated, and asks if it has to. Adding DeskUse to an AI client (also with
 `deskuse connect`) writes one entry into the configuration of that client, which
 starts this `deskuse.exe` with `serve --stdio`. It knows eight clients and their
-files, and changes no others. The file as it was before stays next to it, with
-`.before-deskuse` at the end of its name; it holds whatever the file held, also
-keys of other servers. Claude Code is told with its own command instead, and
-there is no such copy.
+files, and changes no others. Nothing is written when the result differs from
+the file in more than that entry. The file as it was before DeskUse came into it
+stays next to it, with `.before-deskuse` at the end of its name; it holds
+whatever the file held, also keys of other servers. Claude Code is told with its
+own command instead, and there is such a copy only when Claude Code refuses the
+new entry and does not take the old one back.
+
+What stands in these files is started later on, so the AI may not decide about
+it alone. It cannot run `deskuse connect` in its shell or with the launch tools.
+With `--strict-approvals` it asks each time before it writes the configuration
+of an AI client, and shows what it writes; `claude mcp add` and similar commands
+ask as well. That goes by the names of the files and by the text of the command
+(see "Known limitations"), and without strict approvals nothing asks.
 
 What the Console shows is kept in memory and ends with the server: the last 24
 screenshots as the AI got them (masked), and the last 300 actions with the path,

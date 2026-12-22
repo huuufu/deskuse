@@ -133,27 +133,36 @@ After a client was added, start it again: most clients read their configuration 
 | Argument | Value | Default | Effect |
 | --- | --- | --- | --- |
 | `<name> …` | one or more names from the next table | | Add DeskUse to these clients, also to one that is not on the list. With an unknown name nothing is changed at all, and the error lists the names there are. |
-| `--all` | | off | Add it to every client that is on the list. Cannot be combined with names. |
+| `--all` | | off | Add it to every client that is on the list. A client whose `deskuse` entry is something else is left alone and named. Cannot be combined with names. |
 | `--remove` | | off | Together with names or `--all`: take DeskUse out again. |
 
 | Name | Client | What is changed |
 | --- | --- | --- |
-| `claude-code` | [Claude Code](../clients/claude-code.md) | `~/.claude.json`, by Claude Code itself: DeskUse runs `claude mcp add` with the scope `user`. The command `claude` has to be on `PATH` or in `~/.local/bin`. |
-| `claude-desktop` | [Claude Desktop](../clients/claude-desktop.md) | `%APPDATA%\Claude\claude_desktop_config.json` |
+| `claude-code` | [Claude Code](../clients/claude-code.md) | `~/.claude.json`, or `.claude.json` in the folder that `CLAUDE_CONFIG_DIR` names, by Claude Code itself: DeskUse runs `claude mcp add` with the scope `user`. The command `claude` has to be on `PATH` or in `~/.local/bin`. |
+| `claude-desktop` | [Claude Desktop](../clients/claude-desktop.md) | `%APPDATA%\Claude\claude_desktop_config.json`, or the copy of an app from a package (MSIX) when there is one |
 | `codex` | [Codex](../clients/codex.md) | `~/.codex/config.toml`, or `config.toml` in the folder that `CODEX_HOME` names |
 | `cursor` | [Cursor](../clients/cursor.md) | `~/.cursor/mcp.json` |
 | `vscode` | [VS Code with GitHub Copilot](../clients/vscode-copilot.md) | `~/.copilot/mcp-config.json`, or `mcp-config.json` in the folder that `COPILOT_HOME` names |
-| `gemini-cli` | [Gemini CLI](../clients/gemini-cli.md) | `~/.gemini/settings.json` |
+| `gemini-cli` | [Gemini CLI](../clients/gemini-cli.md) | `~/.gemini/settings.json`, or the same in the folder that `GEMINI_CLI_HOME` names |
 | `antigravity` | [Antigravity](../clients/antigravity.md) | `~/.gemini/config/mcp_config.json` |
-| `cline` | [Cline](../clients/cline.md) | `~/.cline/data/settings/cline_mcp_settings.json` |
+| `cline` | [Cline](../clients/cline.md) | `~/.cline/data/settings/cline_mcp_settings.json`, or the file that `CLINE_MCP_SETTINGS_PATH` names |
 
 `~` is your user profile folder. For any other client, add the entry [by hand](../clients/index.md#the-same-block-everywhere).
 
 - **What is written:** one entry with the name `deskuse`, the same that the page of the client shows for the setup by hand. It starts the `deskuse.exe` that ran the command, with `serve --stdio`. If the command was given `--config`, the entry has it too, with the full path.
-- **What stays:** everything else in the file. The file as it was before the change is kept next to it as `<file>.before-deskuse`; the next change replaces that copy. For Claude Code there is no such copy.
+- **What stays:** everything else in the file, down to the comments and line ends in the `config.toml` of Codex. The first time DeskUse changes a file, and whenever it replaces an entry of yours, the file is kept next to it as `<file>.before-deskuse`. For Claude Code there is no such copy; if it refuses the new entry, the one from before is put back.
+- **An entry that is there already:**
+
+  | The list says | It is | `connect` with its name | `connect --all` |
+  | --- | --- | --- | --- |
+  | `has DeskUse` | This program with `serve --stdio`, whatever other options it has, such as `--strict-approvals` | Nothing changes. With `--config`, that file is put into the entry | The same |
+  | `its entry is out of date: …` | A `deskuse.exe` in another place, or an entry without `serve --stdio` | It gets the new place, or the words that are missing. Its other options, `env` and timeouts stay | The same |
+  | `its entry 'deskuse' is something else: …` | A remote address, another program, or a script | It is replaced as a whole | It is left alone, also with `--remove` |
+
 - **After `deskuse.exe` was moved,** run the command again with the program in its new place.
-- **An entry that is there already:** the list says `has DeskUse` when it starts this very program with exactly these arguments. Every other entry named `deskuse` is listed as `starts another one: …`. That can be an older copy, a remote address, or your own entry with an option such as `--strict-approvals` or `--full-tools`. It is replaced when you name the client or use `--all`. To keep such an option, set it in `config.json` (`autonomous_mode`, `compact_tool_mode`); it then holds for every client. In a JSON file the whole entry is replaced, also other keys that you added to it, such as `env`; `--all` does that even for a client that has DeskUse. In the `config.toml` of Codex, only the lines `command`, `args` and `url` of the entry are replaced.
-- **A file that it leaves alone:** a JSON file with comments in it or with an error, and a `config.toml` that lists its servers in another form than `[mcp_servers.<name>]`. The list says `its file cannot be read: …` for most of these, and the message says to add the entry by hand.
+- **A program in a temporary folder:** when you start `deskuse.exe` out of an open zip, Windows runs a copy in a folder that it clears later. `connect` refuses to add that one. Unpack the zip into a folder that stays first.
+- **A file that it leaves alone:** a JSON file with comments in it, a file with an error, and a `config.toml` that lists its servers in a form that DeskUse does not change (`mcp_servers = { … }`). The message says why, and to add the entry by hand.
+- **The AI cannot use it.** A shell command or a launch that runs `deskuse connect` is refused ([built-in rules](./policy.md#built-in-rules)).
 - **In Claude Code** only the scope `user` is looked at and changed. A `deskuse` entry of a single project stays as it is.
 
 The console does the same under **Connect** > **Agent on this PC**, with a button for each client.

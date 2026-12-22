@@ -34,7 +34,7 @@ sidebar:
 C:\Tools\deskuse\deskuse.exe connect cline
 ```
 
-它会把下面给出的条目加进 `~/.cline/data/settings/cline_mcp_settings.json`，文件中的其他内容保持不变。如果你设置了 `CLINE_MCP_SETTINGS_PATH`，或者编辑器扩展中没有出现这个服务器，请手动配置。这个命令的详细说明见 [`connect`](../reference/cli.md#connect)。
+它会把下面给出的条目加进 `~/.cline/data/settings/cline_mcp_settings.json`（如果设置了 `CLINE_MCP_SETTINGS_PATH`，则加进它指定的文件），文件中的其他内容保持不变。如果编辑器扩展中没有出现这个服务器，请手动配置。这个命令的详细说明见 [`connect`](../reference/cli.md#connect)。
 
 ### 手动配置
 

@@ -57,7 +57,7 @@ Run the recipe "Export report" for May.
 { "action": "batch", "recipe": "Export report", "values": { "month": "May" } }
 ```
 
-The answer is that of a batch: what each step did, and a picture of what the last one led to. `"background": true` next to `recipe` runs the steps in a window [behind yours](./work-in-background.md). A step that fails ends the recipe there, unless it says `"on_fail": "continue"`. If a value is missing, nothing runs, and the error names the values that are needed. A value is a text, a number, or true or false.
+The answer is that of a batch: what each step did, and a picture of what the last one led to. A recipe that was kept from a batch in the [background](./work-in-background.md) runs there again, also when you run it yourself in the console; `background` next to `recipe`, `true` or `false`, overrides that. A step that fails ends the recipe there, unless it says `"on_fail": "continue"`. If a value is missing, nothing runs, and the error names the values that are needed. A value is a text, a number, or true or false.
 
 The `status` action lists the recipes with the number of their steps and the names of their values, so the model can find out what there is. With `target_window` in the call, a recipe runs in another window than the one it was kept for.
 

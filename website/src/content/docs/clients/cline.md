@@ -34,7 +34,7 @@ Run this, then start Cline again:
 C:\Tools\deskuse\deskuse.exe connect cline
 ```
 
-It adds the entry shown below to `~/.cline/data/settings/cline_mcp_settings.json` and leaves the rest of the file as it is. If you have set `CLINE_MCP_SETTINGS_PATH`, or if the server does not appear in the editor extension, set it up by hand. More about the command: [`connect`](../reference/cli.md#connect).
+It adds the entry shown below to `~/.cline/data/settings/cline_mcp_settings.json`, or to the file that `CLINE_MCP_SETTINGS_PATH` names, and leaves the rest of the file as it is. If the server does not appear in the editor extension, set it up by hand. More about the command: [`connect`](../reference/cli.md#connect).
 
 ### By hand
 

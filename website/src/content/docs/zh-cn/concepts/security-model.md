@@ -83,7 +83,7 @@ sidebar:
 L4 规则有两个来源：
 
 - **`policy.yaml` 中的清单：** `blocked_processes`、`sensitive_window_title_patterns`、`deny_text_patterns` 和 `protected_path_prefixes`。`blocked_processes`、`deny_text_patterns`、`protected_path_prefixes` 以及 L3 清单 `high_risk_shell_patterns` 和 `input_control_shell_patterns` 中随附的条目，每次加载文件时都会被重新加回，所以从文件里删掉它们不起作用。敏感标题模式不会被加回。每个清单你都可以添加条目。
-- **编译进程序的规则：** 密码框、服务器自己的窗口、磁盘和卷命令、`diskpart`、`cipher /w:`、删除注册表配置单元、修改启动配置、删除卷影副本和备份、创建用户和管理员、关机和重启、关闭 Defender 监控、灾难性的递归删除、不带命令的交互式 Shell、以服务器或 Guest Agent 身份启动本程序，以及任何涉及服务器自身文件或本地控制台的内容。这些规则无法修改。
+- **编译进程序的规则：** 密码框、服务器自己的窗口、磁盘和卷命令、`diskpart`、`cipher /w:`、删除注册表配置单元、修改启动配置、删除卷影副本和备份、创建用户和管理员、关机和重启、关闭 Defender 监控、灾难性的递归删除、不带命令的交互式 Shell、以服务器或 Guest Agent 身份或用 `connect` 启动本程序，以及任何涉及服务器自身文件或本地控制台的内容。这些规则无法修改。
 
 在匹配之前，引擎还会把命令去掉 PowerShell 反引号和 cmd 脱字符后再检查一次，并解码 PowerShell `-EncodedCommand` 的载荷；两个 L3 Shell 清单也会与这些形式进行匹配。格式错误或嵌套的编码命令会被拒绝。针对递归删除、`format`、`net user`、`net localgroup`、`reg delete`、`cipher` 和 `rm` 的规则，无论参数顺序如何，都能匹配到它们的开关和目标。
 

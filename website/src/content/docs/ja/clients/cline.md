@@ -34,7 +34,7 @@ Cline から Windows デスクトップを操作できるようにするには�
 C:\Tools\deskuse\deskuse.exe connect cline
 ```
 
-下に示すエントリーが `~/.cline/data/settings/cline_mcp_settings.json` に追加されます。ファイルのほかの部分は変わりません。`CLINE_MCP_SETTINGS_PATH` を設定している場合や、エディター拡張機能にサーバーが表示されない場合は、手動で設定してください。コマンドの詳細は [`connect`](../reference/cli.md#connect) をご覧ください。
+下に示すエントリーが `~/.cline/data/settings/cline_mcp_settings.json`（`CLINE_MCP_SETTINGS_PATH` を設定している場合は、それが示すファイル）に追加されます。ファイルのほかの部分は変わりません。エディター拡張機能にサーバーが表示されない場合は、手動で設定してください。コマンドの詳細は [`connect`](../reference/cli.md#connect) をご覧ください。
 
 ### 手動で設定する
 

@@ -63,7 +63,7 @@ If you already deleted the program, remove the leftovers by hand: the folders `c
 
 ## 4. Delete the program folder
 
-Delete the folder you unzipped, for example `C:\Tools\deskuse`. Apart from the data folder, the startup entry and, if you set it up, the Chrome extension's folders and registration (step 3), the server keeps no files of its own. If you used `connect`, a copy from before the last change is next to the configuration file of the client, with `.before-deskuse` at the end of its name; delete it if you do not need it. Files that were created at the AI client's request stay where they were saved.
+Delete the folder you unzipped, for example `C:\Tools\deskuse`. Apart from the data folder, the startup entry and, if you set it up, the Chrome extension's folders and registration (step 3), the server keeps no files of its own. If you used `connect`, a copy from before DeskUse was added is next to the configuration file of the client, with `.before-deskuse` at the end of its name; delete it if you do not need it. Files that were created at the AI client's request stay where they were saved.
 
 ## 5. Delete the data folder
 
