@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use winuse_common::Rect;
 
 use crate::dpi::is_window_answering;
-use crate::duplication::{forget_changes, intersection, next_change, union, Change};
+use crate::duplication::{forget_changes, next_change, Change};
 
 /// Without any change by then, the action had no visible effect.
 const FIRST_CHANGE_MS: f64 = 140.0;
@@ -113,12 +113,12 @@ impl Judge {
         if caret || known {
             return;
         }
-        self.changed = Some(self.changed.map_or(place, |c| union(c, place)));
+        self.changed = Some(self.changed.map_or(place, |c| c.union(place)));
         self.stretch = match self.stretch {
             Some((since, at))
                 if self.last.is_some_and(|l| now - l < 150.0) && similar(at, place) =>
             {
-                Some((since, union(at, place)))
+                Some((since, at.union(place)))
             }
             _ => Some((now, place)),
         };
@@ -165,7 +165,7 @@ fn contains(outer: Rect, inner: Rect) -> bool {
 /// Two changes in about the same place: more than half of the smaller one is shared, and
 /// neither is much larger. A window that opens grows; a video stays.
 fn similar(a: Rect, b: Rect) -> bool {
-    let shared = intersection(a, b).map_or(0, |r| r.area());
+    let shared = a.intersection(b).map_or(0, |r| r.area());
     let (small, large) = (a.area().min(b.area()), a.area().max(b.area()));
     shared * 2 >= small && small * 4 >= large
 }

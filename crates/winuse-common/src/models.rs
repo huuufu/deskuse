@@ -60,6 +60,27 @@ impl Rect {
         self.width() > 0 && self.height() > 0
     }
 
+    /// The smallest rectangle around both.
+    pub fn union(&self, other: Rect) -> Rect {
+        Rect::new(
+            self.left.min(other.left),
+            self.top.min(other.top),
+            self.right.max(other.right),
+            self.bottom.max(other.bottom),
+        )
+    }
+
+    /// What both have in common.
+    pub fn intersection(&self, other: Rect) -> Option<Rect> {
+        let common = Rect::new(
+            self.left.max(other.left),
+            self.top.max(other.top),
+            self.right.min(other.right),
+            self.bottom.min(other.bottom),
+        );
+        common.is_valid().then_some(common)
+    }
+
     pub fn intersects(&self, other: &Rect) -> bool {
         self.left < other.right
             && self.right > other.left

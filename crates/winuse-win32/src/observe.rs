@@ -236,14 +236,7 @@ fn ocr_area(asked_for: bool, capture_rect: Rect, window: Option<Rect>, popups: &
     let Some(window) = window.filter(|w| !asked_for && w.intersects(&capture_rect)) else {
         return capture_rect;
     };
-    popups.iter().fold(window, |all, p| {
-        Rect::new(
-            all.left.min(p.left),
-            all.top.min(p.top),
-            all.right.max(p.right),
-            all.bottom.max(p.bottom),
-        )
-    })
+    popups.iter().fold(window, |all, p| all.union(*p))
 }
 
 /// A captured picture that is made ready for the model: scaled down, with a black box over

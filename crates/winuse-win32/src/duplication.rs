@@ -193,8 +193,8 @@ pub(crate) fn next_change(region: Rect, wait: Duration) -> Option<Change> {
             for output in &mut parts {
                 let wait = if alone { left.as_millis() as u32 } else { 0 };
                 for place in output.next(wait)?.into_iter().flatten() {
-                    if let Some(inside) = intersection(place, region) {
-                        seen = Some(seen.map_or(inside, |s| union(s, inside)));
+                    if let Some(inside) = place.intersection(region) {
+                        seen = Some(seen.map_or(inside, |s| s.union(inside)));
                     }
                 }
             }
@@ -248,7 +248,7 @@ impl Desktop {
         let covered: i64 = self
             .outputs
             .iter()
-            .filter_map(|o| intersection(o.rect, rect))
+            .filter_map(|o| o.rect.intersection(rect))
             .map(|r| r.area())
             .sum();
         if covered == 0 || (covered < rect.area() && !self.all) {
@@ -265,7 +265,7 @@ impl Desktop {
         let (width, height) = (rect.width() as usize, rect.height() as usize);
         let mut out = vec![0u8; width * height * 4];
         for output in &self.outputs {
-            let Some(part) = intersection(output.rect, rect) else {
+            let Some(part) = output.rect.intersection(rect) else {
                 continue;
             };
             let from = output.rect.width() as usize * 4;
@@ -496,10 +496,14 @@ impl Output {
         }
         let mut places: Vec<Rect> = places
             .into_iter()
-            .filter_map(|r| intersection(r, whole))
+            .filter_map(|r| r.intersection(whole))
             .collect();
         if places.len() > MANY_RECTS {
-            places = places.into_iter().reduce(union).into_iter().collect();
+            places = places
+                .into_iter()
+                .reduce(|a, b| a.union(b))
+                .into_iter()
+                .collect();
         }
         places
     }
@@ -560,25 +564,6 @@ fn from_rect(r: RECT) -> Rect {
     Rect::new(r.left, r.top, r.right, r.bottom)
 }
 
-pub(crate) fn intersection(a: Rect, b: Rect) -> Option<Rect> {
-    let r = Rect::new(
-        a.left.max(b.left),
-        a.top.max(b.top),
-        a.right.min(b.right),
-        a.bottom.min(b.bottom),
-    );
-    r.is_valid().then_some(r)
-}
-
-pub(crate) fn union(a: Rect, b: Rect) -> Rect {
-    Rect::new(
-        a.left.min(b.left),
-        a.top.min(b.top),
-        a.right.max(b.right),
-        a.bottom.max(b.bottom),
-    )
-}
-
 /// Copy `rect` of `new` (`pitch` bytes per line) into `old` (`width` pixels per line). Returns
 /// the smallest rectangle around the pixels that were different, or `None` when none was.
 fn take_over(old: &mut [u8], width: usize, new: &[u8], pitch: usize, rect: Rect) -> Option<Rect> {
@@ -605,7 +590,7 @@ fn take_over(old: &mut [u8], width: usize, new: &[u8], pitch: usize, rect: Rect)
             (left + last + 1) as i32,
             y as i32 + 1,
         );
-        changed = Some(changed.map_or(line, |c| union(c, line)));
+        changed = Some(changed.map_or(line, |c| c.union(line)));
         to.copy_from_slice(from);
     }
     changed

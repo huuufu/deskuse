@@ -13,6 +13,86 @@ pub struct OcrOutcome {
     pub elapsed_ms: f64,
 }
 
+/// A piece of text that was read from pixels.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TextLine {
+    pub text: String,
+    /// On the screen.
+    pub rect: Rect,
+    /// The words and where each of them is. In Chinese and Japanese every character is one.
+    pub words: Vec<(String, Rect)>,
+}
+
+impl TextLine {
+    fn of(words: Vec<(String, Rect)>) -> Option<Self> {
+        let rect = words.iter().map(|(_, r)| *r).reduce(|a, b| a.union(b))?;
+        let mut text = String::new();
+        for (word, _) in &words {
+            let joins = text.chars().next_back().is_some_and(is_east_asian)
+                && word.chars().next().is_some_and(is_east_asian);
+            if !text.is_empty() && !joins {
+                text.push(' ');
+            }
+            text.push_str(word);
+        }
+        (!text.is_empty() && rect.is_valid()).then_some(Self { text, rect, words })
+    }
+
+    /// The words that `wanted` is written in, as a line of their own. Capitals and spaces do
+    /// not matter.
+    pub fn part(&self, wanted: &str) -> Option<Self> {
+        let plain = |s: &str| -> Vec<char> {
+            let visible = s.chars().filter(|c| !c.is_whitespace());
+            visible.flat_map(char::to_lowercase).collect()
+        };
+        let wanted = plain(wanted);
+        if wanted.is_empty() {
+            return None;
+        }
+        // Every letter of the line with the word it belongs to.
+        let letters: Vec<(char, usize)> = self
+            .words
+            .iter()
+            .enumerate()
+            .flat_map(|(n, (word, _))| plain(word).into_iter().map(move |c| (c, n)))
+            .collect();
+        let at = letters
+            .windows(wanted.len())
+            .position(|w| w.iter().map(|(c, _)| c).eq(&wanted))?;
+        let (first, last) = (letters[at].1, letters[at + wanted.len() - 1].1);
+        Self::of(self.words[first..=last].to_vec())
+    }
+}
+
+/// Characters that are written without spaces between them.
+fn is_east_asian(c: char) -> bool {
+    matches!(c,
+        '\u{3000}'..='\u{30FF}'
+        | '\u{31F0}'..='\u{31FF}'
+        | '\u{3400}'..='\u{4DBF}'
+        | '\u{4E00}'..='\u{9FFF}'
+        | '\u{F900}'..='\u{FAFF}'
+        | '\u{FF00}'..='\u{FFEF}'
+        | '\u{20000}'..='\u{3FFFF}')
+}
+
+/// The recognizer takes everything at one height for one line: a whole menu bar, all columns
+/// of a table. Words that are further apart than a line is high belong to different things.
+fn split_at_gaps(words: Vec<(String, Rect)>) -> Vec<TextLine> {
+    let mut parts: Vec<Vec<(String, Rect)>> = Vec::new();
+    for word in words {
+        let next = parts.last().and_then(|part| part.last()).filter(|last| {
+            let height = last.1.height().max(word.1.height());
+            word.1.left - last.1.right <= height.max(12)
+        });
+        match next {
+            Some(_) => parts.last_mut().expect("has a last word").push(word),
+            None => parts.push(vec![word]),
+        }
+    }
+    parts.into_iter().filter_map(TextLine::of).collect()
+}
+
 /// A picture is read in horizontal bands at the same time, none lower than this.
 const BAND_MIN_HEIGHT: u32 = 150;
 const BANDS_MAX: u32 = 8;
@@ -32,17 +112,17 @@ pub fn run_winrt_ocr_bgra(
     max_elements: usize,
 ) -> OcrOutcome {
     let t0 = Instant::now();
-    let lines = read_in_bands(bgra, width, height, capture_rect, area);
+    let lines = read_text(bgra, width, height, capture_rect, area);
     let elements = lines
         .into_iter()
         .take(max_elements)
         .zip(start_element_id..)
-        .map(|((name, rect), element_id)| ElementNode {
+        .map(|(line, element_id)| ElementNode {
             element_id,
-            name,
+            name: line.text,
             control_type: "OcrText".to_string(),
-            rect,
-            image_rect: rect,
+            rect: line.rect,
+            image_rect: line.rect,
             is_enabled: true,
             is_interactive: true,
             source: "ocr".to_string(),
@@ -68,13 +148,14 @@ fn bands(height: u32, most: u32) -> Vec<((u32, u32), (u32, u32))> {
         .collect()
 }
 
-fn read_in_bands(
+/// The text inside `area` (screen coordinates) of a captured picture, in reading order.
+pub fn read_text(
     bgra: &[u8],
     width: u32,
     height: u32,
     capture_rect: Rect,
     area: Rect,
-) -> Vec<(String, Rect)> {
+) -> Vec<TextLine> {
     // The part of the picture to read, in its own pixels.
     let clip = |v: i32, most: u32| v.clamp(0, most as i32) as u32;
     let (left, right) = (
@@ -89,7 +170,7 @@ fn read_in_bands(
         return Vec::new();
     }
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get() as u32 / 2);
-    let mut lines: Vec<(String, Rect)> = std::thread::scope(|scope| {
+    let mut lines: Vec<TextLine> = std::thread::scope(|scope| {
         let readers: Vec<_> = bands(bottom - top, threads)
             .into_iter()
             .map(|(own, seen)| {
@@ -107,18 +188,20 @@ fn read_in_bands(
                     );
                     read_lines(&part, w, h)
                         .into_iter()
-                        .map(|(text, r)| {
-                            let at = Rect::new(r.left, r.top, r.right, r.bottom);
-                            let middle = (at.top + at.bottom) / 2 + seen.0 as i32;
-                            (text, at, middle)
-                        })
                         // A line on the border is read by both bands and belongs to the one
                         // that its middle lies in.
-                        .filter(|(_, _, middle)| *middle >= own.0 as i32 && *middle < own.1 as i32)
-                        .map(|(text, r, _)| {
-                            let at =
-                                Rect::new(r.left + dx, r.top + dy, r.right + dx, r.bottom + dy);
-                            (text, at)
+                        .filter(|words| {
+                            let whole = words.iter().map(|(_, r)| *r).reduce(|a, b| a.union(b));
+                            let middle = whole.map_or(0, |r| (r.top + r.bottom) / 2);
+                            let middle = middle + seen.0 as i32;
+                            middle >= own.0 as i32 && middle < own.1 as i32
+                        })
+                        .flat_map(|words| {
+                            let on_screen = words.into_iter().map(|(text, r)| {
+                                let (l, t) = (r.left + dx, r.top + dy);
+                                (text, Rect::new(l, t, r.right + dx, r.bottom + dy))
+                            });
+                            split_at_gaps(on_screen.collect())
                         })
                         .collect::<Vec<_>>()
                 })
@@ -129,12 +212,15 @@ fn read_in_bands(
             .flat_map(|reader| reader.join().unwrap_or_default())
             .collect()
     });
-    lines.sort_by_key(|(_, r)| (r.top, r.left));
+    lines.sort_by_key(|line| (line.rect.top, line.rect.left));
     lines
 }
 
+/// The words of a line and where they are in the picture.
+type Words = Vec<(String, Rect)>;
+
 #[cfg(windows)]
-fn read_lines(bgra: &[u8], width: u32, height: u32) -> Vec<(String, Rect)> {
+fn read_lines(bgra: &[u8], width: u32, height: u32) -> Vec<Words> {
     recognize(bgra, width, height).unwrap_or_else(|e| {
         tracing::debug!("WinRT OCR fallback unavailable: {e}");
         Vec::new()
@@ -142,7 +228,7 @@ fn read_lines(bgra: &[u8], width: u32, height: u32) -> Vec<(String, Rect)> {
 }
 
 #[cfg(not(windows))]
-fn read_lines(_bgra: &[u8], _width: u32, _height: u32) -> Vec<(String, Rect)> {
+fn read_lines(_bgra: &[u8], _width: u32, _height: u32) -> Vec<Words> {
     Vec::new()
 }
 
@@ -167,9 +253,9 @@ fn with_engine<T>(
     result
 }
 
-/// The lines of text in a picture and where they are.
+/// The lines of text in a picture.
 #[cfg(windows)]
-fn recognize(bgra: &[u8], width: u32, height: u32) -> windows::core::Result<Vec<(String, Rect)>> {
+fn recognize(bgra: &[u8], width: u32, height: u32) -> windows::core::Result<Vec<Words>> {
     let bitmap = SoftwareBitmap::CreateCopyFromBuffer(
         &CryptographicBuffer::CreateFromByteArray(bgra)?,
         BitmapPixelFormat::Bgra8,
@@ -179,27 +265,22 @@ fn recognize(bgra: &[u8], width: u32, height: u32) -> windows::core::Result<Vec<
     let mut out = Vec::new();
     let read = with_engine(|engine| engine.RecognizeAsync(&bitmap)?.get())?;
     for line in read.Lines()? {
-        let text = line.Text()?.to_string().trim().to_string();
-        let mut edges: Option<(f32, f32, f32, f32)> = None;
+        let mut words = Words::new();
         for word in line.Words()? {
+            let text = word.Text()?.to_string().trim().to_string();
             let b = word.BoundingRect()?;
-            let (l, t, r, b) = (b.X, b.Y, b.X + b.Width, b.Y + b.Height);
-            edges = Some(match edges {
-                Some((l0, t0, r0, b0)) => (l0.min(l), t0.min(t), r0.max(r), b0.max(b)),
-                None => (l, t, r, b),
-            });
+            let rect = Rect::new(
+                b.X.round() as i32,
+                b.Y.round() as i32,
+                (b.X + b.Width).round() as i32,
+                (b.Y + b.Height).round() as i32,
+            );
+            if !text.is_empty() {
+                words.push((text, rect));
+            }
         }
-        let Some((l, t, r, b)) = edges else {
-            continue;
-        };
-        let rect = Rect::new(
-            l.round() as i32,
-            t.round() as i32,
-            r.round() as i32,
-            b.round() as i32,
-        );
-        if !text.is_empty() && rect.is_valid() {
-            out.push((text, rect));
+        if !words.is_empty() {
+            out.push(words);
         }
     }
     Ok(out)
@@ -296,11 +377,11 @@ mod tests {
         let picture = picture_of(&lines, width, band);
         let whole = Rect::new(0, 0, width, band * lines.len() as i32);
         for _ in 0..3 {
-            let read = read_in_bands(&picture, width as u32, whole.height() as u32, whole, whole);
+            let read = read_text(&picture, width as u32, whole.height() as u32, whole, whole);
             // Which words it makes of them depends on the language; where they are does not.
             let mut found: Vec<i32> = read
                 .iter()
-                .map(|(_, rect)| rect.center().1 / band)
+                .map(|line| line.rect.center().1 / band)
                 .collect();
             found.dedup();
             assert_eq!(found, [0, 2, 3, 5], "{read:?}");
@@ -326,6 +407,73 @@ mod tests {
         }
         assert_eq!(bands(1080, 12).len(), 7);
         assert_eq!(bands(1080, 4).len(), 4);
+    }
+
+    fn words(line: &[(&str, i32, i32)]) -> Vec<(String, Rect)> {
+        line.iter()
+            .map(|(text, from, to)| (text.to_string(), Rect::new(*from, 10, *to, 26)))
+            .collect()
+    }
+
+    #[test]
+    fn a_menu_bar_is_several_things_and_a_sentence_is_one() {
+        let bar = words(&[
+            ("File", 0, 24),
+            ("Edit", 60, 84),
+            ("Page", 120, 150),
+            ("Setup", 155, 190),
+        ]);
+        let parts = split_at_gaps(bar);
+        let texts: Vec<&str> = parts.iter().map(|p| p.text.as_str()).collect();
+        assert_eq!(texts, ["File", "Edit", "Page Setup"]);
+        assert_eq!(parts[2].rect, Rect::new(120, 10, 190, 26));
+        let sentence = words(&[("Save", 0, 30), ("your", 35, 65), ("work", 72, 100)]);
+        assert_eq!(split_at_gaps(sentence).len(), 1);
+        assert!(split_at_gaps(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn chinese_and_japanese_are_put_together_without_spaces() {
+        let line = words(&[
+            ("\u{8bbe}", 0, 16),
+            ("\u{7f6e}", 17, 33),
+            ("Wi-Fi", 38, 70),
+            ("\u{306e}", 74, 90),
+        ]);
+        let line = TextLine::of(line).unwrap();
+        assert_eq!(line.text, "\u{8bbe}\u{7f6e} Wi-Fi \u{306e}");
+        assert_eq!(TextLine::of(Vec::new()), None);
+    }
+
+    #[test]
+    fn a_word_in_a_line_is_where_it_is_written() {
+        let line = words(&[
+            ("Open", 0, 30),
+            ("the", 35, 55),
+            ("Settings", 60, 110),
+            ("page", 115, 140),
+        ]);
+        let line = TextLine::of(line).unwrap();
+        let place = |wanted: &str| {
+            line.part(wanted)
+                .map(|p| (p.text, p.rect.left, p.rect.right))
+        };
+        assert_eq!(place("settings"), Some(("Settings".into(), 60, 110)));
+        assert_eq!(
+            place("The  SETTINGS"),
+            Some(("the Settings".into(), 35, 110))
+        );
+        // A part of a word is as exact as it gets.
+        assert_eq!(place("ettin"), Some(("Settings".into(), 60, 110)));
+        assert_eq!(place("close"), None);
+        assert_eq!(place(" "), None);
+        let cjk = words(&[
+            ("\u{53d1}", 0, 16),
+            ("\u{9001}", 17, 33),
+            ("\u{6d88}", 34, 50),
+        ]);
+        let part = TextLine::of(cjk).unwrap().part("\u{53d1}\u{9001}").unwrap();
+        assert_eq!((part.rect.left, part.rect.right), (0, 33));
     }
 
     #[test]

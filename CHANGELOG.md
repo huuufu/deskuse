@@ -69,6 +69,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Answers are compact JSON, and a control is described without what models do not
   use: `center`, `patterns`, and the id of its programmer when it has a name.
   Whether a control is disabled is new.
+- Text recognition keeps apart what stands apart. A whole menu bar or a row of a
+  table used to be one numbered line, and a click on its number hit whatever was
+  in the middle. Chinese and Japanese text no longer has a space after every
+  character.
 - `control_guard.enable_amber_border` now switches the lit screen edges. The old
   border was on the main screen only, and so late that short actions ended before
   it appeared.
