@@ -1,5 +1,7 @@
 pub mod autostart;
 pub mod capture;
+#[cfg(windows)]
+pub mod clipboard;
 pub mod dpi;
 #[cfg(windows)]
 mod duplication;
@@ -23,6 +25,8 @@ pub mod uia;
 
 pub use autostart::*;
 pub use capture::*;
+#[cfg(windows)]
+pub use clipboard::*;
 pub use dpi::*;
 pub use guards::*;
 pub use input::*;

@@ -1736,38 +1736,142 @@ impl ToolRegistry {
             )));
         }
         let shown = Shown::start(&self.runtime, LiveAction::Clipboard);
-        if action == "write" {
-            let text = args
-                .get("text")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| WinUseError::InvalidParams("missing 'text'".into()))?;
-            let reason = args
-                .get("reason")
-                .and_then(|v| v.as_str())
-                .unwrap_or("clipboard write");
-            let dec = self.policy.evaluate_clipboard_write(text);
-            let risk = self
-                .enforce_policy(dec, "desktop_clipboard", "write clipboard", reason, None)
-                .await?;
-            self.isolation.active().clipboard_write(text).await?;
-            shown.done();
-            Ok((
-                vec![text_content(
-                    json!({ "ok": true, "chars": text.chars().count() }),
-                )],
-                format!("wrote {} chars to clipboard", text.chars().count()),
-                risk,
-            ))
+        let done = if action == "write" {
+            self.clipboard_write(args).await?
         } else {
-            let text = self.isolation.active().clipboard_read().await?;
-            let safe = wrap_untrusted_screen_text(&self.policy.redact_text(&text));
-            shown.done();
-            Ok((
-                vec![raw_text_content(safe)],
-                "read clipboard (PII redacted)".into(),
-                RiskLevel::L0ReadOnly,
-            ))
+            self.clipboard_read().await?
+        };
+        shown.done();
+        Ok(done)
+    }
+
+    /// Put text or files on the clipboard.
+    async fn clipboard_write(&self, args: &Value) -> WinUseResult<Done> {
+        let reason = arg_str(args, "reason").unwrap_or("clipboard write");
+        if let Some(paths) = args.get("paths").filter(|v| !v.is_null()) {
+            return self.clipboard_write_files(paths, reason).await;
         }
+        let text = args.get("text").and_then(Value::as_str).ok_or_else(|| {
+            WinUseError::InvalidParams("missing 'text' (or 'paths' of files)".into())
+        })?;
+        let decision = self.policy.evaluate_clipboard_write(text);
+        let risk = self
+            .enforce_policy(
+                decision,
+                "desktop_clipboard",
+                "write clipboard",
+                reason,
+                None,
+            )
+            .await?;
+        self.isolation.active().clipboard_write(text).await?;
+        let chars = text.chars().count();
+        Ok((
+            vec![text_content(json!({ "ok": true, "chars": chars }))],
+            format!("wrote {chars} chars to clipboard"),
+            risk,
+        ))
+    }
+
+    /// Files on the clipboard go wherever they are pasted, so each of them is checked like a
+    /// file that is read.
+    async fn clipboard_write_files(&self, paths: &Value, reason: &str) -> WinUseResult<Done> {
+        const MOST: usize = 50;
+        ensure_enabled(self.cfg.system_tools.enable_filesystem, "filesystem")?;
+        if !self.is_host_desktop() {
+            return Err(WinUseError::NotSupported(
+                "files can only be put on the clipboard of this PC".into(),
+            ));
+        }
+        let paths: Vec<PathBuf> = paths
+            .as_array()
+            .map(|all| {
+                all.iter()
+                    .filter_map(Value::as_str)
+                    .map(PathBuf::from)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if paths.is_empty() || paths.len() > MOST {
+            return Err(WinUseError::InvalidParams(format!(
+                "'paths' needs one to {MOST} absolute paths"
+            )));
+        }
+        for path in &paths {
+            if !path.is_absolute() {
+                return Err(WinUseError::InvalidParams(format!(
+                    "'{}' is not an absolute path",
+                    path.display()
+                )));
+            }
+            let what = format!("copy file '{}'", path.display());
+            let decision = self.policy.evaluate_fs_read(path);
+            self.enforce_policy(decision, "desktop_clipboard", &what, reason, None)
+                .await?;
+            if !path.exists() {
+                return Err(WinUseError::InvalidParams(format!(
+                    "there is no file '{}'",
+                    path.display()
+                )));
+            }
+        }
+        self.runtime.ensure_may_touch()?;
+        self.runtime.ensure_can_act()?;
+        let count = paths.len();
+        tokio::task::spawn_blocking(move || clipboard_write_files(&paths))
+            .await
+            .map_err(|e| WinUseError::Internal(e.to_string()))??;
+        Ok((
+            vec![text_content(json!({
+                "ok": true,
+                "files": count,
+                "hint": "Paste them with the hotkey ctrl+v."
+            }))],
+            format!("put {count} file(s) on the clipboard"),
+            RiskLevel::L1Low,
+        ))
+    }
+
+    /// The text on the clipboard, the names of copied files, or a copied picture.
+    async fn clipboard_read(&self) -> WinUseResult<Done> {
+        let content = if self.is_host_desktop() {
+            tokio::task::spawn_blocking(clipboard_read)
+                .await
+                .map_err(|e| WinUseError::Internal(e.to_string()))??
+        } else {
+            Clipboard::Text(self.isolation.active().clipboard_read().await?)
+        };
+        let wrapped = |text: &str| {
+            raw_text_content(wrap_untrusted_screen_text(&self.policy.redact_text(text)))
+        };
+        let (answer, summary) = match content {
+            Clipboard::Text(text) => (vec![wrapped(&text)], "read clipboard (PII redacted)"),
+            Clipboard::Files(paths) => {
+                let paths: Vec<_> = paths.iter().map(|p| p.display().to_string()).collect();
+                let list = json!({ "files": paths }).to_string();
+                (vec![wrapped(&list)], "read the files on the clipboard")
+            }
+            Clipboard::Picture(picture) => {
+                let cfg = self.cfg.capture.clone();
+                let (bytes, mime) = tokio::task::spawn_blocking(move || {
+                    encode_image(&fit(picture, cfg.max_image_edge), &cfg)
+                })
+                .await
+                .map_err(|e| WinUseError::Internal(e.to_string()))??;
+                let picture = json!({
+                    "type": "image", "data": B64.encode(&bytes), "mimeType": mime
+                });
+                (vec![picture], "read the picture on the clipboard")
+            }
+            Clipboard::Other => (
+                vec![text_content(json!({
+                    "empty": true,
+                    "note": "The clipboard has no text, no files and no picture."
+                }))],
+                "the clipboard is empty",
+            ),
+        };
+        Ok((answer, summary.into(), RiskLevel::L0ReadOnly))
     }
 }
 

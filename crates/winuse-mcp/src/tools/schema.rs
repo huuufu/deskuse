@@ -282,6 +282,12 @@ Key rules for reliable GUI control: \
             step_props.extend(map);
         }
     }
+    if cfg.system_tools.enable_filesystem {
+        step_props.insert(
+            "paths".into(),
+            json!({ "type": "array", "items": { "type": "string" } }),
+        );
+    }
     let step_item_schema = json!({
         "type": "object",
         "required": ["action"],
@@ -342,7 +348,7 @@ Key rules for reliable GUI control: \
             "width": { "type": "integer" },
             "height": { "type": "integer" },
             "window_action": { "type": "string", "enum": window_actions() },
-            "clipboard_action": { "type": "string", "enum": ["read", "write"], "description": "For clipboard: read or write. When omitted, the call writes if text is given and reads otherwise." },
+            "clipboard_action": { "type": "string", "enum": ["read", "write"], "description": "For clipboard: read or write. When omitted, the call writes if text or paths is given and reads otherwise. Reading also returns the names of copied files and a copied picture." },
             "target": { "type": "string", "description": "App name, executable path, or https:// URL for launch_app." },
             "args": { "type": "array", "items": { "type": "string" } },
             "monitor_index": { "type": "integer", "default": 0, "description": "For observe without hwnd: the monitor to capture (see status for the monitor list)." },
@@ -415,6 +421,21 @@ Key rules for reliable GUI control: \
             props.extend(map);
         }
     }
+    if cfg.system_tools.enable_filesystem {
+        let upload = if chrome_actions.contains(&"chrome_upload") {
+            "for chrome_upload, and "
+        } else {
+            ""
+        };
+        props.insert(
+            "paths".into(),
+            json!({
+                "type": "array",
+                "items": { "type": "string" },
+                "description": format!("Absolute paths of local files: {upload}for clipboard to put them there; pasted into a chat or a mail they become attachments.")
+            }),
+        );
+    }
     if cfg.system_tools.enable_chrome_extension {
         let chrome_props = json!({
             "new_window": { "type": "boolean", "description": "For chrome_open: open the tab in a new (unfocused) Chrome window." },
@@ -436,12 +457,6 @@ Key rules for reliable GUI control: \
             props.insert(
                 "code".into(),
                 json!({ "type": "string", "description": "For chrome_javascript." }),
-            );
-        }
-        if chrome_actions.contains(&"chrome_upload") {
-            props.insert(
-                "paths".into(),
-                json!({ "type": "array", "items": { "type": "string" }, "description": "For chrome_upload: absolute paths of local files." }),
             );
         }
     }
@@ -531,7 +546,7 @@ pub(super) fn build_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
             "args": { "type": "array", "items": { "type": "string" } },
             "timeout_ms": { "type": "integer", "default": 5000, "maximum": 30000, "description": "How long to wait for the window; 0 returns at once." }
         }), answer_args()], &["target"]), false, false),
-        tool_def("desktop_clipboard", "Read (PII-redacted) or write text to the Windows clipboard.", json!({"type":"object","properties":{"action":{"type":"string","enum":["read","write"]},"text":{"type":"string"},"reason":{"type":"string"}},"required":["action"],"additionalProperties":false}), false, false),
+        tool_def("desktop_clipboard", "Read the Windows clipboard (text PII-redacted, the names of copied files, or a copied picture), or put text or files there. Files that are pasted into a chat or a mail become attachments.", json!({"type":"object","properties":{"action":{"type":"string","enum":["read","write"]},"text":{"type":"string"},"paths":{"type":"array","items":{"type":"string"},"description":"Absolute paths of files, instead of text."},"reason":{"type":"string"}},"required":["action"],"additionalProperties":false}), false, false),
         tool_def("desktop_wait", "Wait until something is there (find), until a window is open (wait_for_window_title), until the screen changes or is at rest (until), or for a fixed time (ms). With gone, until it is no longer there. Ends with TIMEOUT when it does not happen.", takes(&[target_args(), window_args(), json!({
             "wait_for_window_title": { "type": "string" },
             "until": { "type": "string", "enum": ["change", "rest"] },

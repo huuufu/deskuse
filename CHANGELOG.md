@@ -44,6 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `status` says whether the desktop can be used at all, and if not why: it is
   locked, the window of the Remote Desktop client is minimized, or a program
   with administrator rights is in front.
+- `clipboard` puts files there (`paths`), which become attachments when they are
+  pasted into a chat or a mail. Reading also returns the names of copied files
+  and a copied picture.
 - Live overlay: while the AI works, DeskUse draws a pointer of its own that flies
   to where the AI acts, with a soft light around it and the words "Controlling
   the pointer". Clicks, drags, scrolling, typing and shortcuts each have their
@@ -159,6 +162,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `max_actions_per_minute`.
 - `scroll` on a control goes as far as `amount` says. It knew only a small and a
   large step, so 20 went no further than 5.
+- `clipboard` waits a moment when another program holds the clipboard, a
+  clipboard history for example, instead of failing at once.
 - The emergency-stop hotkey could fail while an action was running. The keyboard
   hook answered every key press of the person by releasing the modifier keys, and
   so took Ctrl and Alt out of Ctrl+Alt+F12.

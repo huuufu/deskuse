@@ -307,6 +307,19 @@ pub fn shrink(bgra: &[u8], width: u32, height: u32, max_edge: u32) -> (RgbImage,
     scaled(bgra, width, height, ratio)
 }
 
+/// A picture made to fit: no edge longer than `max_edge` (0: as it is).
+pub fn fit(picture: RgbImage, max_edge: u32) -> RgbImage {
+    let (width, height) = picture.dimensions();
+    if max_edge == 0 || width.max(height) <= max_edge {
+        return picture;
+    }
+    let bgra: Vec<u8> = picture
+        .pixels()
+        .flat_map(|p| [p.0[2], p.0[1], p.0[0], 255])
+        .collect();
+    shrink(&bgra, width, height, max_edge).0
+}
+
 /// A small part of the screen made easier to read: enlarged up to three times, but not beyond
 /// `max_edge`. A part that is larger than that is made to fit.
 pub fn enlarge(bgra: &[u8], width: u32, height: u32, max_edge: u32) -> (RgbImage, f64, f64) {

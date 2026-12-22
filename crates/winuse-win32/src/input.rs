@@ -15,17 +15,11 @@ use crate::rights::ensure_input_arrives;
 #[cfg(windows)]
 use windows::core::{PCWSTR, PWSTR};
 #[cfg(windows)]
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HGLOBAL, HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, WPARAM};
 #[cfg(windows)]
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 #[cfg(windows)]
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
-#[cfg(windows)]
-use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
-};
-#[cfg(windows)]
-use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 #[cfg(windows)]
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessId, OpenProcessToken};
 #[cfg(windows)]
@@ -55,7 +49,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const CF_UNICODETEXT: u32 = 13;
 
 #[derive(Debug, Clone)]
 pub struct LaunchAppResult {
@@ -1279,62 +1272,6 @@ pub fn launch_app_with_options(
 #[cfg(windows)]
 pub fn launch_app_smart(target: &str, args: &[String]) -> WinUseResult<String> {
     launch_app_with_options(target, args, false).map(|r| r.detail)
-}
-
-#[cfg(windows)]
-pub fn clipboard_read_text() -> WinUseResult<String> {
-    unsafe {
-        if OpenClipboard(HWND::default()).is_err() {
-            return Err(WinUseError::Internal("OpenClipboard failed".into()));
-        }
-        let result = (|| -> WinUseResult<String> {
-            let handle = GetClipboardData(CF_UNICODETEXT)
-                .map_err(|_| WinUseError::Internal("clipboard does not contain text".into()))?;
-            let ptr = GlobalLock(HGLOBAL(handle.0)) as *const u16;
-            if ptr.is_null() {
-                return Ok(String::new());
-            }
-            let mut len = 0usize;
-            while *ptr.add(len) != 0 && len < 2 * 1024 * 1024 {
-                len += 1;
-            }
-            let slice = std::slice::from_raw_parts(ptr, len);
-            let s = String::from_utf16_lossy(slice);
-            let _ = GlobalUnlock(HGLOBAL(handle.0));
-            Ok(s)
-        })();
-        let _ = CloseClipboard();
-        result
-    }
-}
-
-#[cfg(windows)]
-pub fn clipboard_write_text(text: &str) -> WinUseResult<()> {
-    let mut wide: Vec<u16> = text.encode_utf16().collect();
-    wide.push(0);
-    let byte_len = wide.len() * 2;
-
-    unsafe {
-        if OpenClipboard(HWND::default()).is_err() {
-            return Err(WinUseError::Internal("OpenClipboard failed".into()));
-        }
-        let res = (|| -> WinUseResult<()> {
-            let _ = EmptyClipboard();
-            let hmem = GlobalAlloc(GMEM_MOVEABLE, byte_len)
-                .map_err(|e| WinUseError::Internal(format!("GlobalAlloc failed: {e}")))?;
-            let ptr = GlobalLock(hmem) as *mut u16;
-            if ptr.is_null() {
-                return Err(WinUseError::Internal("GlobalLock failed".into()));
-            }
-            std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
-            let _ = GlobalUnlock(hmem);
-            SetClipboardData(CF_UNICODETEXT, HANDLE(hmem.0))
-                .map_err(|e| WinUseError::Internal(format!("SetClipboardData failed: {e}")))?;
-            Ok(())
-        })();
-        let _ = CloseClipboard();
-        res
-    }
 }
 
 /// One key event. It carries the scan code of the key as a keyboard would: remote desktop
