@@ -269,7 +269,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of 63.
 - Answers are compact JSON, and a control is described without what models do not
   use: `center`, `patterns`, and the id of its programmer when it has a name.
-  Whether a control is disabled is new.
+  Whether a control is disabled is new. While a dialog is open, that is said of
+  the controls of the window behind it, which waits for the answer.
+- A row of a list with columns is one element instead of one for each cell: the
+  first column is its name, the others are its value.
 - Text recognition keeps apart what stands apart. A whole menu bar or a row of a
   table used to be one numbered line, and a click on its number hit whatever was
   in the middle. Chinese and Japanese text no longer has a space after every
@@ -373,13 +376,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through, the program did not answer the person, and its buttons were "not
   there". Now only the rows that can be seen are asked about. A row that is out
   of sight is found by its name among all of them, and the list scrolls to it.
-- A row of a list with columns is one element: the first column is its name, the
-  others are its value. A click on it by name also hits lists in which only the
-  name can be clicked.
 - Of a text field with more than 200 characters `observe` tells the beginning. It
   looked like an empty one.
-- An entry of a classic tree that was out of sight ended UI Automation for the
-  whole window, until its program was closed.
 - A command that had ended was looked after until DeskUse itself ended when its
   console took a moment longer: the handle was kept, and an emergency stop
   counted it as one more command that it had stopped.

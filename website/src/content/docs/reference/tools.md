@@ -272,7 +272,7 @@ Run them again for another month:
 5. a part of a word;
 6. the content of a field.
 
-If two fit equally well, a control that can be used goes before plain text, and an enabled one before a disabled one. For `type`, a field goes before any other control, so the label next to it is not taken. An entry of a list and the text inside of it count as one.
+If two fit equally well, a control that can be used goes before plain text, and an enabled one before a disabled one. For `type`, a field goes before any other control, so the label next to it is not taken. An entry of a list and the text inside of it count as one. A link, a button or a box in an entry or a cell goes before the entry when both say the same.
 
 **A control without a name** is found by the words in it, or by its tool tip: a button with a picture, for example. So is a row, a tab or a button whose name says something else than what can be read on it. In the background such words stand for the row or the button around them. With the mouse they are clicked where they are.
 
@@ -557,7 +557,7 @@ Each entry of `elements` holds what is needed to choose and use the control:
 | `checked` | Of a box, a switch or a button that stays down: `true`, `false`, or `"partly"` when only some of what it stands for is ticked. Missing when the program does not tell. |
 | `selected` | `true` for the radio button, the tab or the entry that is chosen. Otherwise missing. |
 | `open` | `true` when its branch, section, list or menu is open; `false` for a branch or a section that is closed. |
-| `enabled` | `false` for a disabled control. Otherwise missing. |
+| `enabled` | `false` for a disabled control, and for every control of a window that waits for the answer to its own dialog. Otherwise missing. |
 | `bbox` | Its place in the picture: left, top, right, bottom, in pixels. |
 | `src` | Where it comes from, when that is not UI Automation: `ocr`. |
 

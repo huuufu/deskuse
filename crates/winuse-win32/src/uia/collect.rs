@@ -21,6 +21,7 @@ use winuse_common::{Checked, ControlState, ElementNode, Rect};
 use super::lists::{List, Rows};
 use super::parts::{find_all, remember_slow, Care, Part};
 use super::{Only, UiaCollectRequest, UiaCollectResponse};
+use crate::behind::is_held_by_a_dialog;
 use crate::dpi::{has_title_bar, is_window_answering, read_window_class, read_window_rect};
 use crate::observe::is_of_the_frame;
 use crate::page::is_page;
@@ -373,6 +374,11 @@ pub(super) unsafe fn collect(
             None => walk(uia, root.clone(), hwnd, req, deadline, cancel, &mut found),
         };
         complete &= told_all;
+        if hwnd != 0 {
+            gray_out_what_is_held(&mut found.elements[found.before..], hwnd, |window| {
+                is_held_by_a_dialog(window)
+            });
+        }
         // In a page the words are the better target: they are clicked where they are, and a page
         // that names its rows after their class is a rare one.
         if hwnd == 0 || !is_page(hwnd) {
@@ -498,6 +504,30 @@ impl Found {
                 ..node
             });
         }
+    }
+}
+
+/// While a dialog is open, the window under it takes nothing. Its controls say all the same that
+/// they are enabled. `asked` is the window that has told them; the dialog can be a part of it.
+fn gray_out_what_is_held(
+    controls: &mut [ElementNode],
+    asked: isize,
+    is_held: impl Fn(isize) -> bool,
+) {
+    let mut known: Vec<(isize, bool)> = Vec::new();
+    for control in controls {
+        let window = match control.native_hwnd {
+            0 => asked,
+            // Of a control with a window of its own it is known which one it belongs to.
+            _ => control.hwnd,
+        };
+        let held = known.iter().find(|(known, _)| *known == window);
+        let held = held.map(|(_, held)| *held).unwrap_or_else(|| {
+            let held = is_held(window);
+            known.push((window, held));
+            held
+        });
+        control.is_enabled &= !held;
     }
 }
 
@@ -1535,6 +1565,28 @@ mod tests {
         );
         assert_eq!(state(UIA_TreeItemControlTypeId, "", &[leaf]).open, None);
         assert!(repeats_the_state("False", part) && !repeats_the_state("False", radio));
+    }
+
+    /// "Cancel" was in the question and in the window behind it, which was waiting for the answer.
+    #[test]
+    fn what_a_dialog_holds_is_not_enabled() {
+        const MAIN: isize = 1;
+        const DIALOG: isize = 2;
+        let button = |hwnd: isize, native_hwnd: isize| ElementNode {
+            hwnd,
+            native_hwnd,
+            is_enabled: true,
+            ..node("Cancel", "Button", Rect::default())
+        };
+        // One of the window, one of the dialog that it tells of as well, and one without a
+        // window of its own.
+        let mut told = [button(MAIN, 11), button(DIALOG, 21), button(MAIN, 0)];
+        gray_out_what_is_held(&mut told, MAIN, |window| window == MAIN);
+        assert_eq!(told.map(|el| el.is_enabled), [false, true, false]);
+        // What a dialog tells is known to belong to the main window, but it is not held.
+        let mut told = [button(MAIN, 0)];
+        gray_out_what_is_held(&mut told, DIALOG, |window| window == MAIN);
+        assert!(told[0].is_enabled);
     }
 
     #[test]

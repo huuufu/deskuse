@@ -171,7 +171,7 @@ impl Wanted {
                 .map(|(_, rect)| rect)
                 .collect()
         });
-        let mut fits: Vec<(Rank, &ElementNode)> = controls
+        let fits: Vec<(Rank, &ElementNode)> = controls
             .iter()
             .filter(|el| self.role.is_empty() || self.role.contains(&el.control_type.as_str()))
             .filter_map(|el| {
@@ -196,6 +196,7 @@ impl Wanted {
                 Some((rank, el))
             })
             .collect();
+        let mut fits = without_what_holds_it(fits);
         fits.sort_by_key(|(rank, _)| *rank);
         reading_order(&mut fits);
         let fits = without_doubles(fits);
@@ -444,6 +445,31 @@ pub(super) fn rows(mut controls: Vec<&ElementNode>) -> Vec<Vec<&ElementNode>> {
         row.sort_by_key(|el| el.rect.left);
     }
     rows
+}
+
+/// Without the entries and cells that hold a link, a button or a box that says the same. It is
+/// that which a person clicks when they click the words: beside it, nothing opens.
+fn without_what_holds_it(fits: Vec<(Rank, &ElementNode)>) -> Vec<(Rank, &ElementNode)> {
+    let is_entry = |el: &ElementNode| {
+        matches!(
+            el.control_type.as_str(),
+            "ListItem" | "DataItem" | "TreeItem"
+        )
+    };
+    let holds = |(rank, outer): &(Rank, &ElementNode)| {
+        is_entry(outer)
+            && fits.iter().any(|(inner_rank, inner)| {
+                let (x, y) = inner.rect.center();
+                inner.is_interactive
+                    && inner.is_enabled
+                    && !is_entry(inner)
+                    && inner.control_type != "Document"
+                    && inner_rank.likeness <= rank.likeness
+                    && outer.rect.contains(x, y)
+                    && inner.rect.area() <= outer.rect.area()
+            })
+    };
+    fits.iter().filter(|fit| !holds(fit)).copied().collect()
 }
 
 /// A list entry and the text inside of it are one thing for a person: keep the better one.
@@ -1251,6 +1277,39 @@ mod tests {
         field.value = Some("invoice 2026".into());
         assert_eq!(found(json!({"find": "txtquery"}), &[field.clone()]), [5]);
         assert_eq!(found(json!({"find": "invoice"}), &[field]), [5]);
+    }
+
+    /// The link in an entry of a side bar was missed: the entry was clicked in its middle, beside
+    /// the link. In a grid the row was chosen instead of the button in it.
+    #[test]
+    fn what_can_be_pressed_goes_before_the_entry_that_holds_it() {
+        let inside = |kind: &str| {
+            let entry = placed("Inbox", "ListItem", Rect::new(0, 0, 300, 20));
+            let held = placed("Inbox", kind, Rect::new(4, 2, 50, 18));
+            [
+                entry,
+                held,
+                placed("Inbox", "DataItem", Rect::new(0, 40, 300, 60)),
+            ]
+        };
+        for kind in ["Link", "Button", "CheckBox", "Edit"] {
+            // The cell further down is another one, and still counts.
+            assert_eq!(
+                found(json!({"find": "inbox"}), &inside(kind)),
+                [4, 0],
+                "{kind}"
+            );
+            let item = json!({"find": "inbox", "role": "item", "nth": 1});
+            assert_eq!(found(item, &inside(kind)[..2]), [0], "asked for");
+        }
+        assert_eq!(found(json!({"find": "inbox"}), &inside("Text")[..2]), [0]);
+        // One that says less, or is gray, does not take the place of its entry.
+        let mut other = inside("Button");
+        other[1].name = "Inbox settings".into();
+        assert_eq!(found(json!({"find": "inbox"}), &other[..2]), [0]);
+        let mut gray = inside("Button");
+        gray[1].is_enabled = false;
+        assert_eq!(found(json!({"find": "inbox"}), &gray[..2]), [0]);
     }
 
     /// The words of a row did nothing when they were clicked behind other windows. With the mouse
