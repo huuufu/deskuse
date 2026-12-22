@@ -443,6 +443,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   behind another one, most of all right after the tab was opened. DeskUse now
   waits until the frame has seen the mouse, and has Chrome draw the tab if it
   does not.
+- Chrome extension: the first screenshot of a tab with a frame of another site
+  could fail with "Chrome did not draw the tab in time" after ten seconds, when
+  the tab had just been opened behind another one.
 - Chrome extension: scrolling over a frame of another site scrolled the page
   around it as well, or only the page while Chrome had not drawn the frame yet.
 - Chrome extension: a tab the AI has just opened stays in front when you switch to

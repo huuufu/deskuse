@@ -1903,11 +1903,23 @@ const FRAME_GLIDE_MS = 250;
 //   Chrome can answer the waiting request with the image of another one under way, and a 1x1
 //   capture then came back as the screenshot.
 //
-// `alone`: answer only when nothing of that is under way any more, so that the next capture
-// cannot be answered with the image of one of these.
+// `alone`: the picture itself is not needed, only that Chrome draws the tab with all of its
+// frames. The answer comes when nothing of the above is under way any more, so that the next
+// capture cannot be answered with the image of one of these. This is the first capture of a tab
+// with frames of other sites, and about one in twenty of those got stuck when the tab had just
+// been opened behind (Chromium 151): nothing was drawn for ten seconds, and neither waking the
+// tab nor the same capture again helped. A capture of another size did, every time. One row less
+// is enough, and it leaves everything at its place. With another scale, the page was once still
+// smaller in the capture after it, and what DeskUse blacks out would not have covered the frame.
 const WAKE_AFTER_MS = 250;
 const WAKE_STEP_MS = 60;
 const CAPTURE_AGAIN_AFTER_MS = 1000;
+const OTHER_SIZE_AFTER_MS = 600;
+
+async function oneRowLess(tabId, params) {
+  const { cssLayoutViewport: view } = await cdp(tabId, 'Page.getLayoutMetrics');
+  return { ...params, clip: { x: view.pageX, y: view.pageY, width: view.clientWidth, height: view.clientHeight - 1, scale: 1 } };
+}
 
 async function captureScreenshot(tabId, params, { alone = false, behind = false, timeoutMs = SCREENSHOT_TIMEOUT_MS } = {}) {
   let done = false;
@@ -1918,11 +1930,12 @@ async function captureScreenshot(tabId, params, { alone = false, behind = false,
     const started = Date.now();
     if (!behind) await sleep(WAKE_AFTER_MS);
     while (!done) {
-      if (Date.now() - started < CAPTURE_AGAIN_AFTER_MS) {
+      if (Date.now() - started < (alone ? OTHER_SIZE_AFTER_MS : CAPTURE_AGAIN_AFTER_MS)) {
         await wakeTab(tabId);
       } else {
         try {
-          await withTimeout(cdp(tabId, 'Page.captureScreenshot', params), 1500, () => new Error('nudge timeout'));
+          const again = alone ? await oneRowLess(tabId, params) : params;
+          await withTimeout(cdp(tabId, 'Page.captureScreenshot', again), 1500, () => new Error('nudge timeout'));
         } catch (_) {
           // Keep trying until the real capture answers or times out.
         }

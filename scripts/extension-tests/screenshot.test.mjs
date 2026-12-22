@@ -82,6 +82,39 @@ describe('screenshots', needsBrowser, () => {
     }
   });
 
+  test('a tab that Chrome does not begin to draw gets a capture of another size', async () => {
+    const tab = await browser.open('/framed');
+    // Chrome gets stuck like this only now and then, so stand in for it: the first capture is
+    // answered once one of another size has been asked for.
+    await browser.inWorker(() => {
+      const real = globalThis.cdp;
+      let release;
+      const free = new Promise((resolve) => { release = resolve; });
+      globalThis.captures = [];
+      globalThis.cdp = async (tabId, method, params) => {
+        if (method !== 'Page.captureScreenshot') return real(tabId, method, params);
+        globalThis.captures.push(params.clip ? params.clip.height : 'all');
+        if (params.clip) release();
+        else await free;
+        return real(tabId, method, params);
+      };
+      globalThis.restore = () => { globalThis.cdp = real; };
+    });
+    let shot;
+    try {
+      shot = await shoot(tab, [[50, 50], [700, 200]]);
+    } finally {
+      await browser.inWorker(() => globalThis.restore());
+    }
+    // The picture that is returned is a whole one, taken after that.
+    const [first, ...others] = await browser.inWorker(() => globalThis.captures);
+    assert.deepEqual([first, others.pop()], ['all', 'all']);
+    assert.deepEqual([...new Set(others)], [shot.cssHeight - 1]);
+    assert.deepEqual([shot.width, shot.height], [2 * shot.css, 2 * shot.cssHeight]);
+    assert.deepEqual(shot.colours, ['200,0,0', '250,250,0']);
+    assert.ok(shot.ms < 5000, `${Math.round(shot.ms)} ms`);
+  });
+
   test('a tab behind that draws once a second does not keep the picture waiting', async () => {
     const tab = await browser.open('/');
     const times = [];
