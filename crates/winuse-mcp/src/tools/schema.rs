@@ -256,11 +256,12 @@ pub(super) fn winuse_super_tool_def(cfg: &AppConfig) -> Value {
 
     let chrome_actions = chrome_ext::chrome_actions(cfg);
     let allowed_actions = allowed_actions(cfg);
-    // Batch steps are desktop actions; the chrome_* tools are called one by one.
+    // Of the chrome_* actions those that do something, to fill in a form with one call. What the
+    // others return is too long for the report of a batch.
     let step_actions: Vec<&'static str> = allowed_actions
         .iter()
         .copied()
-        .filter(|a| *a != "batch" && !a.starts_with("chrome_"))
+        .filter(|a| *a != "batch" && (!a.starts_with("chrome_") || chrome_ext::is_step(a)))
         .collect();
 
     let description = format!(
@@ -350,6 +351,21 @@ Key rules for reliable GUI control: \
             json!({ "type": "array", "items": { "type": "string" } }),
         );
     }
+    let mut steps_in_chrome = "";
+    if cfg.system_tools.enable_chrome_extension {
+        steps_in_chrome = " With tab_id for the batch and ref for each step, chrome_form_input, chrome_click and the like fill in a form of a page in one call; the picture at the end shows the page.";
+        let chrome_props = json!({
+            "tab_id": { "type": "string", "description": "For chrome_* steps; that of the batch by default." },
+            "ref": { "type": "string" },
+            "value": { "type": "string" },
+            "url": { "type": "string" },
+            "history": { "type": "string", "enum": ["back", "forward", "reload"] },
+            "accept": { "type": "boolean" }
+        });
+        if let Value::Object(map) = chrome_props {
+            step_props.extend(map);
+        }
+    }
     let step_item_schema = json!({
         "type": "object",
         "required": ["action"],
@@ -373,7 +389,7 @@ Key rules for reliable GUI control: \
             "observation_id": { "type": "string", "description": "Optional observation_id from an earlier observe or post-action screenshot to anchor coordinates and element_id." },
             "steps": {
                 "type": "array",
-                "description": "For action='batch': ordered list of up to 50 sub-actions, e.g. [{\"action\":\"focus_window\",\"target_window\":\"WeChat\"},{\"action\":\"hotkey\",\"keys\":[\"ctrl\",\"f\"]},{\"action\":\"type\",\"text\":\"Alice\"},{\"action\":\"click\",\"find\":\"Alice\",\"role\":\"item\"}].",
+                "description": format!("For action='batch': ordered list of up to 50 sub-actions, e.g. [{{\"action\":\"focus_window\",\"target_window\":\"WeChat\"}},{{\"action\":\"hotkey\",\"keys\":[\"ctrl\",\"f\"]}},{{\"action\":\"type\",\"text\":\"Alice\"}},{{\"action\":\"click\",\"find\":\"Alice\",\"role\":\"item\"}}].{steps_in_chrome}"),
                 "items": step_item_schema
             },
             "save_as": { "type": "string", "description": "For batch: keep the steps under this name once all of them have worked. Use find and target_window in them, not numbers or coordinates, and gaps like {{month}} for what is different every time." },

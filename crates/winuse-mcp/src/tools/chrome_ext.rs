@@ -72,6 +72,21 @@ pub(super) const CHROME_ACTIONS: &[&str] = &[
     "chrome_dialog",
 ];
 
+/// Whether an action may be a step of a batch: it does something in a page that was read before.
+pub(super) fn is_step(action: &str) -> bool {
+    matches!(
+        action,
+        "chrome_navigate"
+            | "chrome_click"
+            | "chrome_type"
+            | "chrome_key"
+            | "chrome_scroll"
+            | "chrome_form_input"
+            | "chrome_upload"
+            | "chrome_dialog"
+    )
+}
+
 /// The chrome_* tools this configuration offers: `chrome_javascript` only with
 /// `system_tools.chrome_allow_javascript`, `chrome_upload` (it reads local files) only with the
 /// file tools.
@@ -1284,11 +1299,11 @@ impl ToolRegistry {
         }
     }
 
-    fn chrome_wrapped(&self, payload: &Value) -> Value {
+    pub(super) fn chrome_wrapped(&self, payload: &Value) -> Value {
         let mut payload = payload.clone();
         redact_json_strings(&mut payload, &self.policy);
         raw_text_content(wrap_untrusted_screen_text(
-            &serde_json::to_string_pretty(&payload).unwrap_or_default(),
+            &serde_json::to_string(&payload).unwrap_or_default(),
         ))
     }
 
@@ -1634,6 +1649,14 @@ impl ToolRegistry {
             }
         }
         Ok(content)
+    }
+
+    /// A screenshot of the tab with this number.
+    pub(super) async fn chrome_picture_of(&self, tab: &Value) -> WinUseResult<Vec<Value>> {
+        let tab = self
+            .chrome_check_tab(&json!({ "tab_id": tab }), Use::Read)
+            .await?;
+        self.chrome_picture_after(&tab).await
     }
 
     /// The screenshot that an action brings along. Its answer said which page the tab shows; if
@@ -3465,6 +3488,55 @@ mod tests {
                 "{tool}: {res}"
             );
         }
+    }
+
+    /// A form took a turn of the model for every field.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_form_is_filled_in_with_one_call_and_the_page_shown_at_the_end() {
+        let (reg, _) = chrome_registry(|_| {});
+        let mut extension = FakeExtension::start(&reg, |method, _| {
+            let tab = fake_tab("https://example.com/");
+            let found = json!({
+                "looked": true, "x": 1, "y": 1,
+                "element": { "ref": "e4", "tag": "input", "role": "textbox", "name": "City" }
+            });
+            let shot = json!({ "data": tiny_jpeg(), "css_width": 8, "css_height": 8 });
+            Ok(match method {
+                "tab_info" => tab,
+                "resolve" => with(tab, found),
+                _ => with(with(tab, shot), found),
+            })
+        })
+        .await;
+        let form = |last: &str| {
+            json!({ "action": "batch", "tab_id": 1, "steps": [
+                { "action": "chrome_form_input", "ref": "e4", "value": "Osaka" },
+                { "action": "chrome_form_input", "ref": "e5", "value": "Ada" },
+                { "action": last, "ref": "e9" },
+            ]})
+        };
+        let res = reg.call("deskuse", form("chrome_click")).await;
+        assert_eq!(res["isError"], false, "{res}");
+        let parts = res["content"].as_array().unwrap();
+        assert_eq!(all_json(&res)[0]["completed_steps"], 3, "{res}");
+        let pictures = parts.iter().filter(|part| part["type"] == "image").count();
+        assert_eq!(pictures, 1, "{res}");
+        assert!(all_json(&res)[0].get("foreground_window").is_none());
+        let asked = extension.asked();
+        let asked = methods(&asked);
+        let form_calls = asked.iter().filter(|m| **m == "form_input").count();
+        assert_eq!(
+            (form_calls, asked.last()),
+            (2, Some(&"screenshot")),
+            "{asked:?}"
+        );
+
+        // The page is also shown when a step fails there.
+        let res = reg.call("deskuse", form("chrome_key")).await;
+        assert_eq!(res["isError"], true, "{res}");
+        assert_eq!(all_json(&res)[0]["failed_step"], 3, "{res}");
+        assert_eq!(extension.asked().last().unwrap().0, "screenshot");
     }
 
     /// DeskUse's own pages are named to the AI neither in the list of tabs nor as a tab that a

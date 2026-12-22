@@ -179,9 +179,13 @@ impl ToolRegistry {
                 if still_in_control && OnFail::of(step)? == OnFail::Continue {
                     continue;
                 }
-                let patience = patience_after(acted);
+                let end = End {
+                    shows: Shows::of(&steps[..number]),
+                    hwnd: last_hwnd,
+                    patience: patience_after(acted),
+                };
                 return Ok(self
-                    .batch_stopped(args, number, asked, code, why, report, last_hwnd, patience)
+                    .batch_stopped(args, number, asked, code, why, report, end)
                     .await);
             }
             report.push(entry);
@@ -221,16 +225,12 @@ impl ToolRegistry {
                 payload["saved_as"] = json!(recipe.name);
             }
         }
-        let content = self
-            .finalize_gui_result(
-                args,
-                payload,
-                None,
-                last_hwnd,
-                Some(patience_after(acted)),
-                true,
-            )
-            .await;
+        let end = End {
+            shows: Shows::of(steps),
+            hwnd: last_hwnd,
+            patience: patience_after(acted),
+        };
+        let content = self.batch_answer(args, payload, end).await;
         Ok(DispatchOutput::ok(
             content,
             match failures {
@@ -255,6 +255,28 @@ impl ToolRegistry {
         true
     }
 
+    /// What a batch answers, with a picture of what its last step has led to.
+    async fn batch_answer(&self, args: &Value, payload: Value, end: End<'_>) -> Vec<Value> {
+        let Shows::Page(tab) = end.shows else {
+            let shows = end.shows == Shows::Screen;
+            let patience = Some(end.patience);
+            return self
+                .finalize_gui_result(args, payload, None, end.hwnd, patience, shows)
+                .await;
+        };
+        let wanted = args.get("return_screenshot").and_then(Value::as_bool);
+        let mut content = vec![self.chrome_wrapped(&payload)];
+        if wanted != Some(false) && self.runtime.ensure_can_act().is_ok() {
+            match self.chrome_picture_of(tab).await {
+                Ok(mut picture) => content.append(&mut picture),
+                Err(e) => content.push(text_content(json!({
+                    "screenshot_error": self.safe_error(&e)
+                }))),
+            }
+        }
+        content
+    }
+
     /// The answer when a batch ends before its last step.
     #[allow(clippy::too_many_arguments)]
     async fn batch_stopped(
@@ -265,8 +287,7 @@ impl ToolRegistry {
         code: Option<&'static str>,
         why: String,
         report: Vec<Value>,
-        hwnd: Option<isize>,
-        patience: Patience,
+        end: End<'_>,
     ) -> DispatchOutput {
         let done = report.iter().filter(|s| s["ok"] == true).count();
         let mut payload = json!({
@@ -285,9 +306,7 @@ impl ToolRegistry {
             payload["control"] = json!("returned");
             payload["hint"] = json!(CONTROL_RETURNED_HINT);
         }
-        let content = self
-            .finalize_gui_result(args, payload, None, hwnd, Some(patience), true)
-            .await;
+        let content = self.batch_answer(args, payload, end).await;
         DispatchOutput::err_with_content(
             content,
             format!("batch stopped at step {number} ({action}): {why}"),
@@ -295,6 +314,38 @@ impl ToolRegistry {
             why,
         )
     }
+}
+
+/// Where the last step has led that shows anything at all.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Shows<'a> {
+    Screen,
+    /// A tab in Chrome, by its number.
+    Page(&'a Value),
+    /// Only files, commands and the like.
+    Nothing,
+}
+
+impl<'a> Shows<'a> {
+    fn of(done: &'a [Value]) -> Self {
+        let shows = |step: &'a Value| {
+            let action = action_name("deskuse", step);
+            if action.starts_with("chrome_") {
+                return step.get("tab_id").map(Self::Page);
+            }
+            let screen =
+                needs_the_screen(&action) || matches!(action.as_str(), "wait" | "clipboard");
+            screen.then_some(Self::Screen)
+        };
+        done.iter().rev().find_map(shows).unwrap_or(Self::Nothing)
+    }
+}
+
+/// What the answer of a batch needs to know about its end.
+struct End<'a> {
+    shows: Shows<'a>,
+    hwnd: Option<isize>,
+    patience: Patience,
 }
 
 /// The name of the tool that a step is for.
@@ -322,13 +373,14 @@ fn patience_after(acted: bool) -> Patience {
     }
 }
 
-/// The steps of a batch as they are carried out: with the window and the reason of the batch
-/// where a step has none of its own.
+/// The steps of a batch as they are carried out: with the window, the tab and the reason of the
+/// batch where a step has none of its own.
 fn steps_to_run(args: &Value) -> WinUseResult<Vec<Value>> {
     let hwnd = arg_hwnd(args);
     let window = text_arg(args, "target_window");
     let reason = text_arg(args, "reason");
     let background = args.get("background").filter(|v| v.is_boolean());
+    let tab = args.get("tab_id").filter(|v| !v.is_null());
     let with_the_rest = |step: &Value| {
         let mut step = merge_unified_args(step);
         let own_window = arg_hwnd(&step).is_some() || text_arg(&step, "target_window").is_some();
@@ -338,6 +390,9 @@ fn steps_to_run(args: &Value) -> WinUseResult<Vec<Value>> {
             map.entry("return_screenshot").or_insert(json!(false));
             if let Some(background) = background {
                 map.entry("background").or_insert(background.clone());
+            }
+            if let Some(tab) = tab {
+                map.entry("tab_id").or_insert(tab.clone());
             }
             match (hwnd, window) {
                 _ if own_window => {}
@@ -431,6 +486,27 @@ mod tests {
         let own = batch(json!({"action": "click", "params": {"hwnd": 7, "reason": "mine"}}));
         assert_eq!((&own["hwnd"], &own["reason"]), (&json!(7), &json!("mine")));
         assert!(own.get("target_window").is_none());
+    }
+
+    /// A form in a page was filled in with one call, and a picture of the whole desktop came
+    /// with the answer. So it did after steps that only read files.
+    #[test]
+    fn the_picture_shows_what_the_last_step_has_led_to() {
+        let steps = |steps: Value| steps_to_run(&json!({ "tab_id": 7, "steps": steps })).unwrap();
+        let form = steps(json!([
+            {"action": "chrome_form_input", "ref": "e4", "value": "Ada"},
+            {"action": "chrome_click", "ref": "e9", "tab_id": 8},
+            {"action": "fs_list", "path": "C:\\"},
+        ]));
+        assert_eq!(form[0]["tab_id"], 7);
+        assert_eq!(Shows::of(&form[..1]), Shows::Page(&json!(7)));
+        assert_eq!(Shows::of(&form), Shows::Page(&json!(8)));
+        let files = steps(json!([{"action": "fs_list", "path": "C:\\"}, {"action": "status"}]));
+        assert_eq!(Shows::of(&files), Shows::Nothing);
+        for action in ["click", "observe", "wait", "clipboard"] {
+            let step = steps(json!([{ "action": action }]));
+            assert_eq!(Shows::of(&step), Shows::Screen, "{action}");
+        }
     }
 
     #[test]

@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that way. What takes the real mouse, a drag for example, is refused before
   anything is done. It also works while a window with administrator rights is in
   front.
+- `batch` takes steps in a page of Chrome: `chrome_form_input`, `chrome_click`
+  and the other actions that do something there. A whole form is filled in with
+  one call, and the picture at the end shows the page.
 - "Work in the background where it can" in the settings of the console
   (`control_guard.prefer_background`, off by default): windows stay where they
   are whenever that works, without the AI having to ask for it. It holds at
@@ -196,6 +199,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   overlay do not count. `wait_after_ms` still waits for an exact time.
 - Between two steps of a batch the screen gets a moment to react. Until now the
   next step started at once, and models had to add waits of their own.
+- A batch in which only files and commands were used returns no screenshot,
+  unless `return_screenshot` asks for one.
+- Answers about pages in Chrome are written without filling spaces, which are
+  tokens as well.
 - A window that has to come to the front is waited for as long as it takes, not
   for a fixed 95 ms.
 - Right after the person's last key press an action waits for the rest of the

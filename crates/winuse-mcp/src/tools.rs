@@ -2523,13 +2523,20 @@ mod tests {
         for a in chrome_ext::CHROME_ACTIONS {
             assert!(actions.iter().any(|v| v == a), "compact tool lacks {a}");
         }
-        // Batch steps are desktop actions only.
-        let steps = schema["properties"]["steps"]["items"]["properties"]["action"]["enum"]
-            .as_array()
-            .unwrap();
-        assert!(!steps
-            .iter()
-            .any(|v| v.as_str().unwrap_or("").starts_with("chrome_")));
+        // A step does something in a page. What has to be read first is a call of its own.
+        let step = &schema["properties"]["steps"]["items"]["properties"];
+        let steps = step["action"]["enum"].as_array().unwrap();
+        for (action, may_be_one) in [
+            ("chrome_form_input", true),
+            ("chrome_click", true),
+            ("chrome_read_page", false),
+            ("chrome_open", false),
+            ("chrome_javascript", false),
+        ] {
+            let listed = steps.iter().any(|v| v == action);
+            assert_eq!(listed, may_be_one, "{action}");
+        }
+        assert!(step.get("ref").is_some() && step.get("tab_id").is_some());
         for p in [
             "ref",
             "history",
