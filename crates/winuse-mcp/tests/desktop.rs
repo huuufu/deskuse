@@ -40,6 +40,8 @@ mod form {
     const RESULT: usize = 111;
     const FILE_MENU_FIRST: usize = 200;
     const DELAY: usize = 1;
+    /// Open a dialog with a secret in it.
+    pub const OPEN_DIALOG: u32 = WM_APP + 1;
     /// Do not answer for so many milliseconds.
     pub const HANG: u32 = WM_APP + 2;
     /// Where the words are that no control knows about, inside of the window.
@@ -73,6 +75,41 @@ mod form {
                 let result = GetDlgItem(hwnd, RESULT as i32).unwrap();
                 let _ = SetWindowTextW(result, w!("Finished at last"));
                 println!("finished");
+                LRESULT(0)
+            }
+            OPEN_DIALOG => {
+                let dialog = CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("STATIC"),
+                    w!("Recovery key"),
+                    WS_POPUP | WS_CAPTION | WS_SYSMENU,
+                    LEFT + 340,
+                    TOP + 200,
+                    300,
+                    160,
+                    hwnd,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
+                let field = CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("EDIT"),
+                    w!("correct horse battery"),
+                    WS_CHILD | WS_VISIBLE | WS_BORDER,
+                    20,
+                    40,
+                    240,
+                    24,
+                    dialog,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
+                let _ = ShowWindow(dialog, SW_SHOWNOACTIVATE);
+                println!("dialog {} {}", dialog.0 as isize, field.0 as isize);
                 LRESULT(0)
             }
             HANG => {
@@ -455,6 +492,45 @@ async fn quietly_waiting_ends_with_what_was_waited_for() {
         "action": "wait", "wait_for_window_title": "test form for", "return_screenshot": false
     });
     assert_eq!(tools.ok(title).await["hwnd"], tools.form.hwnd);
+}
+
+/// A dialog with a sensitive title was hidden in every picture, but `find` and `read` on the
+/// window it belongs to told what is in it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "shows a window on the real desktop"]
+async fn quietly_a_sensitive_dialog_is_not_told_about() {
+    let tools = tools(false);
+    tools.form.ask(form::OPEN_DIALOG, 0);
+    let dialog = tools.form.says("dialog");
+    let (dialog, field) = dialog.split_once(' ').unwrap();
+    let handle = |s: &str| json!(s.parse::<isize>().unwrap());
+
+    let through_the_window = json!({"action": "find", "find": "correct horse"});
+    assert_eq!(tools.ok(through_the_window).await["found"], 0);
+    let fields = json!({"action": "find", "find": "o", "role": "field"});
+    let fields = tools.ok(fields).await;
+    assert!(!fields.to_string().contains("battery"), "{fields}");
+    let whole = tools.fails(json!({"action": "read"})).await;
+    assert!(
+        whole.contains("POLICY_DENIED") && !whole.contains("battery"),
+        "{whole}"
+    );
+    // Not by the handle of the dialog either, nor by that of the field in it.
+    for hwnd in [handle(dialog), handle(field)] {
+        for action in [
+            json!({"action": "find", "find": "correct"}),
+            json!({"action": "read"}),
+            json!({"action": "wait", "find": "correct", "timeout_ms": 500}),
+        ] {
+            let mut action = action;
+            action["hwnd"] = hwnd.clone();
+            let why = tools.fails(action).await;
+            assert!(
+                why.contains("POLICY_DENIED") && !why.contains("battery"),
+                "{why}"
+            );
+        }
+    }
 }
 
 /// The program is busy and does not answer. That a button cannot be found then does not mean

@@ -511,8 +511,8 @@ pub enum TextOf {
     Window(isize),
     /// The control at a point of the screen.
     Point(i32, i32),
-    /// What is selected in the control with the keyboard focus.
-    Selection,
+    /// What is selected in the control with the keyboard focus, which has to be in this window.
+    Selection(isize),
 }
 
 /// Longest wait for the text of a control.
@@ -1238,15 +1238,20 @@ unsafe fn read_text_impl(uia: &IUIAutomation, source: TextOf, max_chars: usize) 
     let el = match source {
         TextOf::Window(hwnd) => uia.ElementFromHandle(HWND(hwnd as *mut std::ffi::c_void)),
         TextOf::Point(x, y) => uia.ElementFromPoint(POINT { x, y }),
-        TextOf::Selection => uia.GetFocusedElement(),
+        TextOf::Selection(_) => uia.GetFocusedElement(),
     }
     .map_err(failed)?;
     let secret = |el: &IUIAutomationElement| el.CurrentIsPassword().map_or(true, |b| b.as_bool());
     if secret(&el) {
         return Err("this is a password field, or it cannot be told whether it is one".into());
     }
-    if source == TextOf::Selection {
-        return Ok(selection_in(&el, max_chars));
+    if let TextOf::Selection(window) = source {
+        let selected = selection_in(&el, max_chars);
+        // The focus may have gone to another program since the window was checked.
+        if crate::dpi::foreground_window() != window {
+            return Err("the keyboard focus is in another window now".into());
+        }
+        return Ok(selected);
     }
     if let Some(text) = text_of(&el, max_chars) {
         return Ok(Some(text));

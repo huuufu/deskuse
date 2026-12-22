@@ -385,6 +385,26 @@ fn with_popups(window: &WindowInfo, popups: &[(isize, Rect)]) -> Rect {
     all.fold(window.rect, |all, rect| all.union(rect))
 }
 
+/// What floats above a window: menus, lists and dialogs, with their places.
+struct Floating {
+    /// What the AI may look into.
+    open: Vec<(isize, Rect)>,
+    /// What it must not see anything of: the dialog "Recovery key" of a program whose window
+    /// has a harmless title.
+    closed: Vec<(isize, Rect)>,
+}
+
+impl Floating {
+    /// Whether a control belongs to something that must not be seen. One without a window of
+    /// its own is reported with the window that was asked, so its place counts as well.
+    fn hides(&self, el: &ElementNode) -> bool {
+        let (x, y) = el.rect.center();
+        self.closed.iter().any(|(hwnd, r)| {
+            el.hwnd == *hwnd || (x >= r.left && x < r.right && y >= r.top && y < r.bottom)
+        })
+    }
+}
+
 /// Controls that were found, and whether these are all there are.
 pub(super) struct Controls {
     pub all: Vec<ElementNode>,
@@ -445,26 +465,63 @@ impl ToolRegistry {
         Ok(fits)
     }
 
+    /// What floats above a window, and which part of it the AI may see.
+    fn floating_above(&self, window: &WindowInfo) -> Floating {
+        let (open, closed) = floating_popups(window.hwnd)
+            .into_iter()
+            .partition(|(hwnd, _)| {
+                get_window_info(*hwnd).is_some_and(|w| self.ensure_may_look_into(&w).is_ok())
+            });
+        Floating { open, closed }
+    }
+
+    /// Refuses the windows whose content the AI never gets: password managers, and DeskUse's
+    /// own console and dialogs.
+    fn ensure_may_look_into(&self, window: &WindowInfo) -> WinUseResult<()> {
+        self.ensure_not_self_or_control_window(window, "find")?;
+        if self.policy.is_sensitive_window(window) {
+            return Err(WinUseError::PolicyDenied(format!(
+                "Looking into the blocked/sensitive window '{}' ({}) is forbidden.",
+                self.safe_window_title(window),
+                window.process_name
+            )));
+        }
+        Ok(())
+    }
+
+    /// Refuses the text of a window as a whole while a dialog of it is open that must not be
+    /// seen: UI Automation counts the dialog as a part of the window.
+    pub(super) fn ensure_nothing_hidden_above(&self, window: &WindowInfo) -> WinUseResult<()> {
+        if self.floating_above(window).closed.is_empty() {
+            return Ok(());
+        }
+        Err(WinUseError::PolicyDenied(format!(
+            "A blocked/sensitive dialog of '{}' is open, so the text of this window cannot be read as a whole. Read one control of it with 'find'.",
+            self.safe_window_title(window)
+        )))
+    }
+
     /// The controls of a window and of what floats above it. With `only`: those with this in
     /// their name.
     pub(super) async fn controls_of(&self, window: &WindowInfo, only: Option<&str>) -> Controls {
-        let popups = floating_popups(window.hwnd);
+        let floating = self.floating_above(window);
         let request = UiaCollectRequest {
             hwnd: Some(window.hwnd),
-            popups: popups.iter().map(|(h, _)| *h).collect(),
-            capture_rect: with_popups(window, &popups),
+            popups: floating.open.iter().map(|(h, _)| *h).collect(),
+            capture_rect: with_popups(window, &floating.open),
             max_elements: LOOKED_AT_MAX,
             max_depth: self.cfg.capture.uia_max_depth,
             timeout_ms: 1_500,
             only: only.map(str::to_string),
         };
         let found = tokio::task::spawn_blocking(move || collect_uia_elements(request)).await;
-        let Ok(found) = found else {
+        let Ok(mut found) = found else {
             return Controls {
                 all: Vec::new(),
                 complete: false,
             };
         };
+        found.elements.retain(|el| !floating.hides(el));
         Controls {
             all: found.elements,
             complete: found.complete,
@@ -506,7 +563,7 @@ impl ToolRegistry {
 
     /// The text in the visible part of a window and what floats above it, from its pixels.
     pub(super) async fn read_window(&self, window: &WindowInfo) -> Option<Vec<TextLine>> {
-        let place = with_popups(window, &floating_popups(window.hwnd));
+        let place = with_popups(window, &self.floating_above(window).open);
         let place = place.intersection(virtual_screen_rect())?;
         let (policy, hwnd) = (Arc::clone(&self.policy), window.hwnd);
         tokio::task::spawn_blocking(move || read_place(place, hwnd, &policy))
@@ -530,28 +587,40 @@ impl ToolRegistry {
     }
 
     /// The window in which a call looks for something: the one it asked for, or the one in
-    /// front. Never one the AI must not see.
+    /// front. Never one the AI must not see, and always the whole window: the page in a
+    /// browser is a window of its own with another title, and so is a dialog of a password
+    /// manager. In a guest mode it is what the last picture showed in front there, as far as
+    /// that is known.
     pub(super) fn window_to_search(&self, asked: Option<&WindowInfo>) -> WinUseResult<WindowInfo> {
-        let window = match asked {
-            Some(window) => get_window_info(window.hwnd).unwrap_or_else(|| window.clone()),
-            None => get_foreground_window_info().ok_or_else(|| {
-                WinUseError::FocusFailed(
-                    "No window is in front; pass target_window or hwnd to say where to look."
-                        .into(),
-                )
-            })?,
-        };
-        if self.is_host_desktop() {
-            self.ensure_not_self_or_control_window(&window, "find")?;
-            if self.policy.is_sensitive_window(&window) {
-                return Err(WinUseError::PolicyDenied(format!(
-                    "Looking into the blocked/sensitive window '{}' ({}) is forbidden.",
-                    self.safe_window_title(&window),
-                    window.process_name
-                )));
-            }
+        if !self.is_host_desktop() {
+            let seen = || {
+                let last = self.runtime.latest_observation()?;
+                last.active_window.clone()
+            };
+            return Ok(asked.cloned().or_else(seen).unwrap_or_default());
         }
-        Ok(window)
+        let hwnd = match asked {
+            Some(window) => window.hwnd,
+            None => {
+                let front = get_foreground_window_info().ok_or_else(|| {
+                    WinUseError::FocusFailed(
+                        "No window is in front; pass target_window or hwnd to say where to look."
+                            .into(),
+                    )
+                })?;
+                front.hwnd
+            }
+        };
+        let root = get_root_window_hwnd(hwnd);
+        let owner = get_root_owner_window_hwnd(hwnd);
+        let subjects = desktop::window_control_subjects(hwnd, root, owner, get_window_info)?;
+        for window in &subjects {
+            self.ensure_may_look_into(window)?;
+        }
+        subjects
+            .into_iter()
+            .find(|w| w.hwnd == root)
+            .ok_or(WinUseError::WindowNotFound(hwnd))
     }
 
     /// The one control a call names, to act on it. When it is scrolled out of sight, it is
@@ -609,9 +678,11 @@ impl ToolRegistry {
         self.runtime.ensure_can_act()?;
         self.before_action().await;
         let (hwnd, text, wanted) = (window.hwnd, wanted.text.clone(), wanted.clone());
+        let floating = self.floating_above(window);
         let revealed = tokio::task::spawn_blocking(move || {
             uia_scroll_into_view(hwnd, &text, move |hidden| {
-                let best = wanted.fits(hidden).all.into_iter().next()?;
+                let mut fits = wanted.fits(hidden).all.into_iter();
+                let best = fits.find(|el| !floating.hides(el))?;
                 hidden.iter().position(|el| *el == best)
             })
         })

@@ -159,14 +159,31 @@ impl ToolRegistry {
         let asked = self.window_of_call(args).await?;
         let window = self.window_to_search(asked.as_ref())?;
         let selection = args.get("selection").and_then(Value::as_bool) == Some(true);
-        let place = self.place_of(&Spot::of(args)?, asked.as_ref()).await?;
+        let place = match selection {
+            true => None,
+            false => self.place_of(&Spot::of(args)?, asked.as_ref()).await?,
+        };
         if let Some(place) = place {
             shown.aim(Some(place.center()), None);
         }
         let source = match place.map(|p| p.center()) {
-            _ if selection => TextOf::Selection,
+            _ if selection => {
+                // What is selected belongs to the window with the keyboard focus, so that is
+                // the one to be checked.
+                let front = self.window_to_search(None)?;
+                if !is_hwnd_owned_by_or_same(front.hwnd, window.hwnd) {
+                    return Err(WinUseError::FocusFailed(format!(
+                        "'{}' is not in front, so its selection cannot be read. Bring it to the front with focus_window first.",
+                        self.safe_window_title(&window)
+                    )));
+                }
+                TextOf::Selection(front.hwnd)
+            }
             Some((x, y)) => TextOf::Point(x, y),
-            None => TextOf::Window(window.hwnd),
+            None => {
+                self.ensure_nothing_hidden_above(&window)?;
+                TextOf::Window(window.hwnd)
+            }
         };
         let reading = phase("read");
         let answer = tokio::task::spawn_blocking(move || uia_read_text(source, CHARS_ASKED))
