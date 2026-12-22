@@ -26,6 +26,9 @@ const ADDRESSES: [&str; 3] = ["url", "httpUrl", "serverUrl"];
 /// The words that make this program a server for a client on the same PC.
 const SERVING: [&str; 2] = ["serve", "--stdio"];
 
+/// What to do with a program that is not in a place of its own.
+pub const TEMPORARY: &str = "This deskuse.exe runs from a temporary folder, which Windows clears. Unpack it into a folder that stays and start it there.";
+
 /// The folders in which the files are.
 #[derive(Debug, Clone, Default)]
 pub struct Places {
@@ -260,6 +263,8 @@ pub struct Found {
 pub enum Problem {
     /// Its file has a form that DeskUse does not change.
     ByHand,
+    /// This program runs from a folder that does not stay.
+    Temporary,
     /// Its own command did not do it.
     ClientRefused,
     /// Another change is running.
@@ -300,6 +305,9 @@ impl From<anyhow::Error> for NotMade {
 pub struct Start {
     pub command: String,
     pub args: Vec<String>,
+    /// The program is in the folder for temporary files, where Explorer puts one that is
+    /// started out of a zip. Windows clears that folder, and every client would lose DeskUse.
+    pub temporary: bool,
 }
 
 impl Start {
@@ -312,6 +320,7 @@ impl Start {
             args.push(std::path::absolute(config)?.display().to_string());
         }
         Ok(Self {
+            temporary: is_below(&program, &std::env::temp_dir()),
             command: program.display().to_string(),
             args,
         })
@@ -369,6 +378,12 @@ fn serving(args: &[String]) -> Vec<String> {
     words.chain(others.cloned()).collect()
 }
 
+/// Whether a file is somewhere in a folder, whatever names Windows has for the two.
+fn is_below(file: &Path, folder: &Path) -> bool {
+    let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    real(file).starts_with(real(folder))
+}
+
 impl Client {
     pub fn by_id(id: &str) -> Option<&'static Self> {
         let id = id.trim().to_ascii_lowercase();
@@ -421,6 +436,9 @@ impl Client {
     /// entry that does so already, one that starts another `deskuse.exe` gets the new place and
     /// keeps the rest, and one that is something else is replaced. The answer is what was there.
     pub fn connect(&self, places: &Places, start: &Start) -> Result<State, NotMade> {
+        if start.temporary {
+            return Err(NotMade::new(Problem::Temporary, TEMPORARY));
+        }
         let before = self.state(places, start);
         match (&before, self.kind) {
             (State::Added, _) => return Ok(before),
@@ -1012,6 +1030,7 @@ mod tests {
         Start {
             command: PROGRAM.into(),
             args: vec!["serve".into(), "--stdio".into()],
+            temporary: false,
         }
     }
 
@@ -1380,6 +1399,25 @@ mod tests {
         assert_eq!(home.state("claude-desktop"), State::NotAdded);
         home.connect("claude-desktop").unwrap();
         assert!(home.text(&own).contains("deskuse.exe"));
+    }
+
+    #[test]
+    fn a_program_in_a_temporary_folder_is_not_added() {
+        let home = Home::new("Temporary");
+        let program = home.file(r"Zip\deskuse.exe", "MZ");
+        assert!(is_below(&program, &home.0.home));
+        let small = PathBuf::from(program.display().to_string().to_lowercase());
+        assert!(is_below(&small, &home.0.home));
+        assert!(!is_below(&program, &home.0.home.join("Zi")));
+
+        let start = Start {
+            temporary: true,
+            ..start()
+        };
+        let cursor = Client::by_id("cursor").unwrap();
+        let why = cursor.connect(&home.0, &start).unwrap_err();
+        assert_eq!(why.problem, Problem::Temporary);
+        assert!(!home.0.home.join(".cursor").exists());
     }
 
     /// Stands for the command of Claude Code: notes what it is asked for, and has done it when

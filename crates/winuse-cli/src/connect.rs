@@ -3,15 +3,18 @@
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
-use winuse_mcp::clients::{found, Client, Found, Places, Problem, Start, State};
+use winuse_mcp::clients::{found, Client, Found, Places, Problem, Start, State, TEMPORARY};
 
 pub fn run(names: &[String], all: bool, remove: bool, config: Option<&Path>) -> Result<()> {
     let places =
         Places::of_this_person().context("Windows does not tell where your folders are")?;
     let start = Start::this_program(config)?;
     if names.is_empty() && !all {
-        list(&found(&places, &start));
+        list(&found(&places, &start), start.temporary);
         return Ok(());
+    }
+    if start.temporary && !remove {
+        bail!(TEMPORARY);
     }
     let mut chosen = Vec::new();
     for name in names {
@@ -89,7 +92,7 @@ fn change(
     }
 }
 
-fn list(here: &[Found]) {
+fn list(here: &[Found], temporary: bool) {
     if here.is_empty() {
         println!("No AI client that DeskUse knows was found on this PC.");
         println!("Any other one can start: deskuse.exe serve --stdio");
@@ -108,6 +111,10 @@ fn list(here: &[Found]) {
         println!("  {:<16} {:<26} {state}", client.id, client.name);
     }
     println!();
+    if temporary {
+        println!("{TEMPORARY}");
+        return;
+    }
     println!("Add it:       deskuse connect <name> ...   or  deskuse connect --all");
     println!("Take it out:  deskuse connect --remove <name> ...");
 }
@@ -131,6 +138,7 @@ mod tests {
         let start = Start {
             command: r"C:\Tools\deskuse\deskuse.exe".into(),
             args: vec!["serve".into(), "--stdio".into()],
+            temporary: false,
         };
         let cursor = Client::by_id("cursor").unwrap();
         let file = home.join(r".cursor\mcp.json");

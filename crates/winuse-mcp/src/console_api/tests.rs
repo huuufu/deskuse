@@ -100,6 +100,7 @@ impl Rig {
         let start = Start {
             command: r"C:\deskuse-under-test.exe".into(),
             args: vec!["serve".into(), "--stdio".into()],
+            temporary: false,
         };
         let st = Arc::new(HttpAppState {
             cfg,
@@ -797,6 +798,7 @@ async fn a_client_on_this_pc_is_connected_with_a_click() {
     let rig = Rig::start().await;
     let all = rig.json("/api/local/clients").await;
     assert!(!all["clients"].as_array().unwrap().is_empty(), "{all}");
+    assert_eq!(all["temporary"], false);
     let cursor = |all: &Value| {
         let clients = all["clients"].as_array().unwrap().iter();
         let found = clients.clone().find(|c| c["id"] == "cursor").unwrap();

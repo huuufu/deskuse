@@ -344,9 +344,10 @@ fn clients_of(context: &ConsoleContext) -> Value {
         Some((places, start)) => json!({
             "command": start.command,
             "args": start.args,
+            "temporary": start.temporary,
             "clients": found(places, start)
         }),
-        None => json!({ "clients": [] }),
+        None => json!({ "temporary": false, "clients": [] }),
     }
 }
 
