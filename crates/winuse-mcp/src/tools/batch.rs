@@ -53,6 +53,8 @@ impl OnFail {
 
 impl ToolRegistry {
     pub(super) async fn dispatch_batch(&self, args: &Value) -> WinUseResult<DispatchOutput> {
+        let (args, keep) = self.batch_to_run(args)?;
+        let args = &args;
         let _desktop = self.desktop().await;
         self.runtime.ensure_can_act()?;
         let steps = check_steps(args)?;
@@ -177,6 +179,14 @@ impl ToolRegistry {
         });
         if failures > 0 {
             payload["failed_steps"] = json!(failures);
+        }
+        if let Some(recipe) = keep {
+            if failures == 0 {
+                self.recipes().save(&recipe)?;
+                payload["saved_as"] = json!(recipe.name);
+            } else {
+                payload["note"] = json!("Not kept as a recipe: not every step worked.");
+            }
         }
         let content = self
             .finalize_gui_result(

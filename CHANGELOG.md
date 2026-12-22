@@ -49,6 +49,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and a copied picture.
 - `wait` with `path` waits until a file is complete, for example the end of a
   download or an export. The name may contain `*`.
+- Recipes: `batch` with `save_as` keeps its steps under a name once all of them
+  have worked, and `recipe` runs them again in one call. `{{month}}` in a text
+  is a gap that `values` fills. `status` lists the recipes. Steps that hold only
+  for one screenshot, numbers and coordinates, are refused, and so are texts
+  that look like a secret.
 - Live overlay: while the AI works, DeskUse draws a pointer of its own that flies
   to where the AI acts, with a soft light around it and the words "Controlling
   the pointer". Clicks, drags, scrolling, typing and shortcuts each have their

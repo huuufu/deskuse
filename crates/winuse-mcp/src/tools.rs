@@ -52,6 +52,7 @@ mod live;
 mod people;
 mod programs;
 mod read;
+mod recipes;
 mod schema;
 mod trace;
 mod wait;
@@ -691,6 +692,10 @@ impl ToolRegistry {
                         None => json!({ "usable": true }),
                         Some(why) => json!({ "usable": false, "why": why }),
                     };
+                }
+                let recipes = self.recipes().list();
+                if !recipes.is_empty() {
+                    payload["recipes"] = json!(recipes);
                 }
                 // The recent actions quote what was on the screen (the name of a clicked
                 // control, a matched window title) and what earlier errors said. Like every
@@ -1835,7 +1840,10 @@ mod tests {
     /// A registry that works on the real desktop but may only look at it: whatever a test
     /// calls, no key and no click reaches the windows of the person who runs the tests.
     fn make_registry() -> (Arc<ToolRegistry>, Arc<RuntimeState>) {
-        let cfg = AppConfig::default();
+        make_registry_with(AppConfig::default())
+    }
+
+    fn make_registry_with(cfg: AppConfig) -> (Arc<ToolRegistry>, Arc<RuntimeState>) {
         let runtime = RuntimeState::new(IsolationMode::Host);
         runtime.set_look_only(true);
         let policy = Arc::new(PolicyEngine::from_default());
@@ -4004,6 +4012,61 @@ mod tests {
             .recent_actions
             .iter()
             .any(|a| a.tool == "batch:scroll" && a.status == "error"));
+    }
+
+    /// Steps that have worked are kept under a name and run again with other values. What
+    /// cannot be repeated is refused before anything runs.
+    #[tokio::test]
+    async fn a_batch_is_kept_as_a_recipe_and_run_again() {
+        let dir = std::env::temp_dir().join(format!("deskuse-recipes-{}", uuid::Uuid::new_v4()));
+        let (reg, _rt) = make_registry_with(AppConfig {
+            data_dir: dir.display().to_string(),
+            ..Default::default()
+        });
+        let batch = |args: Value| {
+            let mut args = args;
+            args["action"] = json!("batch");
+            args["return_screenshot"] = json!(false);
+            reg.call("deskuse", args)
+        };
+        let text = |res: &Value| res["content"][0]["text"].as_str().unwrap().to_string();
+        let note = dir.join("note.txt").display().to_string();
+        let steps = json!([
+            {"action": "fs_write", "path": note, "content": "Report for {{month}}"},
+            {"action": "wait", "path": note}
+        ]);
+        let kept = batch(json!({
+            "steps": steps, "save_as": "Write the note", "values": {"month": "May"}
+        }))
+        .await;
+        assert_eq!(kept["isError"], false, "{kept}");
+        assert_eq!(result_json(&kept)["saved_as"], "Write the note");
+        assert_eq!(std::fs::read_to_string(&note).unwrap(), "Report for May");
+
+        let status = result_json(&reg.call("desktop_status", json!({})).await);
+        let listed = json!([{"name": "Write the note", "steps": 2, "values": ["month"]}]);
+        assert_eq!(status["recipes"], listed);
+        let again = json!({"recipe": "write the note", "values": {"month": "June"}});
+        assert_eq!(batch(again).await["isError"], false);
+        assert_eq!(std::fs::read_to_string(&note).unwrap(), "Report for June");
+
+        let lacks = text(&batch(json!({"recipe": "write the note"})).await);
+        assert!(lacks.contains("'values' lacks: month"), "{lacks}");
+        let unknown = text(&batch(json!({"recipe": "read the note"})).await);
+        assert!(unknown.contains("There are: Write the note."), "{unknown}");
+        let number = json!({
+            "steps": [{"action": "fs_write", "path": note, "content": "x"},
+                      {"action": "click", "element_id": 3}],
+            "save_as": "numbers"
+        });
+        let number = text(&batch(number).await);
+        assert!(number.contains("step 2 uses 'element_id'"), "{number}");
+        assert_eq!(
+            std::fs::read_to_string(&note).unwrap(),
+            "Report for June",
+            "nothing ran"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
