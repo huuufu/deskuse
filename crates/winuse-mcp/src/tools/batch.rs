@@ -181,11 +181,14 @@ impl ToolRegistry {
             payload["failed_steps"] = json!(failures);
         }
         if let Some(recipe) = keep {
-            if failures == 0 {
-                self.recipes().save(&recipe)?;
-                payload["saved_as"] = json!(recipe.name);
-            } else {
+            if failures > 0 {
                 payload["note"] = json!("Not kept as a recipe: not every step worked.");
+            } else if let Err(e) = self.recipes().save(&recipe) {
+                // The steps have been carried out. An error would have them done again.
+                let why = self.safe_error(&e);
+                payload["note"] = json!(format!("Not kept as a recipe: {why}"));
+            } else {
+                payload["saved_as"] = json!(recipe.name);
             }
         }
         let content = self

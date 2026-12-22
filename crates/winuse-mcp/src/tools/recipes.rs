@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use super::aim::arg_hwnd;
 use super::batch::STEPS_MAX;
 use super::*;
 
@@ -285,6 +286,12 @@ impl ToolRegistry {
                     )));
                 }
                 ensure_repeatable(&steps)?;
+                if window.is_none() && arg_hwnd(&args).is_some() {
+                    return Err(WinUseError::InvalidParams(
+                        "this cannot be kept as a recipe: 'hwnd' is only valid now. Name the window with 'target_window'."
+                            .into(),
+                    ));
+                }
                 let plain = json!(steps).to_string();
                 if self.policy.redact_text(&plain) != plain {
                     return Err(WinUseError::InvalidParams(

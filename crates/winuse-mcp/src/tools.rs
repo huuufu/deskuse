@@ -4027,7 +4027,8 @@ mod tests {
     /// cannot be repeated is refused before anything runs.
     #[tokio::test]
     async fn a_batch_is_kept_as_a_recipe_and_run_again() {
-        let dir = std::env::temp_dir().join(format!("deskuse-recipes-{}", uuid::Uuid::new_v4()));
+        // A random number in the name can look like personal data, which no recipe may contain.
+        let dir = std::env::temp_dir().join(format!("deskuse-recipes-test-{}", std::process::id()));
         let (reg, _rt) = make_registry_with(AppConfig {
             data_dir: dir.display().to_string(),
             ..Default::default()
