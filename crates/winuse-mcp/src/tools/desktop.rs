@@ -233,7 +233,11 @@ impl ToolRegistry {
         let behind = self.stays_behind(args);
         *self.before.lock() = None;
         match behind {
-            true => self.runtime.ensure_can_act()?,
+            true => {
+                self.runtime.ensure_can_act()?;
+                // They notice when the person goes to another window.
+                self.runtime.wake_guards();
+            }
             false => self.wait_for_the_person().await?,
         }
         Ok(Shown::start_where(&self.runtime, action, behind))

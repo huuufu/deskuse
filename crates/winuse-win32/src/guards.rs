@@ -26,7 +26,7 @@ use {
     windows::Win32::System::Threading::GetCurrentThreadId,
     windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VIRTUAL_KEY, VK_CANCEL, VK_CONTROL,
-        VK_F12, VK_MENU, VK_PAUSE,
+        VK_ESCAPE, VK_F12, VK_LWIN, VK_MENU, VK_PAUSE, VK_RWIN, VK_TAB,
     },
     windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, DispatchMessageW, GetCursorPos, GetSystemMetrics, KillTimer, PeekMessageW,
@@ -298,6 +298,25 @@ impl Hooks {
     }
 }
 
+/// Tick count of the last thing by which a person goes to another window: a click, Alt+Tab, the
+/// Windows key. The hooks see it, typing does not count.
+#[cfg(windows)]
+static LAST_SWITCH: AtomicU32 = AtomicU32::new(0);
+
+#[cfg(windows)]
+fn is_a_switch(key: u32, with_alt: bool) -> bool {
+    let key = VIRTUAL_KEY(key as u16);
+    key == VK_LWIN || key == VK_RWIN || (with_alt && (key == VK_TAB || key == VK_ESCAPE))
+}
+
+/// Whether somebody may have gone to another window since `tick`. `None` when nobody watches.
+#[cfg(windows)]
+pub(crate) fn switched_since(tick: u32) -> Option<bool> {
+    let watched = HOOK_RUNTIME.get().is_some_and(|rt| rt.guards_are_awake());
+    let last = LAST_SWITCH.load(Ordering::Acquire);
+    watched.then(|| last != 0 && last.wrapping_sub(tick) < u32::MAX / 2)
+}
+
 /// Tick count of the last input of this desktop, whoever it is from.
 #[cfg(windows)]
 pub(crate) fn last_input() -> Option<u32> {
@@ -454,6 +473,13 @@ enum Verdict {
 #[cfg(windows)]
 fn on_mouse(runtime: &RuntimeState, msg: u32, info: &MSLLHOOKSTRUCT) -> Verdict {
     let (x, y, now) = (info.pt.x, info.pt.y, now_ms());
+    let pressed = matches!(
+        msg,
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
+    );
+    if pressed && !from_a_server(info.dwExtraInfo) {
+        LAST_SWITCH.store(LAST_HOOK_EVENT.load(Ordering::Acquire), Ordering::Release);
+    }
     let from = From::of(info.flags & LLMHF_INJECTED != 0, info.dwExtraInfo);
     let verdict = judge(runtime, msg, info, (x, y, now), from);
     // Windows takes a button to where the pointer is. So nobody moves it away while one is on
@@ -537,6 +563,10 @@ unsafe extern "system" fn kbd_ll_proc(code: i32, wparam: WPARAM, lparam: LPARAM)
         if let (true, Some(runtime)) = (pressed, HOOK_RUNTIME.get()) {
             let injected = info.flags.0 & LLKHF_INJECTED != 0;
             let now = GetTickCount();
+            let with_alt = wparam.0 as u32 == WM_SYSKEYDOWN;
+            if is_a_switch(info.vkCode, with_alt) && !from_a_server(info.dwExtraInfo) {
+                LAST_SWITCH.store(now, Ordering::Release);
+            }
             // Whoever presses these, stopping is right. Only the keys of a server do not count.
             if STOP_KEYS.load(Ordering::Acquire)
                 && !from_a_server(info.dwExtraInfo)
@@ -565,6 +595,15 @@ unsafe extern "system" fn kbd_ll_proc(code: i32, wparam: WPARAM, lparam: LPARAM)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Somebody who goes on typing has not gone to another window.
+    #[cfg(windows)]
+    #[test]
+    fn only_what_leads_to_another_window_counts_as_a_switch() {
+        let (tab, a) = (u32::from(VK_TAB.0), u32::from(b'A'));
+        assert!(is_a_switch(tab, true) && is_a_switch(u32::from(VK_LWIN.0), false));
+        assert!(!is_a_switch(tab, false) && !is_a_switch(a, false) && !is_a_switch(a, true));
+    }
 
     /// Control comes back to the AI by itself only when the pill announces it.
     #[test]

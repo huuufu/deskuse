@@ -23,6 +23,21 @@ pub(super) struct Before {
     front: KeepsFront,
 }
 
+impl Before {
+    /// See to it for a moment that the window in front is still the person's.
+    pub(super) fn give_back_soon(self) {
+        const LOOKS: u32 = 5;
+        std::thread::spawn(move || {
+            for _ in 0..LOOKS {
+                std::thread::sleep(Duration::from_millis(100));
+                if self.front.give_back(self.look.hwnd()) {
+                    return;
+                }
+            }
+        });
+    }
+}
+
 /// For what only the real mouse and keyboard can do.
 fn needs_the_front(what: &str) -> WinUseError {
     WinUseError::NotSupported(format!(

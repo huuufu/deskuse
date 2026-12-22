@@ -132,11 +132,18 @@ struct Desktop<'a> {
     /// Of the calls that touch something; see [`needs_turn`].
     turn: Option<Turn>,
     _in_line: Option<tokio::sync::MutexGuard<'a, ()>>,
+    /// See [`ToolRegistry::before`].
+    before: &'a parking_lot::Mutex<Option<behind::Before>>,
 }
 
 impl Drop for Desktop<'_> {
     fn drop(&mut self) {
         self.runtime.set_call_on_desktop(None);
+        // Nobody has waited for what the last action does, and its program may still push
+        // itself to the front.
+        if let Some(before) = self.before.lock().take() {
+            before.give_back_soon();
+        }
     }
 }
 
@@ -334,6 +341,7 @@ impl ToolRegistry {
             _gui: gui,
             turn,
             _in_line: in_line,
+            before: &self.before,
         })
     }
 

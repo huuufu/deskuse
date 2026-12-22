@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::HiDpi::{
     GetWindowDpiAwarenessContext, PhysicalToLogicalPointForPerMonitorDPI,
@@ -38,7 +39,7 @@ use crate::dpi::{
     floating_popups, focus_window, foreground_window, is_window_answering, pid_of,
     read_window_class,
 };
-use crate::guards::last_input;
+use crate::guards::{last_input, switched_since};
 pub use crate::hidden::has_stopped_drawing;
 use crate::input::parse_virtual_key;
 use crate::settle::{Judge, Patience, Settled, Verdict};
@@ -572,6 +573,8 @@ pub fn is_classic_control(hwnd: isize) -> bool {
 #[derive(Debug, Clone, Copy)]
 pub struct KeepsFront {
     front: isize,
+    /// Tick count.
+    since: u32,
     last_input: Option<u32>,
 }
 
@@ -580,6 +583,8 @@ impl KeepsFront {
     pub fn now() -> Self {
         Self {
             front: foreground_window(),
+            // SAFETY: a plain call.
+            since: unsafe { GetTickCount() },
             last_input: last_input(),
         }
     }
@@ -592,9 +597,11 @@ impl KeepsFront {
         if front == self.front || pid_of(front) != theirs || pid_of(self.front) == theirs {
             return false;
         }
-        // The person may have gone there themselves.
-        let nobody_did = last_input() == self.last_input;
-        nobody_did && self.front != 0 && focus_window(self.front)
+        // The person may have gone there themselves. Typing alone does not take them there: they
+        // are the ones who need their window back.
+        let went_there = switched_since(self.since);
+        let went_there = went_there.unwrap_or_else(|| last_input() != self.last_input);
+        !went_there && self.front != 0 && focus_window(self.front)
     }
 }
 
