@@ -58,31 +58,25 @@ DeskUse is an open-source **Windows Computer Use MCP server**: for hosted AI app
 > [!IMPORTANT]
 > Approval prompts are **off by default**: the AI acts on your real PC without asking, with the rights of your Windows account. Read [Safety](#safety) first, and use a PC or VM you can afford to experiment on.
 
-For Claude Code on the same PC: no tunnel, no account. Developed on Windows 11; Windows 10 is untested.
+For an AI client on the same PC, such as Claude Code, Cursor or Codex: no tunnel, no account. Developed on Windows 11; Windows 10 is untested.
 
 **1. Download and unzip.** Get the Windows zip from the [Releases page][releases], [verify its checksum][docs-verify] and unzip it to a folder such as `C:\Tools\deskuse`, or [build from source](#build-from-source).
 
 <a href="https://huuufu.github.io/deskuse/help/smartscreen/"><img alt="Binaries: not code-signed yet" src="https://img.shields.io/badge/binaries-not%20code--signed%20yet-yellow"></a> Windows SmartScreen therefore warns on first run: [what to expect][docs-smartscreen].
 
-**2. Check your PC.** `doctor` prints a JSON report and changes nothing; `winrt_ocr_available` should be `true`.
+**2. Add it to your client.** In PowerShell, `connect` lists the AI clients it finds on this PC; with a name, it adds DeskUse to that client. Start the client again afterwards.
 
 ```powershell
 cd C:\Tools\deskuse
-.\deskuse.exe doctor
+.\deskuse.exe connect
+.\deskuse.exe connect claude-code
 ```
 
-**3. Add it to Claude Code.** In Command Prompt (`cmd`, not PowerShell), paste all four lines, with your own folder in the path:
+It adds one entry to the client's own configuration and leaves the rest as it is: [how it works][docs-connect]. For a client it does not know, [add the entry by hand](#connect-your-ai-client).
 
-```cmd
-claude mcp add --transport stdio ^
- --scope user deskuse -- ^
- "C:\Tools\deskuse\deskuse.exe" ^
- serve --stdio
-```
+**3. Try a safe first task.** `List my open windows and describe the screen. Do not click anything.` Then something small: `Open Notepad and type "Hello from my AI client".`
 
-**4. Check it.** `claude mcp get deskuse` must show the arguments `serve --stdio`, and `/mcp` in Claude Code should list `deskuse` as connected (from its documentation; no recorded run yet).
-
-**5. Try a safe first task.** `List my open windows and describe the screen. Do not click anything.` Then something small: `Open Notepad and type "Hello from my AI client".`
+If something does not work, `.\deskuse.exe doctor` reports on your PC and changes nothing. More: [troubleshooting][docs-troubleshooting].
 
 **Ctrl+Alt+F12** stops everything; Resume in the status pill lets the AI go on. Started this way (stdio), the server opens no network port and has no Console and no tray icon. [Limits of stdio mode][docs-stdio-limits] · [full walk-through][docs-quickstart]
 
@@ -98,7 +92,7 @@ claude mcp add --transport stdio ^
 
 ## Connect your AI client
 
-The server itself (stdio, HTTP with OAuth and pairing, `observe`, `type`, `click`, `--strict-approvals`, emergency stop) was **verified end-to-end on Windows 11 Build 26200 (2026-12-07)**. The client snippets are **derived from vendor documentation** (checked 2026-12-07) and wait for run reports. [Report yours][docs-report].
+The server itself (stdio, HTTP with OAuth and pairing, `observe`, `type`, `click`, `--strict-approvals`, emergency stop) was **verified end-to-end on Windows 11 Build 26200 (2026-12-07)**. The client entries, written by `connect` or added by hand, are **derived from vendor documentation** (checked 2026-12-07) and wait for run reports. [Report yours][docs-report].
 
 | Client and its guide | Local (stdio) | Remote (HTTPS + OAuth) |
 |---|---|---|
@@ -114,7 +108,9 @@ The server itself (stdio, HTTP with OAuth and pairing, `observe`, `type`, `click
 | [Devin Desktop (formerly Windsurf)][docs-devin] | No snippet yet | No snippet yet |
 | [Any other MCP client][docs-other] | Generic command | Generic endpoint |
 
-Most local clients take this block in their MCP configuration file; [exceptions and Windows path rules][docs-clients].
+`deskuse.exe connect` sets up the local connection for the clients from Claude Code to Cline in this table. When DeskUse runs on its own, its Console does the same with a button, under **Connect**. After you move the program, connect again.
+
+For any other local client, or by hand: most take this block in their MCP configuration file; [exceptions and Windows path rules][docs-clients].
 
 ```json
 {
@@ -132,9 +128,9 @@ Most local clients take this block in their MCP configuration file; [exceptions 
 | Area | What the AI can ask for | Good to know |
 |---|---|---|
 | **See** | A screenshot with numbered elements (`observe`), a control by what it says (`find`), the text of a window (`read`), a small part enlarged (`zoom`), the window list | A screenshot numbers up to 120 elements of the window in front or the target window; `find` looks beyond them. Windows OCR helps where an app exposes few controls, offline, in your installed languages. Needs an unlocked desktop. |
-| **Act** | Click, type, scroll, drag or rest the pointer on a control named by what it says, by number or by position; hotkeys, windows, clipboard (text and files), launch apps | `role`, `near` ("Delete" near "Invoice 42") and `nth` tell similar controls apart. UI Automation is tried first, so many actions do not move your pointer. |
-| **Work in the background** | Use a window behind yours (`background: true`) while you work in another one and keep the mouse, the keyboard and the focus | Name the window and say "in the background" in your prompt, or make it the default in the settings. Your input does not pause the AI there; the stop hotkey still works. Drags, right clicks and some menus need the window in front, and a browser that other windows cover completely stops drawing. [Guide][docs-background]. |
-| **Wait and repeat** | Wait for a control, a window, a finished download or a screen at rest; run up to 50 steps in one `batch`; keep them as a recipe | What does not happen in time ends with `TIMEOUT`. A recipe takes no element numbers or screenshot coordinates, and no text that looks like a secret. |
+| **Act** | Click, type, scroll, drag or rest the pointer on a control named by what it says, by number or by position; choose an entry of a menu in one call (`menu: "File > Export as PDF"`); hotkeys, windows, clipboard (text and files), launch apps | `role`, `near` ("Delete" near "Invoice 42") and `nth` tell similar controls apart. UI Automation is tried first, so many actions do not move your pointer. Menu entries can be chosen in the background too, also in classic programs. |
+| **Work in the background** | Use a window behind yours (`background: true`) while you work in another one and keep the mouse, the keyboard and the focus | Name the window and say "in the background" in your prompt, or make it the default in the settings. Your input does not pause the AI there; the stop hotkey still works. Drags and right clicks need the window in front, and a browser that other windows cover completely stops drawing. [Guide][docs-background]. |
+| **Wait and repeat** | Wait for a control, a window, a finished download or a screen at rest; run up to 50 steps in one `batch`; keep them as a recipe | What does not happen in time ends with `TIMEOUT`. A recipe takes no element numbers, screenshot coordinates or steps in a Chrome page, and no text that looks like a secret. In the **Recipes** view of the Console you can read, run and delete recipes yourself, without an AI. |
 | **Show and ask you** | Point at something (`point`), show a line in the status pill (`notify`), hand over for a password or a CAPTCHA (`request_human`) | `point` clicks nothing. After `request_human` the AI goes on only when you give control back. |
 | **Shell** | PowerShell, `pwsh` and `cmd` sessions | With the rights of your Windows account. |
 | **Files** | List, read, write, edit, search | The file tools refuse writes under `C:\Windows`, `C:\Program Files` and four other system folders; shell commands are not covered by that rule. |
@@ -251,7 +247,7 @@ cd deskuse
 cargo build --release --locked -p winuse-cli
 ```
 
-The result is `target\release\deskuse.exe`; use its full path in the [quick start](#quick-start). `scripts\build-release.ps1` packs a zip like the release one, but without the license files, which only the release workflow adds. Details: [build from source][docs-build] and [CONTRIBUTING.md](CONTRIBUTING.md).
+The result is `target\release\deskuse.exe`; go on in that folder with step 2 of the [quick start](#quick-start). `scripts\build-release.ps1` packs a zip like the release one, but without the license files, which only the release workflow adds. Details: [build from source][docs-build] and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Known gaps
 
@@ -293,6 +289,7 @@ Released under the [MIT License](LICENSE). Third-party components are listed in 
 [docs-vm]: https://huuufu.github.io/deskuse/guides/run-in-a-vm/
 [docs-build]: https://huuufu.github.io/deskuse/guides/build-from-source/
 [docs-clients]: https://huuufu.github.io/deskuse/clients/
+[docs-connect]: https://huuufu.github.io/deskuse/clients/#with-one-command
 [docs-stdio-limits]: https://huuufu.github.io/deskuse/clients/#limits-of-stdio-mode
 [docs-report]: https://huuufu.github.io/deskuse/clients/#report-your-result
 [docs-claude-code]: https://huuufu.github.io/deskuse/clients/claude-code/

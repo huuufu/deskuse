@@ -63,31 +63,25 @@ DeskUse는 오픈 소스 **Windows Computer Use MCP 서버**입니다. 호스팅
 > [!IMPORTANT]
 > 승인 프롬프트는 **기본적으로 꺼져 있습니다**. AI는 묻지 않고 사용자의 Windows 계정 권한으로 실제 PC에서 동작합니다. 먼저 [안전](#안전)을 읽고, 실험해도 괜찮은 PC나 VM에서 사용하세요.
 
-아래는 같은 PC의 Claude Code를 기준으로 한 절차입니다. 터널도 계정도 필요 없습니다. Windows 11에서 개발했으며, Windows 10에서는 테스트하지 않았습니다.
+아래는 Claude Code, Cursor, Codex처럼 같은 PC에서 실행되는 AI 클라이언트를 위한 절차입니다. 터널도 계정도 필요 없습니다. Windows 11에서 개발했으며, Windows 10에서는 테스트하지 않았습니다.
 
 **1. 내려받아 압축을 풉니다.** [Releases 페이지][releases]에서 Windows용 zip을 내려받아 [체크섬을 확인][docs-verify]한 뒤 `C:\Tools\deskuse` 같은 폴더에 압축을 풉니다. [소스에서 빌드](#소스에서-빌드)해도 됩니다.
 
 <a href="https://huuufu.github.io/deskuse/help/smartscreen/"><img alt="Binaries: not code-signed yet" src="https://img.shields.io/badge/binaries-not%20code--signed%20yet-yellow"></a> 따라서 처음 실행할 때 Windows SmartScreen이 경고를 표시합니다. [어떤 화면이 나오는지][docs-smartscreen] 확인하세요.
 
-**2. PC를 점검합니다.** `doctor`는 JSON 보고서를 출력할 뿐 아무것도 바꾸지 않습니다. `winrt_ocr_available`이 `true`여야 합니다.
+**2. 클라이언트에 추가합니다.** PowerShell에서 `connect`를 실행하면 이 PC에서 찾은 AI 클라이언트 목록이 나오고, 뒤에 이름을 붙여 실행하면 그 클라이언트에 DeskUse가 추가됩니다. 그런 다음 클라이언트를 다시 시작하세요.
 
 ```powershell
 cd C:\Tools\deskuse
-.\deskuse.exe doctor
+.\deskuse.exe connect
+.\deskuse.exe connect claude-code
 ```
 
-**3. Claude Code에 추가합니다.** 명령 프롬프트(`cmd`, PowerShell 아님)에 아래 네 줄을 붙여 넣되, 경로는 본인의 폴더로 바꾸세요.
+클라이언트 자체 설정에 항목 하나만 추가하고 나머지는 그대로 둡니다. [작동 방식][docs-connect]을 참고하세요. `connect`가 지원하지 않는 클라이언트에는 [항목을 직접 추가](#ai-클라이언트-연결)하세요.
 
-```cmd
-claude mcp add --transport stdio ^
- --scope user deskuse -- ^
- "C:\Tools\deskuse\deskuse.exe" ^
- serve --stdio
-```
+**3. 안전한 첫 작업을 맡겨 봅니다.** `List my open windows and describe the screen. Do not click anything.` 그다음 간단한 작업을 시켜 봅니다: `Open Notepad and type "Hello from my AI client".`
 
-**4. 확인합니다.** `claude mcp get deskuse`에 인수 `serve --stdio`가 표시되어야 하며, Claude Code에서 `/mcp`를 실행하면 `deskuse`가 연결된 상태로 나와야 합니다(Claude Code 문서를 근거로 하며, 아직 실행 기록은 없습니다).
-
-**5. 안전한 첫 작업을 맡겨 봅니다.** `List my open windows and describe the screen. Do not click anything.` 그다음 간단한 작업을 시켜 봅니다: `Open Notepad and type "Hello from my AI client".`
+제대로 동작하지 않으면 `.\deskuse.exe doctor`를 실행하세요. 아무것도 바꾸지 않고 PC 상태를 보고합니다. 자세한 내용은 [문제 해결][docs-troubleshooting]을 참고하세요.
 
 **Ctrl+Alt+F12**를 누르면 모든 동작이 멈추고, 상태 표시의 Resume을 누르면 AI가 계속합니다. 이렇게(stdio로) 시작하면 서버는 네트워크 포트를 열지 않으며, 콘솔과 트레이 아이콘이 없습니다. [stdio 모드의 제한][docs-stdio-limits] · [전체 과정][docs-quickstart]
 
@@ -103,7 +97,7 @@ claude mcp add --transport stdio ^
 
 ## AI 클라이언트 연결
 
-서버 자체(stdio, OAuth와 페어링을 사용하는 HTTP, `observe`, `type`, `click`, `--strict-approvals`, 긴급 정지)는 **2026-12-07 Windows 11 Build 26200에서 처음부터 끝까지 실기 검증**되었습니다. 클라이언트별 설정 예시는 **벤더 문서를 근거로 한 것**(2026-12-07 확인)이며, 실행 결과 보고를 기다리고 있습니다. [결과를 알려 주세요][docs-report].
+서버 자체(stdio, OAuth와 페어링을 사용하는 HTTP, `observe`, `type`, `click`, `--strict-approvals`, 긴급 정지)는 **2026-12-07 Windows 11 Build 26200에서 처음부터 끝까지 실기 검증**되었습니다. 클라이언트별 설정 항목은 `connect`가 쓰는 것이든 직접 추가하는 것이든 **벤더 문서를 근거로 한 것**(2026-12-07 확인)이며, 실행 결과 보고를 기다리고 있습니다. [결과를 알려 주세요][docs-report].
 
 | 클라이언트와 안내 | 로컬 (stdio) | 원격 (HTTPS + OAuth) |
 |---|---|---|
@@ -119,7 +113,9 @@ claude mcp add --transport stdio ^
 | [Devin Desktop (구 Windsurf)][docs-devin] | 설정 예시 아직 없음 | 설정 예시 아직 없음 |
 | [기타 MCP 클라이언트][docs-other] | 범용 명령 | 범용 엔드포인트 |
 
-로컬 클라이언트는 대부분 MCP 설정 파일에 아래 블록을 넣으면 됩니다. [예외와 Windows 경로 작성 규칙][docs-clients]을 참고하세요.
+이 표에서 Claude Code부터 Cline까지의 클라이언트는 `deskuse.exe connect`로 로컬 연결을 설정할 수 있습니다. DeskUse를 단독으로 실행 중이라면 콘솔의 **Connect** 화면에서 버튼으로도 할 수 있습니다. 프로그램을 다른 위치로 옮겼다면 다시 연결하세요.
+
+그 밖의 로컬 클라이언트를 쓰거나 직접 설정할 때는 대부분 MCP 설정 파일에 아래 블록을 넣으면 됩니다. [예외와 Windows 경로 작성 규칙][docs-clients]을 참고하세요.
 
 ```json
 {
@@ -137,9 +133,9 @@ claude mcp add --transport stdio ^
 | 영역 | AI가 요청할 수 있는 작업 | 알아 둘 점 |
 |---|---|---|
 | **보기** | 요소마다 번호가 붙은 스크린샷(`observe`), 표시된 글자로 컨트롤 찾기(`find`), 창의 텍스트(`read`), 작은 영역 확대(`zoom`), 창 목록 | 스크린샷은 맨 앞 창 또는 대상 창의 요소를 최대 120개까지 번호를 매기며, `find`는 그 너머까지 찾습니다. 앱이 컨트롤을 적게 노출하면 Windows OCR이 오프라인으로 보완하며, 인식 언어는 설치된 언어입니다. 데스크톱이 잠금 해제되어 있어야 합니다. |
-| **조작** | 표시된 글자, 번호 또는 좌표로 지정한 컨트롤에 클릭, 입력, 스크롤, 드래그, 포인터 올려 두기. 단축키, 창, 클립보드(텍스트와 파일), 앱 실행 | `role`, `near`("Invoice 42" 옆의 "Delete"), `nth`로 비슷한 컨트롤을 구분합니다. 먼저 UI Automation을 시도하므로 많은 작업이 마우스 포인터를 움직이지 않습니다. |
-| **백그라운드에서 작업** | 사용자의 창 뒤에 있는 창을 사용하기(`background: true`). 사용자는 다른 창에서 계속 작업하며 마우스, 키보드, 포커스를 그대로 유지 | 프롬프트에 창 이름과 "백그라운드에서"를 적거나, 설정에서 기본값으로 지정하세요. 이때는 사용자가 입력해도 AI가 일시 중지되지 않으며, 정지 단축키로 멈출 수 있습니다. 드래그, 오른쪽 클릭, 일부 메뉴는 창이 맨 앞에 있어야 하고, 다른 창에 완전히 가려진 브라우저는 화면을 새로 그리지 않습니다. [안내][docs-background]. |
-| **대기와 반복** | 컨트롤, 창, 다운로드 완료, 화면이 멈추기를 기다림. 한 번의 `batch`로 최대 50단계 실행, 그 단계를 레시피(recipe)로 저장 | 시간 안에 일어나지 않으면 `TIMEOUT`으로 끝납니다. 레시피에는 요소 번호나 스크린샷 좌표, 비밀 정보처럼 보이는 텍스트를 저장할 수 없습니다. |
+| **조작** | 표시된 글자, 번호 또는 좌표로 지정한 컨트롤에 클릭, 입력, 스크롤, 드래그, 포인터 올려 두기. 호출 한 번으로 메뉴 항목 선택(`menu: "File > Export as PDF"`). 단축키, 창, 클립보드(텍스트와 파일), 앱 실행 | `role`, `near`("Invoice 42" 옆의 "Delete"), `nth`로 비슷한 컨트롤을 구분합니다. 먼저 UI Automation을 시도하므로 많은 작업이 마우스 포인터를 움직이지 않습니다. 메뉴 항목은 백그라운드에서도 선택할 수 있으며, 클래식 Windows 프로그램에서도 마찬가지입니다. |
+| **백그라운드에서 작업** | 사용자의 창 뒤에 있는 창을 사용하기(`background: true`). 사용자는 다른 창에서 계속 작업하며 마우스, 키보드, 포커스를 그대로 유지 | 프롬프트에 창 이름과 "백그라운드에서"를 적거나, 설정에서 기본값으로 지정하세요. 이때는 사용자가 입력해도 AI가 일시 중지되지 않으며, 정지 단축키로 멈출 수 있습니다. 드래그와 오른쪽 클릭은 창이 맨 앞에 있어야 하고, 다른 창에 완전히 가려진 브라우저는 화면을 새로 그리지 않습니다. [안내][docs-background]. |
+| **대기와 반복** | 컨트롤, 창, 다운로드 완료, 화면이 멈추기를 기다림. 한 번의 `batch`로 최대 50단계 실행, 그 단계를 레시피(recipe)로 저장 | 시간 안에 일어나지 않으면 `TIMEOUT`으로 끝납니다. 레시피에는 요소 번호, 스크린샷 좌표, Chrome 페이지에서 하는 단계, 비밀 정보처럼 보이는 텍스트를 저장할 수 없습니다. 콘솔의 **Recipes** 화면에서는 AI 없이 직접 레시피를 확인하고 실행하고 삭제할 수 있습니다. |
 | **보여 주고 요청하기** | 화면의 위치를 가리키기(`point`), 상태 표시에 한 줄 보여 주기(`notify`), 비밀번호나 CAPTCHA를 위해 사용자에게 넘기기(`request_human`) | `point`는 아무것도 클릭하지 않습니다. `request_human` 뒤에는 사용자가 제어권을 돌려줘야 AI가 계속합니다. |
 | **셸** | PowerShell, `pwsh`, `cmd` 세션 | 사용자의 Windows 계정 권한으로 실행됩니다. |
 | **파일** | 목록 보기, 읽기, 쓰기, 편집, 검색 | 파일 도구는 `C:\Windows`, `C:\Program Files`와 그 밖의 시스템 폴더 네 곳 아래에 쓰는 것을 거부합니다. 셸 명령에는 이 규칙이 적용되지 않습니다. |
@@ -256,7 +252,7 @@ cd deskuse
 cargo build --release --locked -p winuse-cli
 ```
 
-빌드 결과물은 `target\release\deskuse.exe`이며, [빠른 시작](#빠른-시작)에서는 이 파일의 전체 경로를 사용하세요. `scripts\build-release.ps1`은 릴리스와 같은 형태의 zip을 만들지만, 라이선스 파일은 릴리스 워크플로에서만 추가되므로 들어 있지 않습니다. 자세한 내용은 [소스에서 빌드][docs-build]와 [CONTRIBUTING.md](CONTRIBUTING.md)를 참고하세요.
+빌드 결과물은 `target\release\deskuse.exe`이며, 이 파일이 있는 폴더에서 [빠른 시작](#빠른-시작)의 2단계부터 계속하세요. `scripts\build-release.ps1`은 릴리스와 같은 형태의 zip을 만들지만, 라이선스 파일은 릴리스 워크플로에서만 추가되므로 들어 있지 않습니다. 자세한 내용은 [소스에서 빌드][docs-build]와 [CONTRIBUTING.md](CONTRIBUTING.md)를 참고하세요.
 
 ## 알려진 한계
 
@@ -298,6 +294,7 @@ cargo build --release --locked -p winuse-cli
 [docs-vm]: https://huuufu.github.io/deskuse/guides/run-in-a-vm/
 [docs-build]: https://huuufu.github.io/deskuse/guides/build-from-source/
 [docs-clients]: https://huuufu.github.io/deskuse/clients/
+[docs-connect]: https://huuufu.github.io/deskuse/clients/#with-one-command
 [docs-stdio-limits]: https://huuufu.github.io/deskuse/clients/#limits-of-stdio-mode
 [docs-report]: https://huuufu.github.io/deskuse/clients/#report-your-result
 [docs-claude-code]: https://huuufu.github.io/deskuse/clients/claude-code/

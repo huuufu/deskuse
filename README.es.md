@@ -62,31 +62,25 @@ DeskUse es un **servidor MCP de *computer use* para Windows** de código abierto
 > [!IMPORTANT]
 > Los avisos de aprobación están **desactivados de forma predeterminada**: la IA actúa en tu PC real sin preguntar, con los permisos de tu cuenta de Windows. Lee primero [Seguridad](#seguridad) y usa un equipo o una máquina virtual en los que no te importe experimentar.
 
-Para Claude Code en el mismo equipo: sin túnel y sin cuenta. Se ha desarrollado en Windows 11; Windows 10 está sin probar.
+Para un cliente de IA en el mismo equipo, como Claude Code, Cursor o Codex: sin túnel y sin cuenta. Se ha desarrollado en Windows 11; Windows 10 está sin probar.
 
 **1. Descarga y descomprime.** Descarga el zip para Windows de la [página de versiones (Releases)][releases], [verifica su suma de comprobación][docs-verify] y descomprímelo en una carpeta como `C:\Tools\deskuse`, o [compila desde el código fuente](#compilar-desde-el-código-fuente).
 
 <a href="https://huuufu.github.io/deskuse/help/smartscreen/"><img alt="Binaries: not code-signed yet" src="https://img.shields.io/badge/binaries-not%20code--signed%20yet-yellow"></a> Por eso SmartScreen de Windows muestra una advertencia la primera vez que lo ejecutas: [qué vas a ver][docs-smartscreen].
 
-**2. Comprueba tu PC.** `doctor` muestra un informe en JSON y no cambia nada; `winrt_ocr_available` debería ser `true`.
+**2. Agrégalo a tu cliente.** En PowerShell, `connect` muestra los clientes de IA que encuentra en este PC; si añades un nombre, agrega DeskUse a ese cliente. Después, reinicia el cliente.
 
 ```powershell
 cd C:\Tools\deskuse
-.\deskuse.exe doctor
+.\deskuse.exe connect
+.\deskuse.exe connect claude-code
 ```
 
-**3. Agrégalo a Claude Code.** En el Símbolo del sistema (`cmd`, no PowerShell), pega las cuatro líneas, con tu propia carpeta en la ruta:
+Agrega una sola entrada a la configuración del propio cliente y deja el resto como está: [cómo funciona][docs-connect]. Si no conoce tu cliente, [agrega la entrada a mano](#conecta-tu-cliente-de-ia).
 
-```cmd
-claude mcp add --transport stdio ^
- --scope user deskuse -- ^
- "C:\Tools\deskuse\deskuse.exe" ^
- serve --stdio
-```
+**3. Empieza con una tarea segura.** `List my open windows and describe the screen. Do not click anything.` Después, algo pequeño: `Open Notepad and type "Hello from my AI client".`
 
-**4. Compruébalo.** `claude mcp get deskuse` tiene que mostrar los argumentos `serve --stdio`, y `/mcp` en Claude Code debería mostrar `deskuse` como conectado (según su documentación; todavía no hay ninguna ejecución registrada).
-
-**5. Empieza con una tarea segura.** `List my open windows and describe the screen. Do not click anything.` Después, algo pequeño: `Open Notepad and type "Hello from my AI client".`
+Si algo no funciona, `.\deskuse.exe doctor` muestra un informe sobre tu PC y no cambia nada. Más información: [solución de problemas][docs-troubleshooting].
 
 **Ctrl+Alt+F12** lo detiene todo; «Resume» en el indicador de estado deja que la IA continúe. Iniciado así (stdio), el servidor no abre ningún puerto de red y no tiene Consola ni icono en la bandeja. [Limitaciones del modo stdio][docs-stdio-limits] · [guía completa][docs-quickstart]
 
@@ -102,7 +96,7 @@ claude mcp add --transport stdio ^
 
 ## Conecta tu cliente de IA
 
-El servidor en sí (stdio, HTTP con OAuth y emparejamiento, `observe`, `type`, `click`, `--strict-approvals`, parada de emergencia) se ha **verificado de extremo a extremo en Windows 11 Build 26200 (2026-12-07)**. Los fragmentos para cada cliente **se basan en la documentación del proveedor** (consultada el 2026-12-07) y esperan informes de ejecución. [Cuéntanos la tuya][docs-report].
+El servidor en sí (stdio, HTTP con OAuth y emparejamiento, `observe`, `type`, `click`, `--strict-approvals`, parada de emergencia) se ha **verificado de extremo a extremo en Windows 11 Build 26200 (2026-12-07)**. Las entradas para cada cliente, las escriba `connect` o las agregues a mano, **se basan en la documentación del proveedor** (consultada el 2026-12-07) y esperan informes de ejecución. [Cuéntanos la tuya][docs-report].
 
 | Cliente y su guía | Local (stdio) | Remoto (HTTPS + OAuth) |
 |---|---|---|
@@ -118,7 +112,9 @@ El servidor en sí (stdio, HTTP con OAuth y emparejamiento, `observe`, `type`, `
 | [Devin Desktop (antes Windsurf)][docs-devin] | Aún sin fragmento de configuración | Aún sin fragmento de configuración |
 | [Cualquier otro cliente MCP][docs-other] | Comando genérico | Endpoint genérico |
 
-La mayoría de los clientes locales aceptan este bloque en su archivo de configuración MCP; [excepciones y reglas para las rutas de Windows][docs-clients].
+`deskuse.exe connect` configura la conexión local de los clientes de esta tabla que van de Claude Code a Cline. Si DeskUse se ejecuta de forma independiente, su Consola hace lo mismo con un botón, en **Connect**. Si mueves el programa a otra carpeta, vuelve a conectarlo.
+
+Para cualquier otro cliente local, o a mano: la mayoría acepta este bloque en su archivo de configuración MCP; [excepciones y reglas para las rutas de Windows][docs-clients].
 
 ```json
 {
@@ -136,9 +132,9 @@ La mayoría de los clientes locales aceptan este bloque en su archivo de configu
 | Área | Qué puede pedir la IA | Conviene saber |
 |---|---|---|
 | **Ver** | Una captura de pantalla con los elementos numerados (`observe`), un control por lo que dice (`find`), el texto de una ventana (`read`), una parte pequeña ampliada (`zoom`), la lista de ventanas | Una captura numera hasta 120 elementos de la ventana en primer plano o de la ventana de destino; `find` busca más allá. El OCR de Windows ayuda cuando una aplicación expone pocos controles, sin conexión, en los idiomas que tengas instalados. Requiere el escritorio desbloqueado. |
-| **Actuar** | Hacer clic, escribir, desplazarse, arrastrar o dejar el puntero sobre un control indicado por lo que dice, por número o por posición; atajos de teclado, ventanas, portapapeles (texto y archivos), abrir aplicaciones | `role`, `near` («Delete» cerca de «Invoice 42») y `nth` distinguen controles parecidos. Se intenta primero UI Automation, así que muchas acciones no mueven tu puntero. |
-| **Trabajar en segundo plano** | Usar una ventana que está detrás de la tuya (`background: true`) mientras trabajas en otra y conservas el mouse, el teclado y el foco | Nombra la ventana y di «en segundo plano» en tu mensaje, o haz que sea lo predeterminado en los ajustes. Ahí tu entrada no pausa a la IA; el atajo de parada sigue funcionando. Arrastrar, hacer clic derecho y algunos menús necesitan la ventana en primer plano, y un navegador que otras ventanas tapan por completo deja de dibujar. [Guía][docs-background]. |
-| **Esperar y repetir** | Esperar un control, una ventana, una descarga terminada o una pantalla quieta; ejecutar hasta 50 pasos en un `batch`; guardarlos como receta | Lo que no ocurre a tiempo termina con `TIMEOUT`. Una receta no admite números de elemento ni coordenadas de captura, ni texto que parezca un secreto. |
+| **Actuar** | Hacer clic, escribir, desplazarse, arrastrar o dejar el puntero sobre un control indicado por lo que dice, por número o por posición; elegir una opción de un menú en una sola llamada (`menu: "File > Export as PDF"`); atajos de teclado, ventanas, portapapeles (texto y archivos), abrir aplicaciones | `role`, `near` («Delete» cerca de «Invoice 42») y `nth` distinguen controles parecidos. Se intenta primero UI Automation, así que muchas acciones no mueven tu puntero. Las opciones de menú también se pueden elegir en segundo plano, incluso en programas clásicos. |
+| **Trabajar en segundo plano** | Usar una ventana que está detrás de la tuya (`background: true`) mientras trabajas en otra y conservas el mouse, el teclado y el foco | Nombra la ventana y di «en segundo plano» en tu mensaje, o haz que sea lo predeterminado en los ajustes. Ahí tu entrada no pausa a la IA; el atajo de parada sigue funcionando. Arrastrar y hacer clic derecho requieren la ventana en primer plano, y un navegador que otras ventanas tapan por completo deja de dibujar. [Guía][docs-background]. |
+| **Esperar y repetir** | Esperar un control, una ventana, una descarga terminada o una pantalla quieta; ejecutar hasta 50 pasos en un `batch`; guardarlos como receta | Lo que no ocurre a tiempo termina con `TIMEOUT`. Una receta no admite números de elemento, coordenadas de captura ni pasos en una página de Chrome, ni texto que parezca un secreto. En la vista **Recipes** de la Consola puedes leer, ejecutar y eliminar recetas por tu cuenta, sin una IA. |
 | **Mostrarte y pedirte** | Señalar algo (`point`), mostrar una línea en el indicador de estado (`notify`), cederte el control para una contraseña o un CAPTCHA (`request_human`) | `point` no hace clic en nada. Después de `request_human`, la IA solo sigue cuando le devuelves el control. |
 | **Shell** | Sesiones de PowerShell, `pwsh` y `cmd` | Con los permisos de tu cuenta de Windows. |
 | **Archivos** | Listar, leer, escribir, editar, buscar | Las herramientas de archivos rechazan las escrituras en `C:\Windows`, `C:\Program Files` y otras cuatro carpetas del sistema; esa regla no cubre los comandos de shell. |
@@ -255,7 +251,7 @@ cd deskuse
 cargo build --release --locked -p winuse-cli
 ```
 
-El resultado es `target\release\deskuse.exe`; usa su ruta completa en el [inicio rápido](#inicio-rápido). `scripts\build-release.ps1` empaqueta un zip como el de la versión publicada, pero sin los archivos de licencia, que solo agrega el workflow de publicación. Detalles: [compilar desde el código fuente][docs-build] y [CONTRIBUTING.md](CONTRIBUTING.md).
+El resultado es `target\release\deskuse.exe`; continúa en esa carpeta con el paso 2 del [inicio rápido](#inicio-rápido). `scripts\build-release.ps1` empaqueta un zip como el de la versión publicada, pero sin los archivos de licencia, que solo agrega el workflow de publicación. Detalles: [compilar desde el código fuente][docs-build] y [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Carencias conocidas
 
@@ -297,6 +293,7 @@ Se publica con la [licencia MIT](LICENSE). Los componentes de terceros se enumer
 [docs-vm]: https://huuufu.github.io/deskuse/guides/run-in-a-vm/
 [docs-build]: https://huuufu.github.io/deskuse/guides/build-from-source/
 [docs-clients]: https://huuufu.github.io/deskuse/clients/
+[docs-connect]: https://huuufu.github.io/deskuse/clients/#with-one-command
 [docs-stdio-limits]: https://huuufu.github.io/deskuse/clients/#limits-of-stdio-mode
 [docs-report]: https://huuufu.github.io/deskuse/clients/#report-your-result
 [docs-claude-code]: https://huuufu.github.io/deskuse/clients/claude-code/

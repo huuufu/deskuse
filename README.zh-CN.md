@@ -58,31 +58,25 @@ DeskUse 是开源的 **Windows Computer Use MCP 服务器**：云端 AI 应用�
 > [!IMPORTANT]
 > 审批提示**默认关闭**：AI 会直接在你真实的电脑上执行操作，不会先问你，用的是你 Windows 账户的权限。请先阅读[安全](#安全)，并使用一台你可以放心拿来试验的电脑或虚拟机。
 
-以下步骤适用于同一台电脑上的 Claude Code：不需要隧道，也不需要账号。本项目在 Windows 11 上开发；Windows 10 未测试。
+以下步骤适用于同一台电脑上的 AI 客户端，例如 Claude Code、Cursor 或 Codex：不需要隧道，也不需要账号。本项目在 Windows 11 上开发；Windows 10 未测试。
 
 **1. 下载并解压。** 从[发布页面][releases]下载 Windows 版 zip，[核对校验和][docs-verify]，解压到一个文件夹，例如 `C:\Tools\deskuse`；也可以[从源码构建](#从源码构建)。
 
 <a href="https://huuufu.github.io/deskuse/zh-cn/help/smartscreen/"><img alt="Binaries: not code-signed yet" src="https://img.shields.io/badge/binaries-not%20code--signed%20yet-yellow"></a> 因此第一次运行时 Windows SmartScreen 会弹出警告：[会看到什么][docs-smartscreen]。
 
-**2. 检查电脑。** `doctor` 会输出一份 JSON 报告，不会改动任何东西；`winrt_ocr_available` 应为 `true`。
+**2. 添加到你的客户端。** 在 PowerShell 里运行 `connect`，会列出这台电脑上找到的 AI 客户端；后面加上名称，就把 DeskUse 添加到那个客户端。然后重新启动该客户端。
 
 ```powershell
 cd C:\Tools\deskuse
-.\deskuse.exe doctor
+.\deskuse.exe connect
+.\deskuse.exe connect claude-code
 ```
 
-**3. 添加到 Claude Code。** 在命令提示符（`cmd`，不是 PowerShell）中粘贴这四行，路径换成你自己的文件夹：
+它只在客户端自己的配置里加一个条目，其他内容不动：[具体怎么做][docs-connect]。它不认识的客户端，请[手动添加条目](#连接-ai-客户端)。
 
-```cmd
-claude mcp add --transport stdio ^
- --scope user deskuse -- ^
- "C:\Tools\deskuse\deskuse.exe" ^
- serve --stdio
-```
+**3. 先试一个安全的任务。** `List my open windows and describe the screen. Do not click anything.` 然后试一个小操作：`Open Notepad and type "Hello from my AI client".`
 
-**4. 检查配置。** `claude mcp get deskuse` 显示的参数必须是 `serve --stdio`；在 Claude Code 里输入 `/mcp`，应能看到 `deskuse` 显示为已连接（依据它的文档，尚无实际运行记录）。
-
-**5. 先试一个安全的任务。** `List my open windows and describe the screen. Do not click anything.` 然后试一个小操作：`Open Notepad and type "Hello from my AI client".`
+如果哪里不正常，运行 `.\deskuse.exe doctor`，它会报告这台电脑的情况，不会改动任何东西。更多内容见[故障排查][docs-troubleshooting]。
 
 按 **Ctrl+Alt+F12** 让一切停下；按状态条里的“恢复”让 AI 继续。以这种方式（stdio）启动时，服务器不开放网络端口，也没有控制台和托盘图标。[stdio 模式的限制][docs-stdio-limits] · [完整教程][docs-quickstart]
 
@@ -98,7 +92,7 @@ claude mcp add --transport stdio ^
 
 ## 连接 AI 客户端
 
-服务器本身（stdio、带 OAuth 和配对的 HTTP、`observe`、`type`、`click`、`--strict-approvals`、紧急停止）已于 **2026-12-07 在 Windows 11 Build 26200 上端到端实测通过**。各客户端的配置片段**依据厂商文档整理**（核对于 2026-12-07），尚待实际运行的反馈。[报告你的结果][docs-report]。
+服务器本身（stdio、带 OAuth 和配对的 HTTP、`observe`、`type`、`click`、`--strict-approvals`、紧急停止）已于 **2026-12-07 在 Windows 11 Build 26200 上端到端实测通过**。各客户端的配置条目，无论由 `connect` 写入还是手动添加，都**依据厂商文档整理**（核对于 2026-12-07），尚待实际运行的反馈。[报告你的结果][docs-report]。
 
 | 客户端及教程 | 本机（stdio） | 远程（HTTPS + OAuth） |
 |---|---|---|
@@ -114,7 +108,9 @@ claude mcp add --transport stdio ^
 | [Devin Desktop（原 Windsurf）][docs-devin] | 暂无配置片段 | 暂无配置片段 |
 | [其他任何 MCP 客户端][docs-other] | 通用命令 | 通用端点 |
 
-大多数本机客户端只要在 MCP 配置文件里加入下面这段；[例外情况和 Windows 路径的写法规则][docs-clients]。
+表中从 Claude Code 到 Cline 的客户端，都可以用 `deskuse.exe connect` 配好本机连接。DeskUse 单独运行时，在控制台的**连接**视图里点一下按钮也行。程序换了位置以后，要重新连接一次。
+
+其他本机客户端，或者想手动配置时：大多数客户端只要在 MCP 配置文件里加入下面这段；[例外情况和 Windows 路径的写法规则][docs-clients]。
 
 ```json
 {
@@ -132,9 +128,9 @@ claude mcp add --transport stdio ^
 | 类别 | AI 可以要求做什么 | 需要了解 |
 |---|---|---|
 | **看** | 带编号元素的截图（`observe`）、按控件上的文字找控件（`find`）、读取窗口文本（`read`）、放大一小块区域（`zoom`）、窗口列表 | 截图给最前面的窗口或目标窗口中最多 120 个元素编号；`find` 不受这个数量限制。应用暴露的控件很少时，Windows OCR 可离线补充，支持你已安装的语言。桌面必须处于解锁状态。 |
-| **操作** | 对控件点击、输入、滚动、拖拽或停放指针，控件可用其上的文字、编号或坐标指定；快捷键、窗口、剪贴板（文本和文件）、启动应用 | `role`、`near`（“Invoice 42”旁边的“Delete”）和 `nth` 用来区分相似的控件。先尝试 UI Automation，所以很多操作不会移动你的光标。 |
-| **在后台工作** | 使用排在你的窗口后面的那个窗口（`background: true`），你在另一个窗口里照常工作，鼠标、键盘和焦点都归你 | 在提示词里写明窗口名称和“在后台”，或在设置里把它设为默认。这时你的输入不会让 AI 暂停，叫停用的快捷键仍然有效。拖拽、右键点击和部分菜单需要窗口在最前面；被其他窗口完全挡住的浏览器会停止绘制画面。[教程][docs-background]。 |
-| **等待与重复** | 等某个控件、某个窗口、下载完成或画面静止；一个 `batch` 最多运行 50 步；把这些步骤存成配方（recipe） | 超过时限没有等到，以 `TIMEOUT` 结束。配方不接受元素编号和截图坐标，也不接受看起来像密钥或密码的文本。 |
+| **操作** | 对控件点击、输入、滚动、拖拽或停放指针，控件可用其上的文字、编号或坐标指定；一次调用就选中菜单里的某一项（`menu: "File > Export as PDF"`）；快捷键、窗口、剪贴板（文本和文件）、启动应用 | `role`、`near`（“Invoice 42”旁边的“Delete”）和 `nth` 用来区分相似的控件。先尝试 UI Automation，所以很多操作不会移动你的光标。菜单项在后台也能选，传统程序也一样。 |
+| **在后台工作** | 使用排在你的窗口后面的那个窗口（`background: true`），你在另一个窗口里照常工作，鼠标、键盘和焦点都归你 | 在提示词里写明窗口名称和“在后台”，或在设置里把它设为默认。这时你的输入不会让 AI 暂停，叫停用的快捷键仍然有效。拖拽和右键点击需要窗口在最前面；被其他窗口完全挡住的浏览器会停止绘制画面。[教程][docs-background]。 |
+| **等待与重复** | 等某个控件、某个窗口、下载完成或画面静止；一个 `batch` 最多运行 50 步；把这些步骤存成配方（recipe） | 超过时限没有等到，以 `TIMEOUT` 结束。配方不接受元素编号、截图坐标和 Chrome 页面里的步骤，也不接受看起来像密钥或密码的文本。在控制台的**配方**视图里，你可以自己查看、运行和删除配方，不需要 AI。 |
 | **指给你看、请你接手** | 指出屏幕上的位置（`point`）、在状态条里显示一句话（`notify`）、遇到密码或 CAPTCHA 时交给你（`request_human`） | `point` 不点击任何东西。`request_human` 之后，只有你交还控制权，AI 才继续。 |
 | **Shell** | PowerShell、`pwsh` 和 `cmd` 会话 | 以你的 Windows 账户权限运行。 |
 | **文件** | 列出、读取、写入、编辑、搜索 | 文件工具拒绝向 `C:\Windows`、`C:\Program Files` 以及另外四个系统文件夹写入；Shell 命令不受这条规则约束。 |
@@ -251,7 +247,7 @@ cd deskuse
 cargo build --release --locked -p winuse-cli
 ```
 
-构建结果是 `target\release\deskuse.exe`；按[快速开始](#快速开始)操作时使用它的完整路径。`scripts\build-release.ps1` 会打包一个与正式发布版类似的 zip，但不含许可证文件，这些文件只有发布流程才会添加。详见[从源码构建][docs-build]和 [CONTRIBUTING.md](CONTRIBUTING.md)。
+构建结果是 `target\release\deskuse.exe`；在它所在的文件夹里，从[快速开始](#快速开始)的第 2 步继续。`scripts\build-release.ps1` 会打包一个与正式发布版类似的 zip，但不含许可证文件，这些文件只有发布流程才会添加。详见[从源码构建][docs-build]和 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 已知不足
 
@@ -293,6 +289,7 @@ cargo build --release --locked -p winuse-cli
 [docs-vm]: https://huuufu.github.io/deskuse/zh-cn/guides/run-in-a-vm/
 [docs-build]: https://huuufu.github.io/deskuse/zh-cn/guides/build-from-source/
 [docs-clients]: https://huuufu.github.io/deskuse/zh-cn/clients/
+[docs-connect]: https://huuufu.github.io/deskuse/zh-cn/clients/#with-one-command
 [docs-stdio-limits]: https://huuufu.github.io/deskuse/zh-cn/clients/#limits-of-stdio-mode
 [docs-report]: https://huuufu.github.io/deskuse/zh-cn/clients/#report-your-result
 [docs-claude-code]: https://huuufu.github.io/deskuse/zh-cn/clients/claude-code/

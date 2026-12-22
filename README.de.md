@@ -62,31 +62,25 @@ DeskUse ist ein Open-Source-**MCP-Server für Computer Use unter Windows**: für
 > [!IMPORTANT]
 > Freigabeabfragen sind **standardmäßig aus**: Die KI handelt auf deinem echten PC ohne Rückfrage, mit den Rechten deines Windows-Kontos. Lies zuerst [Sicherheit](#sicherheit) und nutze einen PC oder eine VM, bei denen du dir Experimente leisten kannst.
 
-Für Claude Code auf demselben PC: kein Tunnel, kein Konto. Entwickelt unter Windows 11; Windows 10 ist ungetestet.
+Für einen KI-Client auf demselben PC, etwa Claude Code, Cursor oder Codex: kein Tunnel, kein Konto. Entwickelt unter Windows 11; Windows 10 ist ungetestet.
 
 **1. Herunterladen und entpacken.** Lade die Windows-ZIP-Datei von der [Releases-Seite][releases] herunter, [überprüfe ihre Prüfsumme][docs-verify] und entpacke sie in einen Ordner wie `C:\Tools\deskuse`, oder [baue das Programm aus dem Quellcode](#aus-dem-quellcode-bauen).
 
 <a href="https://huuufu.github.io/deskuse/help/smartscreen/"><img alt="Binaries: not code-signed yet" src="https://img.shields.io/badge/binaries-not%20code--signed%20yet-yellow"></a> Deshalb warnt Windows SmartScreen beim ersten Start: [was dich erwartet][docs-smartscreen].
 
-**2. PC prüfen.** `doctor` gibt einen JSON-Bericht aus und ändert nichts; `winrt_ocr_available` sollte `true` sein.
+**2. In deinen Client eintragen.** In PowerShell listet `connect` die KI-Clients auf, die es auf diesem PC findet; mit einem Namen dahinter trägt es DeskUse in diesen Client ein. Starte den Client danach neu.
 
 ```powershell
 cd C:\Tools\deskuse
-.\deskuse.exe doctor
+.\deskuse.exe connect
+.\deskuse.exe connect claude-code
 ```
 
-**3. In Claude Code eintragen.** Füge in der Eingabeaufforderung (`cmd`, nicht PowerShell) alle vier Zeilen ein, mit deinem eigenen Ordner im Pfad:
+Der Befehl fügt der Konfiguration des Clients einen einzigen Eintrag hinzu und lässt den Rest, wie er ist: [so funktioniert es][docs-connect]. Bei einem Client, den er nicht kennt, [füge den Eintrag von Hand hinzu](#ki-client-verbinden).
 
-```cmd
-claude mcp add --transport stdio ^
- --scope user deskuse -- ^
- "C:\Tools\deskuse\deskuse.exe" ^
- serve --stdio
-```
+**3. Eine harmlose erste Aufgabe ausprobieren.** `List my open windows and describe the screen. Do not click anything.` Danach etwas Kleines: `Open Notepad and type "Hello from my AI client".`
 
-**4. Prüfen.** `claude mcp get deskuse` muss die Argumente `serve --stdio` anzeigen, und `/mcp` in Claude Code sollte `deskuse` als verbunden auflisten (laut dessen Dokumentation; noch kein protokollierter Durchlauf).
-
-**5. Eine harmlose erste Aufgabe ausprobieren.** `List my open windows and describe the screen. Do not click anything.` Danach etwas Kleines: `Open Notepad and type "Hello from my AI client".`
+Wenn etwas nicht klappt, gibt `.\deskuse.exe doctor` einen Bericht über deinen PC aus und ändert nichts. Mehr dazu: [Fehlerbehebung][docs-troubleshooting].
 
 **Strg+Alt+F12** stoppt alles; „Resume“ in der Statusanzeige lässt die KI weitermachen. So gestartet (stdio) öffnet der Server keinen Netzwerkport und hat keine Konsole und kein Tray-Symbol. [Grenzen des stdio-Modus][docs-stdio-limits] · [ausführliche Anleitung][docs-quickstart]
 
@@ -102,7 +96,7 @@ claude mcp add --transport stdio ^
 
 ## KI-Client verbinden
 
-Der Server selbst (stdio, HTTP mit OAuth und Kopplung, `observe`, `type`, `click`, `--strict-approvals`, Not-Stopp) wurde **unter Windows 11 Build 26200 End-to-End verifiziert (2026-12-07)**. Die Client-Snippets sind **aus der Dokumentation der Hersteller abgeleitet** (Stand 2026-12-07) und warten auf Berichte aus echten Durchläufen. [Melde dein Ergebnis][docs-report].
+Der Server selbst (stdio, HTTP mit OAuth und Kopplung, `observe`, `type`, `click`, `--strict-approvals`, Not-Stopp) wurde **unter Windows 11 Build 26200 End-to-End verifiziert (2026-12-07)**. Die Einträge für die Clients, ob von `connect` geschrieben oder von Hand hinzugefügt, sind **aus der Dokumentation der Hersteller abgeleitet** (Stand 2026-12-07) und warten auf Berichte aus echten Durchläufen. [Melde dein Ergebnis][docs-report].
 
 | Client und Anleitung | Lokal (stdio) | Remote (HTTPS + OAuth) |
 |---|---|---|
@@ -118,7 +112,9 @@ Der Server selbst (stdio, HTTP mit OAuth und Kopplung, `observe`, `type`, `click
 | [Devin Desktop (ehemals Windsurf)][docs-devin] | Noch kein Snippet | Noch kein Snippet |
 | [Jeder andere MCP-Client][docs-other] | Generischer Befehl | Generischer Endpunkt |
 
-Bei den meisten lokalen Clients gehört dieser Block in die MCP-Konfigurationsdatei; [Ausnahmen und Regeln für Windows-Pfade][docs-clients].
+`deskuse.exe connect` richtet die lokale Verbindung für die Clients von Claude Code bis Cline in dieser Tabelle ein. Läuft DeskUse eigenständig, geht das auch per Schaltfläche in der Konsole, unter **Connect**. Wenn du das Programm verschoben hast, verbinde es erneut.
+
+Für jeden anderen lokalen Client oder von Hand: Bei den meisten gehört dieser Block in die MCP-Konfigurationsdatei; [Ausnahmen und Regeln für Windows-Pfade][docs-clients].
 
 ```json
 {
@@ -136,9 +132,9 @@ Bei den meisten lokalen Clients gehört dieser Block in die MCP-Konfigurationsda
 | Bereich | Was die KI anfordern kann | Gut zu wissen |
 |---|---|---|
 | **Sehen** | Einen Screenshot mit nummerierten Elementen (`observe`), ein Steuerelement anhand seiner Beschriftung (`find`), den Text eines Fensters (`read`), einen kleinen Ausschnitt vergrößert (`zoom`), die Liste der Fenster | Ein Screenshot nummeriert bis zu 120 Elemente des Fensters im Vordergrund oder des Zielfensters; `find` sucht darüber hinaus. Die Windows-OCR hilft, wenn eine App wenige Steuerelemente bereitstellt, offline, in deinen installierten Sprachen. Setzt einen entsperrten Desktop voraus. |
-| **Handeln** | Klicken, Tippen, Scrollen, Ziehen oder den Zeiger ruhen lassen, auf einem Steuerelement, das per Beschriftung, Nummer oder Position angegeben ist; Tastenkombinationen, Fenster, Zwischenablage (Text und Dateien), Apps starten | `role`, `near` („Delete“ neben „Invoice 42“) und `nth` unterscheiden ähnliche Steuerelemente. UI Automation wird zuerst versucht, daher bewegen viele Aktionen deinen Mauszeiger nicht. |
-| **Im Hintergrund arbeiten** | Ein Fenster hinter deinem benutzen (`background: true`), während du in einem anderen arbeitest und Maus, Tastatur und Fokus behältst | Nenne im Prompt das Fenster und schreibe „im Hintergrund“ dazu, oder mach es in den Einstellungen zum Standard. Deine Eingabe pausiert die KI dort nicht, die Tastenkombination zum Stoppen funktioniert weiterhin. Ziehen, Rechtsklicks und manche Menüs brauchen das Fenster im Vordergrund, und ein Browser, den andere Fenster ganz verdecken, aktualisiert sein Bild nicht mehr. [Anleitung][docs-background]. |
-| **Warten und wiederholen** | Auf ein Steuerelement, ein Fenster, einen fertigen Download oder einen ruhenden Bildschirm warten; bis zu 50 Schritte in einem `batch` ausführen; sie als Rezept behalten | Was nicht rechtzeitig eintritt, endet mit `TIMEOUT`. Ein Rezept nimmt keine Elementnummern oder Screenshot-Koordinaten an und keinen Text, der wie ein Geheimnis aussieht. |
+| **Handeln** | Klicken, Tippen, Scrollen, Ziehen oder den Zeiger ruhen lassen, auf einem Steuerelement, das per Beschriftung, Nummer oder Position angegeben ist; einen Menüeintrag mit einem einzigen Aufruf wählen (`menu: "File > Export as PDF"`); Tastenkombinationen, Fenster, Zwischenablage (Text und Dateien), Apps starten | `role`, `near` („Delete“ neben „Invoice 42“) und `nth` unterscheiden ähnliche Steuerelemente. UI Automation wird zuerst versucht, daher bewegen viele Aktionen deinen Mauszeiger nicht. Menüeinträge lassen sich auch im Hintergrund wählen, auch in klassischen Programmen. |
+| **Im Hintergrund arbeiten** | Ein Fenster hinter deinem benutzen (`background: true`), während du in einem anderen arbeitest und Maus, Tastatur und Fokus behältst | Nenne im Prompt das Fenster und schreibe „im Hintergrund“ dazu, oder mach es in den Einstellungen zum Standard. Deine Eingabe pausiert die KI dort nicht, die Tastenkombination zum Stoppen funktioniert weiterhin. Ziehen und Rechtsklicks brauchen das Fenster im Vordergrund, und ein Browser, den andere Fenster ganz verdecken, aktualisiert sein Bild nicht mehr. [Anleitung][docs-background]. |
+| **Warten und wiederholen** | Auf ein Steuerelement, ein Fenster, einen fertigen Download oder einen ruhenden Bildschirm warten; bis zu 50 Schritte in einem `batch` ausführen; sie als Rezept behalten | Was nicht rechtzeitig eintritt, endet mit `TIMEOUT`. Ein Rezept nimmt keine Elementnummern, Screenshot-Koordinaten oder Schritte in einer Chrome-Seite an und keinen Text, der wie ein Geheimnis aussieht. In der Ansicht **Recipes** der Konsole kannst du Rezepte selbst lesen, ausführen und löschen, ganz ohne KI. |
 | **Dir zeigen und dich fragen** | Auf etwas zeigen (`point`), eine Zeile in der Statusanzeige einblenden (`notify`), für ein Passwort oder ein CAPTCHA an dich übergeben (`request_human`) | `point` klickt nichts an. Nach `request_human` macht die KI erst weiter, wenn du die Kontrolle zurückgibst. |
 | **Shell** | Sitzungen in PowerShell, `pwsh` und `cmd` | Mit den Rechten deines Windows-Kontos. |
 | **Dateien** | Auflisten, Lesen, Schreiben, Bearbeiten, Suchen | Die Datei-Tools verweigern Schreibzugriffe unter `C:\Windows`, `C:\Program Files` und vier weiteren Systemordnern; Shell-Befehle fallen nicht unter diese Regel. |
@@ -255,7 +251,7 @@ cd deskuse
 cargo build --release --locked -p winuse-cli
 ```
 
-Das Ergebnis ist `target\release\deskuse.exe`; verwende im [Schnellstart](#schnellstart) seinen vollständigen Pfad. `scripts\build-release.ps1` packt eine ZIP-Datei wie die des Releases, aber ohne die Lizenzdateien, die nur der Release-Workflow hinzufügt. Details: [Aus dem Quellcode bauen][docs-build] und [CONTRIBUTING.md](CONTRIBUTING.md).
+Das Ergebnis ist `target\release\deskuse.exe`; mach in diesem Ordner mit Schritt 2 des [Schnellstarts](#schnellstart) weiter. `scripts\build-release.ps1` packt eine ZIP-Datei wie die des Releases, aber ohne die Lizenzdateien, die nur der Release-Workflow hinzufügt. Details: [Aus dem Quellcode bauen][docs-build] und [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Bekannte Lücken
 
@@ -297,6 +293,7 @@ Veröffentlicht unter der [MIT-Lizenz](LICENSE). Komponenten von Drittanbietern 
 [docs-vm]: https://huuufu.github.io/deskuse/guides/run-in-a-vm/
 [docs-build]: https://huuufu.github.io/deskuse/guides/build-from-source/
 [docs-clients]: https://huuufu.github.io/deskuse/clients/
+[docs-connect]: https://huuufu.github.io/deskuse/clients/#with-one-command
 [docs-stdio-limits]: https://huuufu.github.io/deskuse/clients/#limits-of-stdio-mode
 [docs-report]: https://huuufu.github.io/deskuse/clients/#report-your-result
 [docs-claude-code]: https://huuufu.github.io/deskuse/clients/claude-code/

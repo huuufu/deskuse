@@ -58,31 +58,25 @@ DeskUse はオープンソースの **Windows Computer Use MCP サーバー**で
 > [!IMPORTANT]
 > 承認プロンプトは**既定で無効**です。AI はあなたに確認せず、あなたの Windows アカウントの権限で、実際のパソコンを操作します。先に[安全性](#安全性)を読み、試しても困らないパソコンか VM で使ってください。
 
-以下は、同じパソコン上の Claude Code で使う手順です。トンネルもアカウントも要りません。Windows 11 で開発しており、Windows 10 は未検証です。
+以下は、Claude Code、Cursor、Codex など、同じパソコン上の AI クライアントで使う手順です。トンネルもアカウントも要りません。Windows 11 で開発しており、Windows 10 は未検証です。
 
 **1. ダウンロードして展開する**。[Releases ページ][releases]から Windows 用の zip を入手し、[チェックサムを検証][docs-verify]してから、`C:\Tools\deskuse` などのフォルダーに展開します。[ソースからビルド](#ソースからビルド)することもできます。
 
 <a href="https://huuufu.github.io/deskuse/ja/help/smartscreen/"><img alt="Binaries: not code-signed yet" src="https://img.shields.io/badge/binaries-not%20code--signed%20yet-yellow"></a> そのため、初回の実行時に Windows SmartScreen が警告を表示します。[表示される内容][docs-smartscreen]をご覧ください。
 
-**2. パソコンを確認する**。`doctor` は JSON のレポートを出力するだけで、何も変更しません。`winrt_ocr_available` は `true` になっているはずです。
+**2. クライアントに追加する**。PowerShell で `connect` を実行すると、このパソコンで見つかった AI クライアントが一覧表示されます。名前を付けて実行すると、そのクライアントに DeskUse が追加されます。追加したら、クライアントを起動し直してください。
 
 ```powershell
 cd C:\Tools\deskuse
-.\deskuse.exe doctor
+.\deskuse.exe connect
+.\deskuse.exe connect claude-code
 ```
 
-**3. Claude Code に追加する**。コマンドプロンプト（`cmd`。PowerShell ではありません）に、次の 4 行を貼り付けます。パスは自分のフォルダーに合わせてください。
+クライアント自身の設定に項目を 1 つ追加するだけで、ほかの部分は変えません（[詳しいしくみ][docs-connect]）。`connect` が対応していないクライアントでは、[手動で項目を追加](#ai-クライアントを接続する)してください。
 
-```cmd
-claude mcp add --transport stdio ^
- --scope user deskuse -- ^
- "C:\Tools\deskuse\deskuse.exe" ^
- serve --stdio
-```
+**3. 安全な最初のタスクを試す**。`List my open windows and describe the screen. Do not click anything.` と頼み、次に `Open Notepad and type "Hello from my AI client".` のような小さな操作を試します。
 
-**4. 確認する**。`claude mcp get deskuse` の結果で、引数が `serve --stdio` になっている必要があります。また、Claude Code で `/mcp` を実行すると、`deskuse` が接続済みとして表示されるはずです（Claude Code のドキュメントに基づく記述で、実行の記録はまだありません）。
-
-**5. 安全な最初のタスクを試す**。`List my open windows and describe the screen. Do not click anything.` と頼み、次に `Open Notepad and type "Hello from my AI client".` のような小さな操作を試します。
+うまく動かないときは、`.\deskuse.exe doctor` を実行すると、何も変更せずにパソコンの状態を報告します。詳しくは[トラブルシューティング][docs-troubleshooting]をご覧ください。
 
 **Ctrl+Alt+F12** ですべてが止まります。ステータス表示の「再開」を押すと、AI は作業を続けられます。この方法（stdio）で起動したサーバーは、ネットワークポートを開かず、コンソールもトレイアイコンもありません。[stdio モードの制限][docs-stdio-limits] · [詳しい手順][docs-quickstart]
 
@@ -98,7 +92,7 @@ claude mcp add --transport stdio ^
 
 ## AI クライアントを接続する
 
-サーバー本体（stdio、OAuth とペアリングを使う HTTP、`observe`、`type`、`click`、`--strict-approvals`、緊急停止）は、**2026-12-07 に Windows 11 Build 26200 でエンドツーエンドの実機検証**を行いました。クライアント別の設定例は**ベンダー文書に基づくもの**（2026-12-07 確認）で、実行結果の報告を待っています。[結果を報告してください][docs-report]。
+サーバー本体（stdio、OAuth とペアリングを使う HTTP、`observe`、`type`、`click`、`--strict-approvals`、緊急停止）は、**2026-12-07 に Windows 11 Build 26200 でエンドツーエンドの実機検証**を行いました。クライアント別の設定項目は、`connect` が書き込むものも手動で追加するものも、**ベンダー文書に基づくもの**（2026-12-07 確認）で、実行結果の報告を待っています。[結果を報告してください][docs-report]。
 
 | クライアントとガイド | ローカル（stdio） | リモート（HTTPS + OAuth） |
 |---|---|---|
@@ -114,7 +108,9 @@ claude mcp add --transport stdio ^
 | [Devin Desktop（旧 Windsurf）][docs-devin] | 設定例はまだなし | 設定例はまだなし |
 | [その他の MCP クライアント][docs-other] | 汎用のコマンド | 汎用のエンドポイント |
 
-ほとんどのローカルクライアントでは、MCP の設定ファイルに次のブロックを追加します。[例外と Windows でのパスの書き方][docs-clients]も確認してください。
+表の Claude Code から Cline までのクライアントは、`deskuse.exe connect` でローカル接続を設定できます。DeskUse を単独で起動しているときは、コンソールの「接続」画面のボタンでも同じことができます。プログラムを別の場所に移したら、もう一度接続してください。
+
+そのほかのローカルクライアントの場合や、手動で設定する場合：ほとんどのクライアントでは、MCP の設定ファイルに次のブロックを追加します。[例外と Windows でのパスの書き方][docs-clients]も確認してください。
 
 ```json
 {
@@ -132,9 +128,9 @@ claude mcp add --transport stdio ^
 | 分野 | AI が頼めること | 知っておきたいこと |
 |---|---|---|
 | **見る** | 番号付きの要素を描き込んだスクリーンショット（`observe`）、表示されている文字によるコントロールの検索（`find`）、ウィンドウのテキスト（`read`）、小さな範囲の拡大（`zoom`）、ウィンドウの一覧 | スクリーンショットで番号が付くのは、前面のウィンドウまたは対象ウィンドウの最大 120 要素です。`find` はその上限を超えて探します。アプリがコントロールをあまり公開しない場合は、Windows の OCR が補います。OCR はオフラインで動き、対応するのはインストール済みの言語です。デスクトップのロックが解除されている必要があります。 |
-| **操作する** | 表示されている文字、番号、座標で指定したコントロールへのクリック、入力、スクロール、ドラッグ、ポインターを重ねる操作。ショートカットキー、ウィンドウ、クリップボード（テキストとファイル）、アプリの起動 | `role`、`near`（「Invoice 42」の近くの「Delete」）、`nth` で、似たコントロールを区別します。まず UI Automation を試すため、多くの操作ではポインターが動きません。 |
-| **バックグラウンドで操作する** | あなたのウィンドウの後ろにあるウィンドウを使う操作（`background: true`）。あなたは別のウィンドウで作業を続けられ、マウス、キーボード、フォーカスは取られません | プロンプトでウィンドウの名前と「バックグラウンドで」を伝えるか、設定で既定にします。この間はあなたが入力しても AI は一時停止せず、止めるにはショートカットキーを使います。ドラッグ、右クリック、一部のメニューはウィンドウを前面に出す必要があり、ほかのウィンドウに完全に隠れたブラウザーは描画を止めます。[ガイド][docs-background]をご覧ください。 |
-| **待つ・繰り返す** | コントロール、ウィンドウ、ダウンロードの完了、画面が落ち着くのを待つ。1 回の `batch` で最大 50 手順を実行し、その手順をレシピとして保存する | 時間内に起きなければ `TIMEOUT` になります。レシピには、要素番号やスクリーンショットの座標、秘密情報らしいテキストは保存できません。 |
+| **操作する** | 表示されている文字、番号、座標で指定したコントロールへのクリック、入力、スクロール、ドラッグ、ポインターを重ねる操作。1 回の呼び出しでのメニュー項目の選択（`menu: "File > Export as PDF"`）。ショートカットキー、ウィンドウ、クリップボード（テキストとファイル）、アプリの起動 | `role`、`near`（「Invoice 42」の近くの「Delete」）、`nth` で、似たコントロールを区別します。まず UI Automation を試すため、多くの操作ではポインターが動きません。メニュー項目はバックグラウンドでも選択でき、従来型のプログラムでも同じです。 |
+| **バックグラウンドで操作する** | あなたのウィンドウの後ろにあるウィンドウを使う操作（`background: true`）。あなたは別のウィンドウで作業を続けられ、マウス、キーボード、フォーカスは取られません | プロンプトでウィンドウの名前と「バックグラウンドで」を伝えるか、設定で既定にします。この間はあなたが入力しても AI は一時停止せず、止めるにはショートカットキーを使います。ドラッグと右クリックはウィンドウを前面に出す必要があり、ほかのウィンドウに完全に隠れたブラウザーは描画を止めます。[ガイド][docs-background]をご覧ください。 |
+| **待つ・繰り返す** | コントロール、ウィンドウ、ダウンロードの完了、画面が落ち着くのを待つ。1 回の `batch` で最大 50 手順を実行し、その手順をレシピとして保存する | 時間内に起きなければ `TIMEOUT` になります。レシピには、要素番号、スクリーンショットの座標、Chrome のページ内の手順、秘密情報らしいテキストは保存できません。コンソールの「レシピ」画面では、AI を使わずに、自分でレシピを確認、実行、削除できます。 |
 | **示す・頼む** | 画面の場所を指し示す（`point`）、ステータス表示に 1 行を出す（`notify`）、パスワードや CAPTCHA のために操作を引き渡す（`request_human`） | `point` は何もクリックしません。`request_human` の後は、あなたが制御を返すまで AI は先に進みません。 |
 | **シェル** | PowerShell、`pwsh`、`cmd` のセッション | あなたの Windows アカウントの権限で実行されます。 |
 | **ファイル** | 一覧表示、読み取り、書き込み、編集、検索 | ファイルツールは、`C:\Windows`、`C:\Program Files` とほかの 4 つのシステムフォルダーの下への書き込みを拒否します。このルールはシェルコマンドには適用されません。 |
@@ -251,7 +247,7 @@ cd deskuse
 cargo build --release --locked -p winuse-cli
 ```
 
-ビルド結果は `target\release\deskuse.exe` です。[クイックスタート](#クイックスタート)では、このファイルのフルパスを使ってください。`scripts\build-release.ps1` はリリース版と同じような zip を作成しますが、ライセンスファイルは含まれません。ライセンスファイルを加えるのは、リリースのワークフローだけです。詳しくは[ソースからビルドする][docs-build]と [CONTRIBUTING.md](CONTRIBUTING.md) をご覧ください。
+ビルド結果は `target\release\deskuse.exe` です。このファイルのあるフォルダーで、[クイックスタート](#クイックスタート)の手順 2 に進んでください。`scripts\build-release.ps1` はリリース版と同じような zip を作成しますが、ライセンスファイルは含まれません。ライセンスファイルを加えるのは、リリースのワークフローだけです。詳しくは[ソースからビルドする][docs-build]と [CONTRIBUTING.md](CONTRIBUTING.md) をご覧ください。
 
 ## 既知の制限
 
@@ -293,6 +289,7 @@ cargo build --release --locked -p winuse-cli
 [docs-vm]: https://huuufu.github.io/deskuse/ja/guides/run-in-a-vm/
 [docs-build]: https://huuufu.github.io/deskuse/ja/guides/build-from-source/
 [docs-clients]: https://huuufu.github.io/deskuse/ja/clients/
+[docs-connect]: https://huuufu.github.io/deskuse/ja/clients/#with-one-command
 [docs-stdio-limits]: https://huuufu.github.io/deskuse/ja/clients/#limits-of-stdio-mode
 [docs-report]: https://huuufu.github.io/deskuse/ja/clients/#report-your-result
 [docs-claude-code]: https://huuufu.github.io/deskuse/ja/clients/claude-code/
