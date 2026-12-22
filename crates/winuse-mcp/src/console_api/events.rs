@@ -74,6 +74,9 @@ enum Message {
         reason: String,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         look_only: bool,
+        /// What the AI needs the person to do, while they are in control because of it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        asked_for: Option<String>,
         /// The time until control returns to the AI by itself, and the whole wait.
         #[serde(skip_serializing_if = "Option::is_none")]
         resumes_in_ms: Option<u64>,
@@ -254,6 +257,7 @@ impl Reader {
             state,
             reason,
             look_only: self.st.runtime.is_look_only(),
+            asked_for: self.st.runtime.asked_for(),
             resumes_in_ms: resumes.map(|(left, _)| left.as_millis() as u64),
             resumes_after_ms: resumes.map(|(_, whole)| whole.as_millis() as u64),
         }

@@ -180,6 +180,9 @@ fn emergency_stop_banner_text(status: winuse_common::GuardStatus) -> String {
         return "hotkey OFF (--no-guards); use the console or tray menu".to_string();
     }
     match (status.hotkey_registered, status.pause_hotkey_registered) {
+        (Some(false), _) if status.hotkey_at_work => {
+            "Ctrl+Alt+F12 / Ctrl+Alt+Pause, only while the AI works (another program has the hotkey); else use the console or tray menu".to_string()
+        }
         (None, _) | (_, None) => {
             "Ctrl+Alt+F12 / Ctrl+Alt+Pause (registration not confirmed yet)".to_string()
         }
@@ -246,6 +249,8 @@ fn console_settings(
     if options.strict_approvals {
         settings = settings.locked("autonomous_mode", LockedBy::CommandLine);
     }
+    let neighbours = Arc::clone(runtime);
+    settings = settings.telling(move |word| neighbours.tell_the_neighbours(word));
     let runtime = Arc::clone(runtime);
     if options.no_guards {
         // No overlay, no hooks and no hotkeys in this run, whatever the file says. That the AI
@@ -495,6 +500,24 @@ async fn main() -> Result<()> {
                 });
             }
 
+            // A server that an app has started has no console, but it hears when the person
+            // changes something in the console of another one.
+            let settings = Arc::new(console_settings(
+                &cfg,
+                &runtime,
+                &StartOptions {
+                    strict_approvals,
+                    no_guards,
+                    language: resolved_locale.source,
+                },
+            ));
+            let listening = Arc::clone(&settings);
+            runtime.install_settings_reader(move |word| {
+                let settings = Arc::clone(&listening);
+                // Not on the thread that asks: the input hooks are there.
+                std::thread::spawn(move || settings.heard(word));
+            });
+
             let _guards = if !no_guards {
                 Some(DesktopGuardHandle::start(
                     Arc::clone(&runtime),
@@ -561,15 +584,6 @@ async fn main() -> Result<()> {
             // `tailscale funnel` or sidecar startup.
             let listener = bind_http_listener(&cfg).await?;
             let tunnel_mgr = TunnelManager::new(cfg.clone(), Arc::clone(&runtime));
-            let settings = console_settings(
-                &cfg,
-                &runtime,
-                &StartOptions {
-                    strict_approvals,
-                    no_guards,
-                    language: resolved_locale.source,
-                },
-            );
             let state = Arc::new(HttpAppState {
                 cfg: cfg.clone(),
                 runtime: Arc::clone(&runtime),
@@ -678,9 +692,8 @@ async fn main() -> Result<()> {
                         local_ui_url: local_ui.clone(),
                         local_mcp_fallback_url: local_mcp_fallback,
                         set_look_only: Arc::new(move |on| {
-                            if let Err(e) = look_only_state.console.settings().set_look_only(on) {
-                                tracing::error!("look only from the tray menu: {e:#}");
-                            }
+                            let settings = look_only_state.console.settings();
+                            settings.set_look_only(on, look_only_state.runtime.locale())
                         }),
                         on_exit: Arc::new(move || {
                             notify_exit.notify_waiters();
@@ -1075,13 +1088,23 @@ mod tests {
     /// and when Windows had refused the hotkeys. It names a key only when it is registered.
     #[test]
     fn banner_names_only_emergency_stop_hotkeys_that_are_registered() {
-        let text = |guards_enabled, f12, pause| {
-            emergency_stop_banner_text(GuardStatus {
-                guards_enabled,
-                hotkey_registered: f12,
-                pause_hotkey_registered: pause,
-            })
+        let status = |guards_enabled, f12, pause| GuardStatus {
+            guards_enabled,
+            hotkey_registered: f12,
+            pause_hotkey_registered: pause,
+            hotkey_at_work: false,
         };
+        let text = |guards_enabled, f12, pause| {
+            emergency_stop_banner_text(status(guards_enabled, f12, pause))
+        };
+        let hooks_only = emergency_stop_banner_text(GuardStatus {
+            hotkey_at_work: true,
+            ..status(true, Some(false), Some(false))
+        });
+        assert!(
+            hooks_only.contains("only while the AI works"),
+            "{hooks_only}"
+        );
         assert_eq!(
             text(true, Some(true), Some(true)),
             "Ctrl+Alt+F12 / Ctrl+Alt+Pause"

@@ -179,35 +179,36 @@ pub fn list_monitors() -> Vec<MonitorInfo> {
     Vec::new()
 }
 
+/// The path of the program that a process runs.
+#[cfg(windows)]
+pub(crate) fn program_file(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    // SAFETY: the buffer lives during the call and has the length it is said to have.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut path = [0u16; 520];
+        let mut length = path.len() as u32;
+        let known = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(path.as_mut_ptr()),
+            &mut length,
+        );
+        let _ = windows::Win32::Foundation::CloseHandle(process);
+        known.ok()?;
+        (length > 0).then(|| String::from_utf16_lossy(&path[..length as usize]))
+    }
+}
+
 #[cfg(windows)]
 pub fn process_name_for_pid(pid: u32) -> String {
-    if pid == 0 {
+    let Some(path) = program_file(pid) else {
         return String::new();
-    }
-    unsafe {
-        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return String::new();
-        };
-        let mut buf = [0u16; 520];
-        let mut len = buf.len() as u32;
-        let ok = QueryFullProcessImageNameW(
-            handle,
-            PROCESS_NAME_WIN32,
-            PWSTR(buf.as_mut_ptr()),
-            &mut len,
-        )
-        .is_ok();
-        let _ = windows::Win32::Foundation::CloseHandle(handle);
-        if !ok || len == 0 {
-            return String::new();
-        }
-        let full = String::from_utf16_lossy(&buf[..len as usize]);
-        Path::new(&full)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or(&full)
-            .to_string()
-    }
+    };
+    let name = Path::new(&path).file_name().and_then(|name| name.to_str());
+    name.map(str::to_string).unwrap_or(path)
 }
 
 #[cfg(windows)]

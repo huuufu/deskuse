@@ -124,7 +124,7 @@ const KEY_LIST = [
 ];
 // Written each time it is opened, so that it names the keys that work now.
 function openKeys() {
-  const d = S.status || {}, stop = d.guards_enabled === true && d.hotkey_registered === true;
+  const d = S.status || {}, stop = d.guards_enabled === true && (d.hotkey_registered === true || d.hotkey_at_work === true);
   $('keysList').replaceChildren(...KEY_LIST.filter((k) => (!k.single || singleKeys()) && (!k.stop || stop)).map((k) => {
     const row = el('div');
     const keys = el('dt');

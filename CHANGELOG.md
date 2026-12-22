@@ -124,7 +124,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `control_guard.look_only`: the AI may look, but not change anything. The mouse,
   the keyboard, windows, programs, the clipboard, commands, files and the browser
   are refused with `LOOK_ONLY`; reading any of them still works. It can be
-  switched in the console and in the tray menu, and holds at once.
+  switched in the console and in the tray menu, and holds at once, for every
+  DeskUse on the desktop.
 - `move` rests the pointer on something, for menus and hints that open by
   themselves. `click`, `scroll` and `drag` take `modifiers` (Ctrl, Shift, Alt,
   Win), `click` and `hotkey` take `hold_ms`, `hotkey` takes `repeat`, and `drag`
@@ -148,8 +149,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 24 settings can be read and changed through the console's API
   (`/api/local/settings`) and no longer only in `config.json`: the overlay, how a
   person takes over, the picture, the tool groups, approvals and the language.
-  The overlay and the wait before control returns change at once, the rest at the
-  next start. Only a person can change them: the server refuses a change that
+  What is drawn on the desktop, look only, whose input counts, and the wait before
+  control returns change at once and for every DeskUse on the desktop, the rest at
+  the next start. Only a person can change them: the server refuses a change that
   comes with the token stored on disk, or right after its own mouse or keyboard
   input. Options of the command line are never written to the file.
 - "Allow similar for 10 minutes" can be taken back. The console's API lists the
@@ -300,7 +302,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Ctrl+Alt+F12 stops every DeskUse on the desktop. Windows gives a hotkey to one
   program only, so with several AI apps it stopped the server that was started
   first, and the AI of the others went on. The tray menu and the console stop
-  all of them as well, and one Resume lets all of them go on.
+  all of them as well, and one Resume lets all of them go on, except an AI that
+  the person had taken over from before. A server that starts during the stop is
+  stopped, too. When the server that has the hotkey ends, another one takes it
+  over.
 - Ctrl+Alt+Pause works. With Ctrl held down, Windows takes the Pause key for
   another one.
 - The emergency-stop hotkey could fail while an action was running. The keyboard

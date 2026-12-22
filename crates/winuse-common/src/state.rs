@@ -74,17 +74,27 @@ pub struct GuardStatus {
     /// The guard thread was started (emergency-stop hotkeys, human-yield hooks, border).
     /// False with `--no-guards`.
     pub guards_enabled: bool,
-    /// Ctrl+Alt+F12, the hotkey every hint names, is registered with Windows. `None` until
-    /// the guard thread has tried; `Some(false)` when the guards are off, the hotkey is
-    /// turned off in the configuration, or another program already owns the key.
+    /// Ctrl+Alt+F12, the hotkey every hint names, stops the AI at any time: this server has
+    /// it, or another one on the desktop, which passes the stop on. `None` until the guard
+    /// thread has tried; `Some(false)` when the guards are off, the hotkey is turned off in
+    /// the configuration, or another program owns the key.
     pub hotkey_registered: Option<bool>,
     /// The same for the second hotkey, Ctrl+Alt+Pause.
     pub pause_hotkey_registered: Option<bool>,
+    /// The input hooks look for both, so they stop the AI while it works, whoever owns them.
+    pub hotkey_at_work: bool,
 }
 
-const GUARD_HOTKEYS_REPORTED: u8 = 0b001;
-const GUARD_HOTKEY_F12: u8 = 0b010;
-const GUARD_HOTKEY_PAUSE: u8 = 0b100;
+/// What the keys of the emergency stop do now; see [`RuntimeState::install_stop_keys`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StopKeys {
+    /// Ctrl+Alt+F12 belongs to a server of this desktop.
+    pub f12: bool,
+    /// The same for Ctrl+Alt+Pause.
+    pub pause: bool,
+    /// The input hooks look for them as long as they are there.
+    pub seen_at_work: bool,
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RuntimeSnapshot {
@@ -101,12 +111,37 @@ pub struct RuntimeSnapshot {
     pub recent_actions: Vec<ActionLogEntry>,
 }
 
-/// What the servers of one desktop tell each other.
+/// What the servers of one desktop tell each other. An app that uses DeskUse over stdio has a
+/// server of its own, and the person does not ask which one is at work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SharedStop {
+pub enum Word {
+    /// The person has stopped the AI, every one of them.
     Stop,
     /// The person has ended a stop that was meant for all of them.
     Resume,
+    /// The AI may only look now.
+    LookOnly,
+    /// The settings have changed; see [`RuntimeState::install_settings_reader`].
+    Settings,
+}
+
+impl Word {
+    pub const ALL: [Self; 4] = [Self::Stop, Self::Resume, Self::LookOnly, Self::Settings];
+
+    /// Whether it only takes something away from the AI. Such a word is believed, whoever says
+    /// it. Every other one has to come from a server.
+    pub fn restricts(self) -> bool {
+        matches!(self, Self::Stop | Self::LookOnly)
+    }
+}
+
+/// The other servers of this program on the same desktop.
+pub trait Neighbours: Send + Sync {
+    /// Pass something on to them. Returns at once.
+    fn tell(&self, word: Word);
+    /// Whether a stop that was meant for all of them is in force here. As long as it is
+    /// anywhere, a server that starts is stopped, too.
+    fn keep_stopped(&self, stopped: bool);
 }
 
 /// Lock-free hot-path runtime coordinator shared across MCP, Win32 guards, and UI.
@@ -164,17 +199,26 @@ pub struct RuntimeState {
     stop_generation: AtomicU64,
     /// Set where the desktop guards are installed; see `guard_status`.
     guards_enabled: AtomicBool,
-    /// `GUARD_HOTKEY_*` bits, written by the guard thread after it tried to register.
-    guard_hotkeys: AtomicU8,
+    /// See `install_stop_keys`.
+    stop_keys: OnceLock<Box<dyn Fn() -> StopKeys + Send + Sync>>,
     /// See `wake_guards`.
     guard_waker: OnceLock<Box<dyn Fn() + Send + Sync>>,
-    /// Passes a stop, and the end of it, on to the other servers of this desktop.
-    neighbours: OnceLock<Box<dyn Fn(SharedStop) + Send + Sync>>,
-    /// The emergency stop that is in force was meant for all of them.
+    /// See `install_neighbours`.
+    neighbours: OnceLock<Arc<dyn Neighbours>>,
+    /// See `install_settings_reader`.
+    settings_reader: OnceLock<Box<dyn Fn(Word) + Send + Sync>>,
+    /// The emergency stop that is in force was meant for all servers of this desktop.
     stopped_together: AtomicBool,
+    /// What that stop has interrupted, if only the person may end it: a takeover, or a pause
+    /// that does not end by itself. `Ready` otherwise.
+    before_the_stop: AtomicU8,
+    /// See `asked_for`.
+    asked_for: RwLock<Option<String>>,
     guards_awake: AtomicBool,
     /// When the AI last worked with the desktop (ms since `start_instant`; 0 = never).
     desktop_used_ms: AtomicU64,
+    /// When the guard was last needed for something else; see `watch_the_stop_keys`.
+    guards_needed_ms: AtomicU64,
     ui_locale: RwLock<Locale>,
 }
 
@@ -228,12 +272,16 @@ impl RuntimeState {
             active_control_sessions: AtomicU32::new(0),
             stop_generation: AtomicU64::new(0),
             guards_enabled: AtomicBool::new(false),
-            guard_hotkeys: AtomicU8::new(0),
+            stop_keys: OnceLock::new(),
             guard_waker: OnceLock::new(),
             neighbours: OnceLock::new(),
+            settings_reader: OnceLock::new(),
             stopped_together: AtomicBool::new(false),
+            before_the_stop: AtomicU8::new(EngineState::Ready.to_u8()),
+            asked_for: RwLock::new(None),
             guards_awake: AtomicBool::new(false),
             desktop_used_ms: AtomicU64::new(0),
+            guards_needed_ms: AtomicU64::new(0),
             ui_locale: RwLock::new(Locale::EN),
         })
     }
@@ -437,7 +485,8 @@ impl RuntimeState {
     pub fn guards_may_sleep(&self, rest: Duration) -> bool {
         let unused = || {
             let used = self.desktop_used_ms.load(Ordering::SeqCst);
-            self.now_ms().saturating_sub(used) >= rest.as_millis() as u64
+            let needed = used.max(self.guards_needed_ms.load(Ordering::SeqCst));
+            self.now_ms().saturating_sub(needed) >= rest.as_millis() as u64
         };
         if !unused() || self.is_control_active() || self.resumes_in().is_some() {
             return false;
@@ -488,37 +537,40 @@ impl RuntimeState {
         self.guards_enabled.store(true, Ordering::Release);
     }
 
-    /// Called by the guard thread once it knows which emergency-stop hotkeys Windows gave
-    /// it (both false when the hotkeys are turned off in the configuration).
-    pub fn report_emergency_hotkeys(&self, f12: bool, pause: bool) {
-        let mut bits = GUARD_HOTKEYS_REPORTED;
-        if f12 {
-            bits |= GUARD_HOTKEY_F12;
-        }
-        if pause {
-            bits |= GUARD_HOTKEY_PAUSE;
-        }
-        self.guard_hotkeys.store(bits, Ordering::Release);
+    /// The guard thread has asked Windows for the emergency-stop hotkeys. `ask` tells what they
+    /// do at the moment: one server has them, and when it ends, another one takes them over.
+    pub fn install_stop_keys(&self, ask: impl Fn() -> StopKeys + Send + Sync + 'static) {
+        let _ = self.stop_keys.set(Box::new(ask));
     }
 
-    /// Whether the guards run and whether the emergency-stop hotkeys are really registered,
-    /// so that the console and the banner name a hotkey only when pressing it does something.
+    /// Whether the guards run and what the emergency-stop hotkeys really do, so that the
+    /// console and the banner name a hotkey only when pressing it does something.
     pub fn guard_status(&self) -> GuardStatus {
         let guards_enabled = self.guards_enabled.load(Ordering::Acquire);
-        let bits = self.guard_hotkeys.load(Ordering::Acquire);
-        let hotkey = |bit: u8| -> Option<bool> {
-            if !guards_enabled {
-                Some(false)
-            } else if bits & GUARD_HOTKEYS_REPORTED == 0 {
-                None
-            } else {
-                Some(bits & bit != 0)
-            }
+        let keys = self.stop_keys.get().map(|ask| ask());
+        let works = |key: fn(StopKeys) -> bool| match guards_enabled {
+            true => keys.map(key),
+            false => Some(false),
         };
         GuardStatus {
             guards_enabled,
-            hotkey_registered: hotkey(GUARD_HOTKEY_F12),
-            pause_hotkey_registered: hotkey(GUARD_HOTKEY_PAUSE),
+            hotkey_registered: works(|keys| keys.f12),
+            pause_hotkey_registered: works(|keys| keys.pause),
+            hotkey_at_work: works(|keys| keys.seen_at_work) == Some(true),
+        }
+    }
+
+    /// Called for everything the AI does. Where the stop keys belong to another program, the
+    /// input hooks have to look for them, also while the AI runs a command or works in the
+    /// browser and needs no guard otherwise.
+    pub fn watch_the_stop_keys(&self) {
+        let keys = self.stop_keys.get().map(|ask| ask()).unwrap_or_default();
+        if keys.f12 || !keys.seen_at_work {
+            return;
+        }
+        self.guards_needed_ms.store(self.now_ms(), Ordering::SeqCst);
+        if let (Some(wake), false) = (self.guard_waker.get(), self.guards_are_awake()) {
+            wake();
         }
     }
 
@@ -578,31 +630,59 @@ impl RuntimeState {
     /// one is at work.
     pub fn stop_everywhere(&self, reason: impl Into<String>) {
         if self.state() != EngineState::EmergencyStopped {
-            self.stopped_together.store(true, Ordering::Release);
+            self.stop_together();
             self.trigger_emergency_stop(reason);
         }
-        self.tell_the_neighbours(SharedStop::Stop);
+        self.tell_the_neighbours(Word::Stop);
     }
 
-    /// `tell` passes something on to the other servers of this desktop and returns at once.
-    pub fn install_neighbours(&self, tell: impl Fn(SharedStop) + Send + Sync + 'static) {
-        let _ = self.neighbours.set(Box::new(tell));
-    }
-
-    fn tell_the_neighbours(&self, what: SharedStop) {
-        if let Some(tell) = self.neighbours.get() {
-            tell(what);
+    /// Before a stop that is meant for every server: remember what only the person at this one
+    /// may end. Returns the state before.
+    fn stop_together(&self) -> EngineState {
+        let before = self.state();
+        let held = match before {
+            EngineState::HumanTakeover => true,
+            EngineState::UserYielded => self.yield_held.load(Ordering::Acquire),
+            _ => false,
+        };
+        let kept = if held { before } else { EngineState::Ready };
+        self.before_the_stop.store(kept.to_u8(), Ordering::Release);
+        self.stopped_together.store(true, Ordering::Release);
+        if let Some(neighbours) = self.neighbours.get() {
+            neighbours.keep_stopped(true);
         }
+        before
+    }
+
+    /// The way to the other servers of this desktop.
+    pub fn install_neighbours(&self, neighbours: Arc<dyn Neighbours>) {
+        let _ = self.neighbours.set(neighbours);
+    }
+
+    pub fn tell_the_neighbours(&self, word: Word) {
+        if let Some(neighbours) = self.neighbours.get() {
+            neighbours.tell(word);
+        }
+    }
+
+    /// `read` is told when a neighbour lets the AI only look, and when the settings have
+    /// changed. It reads the file again: what a neighbour says about settings is a hint, and
+    /// the file is what counts. It must return at once.
+    pub fn install_settings_reader(&self, read: impl Fn(Word) + Send + Sync + 'static) {
+        let _ = self.settings_reader.set(Box::new(read));
     }
 
     /// Another server on this desktop has passed this on.
-    pub fn heard_from_a_neighbour(&self, what: SharedStop) {
+    pub fn heard_from_a_neighbour(&self, word: Word) {
         /// Longer ago, and the AI of this server was not at work when the person stopped it.
         const AT_WORK: Duration = Duration::from_secs(60);
         let stopped = self.state() == EngineState::EmergencyStopped;
-        match what {
-            SharedStop::Stop if !stopped => {
-                self.stopped_together.store(true, Ordering::Release);
+        if word == Word::LookOnly {
+            self.set_look_only(true);
+        }
+        match word {
+            Word::Stop if !stopped => {
+                let before = self.stop_together();
                 self.stop_generation.fetch_add(1, Ordering::AcqRel);
                 self.state
                     .store(EngineState::EmergencyStopped.to_u8(), Ordering::Release);
@@ -610,7 +690,9 @@ impl RuntimeState {
                     state: EngineState::EmergencyStopped,
                     reason: "stopped together with another DeskUse server".to_string(),
                 };
-                if self.desktop_used_within(AT_WORK) {
+                // One that waits for the person shows it, and must not go on showing that.
+                let waits = !matches!(before, EngineState::Ready | EngineState::Busy);
+                if waits || self.desktop_used_within(AT_WORK) {
                     self.emit(event);
                 } else {
                     // A dozen idle servers would all show that they are stopped. This one does
@@ -618,30 +700,43 @@ impl RuntimeState {
                     let _ = self.events_tx.send(event);
                 }
             }
-            SharedStop::Resume if stopped && self.stopped_together.load(Ordering::Acquire) => {
-                self.end_the_stop();
+            Word::Resume if stopped && self.stopped_together.load(Ordering::Acquire) => {
+                let before = self.before_the_stop.load(Ordering::Acquire);
+                self.end_the_stop(EngineState::from_u8(before));
             }
-            SharedStop::Stop | SharedStop::Resume => {}
+            Word::LookOnly | Word::Settings => {
+                if let Some(read) = self.settings_reader.get() {
+                    read(word);
+                }
+            }
+            Word::Stop | Word::Resume => {}
         }
     }
 
     /// The AI may act again, here and at every server that was stopped together with this one.
     pub fn reset_emergency_stop(&self) {
-        if self.end_the_stop() {
-            self.tell_the_neighbours(SharedStop::Resume);
+        if self.end_the_stop(EngineState::Ready) {
+            self.tell_the_neighbours(Word::Resume);
         }
     }
 
-    /// Whether the stop was one for every server on this desktop.
-    fn end_the_stop(&self) -> bool {
-        *self.yield_reason.write() = None;
+    /// `next`: the state after it. When the person resumes at another server, a takeover at
+    /// this one goes on. Returns whether the stop was one for every server on this desktop.
+    fn end_the_stop(&self, next: EngineState) -> bool {
+        if next == EngineState::Ready {
+            *self.yield_reason.write() = None;
+            *self.asked_for.write() = None;
+        }
         let together = self.stopped_together.swap(false, Ordering::AcqRel);
-        self.state
-            .store(EngineState::Ready.to_u8(), Ordering::Release);
+        if let (true, Some(neighbours)) = (together, self.neighbours.get()) {
+            neighbours.keep_stopped(false);
+        }
+        self.state.store(next.to_u8(), Ordering::Release);
         self.emit(RuntimeEvent::StateChanged {
-            state: EngineState::Ready,
+            state: next,
             reason: "emergency stop cleared".to_string(),
         });
+        self.show_the_request();
         together
     }
 
@@ -671,6 +766,7 @@ impl RuntimeState {
         }
         if !active {
             *self.yield_reason.write() = None;
+            *self.asked_for.write() = None;
         }
         self.emit(RuntimeEvent::StateChanged {
             state: target_state,
@@ -685,8 +781,19 @@ impl RuntimeState {
     /// The AI hands control to the person and says what it needs them to do. The overlay shows
     /// it next to the button that gives control back.
     pub fn hand_over(&self, what: &str) {
+        *self.asked_for.write() = live_notice(what);
         self.set_human_takeover(true);
-        if let Some(text) = live_notice(what) {
+        self.show_the_request();
+    }
+
+    /// What the AI needs the person to do while they are in control, in its own words.
+    pub fn asked_for(&self) -> Option<String> {
+        let open = self.state() == EngineState::HumanTakeover;
+        self.asked_for.read().clone().filter(|_| open)
+    }
+
+    fn show_the_request(&self) {
+        if let Some(text) = self.asked_for() {
             self.cue(LiveCue::Notice {
                 level: NoticeLevel::Attention,
                 text,
@@ -1637,11 +1744,26 @@ mod tests {
                 guards_enabled: false,
                 hotkey_registered: Some(false),
                 pause_hotkey_registered: Some(false),
+                hotkey_at_work: false,
             }
         );
+        let keys = Arc::new(Mutex::new(StopKeys::default()));
+        let ask = |rt: &RuntimeState| {
+            let keys = Arc::clone(&keys);
+            rt.install_stop_keys(move || *keys.lock());
+        };
+        let works = |f12: bool, pause: bool, seen_at_work: bool| {
+            *keys.lock() = StopKeys {
+                f12,
+                pause,
+                seen_at_work,
+            };
+        };
         // A report without running guards cannot turn the hotkey on.
-        rt.report_emergency_hotkeys(true, true);
+        works(true, true, true);
+        ask(&rt);
         assert_eq!(rt.guard_status().hotkey_registered, Some(false));
+        assert!(!rt.guard_status().hotkey_at_work);
 
         // Guards started, the thread has not answered yet: unknown, not "registered".
         let rt = RuntimeState::new(IsolationMode::Host);
@@ -1651,26 +1773,66 @@ mod tests {
         assert_eq!(status.hotkey_registered, None);
         assert_eq!(status.pause_hotkey_registered, None);
 
-        // Another program owns Ctrl+Alt+F12, Ctrl+Alt+Pause was free.
-        rt.report_emergency_hotkeys(false, true);
+        // Another program owns Ctrl+Alt+F12, Ctrl+Alt+Pause was free. The hooks look for both
+        // while the AI works, which is not the same as "from any window, at any time".
+        works(false, true, true);
+        ask(&rt);
         let status = rt.guard_status();
         assert_eq!(status.hotkey_registered, Some(false));
         assert_eq!(status.pause_hotkey_registered, Some(true));
+        assert!(status.hotkey_at_work);
 
-        // Both registered.
-        rt.report_emergency_hotkeys(true, true);
+        // The other program has ended, and this one got the key.
+        works(true, true, true);
         let status = rt.guard_status();
         assert_eq!(status.hotkey_registered, Some(true));
         assert_eq!(status.pause_hotkey_registered, Some(true));
 
         // Hotkeys turned off in the configuration (enable_global_hotkey = false).
-        rt.report_emergency_hotkeys(false, false);
-        assert_eq!(rt.guard_status().hotkey_registered, Some(false));
+        works(false, false, false);
+        let status = rt.guard_status();
+        assert_eq!(status.hotkey_registered, Some(false));
+        assert!(!status.hotkey_at_work);
 
         // The JSON form the console reads: true, false or null.
         let json = serde_json::to_value(rt.guard_status()).unwrap();
         assert_eq!(json["guards_enabled"], true);
         assert_eq!(json["hotkey_registered"], false);
+    }
+
+    /// Another program had Ctrl+Alt+F12, and the hooks that look for it were there only while the
+    /// AI used the mouse: a long command could not be stopped with the keys.
+    #[test]
+    fn everything_the_ai_does_has_the_stop_keys_watched_when_nobody_has_them() {
+        let mut rt = RuntimeState::new(IsolationMode::Host);
+        Arc::get_mut(&mut rt).unwrap().start_instant -= Duration::from_secs(600);
+        let rest = Duration::from_secs(60);
+        let woken = Arc::new(AtomicU32::new(0));
+        let count = Arc::clone(&woken);
+        rt.install_guard_waker(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        });
+        let keys = Arc::new(Mutex::new(StopKeys {
+            f12: true,
+            pause: true,
+            seen_at_work: true,
+        }));
+        let now = Arc::clone(&keys);
+        rt.install_stop_keys(move || *now.lock());
+        rt.watch_the_stop_keys();
+        assert_eq!(woken.load(Ordering::SeqCst), 0, "a server has them");
+        keys.lock().f12 = false;
+        rt.watch_the_stop_keys();
+        assert_eq!(woken.load(Ordering::SeqCst), 1);
+        rt.guards_woke_up(Duration::from_secs(5));
+        assert!(!rt.guards_may_sleep(rest));
+        assert!(!rt.desktop_used_within(rest), "it did not use the desktop");
+        rt.guards_needed_ms.fetch_sub(61_000, Ordering::SeqCst);
+        assert!(rt.guards_may_sleep(rest));
+        // Hooks that must not look for the keys are not woken for them.
+        keys.lock().seen_at_work = false;
+        rt.watch_the_stop_keys();
+        assert_eq!(woken.load(Ordering::SeqCst), 1);
     }
 
     #[test]

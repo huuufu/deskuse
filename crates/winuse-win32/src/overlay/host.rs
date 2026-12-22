@@ -321,7 +321,9 @@ fn run(shared: &Arc<Shared>) {
         if frame.status.is_some() && !stage.pill_shown() {
             extras.above = windows.other_pills();
         }
-        extras.hotkey = runtime.guard_status().hotkey_registered == Some(true);
+        // While the AI works, the hooks look for the keys, whichever program has them.
+        let keys = runtime.guard_status();
+        extras.hotkey = keys.hotkey_registered == Some(true) || keys.hotkey_at_work;
         extras.hot = windows.hot_button();
         let morphing = stage.draw(&frame, extras, t, &mut windows);
         let person = !matches!(scene.mode(), Mode::Working | Mode::Approval);

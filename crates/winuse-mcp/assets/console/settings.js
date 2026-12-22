@@ -112,6 +112,7 @@ async function save(f, value, from) {
   if (error) {
     fieldNotes.set(f.key, { text: String(error), tone: 'error' });
     if (f.kind === 'list') drafts.set(f.key, { list: value, from: from });
+    if (f.live) loadSettings(); // it may be in force all the same
   } else {
     drafts.delete(f.key);
     f.value = value;

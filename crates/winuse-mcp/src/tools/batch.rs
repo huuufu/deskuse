@@ -54,6 +54,10 @@ impl OnFail {
 impl ToolRegistry {
     pub(super) async fn dispatch_batch(&self, args: &Value) -> WinUseResult<DispatchOutput> {
         let (args, keep) = self.batch_to_run(args)?;
+        if keep.is_some() && self.runtime.is_look_only() {
+            // It would take the place of one the person has.
+            return Err(WinUseError::LookOnly);
+        }
         let args = &args;
         let steps = &steps_to_run(args)?;
         let mut desktop = self.desktop(steps.iter().any(step_needs_turn)).await?;

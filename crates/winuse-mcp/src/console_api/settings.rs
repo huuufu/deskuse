@@ -19,7 +19,7 @@ use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
-use winuse_common::{replace_config_file, AppConfig, ControlGuardConfig, Locale, LANG_AUTO};
+use winuse_common::{replace_config_file, AppConfig, ControlGuardConfig, Locale, Word, LANG_AUTO};
 
 struct Field {
     key: &'static str,
@@ -128,6 +128,10 @@ impl Field {
 
 const MAX_SITES: usize = 500;
 
+/// The one setting that is in force whatever becomes of the file: a person who takes the mouse
+/// away from the AI must not be told that a comma is missing.
+const LOOK_ONLY: &str = "control_guard.look_only";
+
 const FIELDS: &[Field] = &[
     // What is drawn on the desktop. Nothing in this group changes what the AI may do.
     Field::new("overlay", "control_guard.overlay.pointer", Kind::Bool).live(),
@@ -152,7 +156,7 @@ const FIELDS: &[Field] = &[
     )
     .live(),
     // How a person takes over, and how the AI gets control back.
-    Field::new("takeover", "control_guard.look_only", Kind::Bool)
+    Field::new("takeover", LOOK_ONLY, Kind::Bool)
         .live()
         .loosens(Loosens::Off),
     Field::new("takeover", "control_guard.enable_human_yield", Kind::Bool).loosens(Loosens::Off),
@@ -276,6 +280,8 @@ pub(super) enum Refusal {
     OwnInput,
     /// The file could not be read or written.
     File(String),
+    /// The same, but the change is in force until the server ends.
+    NotKept(String),
 }
 
 impl Refusal {
@@ -298,6 +304,7 @@ impl Refusal {
             Self::NotASite(entry) => locale.tf("settings.err.not_a_site", &[("entry", entry)]),
             Self::OwnInput => locale.t("settings.err.own_input").to_string(),
             Self::File(why) => locale.tf("settings.err.file", &[("why", why)]),
+            Self::NotKept(why) => locale.tf("settings.err.not_kept", &[("why", why)]),
         }
     }
 }
@@ -312,6 +319,8 @@ pub enum LockedBy {
 
 /// Puts the settings in force that can change while the server runs.
 type ApplyLive = Box<dyn Fn(&ControlGuardConfig) + Send + Sync>;
+/// Passes something on to the other servers of this desktop.
+type Tell = Box<dyn Fn(Word) + Send + Sync>;
 
 /// The settings of this server: the file they are kept in, and what is in force.
 pub struct SettingsStore {
@@ -321,6 +330,7 @@ pub struct SettingsStore {
     locked: Vec<(&'static str, LockedBy)>,
     open: Vec<&'static str>,
     apply: Option<ApplyLive>,
+    tell: Option<Tell>,
 }
 
 impl SettingsStore {
@@ -332,6 +342,7 @@ impl SettingsStore {
             locked: Vec::new(),
             open: Vec::new(),
             apply: None,
+            tell: None,
         }
     }
 
@@ -358,6 +369,12 @@ impl SettingsStore {
         self
     }
 
+    /// `tell` lets the other servers of this desktop know what the person has changed.
+    pub fn telling(mut self, tell: impl Fn(Word) + Send + Sync + 'static) -> Self {
+        self.tell = Some(Box::new(tell));
+        self
+    }
+
     /// What decided the setting `key` when the server was started.
     pub fn locked_by(&self, key: &str) -> Option<LockedBy> {
         if self.open.contains(&key) {
@@ -377,16 +394,60 @@ impl SettingsStore {
         field.live && self.apply.is_some()
     }
 
-    /// Let the AI only look, or act again, as the person has chosen in the tray menu.
-    pub fn set_look_only(&self, look_only: bool) -> Result<()> {
+    /// Let the AI only look, or act again, as the person has chosen in the tray menu. An error
+    /// says in the language of the person why it holds only until this server ends.
+    pub fn set_look_only(&self, look_only: bool, locale: Locale) -> Result<(), String> {
         let mut changes = Map::new();
-        changes.insert("control_guard.look_only".into(), look_only.into());
+        changes.insert(LOOK_ONLY.into(), look_only.into());
         self.change(Changes(changes))
             .map(|_| ())
             .map_err(|refused| {
-                let why = refused.values().map(|why| why.text(Locale::EN));
-                anyhow::anyhow!(why.collect::<Vec<_>>().join(" "))
+                let why = refused.values().map(|why| why.text(locale));
+                why.collect::<Vec<_>>().join(" ")
             })
+    }
+
+    /// Another server has changed the settings, or lets its AI only look.
+    pub fn heard(&self, word: Word) {
+        let mut running = self.running.lock();
+        let changes: Vec<_> = match word {
+            // It holds already; from now on the page shows it.
+            Word::LookOnly => field(LOOK_ONLY)
+                .map(|field| (field, Value::Bool(true)))
+                .into_iter()
+                .collect(),
+            // The file counts, not the word. A server with another file finds nothing new.
+            Word::Settings => match self.read_file() {
+                Ok((_, file)) => FIELDS
+                    .iter()
+                    .filter(|field| self.is_live(field) && self.locked_by(field.key).is_none())
+                    .map(|field| (field, field.read(&file)))
+                    .collect(),
+                Err(e) => return tracing::warn!("the changed settings: {e:#}"),
+            },
+            Word::Stop | Word::Resume => return,
+        };
+        self.put_in_force(&mut running, changes);
+    }
+
+    /// Put these values in force now, if they are not already.
+    fn put_in_force(&self, running: &mut Value, values: Vec<(&'static Field, Value)>) {
+        let mut changed = false;
+        for (field, value) in values {
+            if field.read(running) != value {
+                field.write(running, value);
+                changed = true;
+            }
+        }
+        if let (true, Some(apply)) = (changed, &self.apply) {
+            apply(&guards_of(running));
+        }
+    }
+
+    fn tell(&self, word: Word) {
+        if let Some(tell) = &self.tell {
+            tell(word);
+        }
     }
 
     /// The guard settings that are in force.
@@ -406,8 +467,8 @@ impl SettingsStore {
             let locked_by = self.locked_by(field.key);
             let in_force = field.read(&running);
             let value = match locked_by {
-                Some(_) => in_force.clone(),
-                None => field.read(&file),
+                None if field.key != LOOK_ONLY => field.read(&file),
+                _ => in_force.clone(),
             };
             let (kind, min, max, choices) = match &field.kind {
                 Kind::Bool => ("bool", None, None, None),
@@ -470,30 +531,43 @@ impl SettingsStore {
             return Ok(Done::default());
         }
 
+        // Before anything that can fail.
+        let look_only = accepted
+            .iter()
+            .find(|(field, _)| field.key == LOOK_ONLY && self.is_live(field));
+        if let Some((field, value)) = look_only.cloned() {
+            self.put_in_force(&mut running, vec![(field, value)]);
+        }
+        let holds_back = field(LOOK_ONLY).is_some_and(|field| field.read(&running) == true);
         let written = file.and_then(|(text, _)| self.write_file(text, &accepted));
+        // The neighbours read the file. What is not in it they have to be told.
+        self.tell(Word::Settings);
+        if holds_back {
+            self.tell(Word::LookOnly);
+        }
         if let Err(e) = written {
-            let why = Refusal::File(format!("{e:#}"));
-            tracing::error!("settings of the console: {e:#}");
-            let keys = accepted.iter().map(|(field, _)| field.key.to_string());
-            return Err(keys.map(|key| (key, why.clone())).collect());
+            tracing::error!("the settings could not be written: {e:#}");
+            let why = |field: &Field| match field.key {
+                LOOK_ONLY => Refusal::NotKept(format!("{e:#}")),
+                _ => Refusal::File(format!("{e:#}")),
+            };
+            let keys = accepted.iter().map(|(field, _)| *field);
+            return Err(keys.map(|f| (f.key.to_string(), why(f))).collect());
         }
         let mut done = Done::default();
-        let mut guards_changed = false;
+        let mut live = Vec::new();
         for (field, value) in accepted {
-            tracing::info!("{} was changed in the console", field.key);
+            tracing::info!("{} was changed by the person", field.key);
             if field.read(&running) == value {
                 done.applied.push(field.key);
             } else if self.is_live(field) {
-                field.write(&mut running, value);
-                guards_changed = true;
+                live.push((field, value));
                 done.applied.push(field.key);
             } else {
                 done.restart_needed.push(field.key);
             }
         }
-        if let (true, Some(apply)) = (guards_changed, &self.apply) {
-            apply(&guards_of(&running));
-        }
+        self.put_in_force(&mut running, live);
         Ok(done)
     }
 
@@ -621,6 +695,11 @@ struct DescribedField {
 pub(super) struct Changes(Map<String, Value>);
 
 impl Changes {
+    /// Whether they do nothing but let the AI only look. That is never refused.
+    pub fn only_hold_back(&self) -> bool {
+        self.0.len() == 1 && self.0.get(LOOK_ONLY) == Some(&Value::Bool(true))
+    }
+
     /// Refuse everything for one reason.
     pub fn refuse(self, why: &Refusal) -> BTreeMap<String, Refusal> {
         let keys = self.0.into_iter();
@@ -894,6 +973,7 @@ mod tests {
             Refusal::NotASite("https://x".into()),
             Refusal::OwnInput,
             Refusal::File("disk full".into()),
+            Refusal::NotKept("disk full".into()),
         ] {
             for locale in Locale::all() {
                 let text = why.text(locale);

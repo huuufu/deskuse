@@ -364,6 +364,7 @@ impl ToolRegistry {
     }
 
     pub async fn call(&self, name: &str, args: Value) -> Value {
+        self.runtime.watch_the_stop_keys();
         let trace = Trace::begin(&self.runtime, name, &args);
         let mut outcome = trace.run(self.dispatch(name, &args)).await;
         if let Err(WinUseError::UserControlYielded { reason }) = &outcome {

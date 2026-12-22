@@ -35,7 +35,7 @@ function healthChecks() {
   const yields = guards && (!diag || !diag.guards || diag.guards.human_yield !== false);
   const checks = [
     link.kind === 'live' ? ['ok', 'web.diag.c_link', t('web.diag.link_live')] : (lost ? ['bad', 'web.diag.c_link', t('web.state.offline')] : ['warn', 'web.diag.c_link', t('web.diag.link_poll')]),
-    guards && d.hotkey_registered ? ['ok', 'web.diag.c_hotkey', t('web.diag.hotkey_on')] : ['warn', 'web.diag.c_hotkey', t(guards ? 'web.diag.hotkey_failed' : 'web.diag.guards_off')],
+    guards && d.hotkey_registered ? ['ok', 'web.diag.c_hotkey', t('web.diag.hotkey_on')] : ['warn', 'web.diag.c_hotkey', t(!guards ? 'web.diag.guards_off' : (d.hotkey_at_work ? 'web.diag.hotkey_at_work' : 'web.diag.hotkey_failed'))],
     yields ? ['ok', 'web.diag.c_yield', t('web.diag.yield_on')] : ['warn', 'web.diag.c_yield', t(guards ? 'web.diag.yield_off' : 'web.diag.guards_off')],
     [strict ? 'ok' : 'note', 'web.diag.c_approvals', t(strict ? 'web.diag.approvals_on' : 'web.diag.approvals_off')],
     [tunnel.kind === 'error' ? 'bad' : (tunnel.phase === 'ready' ? 'ok' : 'note'), 'web.diag.c_tunnel', tunnel.text],

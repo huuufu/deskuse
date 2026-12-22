@@ -2,74 +2,164 @@
 //! starts one of its own, so a dozen of them are nothing unusual, and they share one mouse,
 //! one keyboard and one person.
 //!
-//! * The hotkey of the emergency stop belongs to the server that was started first. It passes
-//!   the stop on, because the person who presses it wants everything to stop.
+//! * They tell each other what the person wants from all of them ([`Street`]): to stop, to go
+//!   on, to only look. The person does not ask which server is at work.
 //! * Only one server at a time works with the desktop ([`Turn`]): the click of one must not
 //!   land in the middle of the drag of another.
 
-use std::sync::mpsc;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::{mpsc, Arc, OnceLock};
+use std::time::{Duration, Instant};
 
+use parking_lot::Mutex;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, HANDLE, HWND, LPARAM, LRESULT, WAIT_ABANDONED, WAIT_OBJECT_0, WPARAM,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
-    CreateMutexExW, ReleaseMutex, WaitForSingleObject, SYNCHRONIZATION_SYNCHRONIZE,
+    CreateEventExW, CreateMutexExW, OpenEventW, ReleaseMutex, WaitForSingleObject,
+    CREATE_EVENT_MANUAL_RESET, SYNCHRONIZATION_SYNCHRONIZE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowExW,
-    GetWindowLongPtrW, PostMessageW, RegisterClassW, RegisterWindowMessageW, SetWindowLongPtrW,
-    GWLP_USERDATA, HWND_MESSAGE, MSGFLT_ALLOW, WINDOW_EX_STYLE, WM_NCDESTROY, WNDCLASSW,
-    WS_OVERLAPPED,
+    GetClassNameW, GetWindowLongPtrW, GetWindowThreadProcessId, PostMessageW, RegisterClassW,
+    RegisterWindowMessageW, SendMessageTimeoutW, SetWindowLongPtrW, GWLP_USERDATA, HWND_MESSAGE,
+    MSGFLT_ALLOW, SMTO_ABORTIFHUNG, WINDOW_EX_STYLE, WM_NCDESTROY, WNDCLASSW, WS_OVERLAPPED,
 };
-use winuse_common::{RuntimeState, SharedStop};
+use winuse_common::{Neighbours, RuntimeState, Word};
 
-/// The window class by which the servers of one desktop find each other.
-const CLASS: &str = "DeskUse.Neighbour";
+use crate::dpi::program_file;
 
-fn wide(text: &str) -> Vec<u16> {
+pub(crate) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
 }
 
-/// The messages have names, so that every version of the program knows the same ones.
-fn message(what: SharedStop) -> u32 {
-    let name = match what {
-        SharedStop::Stop => w!("DeskUse.EmergencyStop"),
-        SharedStop::Resume => w!("DeskUse.Resume"),
-    };
-    // SAFETY: a text that ends with a zero.
-    unsafe { RegisterWindowMessageW(name) }
+/// An event or a mutex, closed when nobody needs it any more.
+pub(crate) struct Handle(pub HANDLE);
+
+// SAFETY: these handles may be used from every thread.
+unsafe impl Send for Handle {}
+unsafe impl Sync for Handle {}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        // SAFETY: opened by whoever made this, closed once.
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
 }
 
-/// The letterbox of this server: a window that nobody sees, on the thread that opens it. That
-/// thread has to run a message loop.
-pub(crate) struct Letterbox(HWND);
+/// A sign with this name for the other servers. It is there as long as anybody keeps it.
+pub(crate) fn put_up_a_sign(name: &[u16]) -> Option<Handle> {
+    let access = SYNCHRONIZATION_SYNCHRONIZE.0;
+    let name = PCWSTR(name.as_ptr());
+    // SAFETY: a text that ends with a zero.
+    let sign = unsafe { CreateEventExW(None, name, CREATE_EVENT_MANUAL_RESET, access) };
+    sign.ok().map(Handle)
+}
 
-impl Letterbox {
-    pub fn open(runtime: &Arc<RuntimeState>) -> Option<Self> {
-        Self::open_in(CLASS, runtime)
+pub(crate) fn is_there_a_sign(name: &[u16]) -> bool {
+    let name = PCWSTR(name.as_ptr());
+    // SAFETY: a text that ends with a zero.
+    let sign = unsafe { OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, false, name) };
+    sign.map(Handle).is_ok()
+}
+
+/// Something that one server has at a time, and that the others can wait for. This asks for no
+/// more than the right to wait: more is refused to a server without administrator rights when
+/// one that has them made it.
+pub(crate) fn open_mutex(name: &[u16]) -> windows::core::Result<Handle> {
+    let access = SYNCHRONIZATION_SYNCHRONIZE.0;
+    // SAFETY: a text that ends with a zero.
+    unsafe { CreateMutexExW(None, PCWSTR(name.as_ptr()), 0, access) }.map(Handle)
+}
+
+/// The messages that carry the words, and the question whether a server has really said one.
+/// They have names, so that every version of the program knows the same ones.
+struct Messages {
+    words: [u32; Word::ALL.len()],
+    question: u32,
+}
+
+fn messages() -> &'static Messages {
+    static MESSAGES: OnceLock<Messages> = OnceLock::new();
+    let name = |word: Word| match word {
+        Word::Stop => w!("DeskUse.EmergencyStop"),
+        Word::Resume => w!("DeskUse.Resume"),
+        Word::LookOnly => w!("DeskUse.LookOnly"),
+        Word::Settings => w!("DeskUse.Settings"),
+    };
+    // SAFETY: texts that end with a zero.
+    MESSAGES.get_or_init(|| unsafe {
+        Messages {
+            words: Word::ALL.map(|word| RegisterWindowMessageW(name(word))),
+            question: RegisterWindowMessageW(w!("DeskUse.HaveYouSaidThat")),
+        }
+    })
+}
+
+/// The answer to the question. Any other window answers zero.
+const YES: usize = 0x5945_5321;
+/// The question comes at once. Later than this, a word is not taken for the one that was said.
+const FRESH: Duration = Duration::from_secs(5);
+
+/// The place of a word in [`Word::ALL`].
+fn number_of(word: Word) -> usize {
+    word as usize
+}
+
+/// The servers of one desktop, by the names they use. Tests have names of their own: they must
+/// not stop the servers of the person who runs them.
+pub(crate) struct Street {
+    /// The window class by which they find each other.
+    class: Vec<u16>,
+    /// The sign that a stop for all of them is in force somewhere.
+    stopped: Vec<u16>,
+    sign: Mutex<Option<Handle>>,
+    /// The window of this server.
+    letterbox: AtomicIsize,
+    /// When this server last said each word.
+    said: Mutex<[Option<Instant>; Word::ALL.len()]>,
+}
+
+impl Street {
+    /// The servers on the desktop of this process.
+    pub fn of_this_desktop() -> Arc<Self> {
+        static STREET: OnceLock<Arc<Street>> = OnceLock::new();
+        let street = || Self::named("DeskUse.Neighbour", r"Local\DeskUse.Stopped");
+        Arc::clone(STREET.get_or_init(street))
     }
 
-    fn open_in(class: &str, runtime: &Arc<RuntimeState>) -> Option<Self> {
-        let class = wide(class);
-        // SAFETY: the texts live during the calls. The window owns a reference to the runtime,
-        // which it gives back when it is destroyed.
-        unsafe {
+    fn named(class: &str, stopped: &str) -> Arc<Self> {
+        Arc::new(Self {
+            class: wide(class),
+            stopped: wide(stopped),
+            sign: Mutex::new(None),
+            letterbox: AtomicIsize::new(0),
+            said: Mutex::new([None; Word::ALL.len()]),
+        })
+    }
+
+    /// Open the letterbox of this server: a window that nobody sees, on the present thread,
+    /// which has to run a message loop. A stop that is in force counts for this server, too.
+    pub fn move_in(self: &Arc<Self>, runtime: &Arc<RuntimeState>) -> Option<Letterbox> {
+        // SAFETY: the texts live during the calls. The window owns the resident, and gives it
+        // back when it is destroyed.
+        let window = unsafe {
             let module = GetModuleHandleW(None).ok()?;
             let kind = WNDCLASSW {
                 lpfnWndProc: Some(read),
                 hInstance: module.into(),
-                lpszClassName: PCWSTR(class.as_ptr()),
+                lpszClassName: PCWSTR(self.class.as_ptr()),
                 ..Default::default()
             };
             // It fails when the class is known already, which is just as well.
             RegisterClassW(&kind);
             let window = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
-                PCWSTR(class.as_ptr()),
+                PCWSTR(self.class.as_ptr()),
                 None,
                 WS_OVERLAPPED,
                 0,
@@ -82,16 +172,103 @@ impl Letterbox {
                 None,
             )
             .ok()?;
-            let owned = Arc::into_raw(Arc::clone(runtime));
-            SetWindowLongPtrW(window, GWLP_USERDATA, owned as isize);
-            // A server without administrator rights may stop one that has them. It may not make
-            // it go on.
-            let stop = message(SharedStop::Stop);
-            let _ = ChangeWindowMessageFilterEx(window, stop, MSGFLT_ALLOW, None);
-            Some(Self(window))
+            let resident = Box::new(Resident {
+                street: Arc::clone(self),
+                runtime: Arc::clone(runtime),
+            });
+            SetWindowLongPtrW(window, GWLP_USERDATA, Box::into_raw(resident) as isize);
+            // A server without administrator rights may hold back one that has them. It may
+            // not make it go on.
+            let holding_back = Word::ALL.into_iter().filter(|word| word.restricts());
+            let allowed = holding_back.map(|word| messages().words[number_of(word)]);
+            for message in allowed.chain([messages().question]) {
+                let _ = ChangeWindowMessageFilterEx(window, message, MSGFLT_ALLOW, None);
+            }
+            window
+        };
+        self.letterbox.store(window.0 as isize, Ordering::Release);
+        // Only now: a stop from this moment on comes as a message.
+        if is_there_a_sign(&self.stopped) {
+            runtime.heard_from_a_neighbour(Word::Stop);
         }
+        Some(Letterbox(window))
+    }
+
+    fn has_just_said(&self, word: usize) -> bool {
+        let when = self.said.lock().get(word).copied().flatten();
+        when.is_some_and(|when| when.elapsed() < FRESH)
+    }
+
+    /// Any program can post a message, and an AI can start programs. So a word that gives an AI
+    /// more room counts only when a server that runs from the same file confirms that it has
+    /// said it. That server has made sure that a person was there.
+    fn confirms(&self, sender: HWND, word: Word) -> bool {
+        const PATIENCE_MS: u32 = 500;
+        let mut class = [0u16; 64];
+        let mut process = 0;
+        // SAFETY: for a window that is gone, or never was one, both return nothing.
+        let length = unsafe {
+            GetWindowThreadProcessId(sender, Some(&mut process));
+            GetClassNameW(sender, &mut class) as usize
+        };
+        let known = class[..length] == self.class[..self.class.len() - 1];
+        let same_program = || {
+            let (own, other) = (program_file(std::process::id()), program_file(process));
+            own.zip(other)
+                .is_some_and(|(own, other)| own.eq_ignore_ascii_case(&other))
+        };
+        if !known || !same_program() {
+            return false;
+        }
+        let mut answer = 0;
+        // SAFETY: waits for the answer of another thread, which may be gone.
+        let answered = unsafe {
+            SendMessageTimeoutW(
+                sender,
+                messages().question,
+                WPARAM(number_of(word)),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG,
+                PATIENCE_MS,
+                Some(&mut answer),
+            )
+        };
+        answered.0 != 0 && answer == YES
     }
 }
+
+impl Neighbours for Street {
+    fn tell(&self, word: Word) {
+        self.said.lock()[number_of(word)] = Some(Instant::now());
+        let message = messages().words[number_of(word)];
+        let own = HWND(self.letterbox.load(Ordering::Acquire) as *mut _);
+        let class = PCWSTR(self.class.as_ptr());
+        let mut last = HWND::default();
+        // SAFETY: goes through the windows of the class and posts a message to each of them.
+        unsafe {
+            while let Ok(next) = FindWindowExW(HWND_MESSAGE, last, class, None) {
+                if next.0.is_null() {
+                    break;
+                }
+                if next != own {
+                    let _ = PostMessageW(next, message, WPARAM(own.0 as usize), LPARAM(0));
+                }
+                last = next;
+            }
+        }
+    }
+
+    fn keep_stopped(&self, stopped: bool) {
+        let sign = match stopped {
+            true => put_up_a_sign(&self.stopped),
+            false => None,
+        };
+        *self.sign.lock() = sign;
+    }
+}
+
+/// See [`Street::move_in`].
+pub(crate) struct Letterbox(HWND);
 
 impl Drop for Letterbox {
     fn drop(&mut self) {
@@ -102,40 +279,40 @@ impl Drop for Letterbox {
     }
 }
 
+/// Whose letterbox it is.
+struct Resident {
+    street: Arc<Street>,
+    runtime: Arc<RuntimeState>,
+}
+
 unsafe extern "system" fn read(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    let runtime = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RuntimeState;
-    if msg == WM_NCDESTROY && !runtime.is_null() {
+    let resident = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Resident;
+    if resident.is_null() {
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+    if msg == WM_NCDESTROY {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-        drop(Arc::from_raw(runtime));
-    } else if let Some(runtime) = runtime.as_ref() {
-        for what in [SharedStop::Stop, SharedStop::Resume] {
-            if msg == message(what) {
-                runtime.heard_from_a_neighbour(what);
-                return LRESULT(0);
-            }
-        }
+        drop(Box::from_raw(resident));
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
     }
-    DefWindowProcW(hwnd, msg, wparam, lparam)
-}
-
-/// Tell every server on this desktop. This one hears it, too, and knows it already.
-pub(crate) fn tell_the_neighbours(what: SharedStop) {
-    tell_in(CLASS, what);
-}
-
-fn tell_in(class: &str, what: SharedStop) {
-    let class = wide(class);
-    let mut last = HWND::default();
-    // SAFETY: goes through the windows of the class and posts a message to each of them.
-    unsafe {
-        while let Ok(next) = FindWindowExW(HWND_MESSAGE, last, PCWSTR(class.as_ptr()), None) {
-            if next.0.is_null() {
-                break;
-            }
-            let _ = PostMessageW(next, message(what), WPARAM(0), LPARAM(0));
-            last = next;
-        }
+    let Resident { street, runtime } = &*resident;
+    let known = messages();
+    if msg == known.question {
+        let said = street.has_just_said(wparam.0);
+        return LRESULT(if said { YES as isize } else { 0 });
     }
+    let word = Word::ALL
+        .into_iter()
+        .find(|&word| msg == known.words[number_of(word)]);
+    let Some(word) = word else {
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    };
+    if word.restricts() || street.confirms(HWND(wparam.0 as *mut _), word) {
+        runtime.heard_from_a_neighbour(word);
+    } else {
+        tracing::warn!("{word:?} did not come from another DeskUse server and is ignored");
+    }
+    LRESULT(0)
 }
 
 /// While it lives, no other server works with this desktop.
@@ -151,31 +328,8 @@ pub fn take_turn(limit: Duration) -> Option<Turn> {
 }
 
 fn take_turn_of(name: &str, limit: Duration) -> Option<Turn> {
-    struct Turnstile(HANDLE);
-    // SAFETY: the handle of a mutex may be used from every thread.
-    unsafe impl Send for Turnstile {}
-    impl Drop for Turnstile {
-        fn drop(&mut self) {
-            // SAFETY: opened below, closed once.
-            unsafe {
-                let _ = CloseHandle(self.0);
-            }
-        }
-    }
-    let name = wide(name);
-    // Only the right to wait: a server without administrator rights gets no more when one that
-    // has them made it.
-    // SAFETY: a text that ends with a zero.
-    let mutex = unsafe {
-        CreateMutexExW(
-            None,
-            PCWSTR(name.as_ptr()),
-            0,
-            SYNCHRONIZATION_SYNCHRONIZE.0,
-        )
-    };
-    let mutex = match mutex {
-        Ok(handle) => Turnstile(handle),
+    let mutex = match open_mutex(&wide(name)) {
+        Ok(mutex) => mutex,
         Err(e) => {
             tracing::debug!("other servers on this desktop are not waited for: {e}");
             return Some(Turn { _until: None });
@@ -214,71 +368,172 @@ fn take_turn_of(name: &str, limit: Duration) -> Option<Turn> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::Instant;
+    use std::sync::atomic::AtomicBool;
+    use windows::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+    use windows::Win32::System::Threading::CreateMutexW;
     use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, PeekMessageW, MSG, PM_REMOVE};
     use winuse_common::{EngineState, IsolationMode};
 
-    /// Names of their own: a test must not stop the servers of the person who runs it.
     fn own_name(what: &str) -> String {
         format!("DeskUse.Test.{what}.{}", std::process::id())
     }
 
+    /// Servers on a street of their own, each with a thread that reads its letters.
+    struct Desk {
+        name: String,
+        servers: Vec<(Arc<RuntimeState>, Arc<Street>)>,
+        threads: Vec<std::thread::JoinHandle<()>>,
+        done: Arc<AtomicBool>,
+    }
+
+    impl Desk {
+        fn new(what: &str, servers: usize) -> Self {
+            let mut desk = Self {
+                name: own_name(what),
+                servers: Vec::new(),
+                threads: Vec::new(),
+                done: Arc::default(),
+            };
+            for _ in 0..servers {
+                desk.start_a_server();
+            }
+            desk
+        }
+
+        fn start_a_server(&mut self) -> Arc<RuntimeState> {
+            let runtime = RuntimeState::new(IsolationMode::Host);
+            let street = Street::named(&self.name, &format!(r"Local\{}", self.name));
+            runtime.install_neighbours(Arc::clone(&street) as Arc<dyn Neighbours>);
+            let (tell, moved_in) = mpsc::channel();
+            let resident = (Arc::clone(&runtime), Arc::clone(&street));
+            let done = Arc::clone(&self.done);
+            self.threads.push(std::thread::spawn(move || {
+                let _letters = resident.1.move_in(&resident.0).unwrap();
+                tell.send(()).unwrap();
+                while !done.load(Ordering::Acquire) {
+                    let mut msg = MSG::default();
+                    // SAFETY: the message loop of this thread.
+                    unsafe {
+                        while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                            DispatchMessageW(&msg);
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }));
+            moved_in.recv().unwrap();
+            self.servers.push((Arc::clone(&runtime), street));
+            runtime
+        }
+
+        fn states(&self) -> Vec<EngineState> {
+            self.servers.iter().map(|(s, _)| s.state()).collect()
+        }
+
+        /// Wait until the servers are in these states, and see that they stay in them.
+        fn come_to(&self, wanted: &[EngineState]) {
+            let end = Instant::now() + Duration::from_secs(5);
+            while self.states() != wanted {
+                assert!(Instant::now() < end, "{:?}, not {wanted:?}", self.states());
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            std::thread::sleep(Duration::from_millis(40));
+            assert_eq!(self.states(), wanted);
+        }
+    }
+
+    impl Drop for Desk {
+        fn drop(&mut self) {
+            self.done.store(true, Ordering::Release);
+            for thread in self.threads.drain(..) {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    use EngineState::{EmergencyStopped, HumanTakeover, Ready};
+
     /// The hotkey went to the server that was started first, and the AI of another one went on.
     #[test]
     fn a_stop_reaches_every_server_and_so_does_the_end_of_it() {
-        let class = own_name("stop");
-        let done = Arc::new(AtomicBool::new(false));
-        let servers: Vec<Arc<RuntimeState>> = (0..3)
-            .map(|_| RuntimeState::new(IsolationMode::Host))
-            .collect();
-        let (ready, all) = mpsc::channel();
-        let threads: Vec<_> = servers
-            .iter()
-            .map(|runtime| {
-                let (runtime, class) = (Arc::clone(runtime), class.clone());
-                let (done, ready) = (Arc::clone(&done), ready.clone());
-                std::thread::spawn(move || {
-                    let _letters = Letterbox::open_in(&class, &runtime).unwrap();
-                    ready.send(()).unwrap();
-                    while !done.load(Ordering::Acquire) {
-                        let mut msg = MSG::default();
-                        // SAFETY: the message loop of this thread.
-                        unsafe {
-                            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
-                                DispatchMessageW(&msg);
-                            }
-                        }
-                        std::thread::sleep(Duration::from_millis(2));
-                    }
-                })
-            })
-            .collect();
-        for runtime in &servers {
-            let class = class.clone();
-            runtime.install_neighbours(move |what| tell_in(&class, what));
-            all.recv().unwrap();
-        }
-        let until = |ready: &dyn Fn() -> bool| {
-            let end = Instant::now() + Duration::from_secs(5);
-            while !ready() {
-                assert!(Instant::now() < end, "it did not reach all of them");
-                std::thread::sleep(Duration::from_millis(2));
+        let desk = Desk::new("stop", 3);
+        let server = |n: usize| &desk.servers[n].0;
+        // This one was stopped with its own button before; that is a matter of its own.
+        server(2).trigger_emergency_stop("the button");
+        server(0).stop_everywhere("the hotkey");
+        desk.come_to(&[EmergencyStopped; 3]);
+        // The person resumes at another one.
+        server(1).reset_emergency_stop();
+        desk.come_to(&[Ready, Ready, EmergencyStopped]);
+    }
+
+    /// The person was at the password field of one app, stopped another one and let that go on.
+    /// The first one got control back, too, although nobody had given it back.
+    #[test]
+    fn a_takeover_outlives_a_stop_for_all() {
+        let desk = Desk::new("takeover", 2);
+        let server = |n: usize| &desk.servers[n].0;
+        server(1).hand_over("Please sign in");
+        server(0).stop_everywhere("the hotkey");
+        desk.come_to(&[EmergencyStopped; 2]);
+        assert_eq!(server(1).asked_for(), None);
+        server(0).reset_emergency_stop();
+        desk.come_to(&[Ready, HumanTakeover]);
+        assert_eq!(server(1).asked_for().as_deref(), Some("Please sign in"));
+        // Ended where it began, it is over.
+        server(0).stop_everywhere("the hotkey");
+        desk.come_to(&[EmergencyStopped; 2]);
+        server(1).reset_emergency_stop();
+        desk.come_to(&[Ready; 2]);
+    }
+
+    /// An app that starts its server again after the stop had an AI that could act.
+    #[test]
+    fn a_server_that_starts_during_a_stop_is_stopped() {
+        let mut desk = Desk::new("late", 1);
+        desk.servers[0].0.stop_everywhere("the hotkey");
+        desk.start_a_server();
+        desk.come_to(&[EmergencyStopped; 2]);
+        desk.servers[1].0.reset_emergency_stop();
+        desk.come_to(&[Ready; 2]);
+        desk.start_a_server();
+        desk.come_to(&[Ready; 3]);
+    }
+
+    #[test]
+    fn only_a_server_can_let_the_others_go_on() {
+        let desk = Desk::new("forged", 2);
+        let street = &desk.servers[0].1;
+        desk.servers[0].0.stop_everywhere("the hotkey");
+        desk.come_to(&[EmergencyStopped; 2]);
+        // Any program can say "Resume", also in the name of a real server.
+        let letterbox = |n: usize| desk.servers[n].1.letterbox.load(Ordering::Acquire);
+        let post = |to: isize, word: Word, from: isize| {
+            let message = messages().words[number_of(word)];
+            // SAFETY: only posts a message.
+            unsafe {
+                let to = HWND(to as *mut _);
+                PostMessageW(to, message, WPARAM(from as usize), LPARAM(0)).unwrap();
             }
         };
-        let states = || servers.iter().map(|s| s.state());
-        // This one was stopped with its own button before; that is a matter of its own.
-        servers[2].trigger_emergency_stop("the button");
-        servers[0].stop_everywhere("the hotkey");
-        until(&|| states().all(|s| s == EngineState::EmergencyStopped));
-        // The person resumes at another one.
-        servers[1].reset_emergency_stop();
-        until(&|| servers[0].state() == EngineState::Ready);
-        std::thread::sleep(Duration::from_millis(40));
-        assert_eq!(servers[2].state(), EngineState::EmergencyStopped);
-        done.store(true, Ordering::Release);
-        for thread in threads {
-            thread.join().unwrap();
+        for from in [0, 1, letterbox(0), letterbox(1)] {
+            post(letterbox(1), Word::Resume, from);
+        }
+        desk.come_to(&[EmergencyStopped; 2]);
+        // A server that has said something else has not said this.
+        street.tell(Word::Settings);
+        post(letterbox(1), Word::Resume, letterbox(0));
+        desk.come_to(&[EmergencyStopped; 2]);
+        // Whoever wants the AI to only look is believed.
+        assert!(!desk.servers[1].0.is_look_only());
+        post(letterbox(1), Word::LookOnly, 0);
+        let end = Instant::now() + Duration::from_secs(5);
+        while !desk.servers[1].0.is_look_only() {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(2));
         }
     }
 
@@ -304,5 +559,37 @@ mod tests {
             assert!(take_turn_of(&name, Duration::from_secs(5)).is_some());
         }
         println!("one turn: {:?}", began.elapsed() / 50);
+    }
+
+    /// What a server with administrator rights makes, others may read and wait for. This one
+    /// asked for all rights, was refused, and went on without waiting.
+    #[test]
+    fn a_server_with_more_rights_is_waited_for() {
+        let name = format!(r"Local\{}", own_name("rights"));
+        let mut rights = PSECURITY_DESCRIPTOR::default();
+        // SAFETY: a mutex with rights that a text describes: everybody may read and wait.
+        let made = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                w!("D:(A;;GRGX;;;WD)"),
+                SDDL_REVISION_1,
+                &mut rights,
+                None,
+            )
+            .unwrap();
+            let attributes = SECURITY_ATTRIBUTES {
+                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: rights.0,
+                bInheritHandle: false.into(),
+            };
+            let name = wide(&name);
+            let made =
+                Handle(CreateMutexW(Some(&attributes), true, PCWSTR(name.as_ptr())).unwrap());
+            assert!(CreateMutexW(None, false, PCWSTR(name.as_ptr())).is_err());
+            made
+        };
+        assert!(take_turn_of(&name, Duration::from_millis(30)).is_none());
+        // SAFETY: taken by this thread when it was made.
+        unsafe { ReleaseMutex(made.0) }.unwrap();
+        assert!(take_turn_of(&name, Duration::from_secs(5)).is_some());
     }
 }

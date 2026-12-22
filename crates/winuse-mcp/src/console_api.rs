@@ -40,15 +40,15 @@ const ACTIONS_MAX: usize = 200;
 
 /// What the console needs of the server besides the parts it shares with the MCP endpoint.
 pub struct ConsoleContext {
-    settings: SettingsStore,
+    settings: Arc<SettingsStore>,
     /// True once the server shuts down.
     closing: watch::Sender<bool>,
 }
 
 impl ConsoleContext {
-    pub fn new(settings: SettingsStore) -> Self {
+    pub fn new(settings: impl Into<Arc<SettingsStore>>) -> Self {
         Self {
-            settings,
+            settings: settings.into(),
             closing: watch::Sender::new(false),
         }
     }
@@ -200,7 +200,7 @@ struct SettingsReq {
 
 /// Only a person may change a setting: some of them are what holds the AI back. The console's
 /// window is already closed to the AI's clicks and keys. An answer that comes right after input
-/// of this server is refused as well, whatever it is about, like on the tray icon.
+/// of this server is refused as well, like on the tray icon, unless it only holds the AI back.
 async fn h_change_settings(
     State(st): State<Arc<HttpAppState>>,
     OptionalPeer(peer): OptionalPeer,
@@ -208,7 +208,8 @@ async fn h_change_settings(
     Json(req): Json<SettingsReq>,
 ) -> Result<Json<Value>, StatusCode> {
     ensure_local_console_access(&headers, peer, &st, LocalAccessLevel::HumanControlOnly)?;
-    let result = if refused_after_own_input(&st, "to change settings") {
+    let held_back = req.changes.only_hold_back();
+    let result = if !held_back && refused_after_own_input(&st, "to change settings") {
         Err(req.changes.refuse(&Refusal::OwnInput))
     } else {
         st.console.settings.change(req.changes)

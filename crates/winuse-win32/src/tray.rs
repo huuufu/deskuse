@@ -16,8 +16,9 @@ use crate::overlay::{icon_pixels, Sign};
 pub struct TrayCallbacks {
     pub local_ui_url: String,
     pub local_mcp_fallback_url: String,
-    /// The person lets the AI only look, or act again. Kept for the next start.
-    pub set_look_only: Arc<dyn Fn(bool) + Send + Sync>,
+    /// The person lets the AI only look, or act again. It is in force afterwards; an error says
+    /// to them why it is not kept for the next start.
+    pub set_look_only: Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>,
     pub on_exit: Arc<dyn Fn() + Send + Sync>,
 }
 
@@ -103,18 +104,18 @@ mod win_impl {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::Shell::{
-        Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-        NOTIFYICONDATAW,
+        Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_WARNING, NIM_ADD,
+        NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-        DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
-        GetSystemMetrics, KillTimer, LoadIconW, PostQuitMessage, RegisterClassW,
-        RegisterWindowMessageW, SetForegroundWindow, SetMenuDefaultItem, SetTimer, TrackPopupMenu,
-        TranslateMessage, HICON, HMENU, ICONINFO, IDI_APPLICATION, MENU_ITEM_FLAGS, MF_CHECKED,
-        MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, SM_CXSMICON, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
-        TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_LBUTTONDBLCLK, WM_RBUTTONUP,
-        WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+        AppendMenuW, ChangeWindowMessageFilterEx, CreateIconIndirect, CreatePopupMenu,
+        CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW,
+        GetCursorPos, GetMessageW, GetSystemMetrics, KillTimer, LoadIconW, PostQuitMessage,
+        RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetMenuDefaultItem, SetTimer,
+        TrackPopupMenu, TranslateMessage, HICON, HMENU, ICONINFO, IDI_APPLICATION, MENU_ITEM_FLAGS,
+        MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, MSGFLT_ALLOW, SM_CXSMICON,
+        TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
+        WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
     };
 
     const WM_TRAYICON: u32 = WM_APP + 101;
@@ -150,10 +151,30 @@ mod win_impl {
         OsStr::new(s).encode_wide().chain(Some(0)).collect()
     }
 
-    fn write_tip(dst: &mut [u16; 128], text: &str) {
+    /// Put a text into a field of a structure, as much of it as there is room for.
+    fn write_text(dst: &mut [u16], text: &str) {
         dst.fill(0);
-        for (i, ch) in text.encode_utf16().take(127).enumerate() {
-            dst[i] = ch;
+        let room = dst.len() - 1;
+        for (to, unit) in dst[..room].iter_mut().zip(text.encode_utf16()) {
+            *to = unit;
+        }
+    }
+
+    /// Say something in a notification that comes from the icon.
+    fn notify(hwnd: HWND, text: &str) {
+        let mut nid = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: hwnd,
+            uID: TRAY_UID,
+            uFlags: NIF_INFO,
+            dwInfoFlags: NIIF_WARNING,
+            ..Default::default()
+        };
+        write_text(&mut nid.szInfoTitle, "DeskUse");
+        write_text(&mut nid.szInfo, text);
+        // SAFETY: a structure that is complete.
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
         }
     }
 
@@ -339,16 +360,21 @@ mod win_impl {
         );
         let _ = DestroyMenu(menu);
         if selected.0 > 0 {
-            handle_command(selected.0 as usize);
+            handle_command(hwnd, selected.0 as usize);
         }
     }
 
     /// The tray actions that hand out access or give the AI more room: opening a signed-in
-    /// console, resuming, and letting it act again after it could only look. They are refused while a click or key press may be the server's own (see
-    /// `RuntimeState::own_input_just_sent`). Everything that stops or pauses the AI, and
-    /// opening the menu itself, is never refused.
-    fn command_needs_a_person(cmd_id: usize) -> bool {
-        matches!(cmd_id, CMD_OPEN_UI | CMD_RESUME | CMD_LOOK_ONLY)
+    /// console, resuming, and letting it act again after it could only look. They are refused
+    /// while a click or key press may be the server's own (see
+    /// `RuntimeState::own_input_just_sent`). Everything that holds the AI back, and opening the
+    /// menu itself, is never refused.
+    fn command_needs_a_person(runtime: &RuntimeState, cmd_id: usize) -> bool {
+        match cmd_id {
+            CMD_OPEN_UI | CMD_RESUME => true,
+            CMD_LOOK_ONLY => runtime.is_look_only(),
+            _ => false,
+        }
     }
 
     fn refused_after_own_input(runtime: &RuntimeState, what: &str) -> bool {
@@ -361,12 +387,12 @@ mod win_impl {
         refused
     }
 
-    fn handle_command(cmd_id: usize) {
+    fn handle_command(hwnd: HWND, cmd_id: usize) {
         let guard = tray_ctx_slot().lock();
         let Some(ctx) = guard.as_ref() else {
             return;
         };
-        if command_needs_a_person(cmd_id)
+        if command_needs_a_person(&ctx.runtime, cmd_id)
             && refused_after_own_input(
                 &ctx.runtime,
                 "a tray menu command (open console / resume / look only)",
@@ -416,7 +442,9 @@ mod win_impl {
                 let next = !ctx.runtime.is_look_only();
                 let set = Arc::clone(&ctx.callbacks.set_look_only);
                 drop(guard);
-                set(next);
+                if let Err(why) = set(next) {
+                    notify(hwnd, &why);
+                }
             }
             CMD_TOGGLE_AUTOSTART => {
                 let next = !is_autostart_enabled();
@@ -496,13 +524,15 @@ mod win_impl {
                 ..Default::default()
             };
             let mut tip = format_tooltip(&runtime);
-            write_tip(&mut nid.szTip, &tip);
+            write_text(&mut nid.szTip, &tip);
             let mut added = Shell_NotifyIconW(NIM_ADD, &nid).as_bool();
             // The taskbar says so when it is there again after a crash of the Explorer, or for
             // the first time after sign-in. Every icon has to be put there again then.
             let new_taskbar = to_wide("TaskbarCreated");
             let new_taskbar = RegisterWindowMessageW(PCWSTR(new_taskbar.as_ptr()));
             NEW_TASKBAR.store(new_taskbar, Ordering::Release);
+            // The Explorer has no administrator rights; this server may have them.
+            let _ = ChangeWindowMessageFilterEx(hwnd, new_taskbar, MSGFLT_ALLOW, None);
 
             let _ = SetTimer(hwnd, TIMER_SYNC, SYNC_MS, None);
 
@@ -524,7 +554,7 @@ mod win_impl {
                         sign = now;
                     }
                     if text != tip {
-                        write_tip(&mut nid.szTip, &text);
+                        write_text(&mut nid.szTip, &text);
                         let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
                         tip = text;
                     }
@@ -634,9 +664,14 @@ mod win_impl {
         /// the registry.
         #[test]
         fn only_console_and_resume_are_refused_after_the_servers_own_input() {
-            for gated in [CMD_OPEN_UI, CMD_RESUME, CMD_LOOK_ONLY] {
-                assert!(command_needs_a_person(gated));
+            let rt = RuntimeState::new(IsolationMode::Host);
+            for gated in [CMD_OPEN_UI, CMD_RESUME] {
+                assert!(command_needs_a_person(&rt, gated));
             }
+            // To hold the AI back is always possible, to let it act again is not.
+            assert!(!command_needs_a_person(&rt, CMD_LOOK_ONLY));
+            rt.set_look_only(true);
+            assert!(command_needs_a_person(&rt, CMD_LOOK_ONLY));
             for free in [
                 CMD_ESTOP,
                 CMD_TAKEOVER,
@@ -646,10 +681,9 @@ mod win_impl {
                 CMD_TOGGLE_AUTOSTART,
                 0,
             ] {
-                assert!(!command_needs_a_person(free), "{free}");
+                assert!(!command_needs_a_person(&rt, free), "{free}");
             }
 
-            let rt = RuntimeState::new(IsolationMode::Host);
             assert!(!refused_after_own_input(&rt, "test"), "no input was sent");
             let call = rt.enter_own_input();
             assert!(

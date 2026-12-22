@@ -842,9 +842,10 @@ mod tests {
     #[test]
     fn hotkey_sentences_are_wrapping_blocks_not_flex_rows() {
         let page = console_page(Locale::EN);
-        for (id, key) in [
-            ("hotkeyFailed", "web.control.hotkey_failed"),
-            ("hotkeyOff", "web.control.hotkey_off"),
+        // There are two reasons for the first one, so a script fills it.
+        for (id, sentence) in [
+            ("hotkeyFailed", "id=\"hotkeyFailedText\""),
+            ("hotkeyOff", "data-i18n=\"web.control.hotkey_off\""),
         ] {
             let at = page
                 .find(&format!("<div id=\"{id}\""))
@@ -857,7 +858,7 @@ mod tests {
             assert!(tag.ends_with(" hidden"), "#{id} starts hidden: {tag}");
             let notice = &page[at..at + page[at..].find("</div>").unwrap()];
             assert!(
-                notice.contains(&format!("<p class=\"notice-text\" data-i18n=\"{key}\">")),
+                notice.contains(&format!("<p class=\"notice-text\" {sentence}>")),
                 "#{id} must keep its sentence in a .notice-text: {notice}"
             );
         }
@@ -1074,7 +1075,9 @@ mod tests {
     fn the_list_of_keys_names_only_keys_that_work() {
         let palette = console_js("palette.js");
         let open = function_of(palette, "openKeys");
-        assert!(open.contains("d.guards_enabled === true && d.hotkey_registered === true"));
+        let works = "d.guards_enabled === true && \
+            (d.hotkey_registered === true || d.hotkey_at_work === true)";
+        assert!(open.contains(works));
         assert!(open.contains("(!k.single || singleKeys()) && (!k.stop || stop)"));
         for script in CONSOLE_JS.iter().map(|(_, script)| script) {
             assert!(script.matches("$('keysDlg').showModal()").count() <= 1);

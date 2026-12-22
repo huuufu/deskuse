@@ -71,6 +71,7 @@
   "web.control.heading": "現在の制御状態",
   "web.control.hotkey": "で停止",
   "web.control.hotkey_failed": "緊急停止のショートカット Ctrl+Alt+F12 は現在使えません。設定でオフになっているか、別のプログラムが使用しています。「停止」ボタンを使ってください。",
+  "web.control.hotkey_at_work": "Ctrl+Alt+F12 は別のプログラムが使っています。ここでは AI の作業中だけ停止できます。「停止」ボタンはいつでも使えます。",
   "web.control.hotkey_off": "DeskUse は --no-guards 付きで起動しています。緊急停止のショートカットはなく、マウスやキーボードを使っても AI は一時停止しません。上のボタンを使ってください。",
   "web.control.reason": "一時停止の理由：{reason}",
   "web.control.note": "「一時停止」と「停止」を使うと、再開するまで AI の操作はすべて拒否され、AI が起動したコマンドとプログラムも終了します。",
@@ -503,6 +504,7 @@
   "web.diag.c_hotkey": "緊急停止のショートカット",
   "web.diag.hotkey_on": "Ctrl+Alt+F12 はどのウィンドウでも使えます。",
   "web.diag.hotkey_failed": "使えません。オフになっているか、別のプログラムが Ctrl+Alt+F12 を使用しています。",
+  "web.diag.hotkey_at_work": "Ctrl+Alt+F12 は別のプログラムが使っています。ここでは AI の作業中だけ停止できます。",
   "web.diag.guards_off": "オフです。DeskUse は --no-guards 付きで起動しています。",
   "web.diag.c_yield": "あなたのマウスとキーボード",
   "web.diag.yield_on": "使うと AI が一時停止します。",
@@ -672,6 +674,7 @@
   "settings.err.not_a_site": "「{entry}」はサイト名ではありません。example.com、*.example.com、*word* の形で入力してください。",
   "settings.err.own_input": "保存していません。DeskUse 自身がマウスまたはキーボードを使っていたところでした。もう一度お試しください。",
   "settings.err.file": "設定ファイルを読み書きできませんでした: {why}",
+  "settings.err.not_kept": "今は有効ですが、保存できなかったため、DeskUse を起動し直すと元に戻ります：{why}",
 
   "tray.state.ready": "待機中",
   "tray.state.look_only": "待機中（AI は見るだけ）",

@@ -17,7 +17,7 @@ use uuid::Uuid;
 use winuse_common::{
     ActionLogEntry, AppConfig, ApprovalDecisionKind, CaptureTimingMs, ControlGuardConfig,
     EngineState, IsolationMode, LiveAction, LiveCue, ObservationResult, PolicyAction, Rect,
-    RiskLevel, RuntimeEvent, RuntimeState, UtcTimestamp,
+    RiskLevel, RuntimeEvent, RuntimeState, UtcTimestamp, Word,
 };
 use winuse_isolation::IsolationManager;
 use winuse_security::{ApprovalBroker, OAuthServer, PolicyEngine};
@@ -899,6 +899,92 @@ async fn a_change_is_written_and_applied_at_once_where_that_is_possible() {
     let back = rig.change(json!({ "capture.jpeg_quality": 78 })).await;
     assert_eq!(back["applied"], json!(["capture.jpeg_quality"]));
     assert_eq!(applied.lock().len(), 1, "the guards had no part in it");
+}
+
+/// The person ticked "Look, but do not touch" while a comma was missing in config.json, and the
+/// AI went on clicking without a word.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_ai_can_be_held_back_whatever_becomes_of_the_file() {
+    const LOOK_ONLY: &str = "control_guard.look_only";
+    let told: Arc<Mutex<Vec<Word>>> = Arc::default();
+    let telling = Arc::clone(&told);
+    let rig = Rig::start_with(
+        |_| {},
+        |settings, runtime| {
+            let runtime = Arc::clone(runtime);
+            settings
+                .applied_with(move |guards| runtime.set_look_only(guards.look_only))
+                .telling(move |word| telling.lock().push(word))
+        },
+    )
+    .await;
+    let path = rig.dir.join("config.json");
+    let good = std::fs::read(&path).unwrap();
+    std::fs::write(&path, "{ \"capture\": ").unwrap();
+    // And while the AI is clicking.
+    let click = rig.runtime.enter_own_input();
+    let answer = rig.change(json!({ LOOK_ONLY: true })).await;
+    let why = answer["errors"][LOOK_ONLY].as_str().unwrap();
+    assert!(why.contains("could not be saved"), "{why}");
+    assert!(rig.runtime.is_look_only());
+    assert_eq!(rig.setting(LOOK_ONLY).await["value"], true, "what is true");
+    assert_eq!(told.lock().split_off(0), [Word::Settings, Word::LookOnly]);
+
+    // To let it act again takes a person.
+    let answer = rig.change(json!({ LOOK_ONLY: false })).await;
+    assert_eq!(answer["ok"], false);
+    assert!(rig.runtime.is_look_only());
+    drop(click);
+    tokio::time::sleep(Duration::from_millis(3)).await;
+    rig.runtime.record_human_input_timestamp();
+    std::fs::write(&path, good).unwrap();
+    let answer = rig.change(json!({ LOOK_ONLY: false })).await;
+    assert_eq!(answer["applied"], json!([LOOK_ONLY]));
+    assert!(!rig.runtime.is_look_only());
+    assert_eq!(told.lock().split_off(0), [Word::Settings]);
+}
+
+/// What the person changes in one console holds for the servers of all apps on this desktop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_follows_what_another_one_has_written() {
+    let applied: Arc<Mutex<Vec<ControlGuardConfig>>> = Arc::default();
+    let seen = Arc::clone(&applied);
+    let rig = Rig::start_with(
+        |_| {},
+        |settings, _| settings.applied_with(move |guards| seen.lock().push(guards.clone())),
+    )
+    .await;
+    let settings = rig.st.console.settings();
+    settings.heard(Word::Settings);
+    assert!(applied.lock().is_empty(), "nothing is new");
+
+    let write = |look_only: bool| {
+        let mut file = rig.file();
+        file["control_guard"]["look_only"] = json!(look_only);
+        file["control_guard"]["overlay"]["motion"] = json!("reduced");
+        file["capture"]["jpeg_quality"] = json!(60);
+        std::fs::write(rig.dir.join("config.json"), file.to_string()).unwrap();
+    };
+    write(true);
+    settings.heard(Word::Settings);
+    {
+        let applied = applied.lock();
+        assert_eq!(applied.len(), 1);
+        assert!(applied[0].look_only);
+        assert_eq!(applied[0].overlay.motion, "reduced");
+    }
+    let quality = rig.setting("capture.jpeg_quality").await;
+    assert_eq!(quality["restart_pending"], true, "this one has to wait");
+
+    // Held back by a word alone, because the file could not be written there.
+    write(false);
+    settings.heard(Word::Settings);
+    settings.heard(Word::LookOnly);
+    let look_only = || applied.lock().last().unwrap().look_only;
+    assert!(look_only());
+    assert_eq!(rig.setting("control_guard.look_only").await["value"], true);
+    settings.heard(Word::Settings);
+    assert!(!look_only());
 }
 
 /// An option of the command line is meant for one run. The running configuration holds it, so

@@ -2,6 +2,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(windows)]
+use winuse_common::StopKeys;
 use winuse_common::{spawn_vital, ControlGuardConfig, EngineState, RuntimeState};
 
 #[cfg(windows)]
@@ -9,9 +11,10 @@ use {
     crate::input::{
         aimed_by_this_server, from_a_server, release_all_modifiers, release_held_input,
     },
-    crate::neighbours::{tell_the_neighbours, Letterbox},
+    crate::neighbours::Street,
     crate::overlay::start_live_overlay,
     crate::rights::window_out_of_reach,
+    crate::stop_keys::{self, KeyHolder},
     crate::takeover::{Act, Aim, Echoes, HandOnMouse, Lost},
     parking_lot::Mutex,
     std::cell::RefCell,
@@ -22,28 +25,19 @@ use {
     windows::Win32::System::SystemInformation::GetTickCount,
     windows::Win32::System::Threading::GetCurrentThreadId,
     windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, GetLastInputInfo, RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS,
-        LASTINPUTINFO, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, VIRTUAL_KEY, VK_CANCEL, VK_CONTROL,
+        GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VIRTUAL_KEY, VK_CANCEL, VK_CONTROL,
         VK_F12, VK_MENU, VK_PAUSE,
     },
     windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, KillTimer,
-        PeekMessageW, PostThreadMessageW, SetTimer, SetWindowsHookExW, TranslateMessage,
-        UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE,
-        SM_REMOTESESSION, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_HOTKEY, WM_KEYDOWN,
-        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
-        WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_TIMER,
-        WM_XBUTTONDOWN,
+        CallNextHookEx, DispatchMessageW, GetCursorPos, GetSystemMetrics, KillTimer, PeekMessageW,
+        PostThreadMessageW, SetTimer, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
+        HHOOK, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, SM_REMOTESESSION, WH_KEYBOARD_LL,
+        WH_MOUSE_LL, WM_APP, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+        WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN,
+        WM_RBUTTONUP, WM_SYSKEYDOWN, WM_TIMER, WM_XBUTTONDOWN,
     },
 };
 
-#[cfg(windows)]
-const HOTKEY_ID_F12: i32 = 0x5701;
-#[cfg(windows)]
-const HOTKEY_ID_PAUSE: i32 = 0x5702;
-/// With Ctrl, the Pause key is another key for Windows: Break.
-#[cfg(windows)]
-const HOTKEY_ID_BREAK: i32 = 0x5703;
 #[cfg(windows)]
 const LLMHF_INJECTED: u32 = 0x0000_0001;
 #[cfg(windows)]
@@ -90,12 +84,12 @@ impl DesktopGuardHandle {
         // The status API and the banner read this; the hotkey result follows from the thread.
         runtime.mark_guards_enabled();
         #[cfg(not(windows))]
-        runtime.report_emergency_hotkeys(false, false);
+        runtime.install_stop_keys(Default::default);
 
         #[cfg(windows)]
         {
             let _ = HOOK_RUNTIME.set(Arc::clone(&runtime));
-            runtime.install_neighbours(tell_the_neighbours);
+            runtime.install_neighbours(Street::of_this_desktop());
             STOP_KEYS.store(cfg.enable_global_hotkey, Ordering::Release);
             let stop_flag = Arc::clone(&handle.stop_flag);
             let thread_id = Arc::clone(&handle.thread_id);
@@ -342,22 +336,18 @@ fn run_win32_guard_loop(
         // Makes the message queue, so that nothing that is posted from now on gets lost.
         let _ = PeekMessageW(&mut msg, HWND::default(), WM_APP, WM_APP, PM_NOREMOVE);
         thread_id.store(GetCurrentThreadId(), Ordering::Release);
-        let _letterbox = Letterbox::open(runtime);
-        if cfg.enable_global_hotkey {
-            let mods = HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_ALT.0 | MOD_NOREPEAT.0);
-            let register = |id: i32, key: VIRTUAL_KEY| {
-                RegisterHotKey(HWND::default(), id, mods, u32::from(key.0)).is_ok()
-            };
-            let f12 = register(HOTKEY_ID_F12, VK_F12);
-            let pause = register(HOTKEY_ID_PAUSE, VK_PAUSE) | register(HOTKEY_ID_BREAK, VK_CANCEL);
-            tracing::info!("Global emergency stop hotkeys registered: F12={f12}, Pause={pause}");
-            // A hotkey belongs to one program. Where another one has it, most often another
-            // server of this kind, the hooks see the keys as long as the AI works.
-            let seen = cfg.enable_human_yield;
-            runtime.report_emergency_hotkeys(f12 || seen, pause || seen);
-        } else {
-            runtime.report_emergency_hotkeys(false, false);
-        }
+        let _letterbox = Street::of_this_desktop().move_in(runtime);
+        let mut keys = KeyHolder::new(cfg.enable_global_hotkey);
+        // The hooks look for the keys, too, whoever has them.
+        let seen_at_work = cfg.enable_global_hotkey && cfg.enable_human_yield;
+        runtime.install_stop_keys(move || {
+            let (f12, pause) = stop_keys::work_now();
+            StopKeys {
+                f12,
+                pause,
+                seen_at_work,
+            }
+        });
 
         // The hooks see every mouse movement of the whole PC and pass it on. They are there
         // only while the AI works.
@@ -369,13 +359,11 @@ fn run_win32_guard_loop(
             Duration::from_millis(u64::from(last))
         };
         while !stop_flag.load(Ordering::Acquire) {
-            if GetMessageW(&mut msg, HWND::default(), 0, 0).0 <= 0 {
+            if !keys.next_message(&mut msg) {
                 break;
             }
             let id = msg.wParam.0;
-            let hotkey = msg.message == WM_HOTKEY
-                && [HOTKEY_ID_F12, HOTKEY_ID_PAUSE, HOTKEY_ID_BREAK].contains(&(id as i32));
-            if hotkey || msg.message == STOP_KEYS_PRESSED {
+            if KeyHolder::were_pressed(&msg) || msg.message == STOP_KEYS_PRESSED {
                 tracing::warn!("HARDWARE EMERGENCY STOP TRIGGERED");
                 release_held_input();
                 release_all_modifiers();
@@ -415,9 +403,6 @@ fn run_win32_guard_loop(
         }
 
         drop(hooks);
-        for id in [HOTKEY_ID_F12, HOTKEY_ID_PAUSE, HOTKEY_ID_BREAK] {
-            let _ = UnregisterHotKey(HWND::default(), id);
-        }
     }
 }
 

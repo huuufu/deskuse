@@ -71,6 +71,7 @@
   "web.control.heading": "当前控制状态",
   "web.control.hotkey": "停止",
   "web.control.hotkey_failed": "紧急停止热键 Ctrl+Alt+F12 目前不起作用：它在设置里被关闭了，或者已被其他程序占用。请使用“停止”按钮。",
+  "web.control.hotkey_at_work": "另一个程序占用了 Ctrl+Alt+F12，在这里它只在 AI 工作时能停止 AI。“停止”按钮随时有效。",
   "web.control.hotkey_off": "DeskUse 启动时加了 --no-guards：没有紧急停止热键，你动鼠标或键盘也不会让 AI 暂停。请使用上方的按钮。",
   "web.control.reason": "暂停原因：{reason}",
   "web.control.note": "“暂停”和“停止”会拒绝 AI 的所有操作，直到你恢复为止，并结束它启动的命令和程序。",
@@ -503,6 +504,7 @@
   "web.diag.c_hotkey": "紧急停止热键",
   "web.diag.hotkey_on": "Ctrl+Alt+F12 在任何窗口都有效。",
   "web.diag.hotkey_failed": "没有生效。它被关闭了，或者 Ctrl+Alt+F12 已被其他程序占用。",
+  "web.diag.hotkey_at_work": "另一个程序占用了 Ctrl+Alt+F12，在这里它只在 AI 工作时能停止 AI。",
   "web.diag.guards_off": "已关闭。DeskUse 启动时加了 --no-guards。",
   "web.diag.c_yield": "你的鼠标和键盘",
   "web.diag.yield_on": "一用它们，AI 就会暂停。",
@@ -672,6 +674,7 @@
   "settings.err.not_a_site": "“{entry}”不是网站名。请写成 example.com、*.example.com 或 *word*。",
   "settings.err.own_input": "没有保存：当时 DeskUse 自己正在使用鼠标或键盘。请再试一次。",
   "settings.err.file": "无法读取或写入设置文件：{why}",
+  "settings.err.not_kept": "现在已生效，但没能保存，重新启动 DeskUse 后会失效：{why}",
 
   "tray.state.ready": "就绪",
   "tray.state.look_only": "就绪，AI 只能看",

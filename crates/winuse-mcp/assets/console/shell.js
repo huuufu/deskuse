@@ -216,6 +216,7 @@ function renderNotices() {
   // hotkey_registered is null until the guards have asked Windows; nothing is shown then.
   const guardsOn = d.guards_enabled === true;
   show($('hotkeyOn'), guardsOn && d.hotkey_registered === true);
+  setText($('hotkeyFailedText'), t(d.hotkey_at_work ? 'web.control.hotkey_at_work' : 'web.control.hotkey_failed'));
   show($('hotkeyFailed'), guardsOn && d.hotkey_registered === false && !dismissed.has('hotkeyFailed'));
   show($('hotkeyOff'), d.guards_enabled === false && !dismissed.has('hotkeyOff'));
   const tunnel = (d.runtime && d.runtime.tunnel) || {};

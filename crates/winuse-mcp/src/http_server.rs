@@ -1480,8 +1480,8 @@ pub(crate) fn local_status(st: &HttpAppState) -> Value {
         .map(|u| format!("{}/mcp", u.trim_end_matches('/')))
         .unwrap_or_else(|| format!("http://{}:{}/mcp", st.cfg.server.host, st.cfg.server.port));
     // Read-only: what the desktop guards reported. The console names the emergency-stop
-    // hotkey only when it is registered (`hotkey_registered` is null until the guard
-    // thread has asked Windows).
+    // hotkey only when it works (`hotkey_registered` is null until the guard thread has asked
+    // Windows). When another program has it, the keys still stop an AI that is at work.
     let guards = st.runtime.guard_status();
     let resumes = st.runtime.resumes_in();
     let seen = st.runtime.recent_observations();
@@ -1506,6 +1506,9 @@ pub(crate) fn local_status(st: &HttpAppState) -> Value {
         "look_only": st.runtime.is_look_only(),
         "guards_enabled": guards.guards_enabled,
         "hotkey_registered": guards.hotkey_registered,
+        "hotkey_at_work": guards.hotkey_at_work,
+        // What the AI needs the person to do, while they are in control because of it.
+        "asked_for": st.runtime.asked_for(),
         // While the person's input has paused the AI: the time until it goes on by itself,
         // and the whole wait.
         "resumes_in_ms": resumes.map(|(left, _)| left.as_millis() as u64),
@@ -2460,9 +2463,16 @@ mod tests {
         let pending = fetch_status().await;
         assert_eq!(pending["guards_enabled"], true);
         assert!(pending["hotkey_registered"].is_null());
-        runtime.report_emergency_hotkeys(false, true);
-        assert_eq!(fetch_status().await["hotkey_registered"], false);
-        runtime.report_emergency_hotkeys(true, true);
+        let keys = Arc::new(parking_lot::Mutex::new(winuse_common::StopKeys {
+            seen_at_work: true,
+            ..Default::default()
+        }));
+        let now = Arc::clone(&keys);
+        runtime.install_stop_keys(move || *now.lock());
+        let status = fetch_status().await;
+        assert_eq!(status["hotkey_registered"], false);
+        assert_eq!(status["hotkey_at_work"], true);
+        keys.lock().f12 = true;
         assert_eq!(fetch_status().await["hotkey_registered"], true);
 
         let as_res = app

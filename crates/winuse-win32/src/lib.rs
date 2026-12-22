@@ -24,6 +24,8 @@ pub mod rights;
 pub mod settle;
 pub mod single_instance;
 pub mod som;
+#[cfg(windows)]
+mod stop_keys;
 pub mod system;
 mod takeover;
 pub mod tray;
