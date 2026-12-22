@@ -57,6 +57,8 @@ struct Place {
     called: Option<String>,
     /// The step has got as far as its window.
     reached: bool,
+    /// The step changes nothing, and takes no window to the front.
+    only_looks: bool,
 }
 
 tokio::task_local! {
@@ -71,8 +73,14 @@ fn note(place: Place) {
 
 /// A tool is going to be used with these arguments.
 pub(super) fn note_step(tool: &str, args: &Value, behind: bool) {
-    let place = Place::named_in(args, behind);
-    let shows = match tool.strip_prefix("desktop_").unwrap_or(tool) {
+    let mut place = Place::named_in(args, behind);
+    let action = tool.strip_prefix("desktop_").unwrap_or(tool);
+    place.only_looks = match action {
+        "find" | "read" | "zoom" | "point" | "wait" => true,
+        "observe" => place.called.is_none(),
+        _ => false,
+    };
+    let shows = match action {
         // Without a window of its own it waits for what the step before it has done.
         "wait" => place.hwnd.is_some() || place.called.is_some(),
         "list_windows" => false,
@@ -85,11 +93,12 @@ pub(super) fn note_step(tool: &str, args: &Value, behind: bool) {
 
 /// The action works with this window.
 pub(super) fn note_place(behind: bool, hwnd: isize) {
+    let step = NOTED.try_with(|noted| noted.borrow_mut().take());
     note(Place {
         behind,
         hwnd: Some(hwnd),
-        called: None,
         reached: true,
+        ..step.ok().flatten().unwrap_or_default()
     });
 }
 
@@ -99,7 +108,7 @@ impl Place {
             behind,
             hwnd: arg_hwnd(args),
             called: text_arg(args, "target_window").map(str::to_string),
-            reached: false,
+            ..Self::default()
         }
     }
 
@@ -108,6 +117,11 @@ impl Place {
         match step {
             // Nothing is to be seen of it: there is no such window, or the person was typing.
             Some(step) if !worked && !step.reached => self,
+            // To look at a window does not bring it out from behind the others.
+            Some(step) if step.only_looks => Self {
+                behind: step.behind || self.behind,
+                ..step
+            },
             step => step.unwrap_or(self),
         }
     }
@@ -116,7 +130,7 @@ impl Place {
     fn put_into(&self, args: &Value) -> Value {
         let mut args = args.clone();
         args["background"] = json!(self.behind);
-        if let (None, Some(called)) = (self.hwnd, &self.called) {
+        if let Some(called) = &self.called {
             args["target_window"] = json!(called);
         }
         args
@@ -611,8 +625,8 @@ mod tests {
         let of = |behind: bool, hwnd: isize| Place {
             behind,
             hwnd: Some(hwnd),
-            called: None,
             reached: true,
+            ..Place::default()
         };
         // In the background there, whatever the batch says.
         let found = noted(&|| note_place(true, 7));
@@ -628,8 +642,11 @@ mod tests {
             note_place(false, 7);
         });
         let place = start().then(fell_back, true);
-        assert_eq!(place, of(false, 7));
-        assert_eq!(place.put_into(&batch)["background"], false);
+        assert_eq!((place.behind, place.hwnd), (false, Some(7)));
+        let args = place.put_into(&json!({}));
+        assert_eq!(args["background"], false);
+        // In case the step has closed it, and another one of this name has come.
+        assert_eq!(args["target_window"], "Ledger");
         // These show nothing themselves: the action before them counts.
         let nothing = noted(&|| {
             note_step("desktop_wait", &json!({"ms": 300}), false);
@@ -643,6 +660,30 @@ mod tests {
         let looked = noted(&|| note_step("desktop_wait", &wait, true));
         let args = start().then(looked.clone(), true).put_into(&batch);
         assert_eq!(args["target_window"], "Notes");
+        // To look at a window does not bring it to the front. The step need not say so.
+        for (tool, looks) in [
+            (
+                "desktop_find",
+                json!({"find": "Saved", "target_window": "Ledger"}),
+            ),
+            ("desktop_read", json!({"hwnd": 8})),
+            (
+                "desktop_wait",
+                json!({"find": "Saved", "target_window": "Ledger"}),
+            ),
+            ("desktop_observe", json!({"hwnd": 8})),
+        ] {
+            let looked = noted(&|| {
+                note_step(tool, &looks, false);
+                note_place(false, 8);
+            });
+            let place = of(true, 7).then(looked.clone(), true);
+            assert_eq!((place.behind, place.hwnd), (true, Some(8)), "{tool}");
+            assert!(!of(false, 7).then(looked, true).behind, "{tool}");
+        }
+        let comes = json!({"target_window": "Ledger"});
+        let comes = noted(&|| note_step("desktop_observe", &comes, false));
+        assert!(!of(true, 7).then(comes, true).behind);
         // When it was not found, there is nothing to show of it. Nor of a step that was to use
         // the keyboard while the person did.
         assert_eq!(of(true, 7).then(looked, false), of(true, 7));

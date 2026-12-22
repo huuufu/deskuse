@@ -986,6 +986,12 @@ async fn quietly_a_batch_shows_the_window_its_last_step_worked_in() {
     };
     shown(json!({"steps": [says_so]})).await;
     shown(json!({"steps": [says_so, wait]})).await;
+    // A step that only looks need not say that it stays behind.
+    let read = json!({"action": "read", "find": "Save", "exact": true, "target_window": title});
+    let comes = json!({"action": "wait", "find": "Save", "target_window": title});
+    for looks in [&look, &read, &comes] {
+        shown(json!({"steps": [says_so, looks]})).await;
+    }
     shown(all_behind(json!([click(json!({}))]))).await;
     shown(all_behind(json!([click(json!({})), look]))).await;
     tools.runtime.set_prefers_background(true);

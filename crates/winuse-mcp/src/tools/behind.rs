@@ -632,8 +632,20 @@ impl ToolRegistry {
                 .flatten()
                 .map(|w| w.hwnd),
         };
-        let window = hwnd.map(get_root_window_hwnd).and_then(get_window_info);
+        let mut window = hwnd.map(get_root_window_hwnd).and_then(get_window_info);
         payload["background"] = json!(true);
+        let named = args
+            .get("target_window")
+            .is_some_and(|name| !name.is_null());
+        if window.is_none() && hwnd.is_some() && named {
+            // "Sign in" closes the small window, and the real one of the program opens.
+            window = self.window_of_call(args).await.ok().flatten();
+            if window.is_some() {
+                payload["note"] = json!(
+                    "The window that this was done in has closed. This is another one that fits 'target_window'."
+                );
+            }
+        }
         match &window {
             Some(window) => {
                 payload["window"] = json!({
