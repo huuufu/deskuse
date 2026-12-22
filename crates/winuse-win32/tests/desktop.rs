@@ -27,7 +27,8 @@ use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use winuse_common::{
-    ControlGuardConfig, IsolationMode, LiveAction, LiveCue, PointerButton, Rect, RuntimeState,
+    ControlGuardConfig, ControlSessionGuard, IsolationMode, LiveAction, LiveCue, PointerButton,
+    Rect, RuntimeState,
 };
 use winuse_win32::overlay::{covered_rects, start_live_overlay, step_aside};
 use winuse_win32::{
@@ -243,6 +244,14 @@ fn pause(ms: u64) {
     std::thread::sleep(Duration::from_millis(ms));
 }
 
+/// The AI controls the desktop as long as this lives. The guards listen only then, and leave out
+/// old positions of the pointer that a Remote Desktop client repeats.
+fn control(runtime: &Arc<RuntimeState>) -> ControlSessionGuard {
+    let session = runtime.enter_control_session().unwrap();
+    assert!(until(|| runtime.guards_are_awake()), "the guards listen");
+    session
+}
+
 /// Wait until `ready` or two seconds have passed.
 fn until(mut ready: impl FnMut() -> bool) -> bool {
     let end = Instant::now() + Duration::from_secs(2);
@@ -282,6 +291,7 @@ fn clicks_drags_and_the_wheel_arrive_on_the_exact_pixel() {
     let (_turn, runtime) = desktop();
     let _home = Home(mouse());
     let window = Window::open();
+    let _session = control(runtime);
 
     let mut points = vec![
         (PLACE.left, PLACE.top),
@@ -364,6 +374,7 @@ fn text_and_keys_arrive_complete_and_with_scan_codes() {
     let (_turn, runtime) = desktop();
     let _home = Home(mouse());
     let window = Window::open();
+    let _session = control(runtime);
     send_mouse_click(runtime, 600, 400, ONCE).unwrap();
     assert!(focus_window(window.hwnd), "needs the focus");
     pause(60);
@@ -406,6 +417,7 @@ fn keys_and_buttons_can_be_held_and_always_come_up_again() {
     let (_turn, runtime) = desktop();
     let _home = Home(mouse());
     let window = Window::open();
+    let _session = control(runtime);
     send_mouse_click(runtime, 600, 400, ONCE).unwrap();
     assert!(focus_window(window.hwnd), "needs the focus");
     pause(60);
