@@ -46,10 +46,10 @@ sidebar:
 
 | 参数 | 位置 | 作用 |
 | --- | --- | --- |
-| `--full-tools` | `--stdio` 之后 | 列出 35 个工具（`deskuse` 加上 34 个细分工具），而不是只有 `deskuse`。见[工具参考](../reference/tools.md) |
+| `--full-tools` | `--stdio` 之后 | 列出 41 个工具（`deskuse` 加上 40 个细分工具），而不是只有 `deskuse`。见[工具参考](../reference/tools.md) |
 | `--config <path>` | `serve` 之前 | 使用另一个 `config.json`。除非文件里另有设置，`policy.yaml` 和其他状态文件也会放在它所在的文件夹里 |
 | `--strict-approvals` | `--stdio` 之后 | 开启审批，但在 stdio 模式下没有任何界面能显示询问：每个高风险操作都会在 60 秒后以 `APPROVAL_TIMEOUT` 失败 |
-| `--no-guards` | `--stdio` 之后 | 关闭紧急停止快捷键、你碰鼠标或键盘时的暂停，以及琥珀色边框。不建议使用 |
+| `--no-guards` | `--stdio` 之后 | 关闭紧急停止快捷键、你碰鼠标或键盘时的暂停，以及实时浮层。不建议使用 |
 
 加上 `--config` 后，参数是这样的：
 
@@ -59,7 +59,7 @@ sidebar:
 }
 ```
 
-依赖 stdio 之前，请先读 [stdio 模式的限制](./index.md#limits-of-stdio-mode)：没有控制台，没有恢复控件，也没有办法回应审批提示。完整的参数列表：[命令行参考](../reference/cli.md)。
+依赖 stdio 之前，请先读 [stdio 模式的限制](./index.md#limits-of-stdio-mode)：没有控制台，没有托盘，也没有办法回应审批提示；只能在屏幕顶部的状态条里恢复。完整的参数列表：[命令行参考](../reference/cli.md)。
 
 ## Streamable HTTP
 

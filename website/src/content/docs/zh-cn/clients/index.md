@@ -8,7 +8,7 @@ sidebar:
 
 要连接 AI 客户端，就把 DeskUse 加进客户端的 MCP 配置：同一台电脑上的客户端会通过 stdio 自己启动服务器，运行在厂商云端的客户端则通过 HTTPS 加 OAuth 访问它。
 
-MCP（Model Context Protocol）是 AI 客户端调用工具所用的协议。两种连接方式提供的工具相同：默认只有一个工具 `deskuse`；加上 `--full-tools` 则有 35 个工具（`deskuse` 加上 34 个细分工具）。
+MCP（Model Context Protocol）是 AI 客户端调用工具所用的协议。两种连接方式提供的工具相同：默认只有一个工具 `deskuse`；加上 `--full-tools` 则有 41 个工具（`deskuse` 加上 40 个细分工具）。
 
 ## 本地还是远程？
 
@@ -66,24 +66,25 @@ Windows 上要注意的几条：
 
 | 参数 | 作用 |
 | --- | --- |
-| `--full-tools` | 列出 35 个工具（`deskuse` 加上 34 个细分工具），而不是只有 `deskuse` |
+| `--full-tools` | 列出 41 个工具（`deskuse` 加上 40 个细分工具），而不是只有 `deskuse` |
 | `--strict-approvals` | 高风险操作前先询问。stdio 模式下没有任何界面能显示询问，所以请先读 [stdio 模式的限制](#limits-of-stdio-mode) |
 
 如果要使用单独的配置文件，把 `"--config", "C:\\path\\to\\config.json"` 放在 `"serve"` 之前。见[命令行参考](../reference/cli.md)。
 
 ## stdio 模式的限制
 
-在 stdio 模式下，客户端启动 `deskuse.exe serve --stdio`，通过标准输入和标准输出与它交换消息。这时服务器没有任何自己的窗口。由此带来以下后果：
+在 stdio 模式下，客户端启动 `deskuse.exe serve --stdio`，通过标准输入和标准输出与它交换消息。这时服务器没有自己的窗口，只有 AI 操作时显示的[实时浮层](../concepts/human-control.md#the-live-overlay)。由此带来以下后果：
 
 - **没有控制台，没有托盘图标。** 也没有配对码、隧道和 OAuth；stdio 用不到这些。
-- **无法恢复。** 紧急停止（<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 或 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>）之后，或者在 AI 点击、输入的过程中你动了鼠标或键盘之后，服务器会拒绝除状态查询以外的所有操作。恢复和停止的控件只在控制台和托盘里，所以要继续，只能在客户端里重启 MCP 服务器，或者重启客户端。（如果你只是在两次 AI 操作之间动了鼠标或键盘，图形界面操作只会被挡 1.5 秒，之后自动解除。）
-- **没有审批提示。** 审批默认关闭，所以高风险操作会无需确认直接执行。如果加上 `--strict-approvals`，也没有任何界面能向你显示询问：每个高风险操作都会在 60 秒后以 `APPROVAL_TIMEOUT` 失败。
-- **一次只处理一个请求。** 服务器答完当前请求，才会读取下一个请求。只要有一个调用在等待，比如一个最多等待 `timeout_ms`（默认 30 秒）的 `shell_start`，或者一个高风险操作在等一个不可能到来的审批、要等 60 秒，后面的所有请求也都得等，包括 `ping` 和状态查询。在 HTTP 模式下，请求是并行处理的，只有图形界面操作之间会互相等待。
+- **只有一个地方可以恢复。** 控制权在你手里时，屏幕顶部的状态条上有**恢复**和**停止**两个按钮。如果是你在操作进行中用了鼠标或键盘，等你空闲满 10 秒，控制权也会自动交还给 AI；紧急停止或人工接管之后，则必须按**恢复**。状态条过一段时间会消失，AI 再次尝试操作时又会出现。如果你关闭了它（`control_guard.overlay.status: false`），或者用 `--no-guards` 启动了服务器，就只能在客户端里重启 MCP 服务器。见[保持掌控](../concepts/human-control.md)。
+- **没有审批提示。** 审批默认关闭，所以高风险操作会无需确认直接执行。如果加上 `--strict-approvals`，状态条会提示有审批在等待，但没有地方可以答复：每个高风险操作都会在 60 秒后以 `APPROVAL_TIMEOUT` 失败。
+- **一次只执行一个工具调用。** 工具调用按到达的顺序逐个执行。只要有一个在等待，比如一个最多等待 `timeout_ms`（默认 30 秒）的 `shell_start`，或者一个高风险操作在等一个不可能到来的审批、要等 60 秒，后面的工具调用就都得等，包括状态查询。`ping` 之类的其他请求在此期间照常应答，客户端也可以[撤回调用](../concepts/human-control.md#taking-a-call-back)。在 HTTP 模式下，调用是并行执行的，只有桌面操作之间会互相等待。
+- **服务器随客户端一起结束。** 如果在操作进行中关闭了启动服务器的应用，这个操作也会结束。
 - **快捷键归第一个实例。** 紧急停止快捷键属于最先注册它们的那个 DeskUse 进程。如果 HTTP 服务器或另一个 stdio 实例已在运行，新进程就注册不了，按下快捷键停下的会是另一个实例。注册失败只会在服务器日志里留下一行记录。
 - **共用设置。** 不加 `--config` 时，stdio 进程读取的 `config.json` 和 `policy.yaml` 与 HTTP 服务器相同（在 `%LOCALAPPDATA%\DeskUse` 里），首次运行时会创建它们。
 - **日志输出到标准错误。** 在哪里能看到取决于客户端；各客户端页面都有说明。
 
-两种模式下的默认行为见[安全模型](../concepts/security-model.md)。停止和恢复的详细说明见[随时叫停 AI](../concepts/human-control.md)。
+两种模式下的默认行为见[安全模型](../concepts/security-model.md)。停止和恢复的详细说明见[保持掌控](../concepts/human-control.md)。
 
 ## “未测试”是什么意思
 

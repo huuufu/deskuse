@@ -1,6 +1,6 @@
 ---
 title: "参考文档"
-description: "DeskUse 参考文档：deskuse 工具与 35 个工具列表、命令行、config.json、策略文件、HTTP 端点和错误码。"
+description: "DeskUse 参考文档：deskuse 工具与 41 个工具列表、命令行、config.json、策略文件、HTTP 端点和错误码。"
 sidebar:
   label: "概览"
   order: 0
@@ -12,7 +12,7 @@ sidebar:
 
 | 页面 | 内容 |
 | --- | --- |
-| [工具](./tools.md) | 统一工具 `deskuse` 及其操作，以及 `--full-tools` 列出的 35 个工具 |
+| [工具](./tools.md) | 统一工具 `deskuse` 及其操作，以及 `--full-tools` 列出的 41 个工具 |
 | [命令行](./cli.md) | `deskuse [--config <path>] [--lang <tag>] [command]` 及所有参数 |
 | [配置](./config.md) | `config.json` 的所有键和数据目录结构 |
 | [策略](./policy.md) | `policy.yaml`、策略级别和始终拒绝的规则 |
@@ -23,7 +23,7 @@ sidebar:
 
 | 主题 | 要点 |
 | --- | --- |
-| 工具 | 默认只有一个工具 `deskuse`。`--full-tools` 列出 35 个：`deskuse`，外加 14 个桌面工具、5 个 Shell 和进程工具、5 个文件工具、6 个文档工具和 4 个浏览器工具。 |
+| 工具 | 默认只有一个工具 `deskuse`。`--full-tools` 列出 41 个：`deskuse`，外加 20 个桌面工具、5 个 Shell 和进程工具、5 个文件工具、6 个文档工具和 4 个浏览器工具。 |
 | 命令 | `serve`、`autostart`、`guest-agent`、`doctor`、`benchmark`、`build-skill`、`tools`、`config`。不带命令时等同于 `serve --open-ui`。 |
 | 配置 | `%LOCALAPPDATA%\DeskUse\config.json`，首次启动时创建。`serve` 的参数只在本次运行中覆盖其中的设置。 |
 | 策略 | 同一目录下的 `policy.yaml`。修改后无需重启即可生效。所有语言共用一份默认策略；新版本不会更新已有的文件。 |

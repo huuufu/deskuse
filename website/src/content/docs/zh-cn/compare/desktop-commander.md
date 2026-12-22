@@ -40,7 +40,7 @@ DeskUse 是一个 Computer Use（让 AI 操作电脑）服务器：它的主要�
 | 遥测 | 假名化遥测；用 `telemetryEnabled: false` 关闭。README 说明不收集文件内容、路径和命令参数。 | 在源码中没有找到它自己的遥测、崩溃报告或更新检查（2026-12-03 审计）。随附的 Tailscale 辅助程序只要运行，就会把 Tailscale 自己的客户端日志上传给 Tailscale；启动时不加 `--stdio` 或 `--tunnel none`，就可能启动它。 | README “Data Collection & Privacy” |
 | 文档覆盖的客户端 | Claude Desktop、Claude Code、Cursor、Windsurf、VS Code、Cline、Roo Code、Trae、Kiro、Codex、JetBrains、Gemini CLI、Augment Code、Qwen Code、ChatGPT 和 Claude 网页版 | Claude Code、Claude Desktop 和 claude.ai、Cursor、VS Code、Codex 和 ChatGPT 桌面应用、Gemini CLI、Antigravity、Cline、Gemini 应用；都没有做过端到端测试 | README |
 | 获取渠道 | npm、Smithery、Docker Hub、MCP Registry | 仅 GitHub Releases；`.exe` 没有代码签名 | README；MCP Registry |
-| 过往记录 | 仓库创建于 2024-12；46 个 GitHub 发布版本，最新为 2026-11-18 的 v0.3.4 | 新项目，没有公开的过往记录 | GitHub |
+| 过往记录 | 仓库创建于 2024-12；46 个 GitHub 发布版本，最新为 2026-11-18 的 v0.3.4 | 新项目；首个 GitHub 发布版本 2.0.0 在 2026-12-07 | GitHub |
 
 ## Desktop Commander 更强的地方
 

@@ -98,7 +98,12 @@ cargo build --release --locked -p winuse-cli --no-default-features   # English o
    cargo test --workspace --locked
    ```
 
-工作区大约有 130 个测试。
+需要真实桌面的测试默认会被忽略。它们会移动鼠标、显示窗口并输入文字，所以只应在没有人使用的桌面上运行：
+
+```powershell
+cargo test -p winuse-win32 --test desktop -- --ignored --test-threads=1 --nocapture
+cargo test -p winuse-mcp --test desktop -- --ignored --test-threads=1 --nocapture
+```
 
 要像 CI 那样测试单语言版本，请保留 `--workspace`，并通过 `winuse-common` 指定特性；用 `-p <crate>` 运行时只会构建英语版本：
 
@@ -108,15 +113,11 @@ cargo test --workspace --locked --no-default-features --features winuse-common/l
 cargo test --workspace --locked --no-default-features --features winuse-common/locale-zh-cn
 ```
 
-测试会在你的电脑上做这些事：
+其他测试会在你的电脑上做这些事：
 
-- 不打开任何网络套接字。HTTP 和 OAuth 测试在测试进程内部驱动路由。
+- 不向其他机器打开网络连接。HTTP 和 OAuth 测试在测试进程内部驱动路由；少数测试会在 `127.0.0.1` 上启动一个小型服务器。
 - 会启动隐藏的 PowerShell 进程，然后再结束它们。
-- 有五个测试会请求真实的鼠标或键盘输入，它们能通过，是因为服务器拒绝了这些输入（观测已过期、窗口缺失、人工让位冷却时间、找不到窗口）。如果其中某个开始失败，说明它检查的防护可能已经失效，这个测试可能真的会向你的桌面发送输入。不要反复重跑它；先跳过它，再排查原因：
-
-  ```powershell
-  cargo test -p winuse-mcp -- --skip tools::tests::human_yield_cooldown_blocks_gui_actions_between_turns
-  ```
+- 少数测试会请求鼠标或键盘输入，它们能通过，是因为服务器拒绝了这些输入（只看不动、观测已过期、窗口缺失）。如果其中某个开始失败，说明它检查的防护可能已经失效，这个测试可能真的会向你的桌面发送输入。不要反复重跑它；用 `-- --skip <test name>` 跳过它，再排查原因。
 
 ## 格式化和 lint 检查
 

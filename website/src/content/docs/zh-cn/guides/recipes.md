@@ -1,0 +1,97 @@
+---
+title: "配方：保存有效的步骤，再次运行"
+description: "让 AI 把一串步骤用一个名称保存下来，之后一次调用就能换上别的值重新运行。哪些内容可以保存、存放在哪里，以及有哪些限制。"
+sidebar:
+  label: "配方"
+  order: 45
+---
+
+配方（recipe）是一批步骤：所有步骤都成功之后，AI 用一个名称把它们保存下来；以后只需一次调用就能全部重新运行，步骤中留空的地方可以填入别的值。
+
+第一次操作时，模型要经过好几轮，才能弄清怎样从某个程序里导出报表。第二次的步骤完全一样，只有月份不同。配方省去的就是中间那几轮。
+
+## 保存配方
+
+1. 让 AI 一步一步地把任务做一遍。用什么提示词都行，例如：
+
+   ```text wrap
+   In the Ledger window, export the report for March as a PDF.
+   ```
+
+2. 成功之后，请 AI 用四月再做一次，并把这些步骤保存下来：
+
+   ```text wrap
+   Do that again for April in one batch, and keep it as a recipe called "Export report". The month should be a value I can change.
+   ```
+
+   模型会带着 `save_as` 发送这些步骤。`{{month}}` 是留空的地方，`values` 说明这一次填入什么：
+
+   ```json
+   {
+     "action": "batch",
+     "target_window": "Ledger",
+     "save_as": "Export report",
+     "values": { "month": "April" },
+     "steps": [
+       { "action": "click", "find": "Export" },
+       { "action": "type", "find": "Month", "text": "{{month}}", "clear_first": true },
+       { "action": "click", "find": "Create PDF", "role": "button" },
+       { "action": "wait", "find": "Export finished", "timeout_ms": 20000 }
+     ]
+   }
+   ```
+
+3. 查看返回结果。`saved_as` 中有这个名称，就表示配方已保存。只要有一步失败，就什么都不会保存，`note` 会说明这一点。
+
+名称最多 60 个字符。只在大小写、空格和符号上不同的名称算同一个配方；用已有的名称保存，会替换原来的配方。
+
+## 再次运行
+
+说出它的名称即可：
+
+```text wrap
+Run the recipe "Export report" for May.
+```
+
+```json
+{ "action": "batch", "recipe": "Export report", "values": { "month": "May" } }
+```
+
+返回结果与批量调用相同：每一步做了什么，最后附一张截图。某一步失败，配方就在那里结束，除非这一步写了 `"on_fail": "continue"`。如果缺少某个值，就什么都不会运行，错误信息会写出需要哪些值。值可以是文本、数字，或者 true、false。
+
+`status` 操作会列出各个配方、它们的步骤数和值的名称，模型由此可以知道有哪些配方。在调用中加上 `target_window`，配方就会在另一个窗口里运行，而不是保存时的那个窗口。
+
+## 哪些内容可以保存
+
+| 步骤中的内容 | 是否保存 |
+| --- | --- |
+| `find` 以及 `role`、`near`、`nth`；`target_window`；文本、快捷键、等待 | 是 |
+| `window_control` 的 `x` 和 `y`，它们指定窗口放在哪里 | 是 |
+| 控件的编号（`element_id`）、坐标、`region`、`via`、窗口句柄（`hwnd`）、`observation_id`、`session_id`、`tab_id` | 否：它们只对某一张截图或某一次运行有效。调用会在执行任何步骤之前就被拒绝。 |
+| 按策略的[脱敏规则](../reference/policy.md#redaction-rules)看起来像密钥或个人数据的文本 | 否。请留空，并通过 `values` 传入文本；`values` 不会被保存。 |
+
+和所有批量调用一样，一个配方最多 50 步。Shell、文件和文档步骤也可以包含在内。
+
+## 配方存放在哪里
+
+每个配方是数据目录下 `recipes` 文件夹中的一个文件（默认为 `%LOCALAPPDATA%\DeskUse\recipes`），例如 `recipe-export-report.json`。它是普通的 JSON，你可以阅读、修改，也可以复制到另一台电脑。要删除配方，删掉它的文件即可；没有对应的操作。
+
+使用这个数据目录的所有 AI 客户端看到的都是同一批配方。
+
+:::caution[配方不等于批准]
+配方中的任何内容都不会被信任。每一步都要通过与单个操作相同的检查和相同的策略；加上 `--strict-approvals` 时，高风险步骤会像在配方之外一样询问你。这些文件也没有受到保护：AI 可以用文件工具读取和修改它们。
+:::
+
+## 限制
+
+- **它只会重复，不会理解。** 步骤按保存时的样子执行。如果程序显示了意料之外的内容，某一步就会失败，模型得查看屏幕后再作决定。
+- **它依靠的是界面上的名称。** 程序更新后按钮改了名，或者换了显示语言，用到这些名称的步骤就会失效。
+- **它不会撤销。** 配方中途停下时，之前的步骤已经执行了。再次运行会从第一步开始。
+- **你可以像打断任何批量调用一样打断它。** 你动鼠标或键盘，它就在正在执行的那一步结束，也不会自行接着执行（[保持掌控](../concepts/human-control.md#human-yield)）。
+
+## 相关页面
+
+- [工具参考](../reference/tools.md)：`batch` 的所有参数
+- [第一次使用](../start/first-task.md#batch)：批量调用
+- [哪些数据会离开你的电脑](../concepts/privacy.md#what-is-stored-on-disk)：磁盘上保存了什么
+- [操作指南](./index.md)

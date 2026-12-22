@@ -33,7 +33,7 @@ sidebar:
 文件里的其他键保持不变；示例只列出了要改的键。`config.json` 只在启动时读取一次，所以改完后要重启服务器。`.vbs` 和 `.bat` 启动器以及开机自启动都不会传入 `--strict-approvals`；如果你用这些方式启动服务器，请改用 `config.json` 中的设置。
 
 :::caution[要回答提示，请使用 HTTP 模式]
-只有以 HTTP 模式运行的服务器才会显示提示（控制台和原生对话框）。用 `serve --stdio` 启动的服务器两者都没有，所以开启严格审批模式后，每个高风险操作都会等待 60 秒，然后以 `APPROVAL_TIMEOUT` 失败。见 [stdio 模式的限制](../clients/index.md#limits-of-stdio-mode)。
+只有以 HTTP 模式运行的服务器才会显示提示（控制台和原生对话框）。用 `serve --stdio` 启动的服务器两者都没有，所以开启严格审批模式后，每个高风险操作都会等待 60 秒，然后以 `APPROVAL_TIMEOUT` 失败。屏幕顶部的状态条会提示有审批在等待，但上面没有用来答复的按钮。见 [stdio 模式的限制](../clients/index.md#limits-of-stdio-mode)。
 :::
 
 ## 哪些操作会询问你
@@ -45,7 +45,7 @@ sidebar:
 - 在这类控件拥有键盘焦点时按 Enter 或空格键（单独按，或在任何组合键中按）；向名称匹配的输入框输入换行或使用 `press_enter`；或者以这类按钮为目标的 `type` 调用。在文本框中按空格键只会输入一个空格，不会询问。服务器无法确定哪个控件拥有焦点时，Enter 和空格键也会询问。在 `sandbox` 和 `hyperv` 模式下，Enter 和空格键不按这种方式评级。
 - 在聊天或邮件应用中按 Enter（或 Ctrl+Enter、Alt+S）发送；这类应用按程序名识别。输入的文本中间的换行不在这条规则的范围内。
 - 快捷键 Alt+F4、Shift+Delete、Win+R、Win+X、Ctrl+Alt+Delete 和 Ctrl+Shift+Escape。
-- 关闭任何窗口。
+- 关闭任何窗口。移动、调整大小和排列窗口不会询问。
 - 启动不在允许列表中的应用、带命令的脚本解释器、脚本/安装程序/快捷方式文件、环回地址，或带有风险参数的允许列表内应用。用 `browser_navigate` 让 Chrome 打开环回地址。
 - 以下 Shell 命令：删除、移动或覆盖文件（也包括通过 .NET 文件 API、`robocopy /MIR`、Python 或 Node 的删除调用、`git clean` 进行的此类操作），修改注册表或服务，结束进程，修改防火墙或文件权限，卸载软件，对 git 仓库强制推送或硬重置，把下载内容通过管道直接交给 Shell 执行，或使用 `Invoke-Expression`。
 - 发送键盘或鼠标输入、或者操控其他窗口的 Shell 命令（`SendKeys`、`SendInput`、`user32`、`WScript.Shell`、UI Automation、GUI 自动化库、`wscript`、`cscript`、`mshta`）。这些命令每次都会询问，没有“允许同类操作”。
@@ -55,6 +55,7 @@ sidebar:
 
 严格审批模式只给 L3 清单加上提示。L0 到 L2 级别的操作仍然无需确认直接执行，其中包括会改动你数据的操作：
 
+- **把文件放到剪贴板。** AI 可以复制文件（`clipboard` 加 `paths`），再粘贴到聊天或邮件中。发送文件的那一步如果在上面的清单之内，就会询问。
 - **写文件。** `fs_write`、`fs_edit` 以及 Excel 和 Word 写入器可以在受保护的系统文件夹以外的任何位置新建、覆盖和编辑文件（L2）。
 - **清单之外的 Shell 命令。** 运行脚本（`powershell -File cleanup.ps1`、`python cleanup.py`）、下载文件（`Invoke-WebRequest`）、复制覆盖文件（`Copy-Item`）、不带 `--force` 的 `git push`。AI 先用 `fs_write` 写入一个脚本再运行它，算作两个 L2 操作。
 - **名称不匹配的点击。** “Confirm”“OK”“Yes”“Next”、只在中间含有 “submit” 这类词的较长文字，以及没有 UI Automation（UI 自动化）名称的控件，都不匹配关键词列表。如果 `policy.yaml` 来自旧版本，“Submit”“Buy”（不带 “now”）“Remove” 和 “Install” 也不匹配。关键词只有英语、日语和中文，所以用其他语言标注的按钮永远不会匹配。
@@ -76,7 +77,8 @@ sidebar:
 - 60 秒内没有回答（`policy.yaml` 中的 `default_approval_timeout_sec`）：操作以 `APPROVAL_TIMEOUT` 被拒绝。此后再回答对话框也不会生效。
 - 拒绝：模型收到 `APPROVAL_DENIED`。
 - 紧急停止或暂停（**暂停 AI**，或 AI 请你帮忙）会立即以 `APPROVAL_DENIED` 拒绝所有尚未回答的提示，之后再回答也会被忽略。仍留在屏幕上的原生对话框不会消失，但回答它不再有任何效果。因你动了鼠标或键盘而出现的暂停不会结束提示。
-- 批准之后，服务器在执行前会再次检查是否触发了紧急停止或人工接管。
+- 如果客户端在你考虑期间撤回了调用，卡片会消失。原生对话框会留在屏幕上，但回答它不起作用。
+- 批准之后，服务器在执行前会再次检查是否触发了紧急停止或人工接管，并重新查看目标。如果那里现在是另一个控件或窗口，就什么都不做，调用以 `STALE_ELEMENT` 结束。
 
 ### 10 分钟内允许同类操作
 
@@ -90,7 +92,7 @@ sidebar:
 
 ## 限制
 
-- **stdio 模式无法回答。** 没有控制台也没有对话框，所以每个 L3 操作都会在 60 秒后超时，而且在等待期间服务器不响应任何其他请求（[stdio 模式的限制](../clients/index.md#limits-of-stdio-mode)）。
+- **stdio 模式无法回答。** 没有控制台也没有对话框，所以每个 L3 操作都会在 60 秒后超时，后面的工具调用也要等到那时（[stdio 模式的限制](../clients/index.md#limits-of-stdio-mode)）。
 - **不是防范模型的边界。** 在 Shell 工具开启的情况下，严格审批模式仍然不是一道能把模型限制住的边界。发送输入的 Shell 命令是按文本识别的，所以改了名的程序副本、脚本文件或运行时才拼出来的调用都不会被识别；而且模型启动的程序仍然可以回答审批提示，或者操作受保护的窗口。严格审批模式防的是失误，以及听从你指示的模型。如果它必须挡得住一个与你作对的模型，请在虚拟机中运行服务器（[在虚拟机中运行](./run-in-a-vm.md)）；关掉 Shell 工具（在 `config.json` 的 `system_tools` 下设置 `"enable_shell": false`）只能去掉 Shell 工具。
 - **理由文本来自模型。** 它描述的是模型自称在做的事，可能是错的，也可能是提示注入写出来的。请看摘要和目标程序，不要只看理由。
 - **摘要省略了什么。** 对于输入操作，摘要只给出字符数和 `press_enter` 标志，不显示输入的文本；文本中间的换行也会按下 Enter，而且不会显示出来。超过 6,000 个字符的 Shell 命令只显示开头和结尾，原生对话框最多显示 900 个字符：长命令请在控制台中回答。对 Shell 命令给出的 **10 分钟内允许同类操作**，也会覆盖带其他参数的同一条命令。
@@ -106,4 +108,4 @@ sidebar:
 - 无人看守的运行：这时 L3 操作会在 60 秒后失败，而不是被执行。
 - 使用会处理网页内容的云端客户端时，这类场景更容易遇到提示注入。
 
-各模式下哪些操作会执行，一览见[默认行为表](../concepts/security-model.md#what-runs-without-asking)。如何立即叫停 AI，见[紧急停止与人工让位](../concepts/human-control.md)。其他教程：[操作指南](./index.md)。
+各模式下哪些操作会执行，一览见[默认行为表](../concepts/security-model.md#what-runs-without-asking)。如何立即叫停 AI，见[保持掌控](../concepts/human-control.md)。其他教程：[操作指南](./index.md)。

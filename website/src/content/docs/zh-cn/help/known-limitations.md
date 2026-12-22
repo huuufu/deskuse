@@ -5,13 +5,13 @@ sidebar:
   order: 40
 ---
 
-DeskUse 2.1.1 确实存在不足：审批提示默认关闭，隔离模式能力有限，程序没有做代码签名，也没有任何 AI 客户端做过端到端测试。本页列出尚未实现的功能、有条件才能用的功能、实际行为与描述不符之处、安全方面的限制，以及尚未测试的部分。
+DeskUse 2.2.0 确实存在不足：审批提示默认关闭，隔离模式能力有限，程序没有做代码签名，也没有任何 AI 客户端做过端到端测试。本页列出尚未实现的功能、有条件才能用的功能、实际行为与描述不符之处、安全方面的限制，以及尚未测试的部分。
 
-本列表描述的是 2.1.1 版（2026-12-15 发布）。每一项都链接到有详细说明的页面。如果你遇到了这里没有列出的不足，请[报告给我们](./support.md)。
+本列表描述的是 2.2.0 版。每一项都链接到有详细说明的页面。如果你遇到了这里没有列出的不足，请[报告给我们](./support.md)。
 
 ## 尚未实现
 
-**隔离模式。** 只有 `host` 是完整的。`vdesktop` 只是换了个名字的 host 驱动：它在你平常的桌面上操作，不会创建独立的桌面。`sandbox` 和 `hyperv` 会把图形界面操作发给一个 Guest Agent（来宾代理），而这个代理需要你自己安装、启动并保证能连通；程序不会创建或配置任何虚拟机或 Windows 沙盒，发到那边的也只有图形界面操作。Shell、文件、文档和浏览器操作始终在服务器所在的电脑上执行。在审批提示关闭时，模型还可以用 `switch_mode` 自己切换隔离模式；除非你配置了 Guest Agent，否则切换到 `sandbox` 或 `hyperv` 会被拒绝。见[隔离模式](../concepts/isolation-modes.md)和[在虚拟机中运行](../guides/run-in-a-vm.md)。
+**隔离模式。** 只有 `host` 是完整的。`vdesktop` 只是换了个名字的 host 驱动：它在你平常的桌面上操作，不会创建独立的桌面。`sandbox` 和 `hyperv` 会把图形界面操作发给一个 Guest Agent（来宾代理），而这个代理需要你自己安装、启动并保证能连通；程序不会创建或配置任何虚拟机或 Windows 沙盒，发到那边的也只有图形界面操作。`read`、`zoom`、`point` 和剪贴板上的文件在这两种模式下不可用，[实时浮层](../concepts/human-control.md#the-live-overlay)不显示那边发生的事，而 DeskUse 2.1.1 或更早版本的 Guest Agent 在更新之前会拒绝 `move`、`modifiers`、`hold_ms`、`repeat` 和 `via`。Shell、文件、文档和浏览器操作始终在服务器所在的电脑上执行。在审批提示关闭时，模型还可以用 `switch_mode` 自己切换隔离模式；除非你配置了 Guest Agent，否则切换到 `sandbox` 或 `hyperv` 会被拒绝。见[隔离模式](../concepts/isolation-modes.md)和[在虚拟机中运行](../guides/run-in-a-vm.md)。
 
 **按客户端区分的权限。** OAuth scope 会被声明和保存，但从不检查，所以任何有效的访问令牌都能调用所有操作。见[远程认证](../concepts/remote-auth.md#what-is-not-guaranteed)。
 
@@ -31,21 +31,37 @@ DeskUse 2.1.1 确实存在不足：审批提示默认关闭，隔离模式能力
 
 ## 有条件才能用
 
-**已解锁的桌面。** 屏幕锁定时、远程会话断开时，以及在没有桌面的会话中，截屏都会失败。见[故障排查](./troubleshooting.md#bitbltgetdibits-captured-0-scanlines-screen-locked-or-non-interactive-session)。
+**已解锁的桌面。** 屏幕锁定时、窗口已关闭或最小化的远程会话中，以及在没有桌面的会话中，截屏和输入都会失败。见[故障排查](./troubleshooting.md#windows-gave-no-picture-of-the-screen-)。
 
-**UI Automation。** 只读取前台窗口或目标窗口：最多 120 个元素、14 层深，限时 2.5 秒。通过 UI Automation（UI 自动化）暴露信息很少的应用，只能得到 OCR 文本行，那只是文字的位置，不是控件。见[截图与屏幕识别](../concepts/observation.md#3-the-ui-automation-tree)。
+**以管理员身份运行的程序。** 这样的窗口在最前面时，Windows 会丢弃没有管理员权限的程序发出的所有鼠标和键盘输入。操作以 `INPUT_BLOCKED` 失败；查看仍然可用。见 [`INPUT_BLOCKED`](./troubleshooting.md#input_blocked-)。
+
+**UI Automation。** 一次观测只读取前台窗口或目标窗口，以及浮在它上面的内容：最多 120 个元素，限时 2.5 秒。`find` 最多查看一个窗口中的 3,000 个控件。只绘制像素的程序（例如游戏和一些自绘界面的应用）没有控件。它们的文字需要 OCR，而 OCR 只给出文字的位置，并且只在窗口位于最前面时有效。见[截图与屏幕识别](../concepts/observation.md#3-the-ui-automation-tree)。
+
+**按名称查找控件。** `find` 需要一个名称。只显示图标、又没有向 UI Automation 提供任何信息的按钮无法用名称指定；模型只能用编号或位置。名称按屏幕上的写法比对，所以模型必须使用程序界面的语言。有几个控件同样匹配时，不会点击任何东西，模型必须说明是哪一个。见[用名称指定控件](../concepts/observation.md#naming-a-control-instead)。
+
+**只存在于像素中的文字。** `read` 会用几种方式向程序获取文字。只剩下像素可用时，它返回的是看得见的内容，不包括滚动到可见范围之外的部分，而且可能认错字。见[读取文字](../concepts/observation.md#reading-text-and-enlarging-details)。
+
+**等待画面稳定。** 正在操作的程序里如果有视频或动画，画面永远不会稳定下来。服务器能识别这种情况，最多 0.9 秒后就继续，所以图片可能是中间状态；这时返回结果中会有 `still_changing`。如果程序过一会儿才显示结果，其间看起来又不忙，也可能错过：模型应当[等待](../concepts/observation.md#the-screenshot-after-each-action)它预期出现的东西。
+
+**等待某样东西消失。** 只有能查看整个窗口时，才能认定一段文字已经消失。如果程序没有响应，或者它的窗口在其他窗口后面、文字又只存在于画面中，等待会以 `TIMEOUT` 结束。
+
+**配方。** 配方只是重复步骤，并不理解它们。它按名称查找控件，所以界面上的名称变了，或者程序换了语言，配方就会失效。带有编号、坐标或窗口句柄的步骤无法保存。见[配方](../guides/recipes.md#limits)。
 
 **OCR 语言。** Windows OCR 只能识别你的 Windows 用户已安装的语言。扫描版 PDF 无法读取：PDF 只做文本提取。见[离线 OCR](../concepts/observation.md#4-offline-ocr)。
 
 **你已登录的 Chrome。** 通过调试端口的 Chrome 相关操作（`browser_*`）需要你自己带远程调试端口启动的 Chrome，而从 Chrome 136 起，这个端口只对单独的 `--user-data-dir` 配置文件有效，不能用你日常使用的那个。所以用这种方式时，“使用我已登录的 Chrome”实际上指的是你为 AI 另外登录的第二个配置文件。点击和填写表单走的是普通的屏幕操作，不经过调试端口。见[通过调试端口使用 Chrome](../guides/chrome-cdp.md)。Chrome 扩展（`chrome_*`，2.1.0 新增，默认关闭）则在你日常使用的 Chrome 里、“DeskUse”标签页组中的标签页上工作，但有它自己的限制，见 [Chrome 扩展](../guides/chrome-extension.md#limits)（英文）。
 
-**紧急停止快捷键。** 只有在 Windows 允许服务器注册时，<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 才有效。如果它已被其他程序或另一个 DeskUse 副本占用，注册会失败。在 HTTP 模式下，控制台会提示这一点，这时控制台和托盘里的按钮就是唯一的停止手段；stdio 副本只会记一条日志。使用 `--no-guards` 时没有任何快捷键。见[紧急停止](../concepts/human-control.md#emergency-stop)。
+**紧急停止快捷键。** 只有在 Windows 允许服务器注册时，<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 才有效。如果它已被其他程序或另一个 DeskUse 副本占用，注册会失败。在 HTTP 模式下，控制台会提示这一点，这时可以改用控制台和托盘里的按钮来停止 AI；stdio 副本只会记一条日志。在两种模式下，你也可以在 AI 点击或输入时动一下鼠标，然后按状态条里的**停止**。使用 `--no-guards` 时没有任何快捷键。见[紧急停止](../concepts/human-control.md#emergency-stop)。
 
-**人工让位。** 只有在 AI 正在点击、输入、按键、滚动或拖拽时，你使用鼠标或键盘才会让它暂停。在两次操作之间，它会把输入类操作拦截 1.5 秒。观测、Shell、文件和浏览器操作不会被打断；人工让位之后，AI 会一直暂停，直到有人点恢复。见[人工让位](../concepts/human-control.md#human-yield)。
+**你的输入引起的暂停。** 只有在 AI 正在点击、输入、按键、滚动、拖拽或移动指针时，你使用鼠标或键盘才会打断它。查看、Shell、文件和浏览器操作不会被打断。默认情况下，你无输入满 10 秒后，AI 会自行继续；把 `control_guard.resume_after_idle_sec` 设为 `0`，暂停就只能按**恢复**结束。远程控制软件或辅助输入工具发送的输入不计入，除非你开启 `control_guard.count_remote_input`；开启之后，任何发送输入的程序都会打断 AI。见[人工让位](../concepts/human-control.md#human-yield)。
 
-**琥珀色边框。** 只画在主显示器上，而且只在输入类操作执行期间显示。见[琥珀色边框](../concepts/human-control.md#amber-border)。
+**实时浮层。** 它显示桌面上的操作，不显示 Shell、文件、文档或 `browser_*` 操作，所以屏幕上什么都没画时，也可能有任务正在运行。AI 操作期间，状态条上没有**停止**按钮，只写出快捷键。状态条里来自 AI 的消息是模型写的。见[实时浮层](../concepts/human-control.md#the-live-overlay)。
 
-**stdio 模式。** 没有控制台也没有托盘，所以无法回应审批提示（加上 `--strict-approvals` 时，每个高风险操作都会在 60 秒后失败），也无法恢复：停止或让位之后，必须由客户端重新启动服务器。见 [stdio 模式的限制](../clients/index.md#limits-of-stdio-mode)。
+**只看不动。** `control_guard.look_only` 只管桌面。Shell、文件、文档和浏览器操作仍会执行。见[只看不动](../concepts/human-control.md#look-only)。
+
+**撤回调用。** 这需要客户端发送 `notifications/cancelled`。已经点击、输入或写入的内容不会撤销。见[撤回调用](../concepts/human-control.md#taking-a-call-back)。
+
+**stdio 模式。** 没有控制台也没有托盘。审批提示无法回应（加上 `--strict-approvals` 时，每个高风险操作都会在 60 秒后失败），而且只能在状态条里恢复：使用 `--no-guards` 或关闭了状态条时，停止或接管之后必须由客户端重新启动服务器。见 [stdio 模式的限制](../clients/index.md#limits-of-stdio-mode)。
 
 **原生审批对话框。** 它只在 HTTP 模式下开启严格审批模式时出现，而且只能允许一次或拒绝；10 分钟的临时许可只能在控制台中给出。见[如何回应](../guides/strict-approvals.md#how-you-answer)。
 
@@ -71,23 +87,27 @@ DeskUse 2.1.1 确实存在不足：审批提示默认关闭，隔离模式能力
 
 **审批默认关闭。** 在你用 `--strict-approvals` 启动服务器或设置 `"autonomous_mode": false` 之前，高风险（L3）操作都会无需确认直接执行。见[严格审批模式](../guides/strict-approvals.md)。
 
+**暂停会自行结束。** 你的输入让 AI 暂停之后，只要你空闲满 10 秒，控制权就会交还给它，随后可能不经询问就执行高风险操作。如果要让 AI 等你，请用**暂停 AI** 接管，或者按**停止**。见[保持掌控](../concepts/human-control.md)。
+
 **文件和文档的写入从不询问。** `fs_write`、`fs_edit`、`doc_excel_write` 和 `doc_word_write` 要么被策略允许（L2），要么被拒绝（L4）。即使加上 `--strict-approvals`，它们也从不弹出提示；不匹配任何高风险模式的 Shell 命令同样如此，例如运行脚本、`Copy-Item`、`Invoke-WebRequest` 或 `git push`。见[哪些操作仍然无需确认直接执行](../guides/strict-approvals.md#what-still-runs-without-asking)。
 
 **每次操作后的截图可能漏掉密码框。** 完整的观测会把密码框涂黑。点击、输入或其他输入类操作之后附带的截图也会遮蔽密码框，依据的是一次 UI Automation 查询，最多等待约 0.4 秒。响应更慢的窗口会按它上一次响应中找到的密码框来遮蔽，所以操作刚结束时才出现的登录表单，仍可能在那一张截图里未经遮蔽地露出来。滚动过的密码框会按它现在的位置遮蔽；而当一次密码框查询卡在某个停止响应的窗口上时，其他窗口如果没有记录过密码框，截图里这些窗口的密码框就不会被遮蔽。见[每次操作后的截图](../concepts/observation.md#the-screenshot-after-each-action)。
+
+**终端从不算遮盖物。** 被另一个窗口盖住的敏感窗口不会被涂黑，因为它没有露出任何内容。终端可以设置成让后面的内容透出来，所以密码管理器位于终端后面时，会在那个终端上留下一块黑色区域；位于透明窗口或没有标题栏的窗口后面时也一样。如果 AI 必须在那里操作，请移开或关闭密码管理器。见[敏感窗口](../concepts/observation.md#2-sensitive-windows)。
 
 **不检测像素中的个人数据。** 只有密码管理器等敏感窗口和密码框会被遮蔽。屏幕上能看到的其他内容都会以图片形式发给 AI 客户端。文本只针对少数几种密钥格式做脱敏。见[哪些数据会离开你的电脑](../concepts/privacy.md)。
 
 **拒绝规则匹配的是文本。** 始终拒绝清单检查的是命令文本、程序名和窗口标题。模式没有覆盖到的命令、AI 先写成脚本再运行的内容，以及被启动的程序自己所做的任何事情，都不会被拦下。在 `cmd /c …` 或 `powershell -Command …` 里面，文本模式规则和删除规则仍然有效，但针对卷影副本、备份、`bcdedit /set` 和 Defender 设置的规则只检查每一段的第一条命令，所以 `cmd /c vssadmin delete shadows /all` 会作为普通的 L2 命令执行。某些管道或别名形式的删除命令，以及不带 `-Force`、对系统文件夹执行的 `Remove-Item -Recurse`，如果作为一整个带引号的字符串传给 `powershell -Command`（`powershell -Command "Remove-Item -Recurse C:\Users"`），会被判为高风险（L3），而不是被拒绝。见[始终拒绝只是模式过滤，不是沙箱](../concepts/security-model.md#always-denied-is-a-pattern-filter-not-a-sandbox)。
 
-**密码框与快捷键。** 点击密码框会被拒绝，向调用指定的密码框或拥有键盘焦点的密码框输入也会被拒绝。快捷键不做这项检查，粘贴到拥有焦点的密码框中的内容也不受检查。在某个点 (x, y) 上的探测遇到错误时，仍会当作“那里没有控件”；无障碍树很粗略的 Chromium 页面，可能让这些探测发现不了密码框。见[哪些机制保护敏感内容](../concepts/security-model.md#what-protects-sensitive-things)。
+**密码框与快捷键。** 点击密码框会被拒绝，向调用指定的密码框或拥有键盘焦点的密码框输入也会被拒绝。快捷键不做这项检查，粘贴到拥有焦点的密码框中的内容也不受检查。无障碍树很粗略的 Chromium 页面，可能让探测发现不了密码框。见[哪些机制保护敏感内容](../concepts/security-model.md#what-protects-sensitive-things)。
 
-**不可信内容标记。** 屏幕和网页上的文字（包括 Chrome 标签页列表）会被包在 `<UNTRUSTED_DESKTOP_OBSERVATION>` 标签里。这只是给模型的提示，并不是强制措施；错误消息会做脱敏，但不会被包起来，文件、文档和 Shell 的结果也不会被标记为不可信内容，而且只有可选的 Gemini 技能会向模型解释这个标签。见[标记为不可信的内容](../concepts/privacy.md#content-marked-as-untrusted)。
+**不可信内容标记。** 屏幕和网页上的文字（包括 Chrome 标签页列表）会被包在 `<UNTRUSTED_DESKTOP_OBSERVATION>` 标签里。这只是给模型的提示，并不是强制措施；错误消息会做脱敏，但不会被包起来（随 `AMBIGUOUS` 返回的控件列表会），文件、文档和 Shell 的结果也不会被标记为不可信内容，而且只有可选的 Gemini 技能会向模型解释这个标签。见[标记为不可信的内容](../concepts/privacy.md#content-marked-as-untrusted)。
 
 **明文保存的密钥。** `config.json` 和 `oauth\store.json` 不加密地保存着所有密钥和令牌。任何以你的 Windows 用户身份运行的程序都能读取它们，能用本地 Bearer 令牌通过本机环回地址调用 `/mcp`，还能使用控制台的维护功能。见[威胁模型](../concepts/threat-model.md)。
 
 **公网端点的细节。** 任何能访问到该地址的人都可以注册客户端（有频率限制）；`/health` 不需要令牌就会响应，并显示版本、状态和公网地址；MCP 和 OAuth 端点接受来自任意来源的跨域请求。见[哪些内容会暴露出去](../guides/remote-access.md#what-gets-exposed)。
 
-**Guest Agent。** 它使用明文 HTTP 通信，只应用内置的默认策略，没有守护机制（紧急停止快捷键、人工让位和琥珀色边框）。没有令牌时它会拒绝启动，但任何能访问它的端口、又持有这个令牌的人，都能在来宾系统里点击、输入和启动程序。见 [Guest Agent](../concepts/isolation-modes.md#the-guest-agent)。
+**Guest Agent。** 它使用明文 HTTP 通信，只应用内置的默认策略，没有守护机制（紧急停止快捷键、因你的输入而暂停和实时浮层）。没有令牌时它会拒绝启动，但任何能访问它的端口、又持有这个令牌的人，都能在来宾系统里点击、输入和启动程序。见 [Guest Agent](../concepts/isolation-modes.md#the-guest-agent)。
 
 **基于标题的保护。** 服务器通过标题前缀 `DeskUse · ` 来识别自己的控制台、登录页面、授权页面和错误页面、审批对话框，以及 HTTP 模式下显示启动输出的终端，通过程序名来识别密码管理器，所以浏览器标签页里的密码库识别不出来。标题里不再包含前缀 `DeskUse · ` 的窗口（用浏览器的“为窗口命名”改过名的窗口、会重命名标签页或改写分隔符的扩展程序、不理会页面“请勿翻译”要求的翻译工具）不会被识别为受保护窗口。其他任何标题中包含这个前缀的窗口，例如这样命名的文档，都会被当作受保护窗口。见[哪些机制保护敏感内容](../concepts/security-model.md#what-protects-sensitive-things)。
 
@@ -117,7 +137,7 @@ DeskUse 2.1.1 确实存在不足：审批提示默认关闭，隔离模式能力
 
 **缩放比例不同的多台显示器。** 混合 DPI 的环境尚未测试。见 [DPI 与多显示器](../concepts/observation.md#dpi-and-multiple-monitors)。
 
-**性能。** 观测和操作都没有实测数据，所以本文档不给出任何数字。`benchmark` 命令会输出在你自己电脑上的耗时。见 [`benchmark`](../reference/cli.md#benchmark)。
+**性能。** 只在一台电脑上测过单个步骤；数字见[更新日志](https://github.com/huuufu/deskuse/blob/main/CHANGELOG.md)。没有其他电脑、远程桌面会话或完整任务的数据；完整任务的耗时主要取决于模型。`benchmark` 命令会输出在你自己电脑上的耗时。见 [`benchmark`](../reference/cli.md#benchmark)。
 
 **其他未测试的场景。** 在 Chrome 136 及更高版本中配合单独配置文件使用 Chrome 相关操作；`sandbox` 和 `hyperv` 模式对接真实的虚拟机；已安装的 Tailscale 客户端的 Funnel 或 Cloudflare 隧道是否会添加那些让控制台无法经由隧道访问的转发请求头；以及在你自己的反向代理后面运行。见[通过调试端口使用 Chrome](../guides/chrome-cdp.md)、[隔离模式](../concepts/isolation-modes.md)、[哪些内容会暴露出去](../guides/remote-access.md#what-gets-exposed)和[你自己的反向代理](../guides/cloudflare-tunnel.md#your-own-reverse-proxy)。
 
@@ -125,6 +145,6 @@ DeskUse 2.1.1 确实存在不足：审批提示默认关闭，隔离模式能力
 
 **未签名的程序。** `deskuse.exe` 和 `deskuse-tsfunnel.exe` 没有做代码签名，所以 SmartScreen 会发出警告，智能应用控制可能会阻止它们运行。请用 `SHA256SUMS` 和构建证明（build attestation）校验下载的文件。见[“Windows 已保护你的电脑”](./smartscreen.md)。
 
-**目前只发布过三个版本。** 2.0.0 发布于 2026-12-07，2.1.0 发布于 2026-12-14，2.1.1 发布于 2026-12-15，更新记录还很少。所有界面语言共用一个发布 zip，即 `DeskUse-v<version>-win64-universal.zip`；请从最新发布页下载，并用 `SHA256SUMS` 校验。见[校验下载的文件](../start/install.md#verify-the-download)。
+**发布历史很短。** 首个版本 2.0.0 发布于 2026-12-07，2.1.0 发布于 2026-12-14，2.1.1 发布于 2026-12-15，所以更新记录还很少。所有界面语言共用一个发布 zip，即 `DeskUse-v<version>-win64-universal.zip`；请从最新发布页下载，并用 `SHA256SUMS` 校验。见[校验下载的文件](../start/install.md#verify-the-download)。
 
 相关页面：[故障排查](./troubleshooting.md) · [常见问题](./faq.md) · [安全模型](../concepts/security-model.md) · [帮助概览](./index.md)

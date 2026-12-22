@@ -8,7 +8,7 @@ sidebar:
 
 DeskUse 为你的 AI 客户端提供六个文档操作，可以直接读取 Excel、Word、PDF 和 CSV 文件，并新建 `.xlsx` 和 `.docx` 文件，不需要 Microsoft Office，也不会打开任何窗口。
 
-这些文档操作都属于 `deskuse`，也就是 DeskUse 通过 MCP（AI 客户端调用工具所用的协议）提供的统一工具。默认情况下，客户端只看到 `deskuse`，调用时传入操作名，例如 `action: "doc_excel_read"`。使用 `--full-tools` 时，这六个操作还会作为单独的工具出现，总共 35 个工具。参数和默认值见[工具参考](../reference/tools.md)。
+这些文档操作都属于 `deskuse`，也就是 DeskUse 通过 MCP（AI 客户端调用工具所用的协议）提供的统一工具。默认情况下，客户端只看到 `deskuse`，调用时传入操作名，例如 `action: "doc_excel_read"`。使用 `--full-tools` 时，这六个操作还会作为单独的工具出现，总共 41 个工具。参数和默认值见[工具参考](../reference/tools.md)。
 
 :::caution[写入前不会询问]
 审批提示默认关闭。即使开启了 `--strict-approvals`，文档写入也从不询问：策略把它们评为中风险（L2），而只有高风险（L3）操作才会询问。写入会替换给定路径上已存在的任何文件。见[安全模型](../concepts/security-model.md)。

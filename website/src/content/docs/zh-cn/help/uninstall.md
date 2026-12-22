@@ -81,6 +81,7 @@ Remove-Item -Recurse -Force "$env:LOCALAPPDATA\DeskUse"
 | `config.json` | 明文保存的设置和密钥：本地 Bearer 令牌、OAuth 客户端密钥、隧道令牌 |
 | `policy.yaml` | 生效中的策略，包括你自己做的修改 |
 | `oauth\store.json` | 已配对的远程客户端及其访问令牌和刷新令牌，明文保存 |
+| `recipes\` | AI 保存的[配方](../guides/recipes.md)，每个配方一个文件 |
 | `tsnet_state\` | 随包附带的 Tailscale 节点的登录状态 |
 | `cf_quick_home\` | 仅在你用过 Cloudflare 快速隧道时存在 |
 | `exports\`、`logs\`、`sandbox_share\` | 技能 ZIP（如果你在那里构建过）；HTTP 请求日志 `mcp-http.log`；一个空文件夹 |

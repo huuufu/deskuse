@@ -15,12 +15,12 @@ sidebar:
 | Windows | 在 Windows 11 上开发。程序不检查 Windows 版本，Windows 10 未测试。 |
 | 管理员权限 | 不需要，开机自启动也不需要（它写的是当前用户的注册表项）。以普通用户身份运行更安全：AI 运行的一切都和服务器拥有同样的权限。 |
 | 运行时 | 无。不需要 Python、Node.js 或 .NET。Shell 操作使用 Windows 自带的 PowerShell 和 cmd。 |
-| 桌面会话 | 截屏需要一个已解锁的交互式桌面。屏幕锁定时会失败，报错 `BitBlt/GetDIBits captured 0 scanlines (screen locked or non-interactive session)`。 |
+| 桌面会话 | 截屏需要一个已解锁的交互式桌面。屏幕锁定时会失败，报错 `Windows gave no picture of the screen (…)`。 |
 | 可选 | 使用内置公网 HTTPS 地址需要 Tailscale 账号；使用 Cloudflare 隧道需要 `cloudflared`；使用 Chrome 工具需要以远程调试端口启动的 Chrome。 |
 
 ## zip 里有什么
 
-所有界面语言共用同一个发布包 zip，文件名为 `DeskUse-v<version>-win64-universal.zip`。2.1.1 版的 zip 中包含以下文件。如果 Releases 页面是空的，说明还没有发布过任何版本；这份清单来自发布构建脚本和发布工作流。
+所有界面语言共用同一个发布包 zip，文件名为 `DeskUse-v<version>-win64-universal.zip`。2.2.0 版的 zip 中包含以下文件。如果 Releases 页面是空的，说明还没有发布过任何版本；这份清单来自发布构建脚本和发布工作流。
 
 | 文件 | 作用 |
 |---|---|
@@ -76,7 +76,7 @@ DeskUse 把程序和数据放在两个不同的地方。
 | 文件夹 | 里面有什么 | 谁来写入 |
 |---|---|---|
 | 程序目录，例如 `C:\Tools\deskuse` | zip 里的文件 | 你。服务器不会往这里写东西。 |
-| 数据目录，默认为 `%LOCALAPPDATA%\DeskUse` | `config.json`（设置和密钥，明文保存）、`policy.yaml`（生效中的策略）、`oauth\store.json`（远程客户端及其令牌，明文保存）、`tsnet_state\`（随包附带的 Tailscale 节点的登录状态），以及 `exports\`、`logs\` 和 `sandbox_share\` | 服务器，首次启动时创建 |
+| 数据目录，默认为 `%LOCALAPPDATA%\DeskUse` | `config.json`（设置和密钥，明文保存）、`policy.yaml`（生效中的策略）、`oauth\store.json`（远程客户端及其令牌，明文保存）、`tsnet_state\`（随包附带的 Tailscale 节点的登录状态），以及 `exports\`、`logs\` 和 `sandbox_share\`；之后还可能有 `recipes\` | 服务器，首次启动时创建 |
 
 - 不要把程序解压到数据目录里。服务器会保护这个目录不让 AI 碰，而且里面存着密钥。
 - 把数据目录当作机密对待。不要把它同步到云盘，也不要附在 issue 里。

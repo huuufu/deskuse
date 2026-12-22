@@ -39,7 +39,7 @@ DeskUse 本身不收费：它是 MIT 许可证下的开源软件。你连接的 
 
 ### 为什么 AI 客户端里只看到一个工具？
 
-默认情况下，DeskUse 只提供一个工具 `deskuse`，AI 通过它的 `action` 参数选择具体操作；用 `--full-tools` 启动服务器，就会改为列出 35 个工具：`deskuse` 加上 34 个细分工具。只有一个工具能让列表保持简短，而且每个客户端看到的列表都一样。代价是：在客户端里允许一次这个工具，就等于允许了所有操作，从截图到 Shell 命令都包括在内。参见[工具参考](../reference/tools.md#one-tool-or-35)。
+默认情况下，DeskUse 只提供一个工具 `deskuse`，AI 通过它的 `action` 参数选择具体操作；用 `--full-tools` 启动服务器，就会改为列出 41 个工具：`deskuse` 加上 40 个细分工具。只有一个工具能让列表保持简短，而且每个客户端看到的列表都一样。代价是：在客户端里允许一次这个工具，就等于允许了所有操作，从截图到 Shell 命令都包括在内。参见[工具参考](../reference/tools.md#one-tool-or-41)。
 
 ### 需要隧道（内网穿透）吗？
 
@@ -65,11 +65,23 @@ DeskUse 本身不收费：它是 MIT 许可证下的开源软件。你连接的 
 
 ### 怎么让它停下来？
 
-按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 或 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>，或者使用本地控制台或托盘菜单里的**紧急停止**，之后除状态查询外的所有操作都会被拒绝，直到你在那里选择**恢复 AI 控制**。AI 点击或输入时你动了鼠标或键盘，它也会暂停，直到你恢复。stdio 模式下没有控制台和托盘，所以要从客户端重启服务器。如果其他程序已经占用了这个快捷键，快捷键可能失效，所以请先测试一次。参见[随时叫停 AI](../concepts/human-control.md)。
+按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 或 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>，或者使用本地控制台或托盘菜单里的**紧急停止**，之后除状态查询外的所有操作都会被拒绝，直到你按下**恢复**。如果只想临时打断一下，就在它点击或输入时动一下鼠标：它会立即让出控制权，屏幕顶部的状态条上会出现**恢复**和**停止**。如果其他程序已经占用了这个快捷键，快捷键可能失效，所以请先测试一次。参见[保持掌控](../concepts/human-control.md)。
+
+### AI 操作时我碰了鼠标会怎样？
+
+AI 会让出鼠标和键盘，控制权归你。如果之后 10 秒内你什么都不做，控制权就会交还给 AI，并且会告诉模型先重新查看屏幕；屏幕顶部的状态条会显示倒计时。如果你在那之后不久再次打断，AI 就会一直等到你按**恢复**。这个时间可以用 `control_guard.resume_after_idle_sec` 修改，也可以关闭自动交还。参见[人工让位](../concepts/human-control.md#human-yield)。
+
+### 屏幕上的第二个指针是什么？
+
+它是画出来的，用来显示 AI 在哪里操作。它属于实时浮层；浮层还包括发光的屏幕边缘、即将使用的控件四周的方框，以及说明正在发生什么的状态条。点击会穿过它；AI 收到的截图和录屏中都没有它。你可以在 `config.json` 中分别关闭各个部分。参见[实时浮层](../concepts/human-control.md#the-live-overlay)。
+
+### 能让 AI 只看屏幕、什么都不碰吗？
+
+能：在 `config.json` 的 `control_guard` 部分把 `look_only` 设为 `true`，然后重启服务器。之后 AI 可以查看、读取，也可以给你指出某个位置，但所有点击、按键、窗口改动和启动程序都会被拒绝。Shell、文件和浏览器操作不在此列；如果都不想要，请分别关闭。参见[只看不动](../concepts/human-control.md#look-only)。
 
 ### 哪些数据会发给 AI 服务商？
 
-AI 观测到的一切都会发给你的 AI 客户端及其模型服务商：屏幕截图、屏幕上元素的名称、文件和文档内容，以及 Shell 输出。在此之前，服务器会涂黑密码管理器和密码框，并对文本中已知格式的密钥做脱敏，但屏幕上其他可见的内容都会以图片形式发送。服务器只在内存中保存观测结果，不写日志文件。参见[哪些数据会离开你的电脑](../concepts/privacy.md)。
+AI 观测到的一切都会发给你的 AI 客户端及其模型服务商：屏幕截图、屏幕上元素的名称、它所读取窗口中的文字、文件和文档内容，以及 Shell 输出。在此之前，服务器会涂黑密码管理器和密码框，并对文本中已知格式的密钥做脱敏，但屏幕上其他可见的内容都会以图片形式发送。服务器只在内存中保存观测结果；在 HTTP 模式下，它会为每个请求在日志文件中写一行，不含参数和结果。参见[哪些数据会离开你的电脑](../concepts/privacy.md)。
 
 ### AI 能看到我的密码吗？
 
@@ -95,7 +107,7 @@ Windows 10 尚未测试。DeskUse 在 Windows 11 上开发，程序不检查 Win
 
 ### 锁屏时还能用吗？
 
-不能。截屏需要一个已解锁的交互式桌面，所以锁屏时观测会失败，报错 `BitBlt/GetDIBits captured 0 scanlines (screen locked or non-interactive session)`。AI 工作期间，请让电脑保持开机、已登录并处于解锁状态。参见[故障排查](./troubleshooting.md#bitbltgetdibits-captured-0-scanlines-screen-locked-or-non-interactive-session)。
+不能。截屏需要一个已解锁的交互式桌面，所以锁屏时观测会失败，报错 `Windows gave no picture of the screen (…)`。AI 工作期间，请让电脑保持开机、已登录并处于解锁状态；如果它在远程桌面客户端的窗口里工作，不要把那个窗口最小化。参见[故障排查](./troubleshooting.md#windows-gave-no-picture-of-the-screen-)。
 
 ## 功能与限制
 
@@ -106,6 +118,10 @@ Windows 10 尚未测试。DeskUse 在 Windows 11 上开发，程序不检查 Win
 ### 能编辑我的 Excel 和 Word 文件吗？
 
 它能读取 Excel、Word、PDF 和 CSV 文件，并新建 `.xlsx` 和 `.docx` 文件，但不能编辑已有文档；写入时如果用了已有文件的名字，会直接替换那个文件，不会询问。PDF 读取只提取文本，扫描页不做 OCR。要修改已有文档，可以让 AI 在真正的 Excel 或 Word 窗口里操作。参见[处理 Excel、Word、PDF 和 CSV 文件](../guides/office-documents.md)。
+
+### 能重复做一项任务而不用重新摸索吗？
+
+能，只要步骤相同：AI 可以用一个名称保存一串步骤，之后一次调用就能重新运行，并换上别的值，例如另一个月份。对它说“把这些步骤保存为配方”即可。配方按名称查找控件，所以程序改了界面上的名称之后，配方就会失效。参见[配方](../guides/recipes.md)。
 
 ### 支持哪些语言？
 

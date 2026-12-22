@@ -1,6 +1,6 @@
 ---
 title: "操作指南"
-description: "DeskUse 的任务型教程：远程访问、严格审批模式、修改策略、Office 文档、Chrome、开机自启动和从源码构建。"
+description: "DeskUse 的任务型教程：远程访问、严格审批模式、修改策略、配方、Office 文档、Chrome、开机自启动和从源码构建。"
 sidebar:
   label: 概览
   order: 0
@@ -22,6 +22,7 @@ sidebar:
 
 ## 处理应用和文件
 
+- [配方](./recipes.md)：用一个名称保存有效的步骤，再换上别的值重新运行。
 - [Office 文档](./office-documents.md)：读取 Excel、Word、PDF 和 CSV 文件，并新建 `.xlsx` 和 `.docx` 文件。
 - [Chrome](./chrome-cdp.md)：使用你用远程调试端口启动的 Chrome 中的标签页。
 

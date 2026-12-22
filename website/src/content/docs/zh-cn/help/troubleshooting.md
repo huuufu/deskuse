@@ -1,6 +1,6 @@
 ---
 title: "故障排查：MCP 连接失败、截图失败等问题"
-description: "DeskUse 常见问题的解决方法：服务器断开、spawn ENOENT、截图失败、快捷键无效、隧道等待登录。"
+description: "DeskUse 常见问题的解决方法：服务器断开、spawn ENOENT、截图失败、输入被阻止、AI 已暂停、隧道等待登录。"
 sidebar:
   order: 10
 ---
@@ -75,11 +75,11 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### 客户端里工具调用超时
 
-**解决**：检查 AI 是否已停止或暂停（见[已停止、已暂停或被拒绝](#stopped-paused-or-refused)），以及是否在 stdio 模式下开启了严格审批模式；如果耗时较长的 Shell 命令需要，再调高客户端自己的超时时间。**原因**：在 stdio 模式下开启 `--strict-approvals` 时，每个高风险操作都会等 60 秒后失败；Shell 命令最多等待其 `timeout_ms`（默认 30 秒）才返回；在 stdio 模式下，后面的每个调用都要等这样的调用结束（[stdio 模式的限制](../clients/index.md#limits-of-stdio-mode)）；而且每个客户端都有自己的限制。**详见**：[Cursor MCP 超时](../clients/cursor.md#cursor-mcp-timeout-or-failed-tool-call)、[Codex](../clients/codex.md#tool-calls-time-out)、[Claude Code 的限制](../clients/claude-code.md#claude-code-limits-that-matter-here)。
+**解决**：检查 AI 是否已停止或暂停（见[已停止、已暂停或被拒绝](#stopped-paused-or-refused)），以及是否在 stdio 模式下开启了严格审批模式；如果耗时较长的 Shell 命令需要，再调高客户端自己的超时时间。**原因**：在 stdio 模式下开启 `--strict-approvals` 时，每个高风险操作都会等 60 秒后失败；Shell 命令最多等待其 `timeout_ms`（默认 30 秒）才返回；`wait` 最长可能需要 30 秒；被你用鼠标打断的调用，最多会等 45 秒，等控制权交还；在 stdio 模式下，后面的每个工具调用都要等这样的调用结束（[stdio 模式的限制](../clients/index.md#limits-of-stdio-mode)）；而且每个客户端都有自己的限制。**详见**：[Cursor MCP 超时](../clients/cursor.md#cursor-mcp-timeout-or-failed-tool-call)、[Codex](../clients/codex.md#tool-calls-time-out)、[Claude Code 的限制](../clients/claude-code.md#claude-code-limits-that-matter-here)。
 
 ### 客户端只列出一个工具 `deskuse`
 
-**解决**：无需修复；如果想要 35 个工具（`deskuse` 加上 34 个细分工具），用 `--full-tools` 启动服务器。**原因**：默认情况下，服务器只提供一个工具 `deskuse`，用它的 `action` 参数选择具体操作。所有客户端和传输方式看到的列表都一样。**详见**：[一个工具还是 35 个](../reference/tools.md#one-tool-or-35)。
+**解决**：无需修复；如果想要 41 个工具（`deskuse` 加上 40 个细分工具），用 `--full-tools` 启动服务器。**原因**：默认情况下，服务器只提供一个工具 `deskuse`，用它的 `action` 参数选择具体操作。所有客户端和传输方式看到的列表都一样。**详见**：[一个工具还是 41 个](../reference/tools.md#one-tool-or-41)。
 
 ### Gemini 应用无法添加或使用服务器
 
@@ -91,15 +91,24 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ## 屏幕与输入
 
-### `BitBlt/GetDIBits captured 0 scanlines (screen locked or non-interactive session)`
+### `Windows gave no picture of the screen (…)`
 
-**解决**：解锁电脑，并在你已登录的桌面会话中运行服务器。**原因**：截屏需要一个已解锁的交互式桌面。屏幕锁定、远程会话已断开，或者会话没有桌面（例如服务）时，截屏都会失败。这个错误会带着错误码 `INTERNAL` 返回。**详见**：[它如何看屏幕](../concepts/observation.md#1-capture)。
+**解决**：解锁电脑，在你已登录的桌面会话中运行服务器；如果是通过远程桌面连接的，请还原远程桌面客户端的窗口。**原因**：截屏需要一个已解锁、并且 Windows 正在绘制的交互式桌面。屏幕锁定、远程桌面客户端的窗口已最小化或关闭，或者会话没有桌面（例如服务）时，截屏都会失败。这个错误会带着错误码 `INTERNAL` 返回。`status` 操作会在 `desktop` 中说明桌面是否可用，以及不可用的原因。2.1.1 及更早版本的报错则是 `BitBlt/GetDIBits captured 0 scanlines`。**详见**：[它如何看屏幕](../concepts/observation.md#1-capture)。
+
+### `INPUT_BLOCKED: …`
+
+**解决**：把另一个窗口切到最前面，解锁桌面，或者答复 UAC 提示，然后让 AI 重试。**原因**：Windows 没有让鼠标或键盘输入通过。有两种情况：
+
+- `The window in front belongs to '…', which runs with administrator rights, …`：这样的窗口在最前面时，无论输入指向哪里，Windows 都会丢弃没有管理员权限的程序发出的输入。查看仍然可用。以管理员身份启动 DeskUse 可以解除这个限制，但那样 AI 启动的一切也都会以管理员身份运行。
+- `Windows did not take the mouse or keyboard input. …`：桌面已锁定或已断开、正在显示 UAC 提示，或者另一个程序阻止了输入。
+
+**详见**：[`INPUT_BLOCKED`](../reference/error-codes.md#input_blocked)。
 
 ### 找到的元素很少或一个都没有，或者文字识别不出来
 
 **解决**：把你要操作的应用切到最前面或者说出它的名字，再观测一次；如果应用显示的控件很少，让 AI 用 `include_ocr: true` 观测；要识别其他语言的文字，请为你的 Windows 用户安装那种语言。**原因**：
 
-- UI Automation 只读取前台窗口或目标窗口，最多 120 个元素，限时 2.5 秒。后面的窗口和任务栏不会读取。
+- 一次观测只读取前台窗口或目标窗口，最多 120 个元素，限时 2.5 秒。后面的窗口和任务栏不会读取。在很大的窗口中，用 `find` 加上控件的名称能查找得更远。
 - 游戏、基于画布（canvas）的应用以及一些自绘界面的应用暴露的控件很少。这时 OCR 会补充文本行，但它们只是文字的位置，不是控件。
 - AI 不传 `include_ocr` 时，只有 UI Automation 找到的元素少于 8 个，OCR 才会自动运行。`include_ocr: false` 会关闭 OCR。
 - OCR 只识别你的 Windows 用户已安装的语言。`doctor` 会报告 `winrt_ocr_available`。
@@ -112,7 +121,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### `ELEMENT_NOT_FOUND`、`STALE_ELEMENT` 或 `STALE_OBSERVATION_ID`
 
-**解决**：模型应当重新观测，并使用新结果中的编号；你不需要做任何事。**原因**：元素编号只属于一次观测。以下情况下，服务器会拒绝 `element_id`：编号不在该次观测中（`ELEMENT_NOT_FOUND: SoM element_id=<n> not found in latest observation.`）；来自已超过 60 秒的观测，或者窗口已经变化、已被遮挡（`STALE_ELEMENT`，通常以 `call observe again.` 结尾）；或者来自服务器已不再保留的观测（它只保留最近 24 次）。如果 UI Automation 无法说明哪个控件拥有键盘焦点（没有及时响应、返回了错误，或者读不出该控件是不是密码框），不带目标的 `type` 调用会以 `STALE_ELEMENT` 结束（`Could not check which control has the keyboard focus before typing (…); refusing to type into an unverified control.`）。模型应当用元素编号或位置来指定输入框；如果在某个应用里反复出现，你自己先点进输入框一次就行。**详见**：[`STALE_ELEMENT`](../reference/error-codes.md#stale_element)、[`ELEMENT_NOT_FOUND`](../reference/error-codes.md#element_not_found)、[`STALE_OBSERVATION_ID`](../reference/error-codes.md#stale_observation_id)。
+**解决**：模型应当重新观测，或者用 `find` 说出控件的名称；你不需要做任何事。**原因**：窗口中没有任何东西叫 `find` 所要的名称（`ELEMENT_NOT_FOUND: Nothing in window '…' (…) says '…'.`），或者元素编号已经失效。编号只属于一次观测。以下情况下，服务器会拒绝 `element_id`：编号不在该次观测中（`ELEMENT_NOT_FOUND: SoM element_id=<n> not found in latest observation.`）；来自已超过 60 秒的观测，或者控件已经消失、已被完全盖住（`STALE_ELEMENT`，通常以 `call observe again.` 结尾）；或者来自服务器已不再保留的观测（它只保留最近 24 次）。如果 UI Automation 无法说明哪个控件拥有键盘焦点（没有及时响应、返回了错误，或者读不出该控件是不是密码框），不带目标的 `type` 调用会以 `STALE_ELEMENT` 结束（`Could not check which control has the keyboard focus before typing (…); refusing to type into an unverified control.`）。模型应当用元素编号或位置来指定输入框；如果在某个应用里反复出现，你自己先点进输入框一次就行。**详见**：[`STALE_ELEMENT`](../reference/error-codes.md#stale_element)、[`ELEMENT_NOT_FOUND`](../reference/error-codes.md#element_not_found)、[`STALE_OBSERVATION_ID`](../reference/error-codes.md#stale_observation_id)。
 
 ### `FOCUS_FAILED`
 
@@ -128,23 +137,55 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 **解决**：模型应当用信息中列出的正确候选窗口的 `hwnd` 重试，或者使用更长的一段标题。**原因**：`target_window` 匹配到了不止一个可见窗口；信息中最多列出六个候选。**详见**：[`AMBIGUOUS`](../reference/error-codes.md#ambiguous)。
 
+### `AMBIGUOUS: … controls fit '…' in window '…'`
+
+**解决**：模型应当说明是哪一个：用 `nth`、`near`（旁边的一段文字）、`role`，或者写出更完整的名称。**原因**：有几个控件与 `find` 中的名称同样匹配，例如每一行都有一个“Delete”按钮。没有点击任何东西。返回结果的第二部分列出了这些控件和它们的序号。**详见**：[用名称指定控件](../concepts/observation.md#naming-a-control-instead)、[`AMBIGUOUS`](../reference/error-codes.md#ambiguous)。
+
+### `TIMEOUT: Waited … s: …`
+
+**解决**：模型应当查看屏幕上现在是什么；只有程序仍在工作时，才等得更久一些（`timeout_ms`，最多 30 秒）。**原因**：`wait` 结束时，没有等到它要等的东西。在 2.1.1 及更早版本中，这样的调用算作成功，并带有 `matched: false`；现在它是一个错误，这样批量步骤就会停在那里。如果信息后面接着 `The program did not answer, or its window is behind others …`，就要先把那个窗口切到最前面。视频永远不会稳定下来，所以 `until: "rest"` 在那里等不到结果。**详见**：[`TIMEOUT`](../reference/error-codes.md#timeout)。
+
+### AI 看得见某个程序，却点击不了
+
+**解决**：让 AI 说出按钮上的文字，或者使用截图中的位置。**原因**：有些程序的界面全部由自己绘制，不向 UI Automation 提供任何信息。它们的文字由 OCR 找到，点击时就点在文字所在的地方；没有文字的图标只能按位置点击。**详见**：[离线 OCR](../concepts/observation.md#4-offline-ocr)、[已知限制](./known-limitations.md#works-only-under-conditions)。
+
+### 截图的一部分被黑色区域盖住
+
+**解决**：关闭或最小化密码管理器，或者把它从 AI 正在操作的窗口处移开。**原因**：敏感窗口在能看见的地方会被涂黑。位于终端、透明窗口或刚打开的窗口后面的敏感窗口也会被涂黑，因为它可能会透出来。**详见**：[敏感窗口](../concepts/observation.md#2-sensitive-windows)。
+
 ## 已停止、已暂停或被拒绝
 
 ### `USER_CONTROL: Physical mouse or keyboard input detected …`
 
-**解决**：在本地控制台或托盘菜单中选择**恢复 AI 控制**；在 stdio 模式下，从客户端重启服务器。**原因**：AI 正在点击或输入时你使用了鼠标或键盘，于是 AI 让位给你，并一直暂停到有人让它恢复。如果信息以 `ms ago (cooldown 1500ms)` 结尾，说明你只是在两次操作之间碰了鼠标或键盘；这种阻止会在 1.5 秒的冷却时间后自行解除。**详见**：[人工让位](../concepts/human-control.md#human-yield)、[`USER_CONTROL`](../reference/error-codes.md#user_control)。
+**解决**：按屏幕顶部状态条里的**恢复**，或者在本地控制台或托盘菜单中恢复；也可以 10 秒不碰鼠标和键盘。**原因**：AI 正在点击或输入时你使用了鼠标或键盘，于是它让出了控制权。无输入 10 秒后，控制权会自动交还，但以下情况除外：你在短时间内打断了两次，`control_guard.resume_after_idle_sec` 为 `0`，或者状态条已关闭。如果信息中有 `the person is typing or moving the mouse`，说明操作到达时你正在使用电脑；没有任何东西被暂停，AI 直接重试即可。**详见**：[人工让位](../concepts/human-control.md#human-yield)、[`USER_CONTROL`](../reference/error-codes.md#user_control)。
+
+### `CONTROL_RETURNED: The person used the PC …`
+
+**解决**：无需处理；模型应当重新查看屏幕，然后继续。**原因**：你打断了一个操作，之后停了下来，所以控制权已经交还给 AI。这个操作没有执行，或者没有执行完。**详见**：[`CONTROL_RETURNED`](../reference/error-codes.md#control_returned)。
+
+### `LOOK_ONLY: The person lets the AI look at the desktop but not touch it …`
+
+**解决**：如果要让 AI 操作，在 `config.json` 中把 `control_guard.look_only` 设为 `false`，然后重启服务器。**原因**：开启这项设置后，AI 可以看到桌面，但所有点击、按键、窗口改动和启动程序都会被拒绝。**详见**：[只看不动](../concepts/human-control.md#look-only)、[`LOOK_ONLY`](../reference/error-codes.md#look_only)。
+
+### AI 没有察觉我在用鼠标
+
+**解决**：如果你通过远程控制软件或辅助输入工具使用这台电脑，在 `config.json` 中把 `control_guard.count_remote_input` 设为 `true`，然后重启服务器。**原因**：默认情况下，其他程序发送的输入不算你的输入。AI 只是在查看或运行 Shell 命令时，你的输入同样不起作用；<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 可以连这些一起停下。使用 `--no-guards` 时，没有任何机制会察觉到你。**详见**：[远程控制软件](../concepts/human-control.md#remote-control-software-and-input-aids)。
+
+### 看不到指针、发光的边缘或状态条
+
+**解决**：检查 `config.json` 中 `control_guard.overlay` 下的键和 `enable_amber_border`，并确认服务器不是用 `--no-guards` 启动的。**原因**：只有 AI 操作桌面期间以及之后的 12 秒内，才会画出浮层。它不显示 Shell、文件或 `browser_*` 操作；在来宾模式下，也不显示来宾系统里发生的事。录屏或共享的屏幕中没有它，这是有意为之，除非开启了 `control_guard.overlay.show_in_recordings`。**详见**：[实时浮层](../concepts/human-control.md#the-live-overlay)。
 
 ### `EMERGENCY_STOPPED: Global kill switch is active. Reset emergency stop before resuming.`
 
-**解决**：想让 AI 继续时，在本地控制台或托盘菜单中选择**恢复 AI 控制**；在 stdio 模式下，从客户端重启服务器。**原因**：有人按了 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 或 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>，或者点了控制台或托盘中的**紧急停止**。除 `desktop_status`（即 `status` 操作）以外的所有工具都会被拒绝，AI 的 Shell 会话也已被结束。没有用于恢复的快捷键。**详见**：[紧急停止](../concepts/human-control.md#emergency-stop)。
+**解决**：想让 AI 继续时，按状态条里的**恢复**，或者在本地控制台或托盘菜单中选择**恢复 AI 控制**。状态条 30 秒后会消失；AI 再次尝试做什么时，它又会出现。如果在 stdio 模式下关闭了状态条，请从客户端重启服务器。**原因**：有人按了 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 或 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Pause</kbd>，点了状态条里的**停止**，或者点了控制台或托盘中的**紧急停止**。除 `desktop_status`（即 `status` 操作）以外的所有工具都会被拒绝，AI 的 Shell 会话也已被结束。没有用于恢复的快捷键。**详见**：[紧急停止](../concepts/human-control.md#emergency-stop)。
 
 ### `HUMAN_TAKEOVER: User manually took over desktop control.`
 
-**解决**：完成手动步骤，然后在本地控制台或托盘菜单中选择**恢复 AI 控制**；在 stdio 模式下，重启服务器。**原因**：你在控制台或托盘中选择了**暂停 AI**，或者 AI 通过 `request_human` 把控制权交给了你（为了输入密码、验证码或付款）。**详见**：[人工接管](../concepts/human-control.md#human-takeover)。
+**解决**：完成手动步骤，然后按状态条里的**恢复**，或者在本地控制台或托盘菜单中选择**恢复 AI 控制**。**原因**：你在控制台或托盘中选择了**暂停 AI**，或者 AI 通过 `request_human` 把控制权交给了你（为了输入密码、验证码或付款）。**详见**：[人工接管](../concepts/human-control.md#human-takeover)。
 
 ### 按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> 没有反应
 
-**解决**：改用控制台或托盘中的停止按钮，然后找出是哪个程序占用了这个快捷键；如果还有另一份 DeskUse 在运行，退出你不需要的那一份。**原因**：快捷键在服务器启动时注册。如果另一个程序或另一份 DeskUse（例如一份托盘中的副本，加上一份由客户端启动的 stdio 副本）已经占用了这个组合键，注册就会失败，日志中会记录 `Global emergency stop hotkeys registered: F12=false, Pause=false`。在 HTTP 模式下，控制台随后会显示“紧急停止热键 Ctrl+Alt+F12 没有生效”，启动信息的 `Emergency Stop` 一行也可能给出同样的提示；stdio 副本只会记在日志里。这时按快捷键停下的是另一份，而不是这一份。使用 `--no-guards` 或 `control_guard.enable_global_hotkey: false` 时，快捷键也会关闭。**详见**：[紧急停止的限制](../concepts/human-control.md#emergency-stop)、[stdio 模式的限制](../clients/index.md#limits-of-stdio-mode)。
+**解决**：改用控制台或托盘中的停止按钮，或者在 AI 点击或输入时动一下鼠标，再按随即出现的状态条里的**停止**；然后找出是哪个程序占用了这个快捷键；如果还有另一份 DeskUse 在运行，退出你不需要的那一份。**原因**：快捷键在服务器启动时注册。如果另一个程序或另一份 DeskUse（例如一份托盘中的副本，加上一份由客户端启动的 stdio 副本）已经占用了这个组合键，注册就会失败，日志中会记录 `Global emergency stop hotkeys registered: F12=false, Pause=false`。在 HTTP 模式下，控制台随后会显示“紧急停止热键 Ctrl+Alt+F12 没有生效”，启动信息的 `Emergency Stop` 一行也可能给出同样的提示；stdio 副本只会记在日志里，它的状态条上也不会写出这个快捷键。这时按快捷键停下的是另一份，而不是这一份。使用 `--no-guards` 或 `control_guard.enable_global_hotkey: false` 时，快捷键也会关闭。**详见**：[紧急停止的限制](../concepts/human-control.md#emergency-stop)、[stdio 模式的限制](../clients/index.md#limits-of-stdio-mode)。
 
 ### `APPROVAL_TIMEOUT: User approval timed out after 60s (fail-closed).`
 

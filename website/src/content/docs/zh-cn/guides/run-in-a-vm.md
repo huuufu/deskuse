@@ -46,11 +46,11 @@ Windows 沙盒（Windows Sandbox）同样是带桌面的虚拟机，但关闭后
 
 ## 方案 3：通过 Guest Agent 只隔离 GUI 操作
 
-`sandbox` 和 `hyperv` 模式只把 11 种 GUI 操作发送给虚拟机中的 Guest Agent（来宾代理）。Shell、文件、文档和浏览器工具仍在你的宿主机上运行。只有在你理解这一限制的前提下才使用它；本项目尚未对它做过端到端测试。
+`sandbox` 和 `hyperv` 模式只把 12 种 GUI 操作发送给虚拟机中的 Guest Agent（来宾代理）。Shell、文件、文档和浏览器工具仍在你的宿主机上运行。只有在你理解这一限制的前提下才使用它；本项目尚未对它做过端到端测试。
 
 你需要自己准备：
 
-1. 一个装有 Windows、带交互式桌面的虚拟机，并把发布文件夹复制进去。
+1. 一个装有 Windows、带交互式桌面的虚拟机，并把发布文件夹复制进去。请使用与宿主机相同的版本。DeskUse 2.1.1 或更早版本的 Guest Agent 仍然可用，但会拒绝它不认识的内容：在你更新虚拟机中的 DeskUse 并重新启动 Guest Agent 之前，`move`、`modifiers`、`hold_ms`、`repeat` 和拖拽的 `via` 点都会以 `NOT_SUPPORTED` 结束。
 2. 在虚拟机中，用宿主机能访问到的地址和你自选的令牌启动 Guest Agent：
 
    ```powershell
@@ -61,7 +61,7 @@ Windows 沙盒（Windows Sandbox）同样是带桌面的虚拟机，但关闭后
 3. 在宿主机上，把 `config.json` 中的 `isolation.guest_agent_host`、`isolation.guest_agent_port` 和 `isolation.guest_agent_token` 设为相同的值，然后重启服务器。
 4. 用 `switch_mode` 操作切换模式（`sandbox` 或 `hyperv`；两者使用同一个 Guest Agent），或者设置 `isolation.default_mode`。只有当 `isolation.guest_agent_host` 填的是非环回地址（虚拟机的地址），或者 `isolation.default_mode` 已经是来宾模式时，服务器才允许切换；如果你是通过转发到这台电脑自身地址的端口访问虚拟机，请改为设置 `isolation.default_mode`。使用 `--strict-approvals` 时，每次切换都会询问你。
 
-限制：流量是明文 HTTP，所以截图和输入的文本会以未加密的形式经过虚拟机网络。Guest Agent 使用内置的默认策略，没有自己的紧急停止快捷键、人工让位或边框。这种模式下会跳过若干宿主机端的检查，而且在审批关闭时，AI 可以不经询问自己切回 `host` 模式。详见[隔离模式](../concepts/isolation-modes.md)。
+限制：流量是明文 HTTP，所以截图和输入的文本会以未加密的形式经过虚拟机网络。Guest Agent 使用内置的默认策略，没有自己的紧急停止快捷键，不会因你的输入而暂停，也没有实时浮层；宿主机上的浮层不显示来宾系统里发生的事。`read`、`zoom`、`point` 和剪贴板上的文件在来宾模式下不可用。这种模式下会跳过若干宿主机端的检查，而且在审批关闭时，AI 可以不经询问自己切回 `host` 模式。详见[隔离模式](../concepts/isolation-modes.md)。
 
 ## 不能依赖的东西
 

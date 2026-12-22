@@ -34,7 +34,7 @@ agent-desktop、Cua Driver 和 clawdcursor 为 AI 智能体提供 Windows、macO
 | 你已登录的浏览器 | 未核实 | 要附加到已登录的现有 Chromium 配置文件，需要显式指定 `--grant existing-profile` | 通过 Playwright 使用它自己的浏览器配置文件；你自己的浏览器通过无障碍树读取 | 通过 CDP 操作标签页、导航、读取页面文本，仅限你自己用调试端口启动的 Chrome |
 | 执行前询问 | 未找到 | 权限模式：`standard`（不提示，默认）、`bounded`（只允许经过审核的清单中的工具）、`unrestricted` | 没有策略引擎；一次性同意；可选的确认模式（`CLAWD_CONFIRM=1`），在发送、删除、付款或关闭前等待确认 | 审批提示**默认关闭**；`--strict-approvals` 为一份高风险操作清单开启提示（仅限 HTTP 模式） |
 | 始终拒绝的规则 | 未找到 | 未核实 | 一小份会锁定电脑或结束会话的按键清单；从不向 AI 助手窗口输入；从不读取密码值 | 基于模式匹配的破坏性命令和受保护路径清单；遮蔽敏感窗口；在观测中遮蔽密码框，UI Automation 及时响应时，操作后也会遮蔽；不是沙箱 |
-| 停止与让位 | 未找到 | 未核实 | 屏幕上浮动小条里的停止按钮和暂停；等你空闲 1 秒后自行继续 | 紧急停止快捷键、控制台和托盘（HTTP 模式）；检测到你的输入就暂停，直到你恢复 AI 控制 |
+| 停止与让位 | 未找到 | 未核实 | 屏幕上浮动小条里的停止按钮和暂停；等你空闲 1 秒后自行继续 | 紧急停止快捷键；控制权在你手里时，屏幕上的状态条有“恢复”和“停止”按钮；控制台和托盘（HTTP 模式）；检测到你的输入就让出控制权，等你空闲 10 秒后自行继续 |
 | 云端 AI 应用的远程访问 | 未找到 | Cua Driver 未找到（cua SDK 的 `cua host setup` 可以让你自己的计算机通过 cua.ai 中继被访问；README 没有说明可以把它用于云端 AI 应用） | 没有面向云端应用的文档；它的 HTTP 服务器绑定在 `127.0.0.1`，README 建议用 SSH 隧道从其他机器访问 | 支持，通过随包附带的 Tailscale Funnel 边车程序或 `cloudflared`；目前尚未用云端客户端测试过 |
 | GitHub 发布版本 | 52 个，最新为 2026-12-01 的 v1.4.0 | 随 cua 仓库的其他包一起发布 | 57 个，最新为 2026-11-20 的 v2.3.0 | 新项目，没有发布历史 |
 
@@ -44,7 +44,7 @@ agent-desktop、Cua Driver 和 clawdcursor 为 AI 智能体提供 Windows、macO
 
 - **平台。** 三者除了 Windows，都还能在 macOS 和 Linux 上运行。DeskUse 只支持 Windows；它的屏幕读取、输入和策略都建立在 Windows API 之上。
 - **背后的支持和发布节奏。** agent-desktop 是 Vercel Labs 的产品，cua 背后是一家有文档网站和基准测试的公司。agent-desktop 和 clawdcursor 各有 50 多个 GitHub 发布版本。DeskUse 是新项目，没有发布历史。
-- **和你同时工作。** agent-desktop 默认通过无障碍树操作，不移动指针。clawdcursor 会在你使用电脑时等待，之后自行恢复。DeskUse 回退到真实输入时会和你共用鼠标键盘，被你打断后会一直暂停，直到你恢复 AI 控制。
+- **和你同时工作。** agent-desktop 默认通过无障碍树操作，不移动指针。clawdcursor 会在你使用电脑时等待，之后自行恢复。DeskUse 回退到真实输入时会和你共用鼠标键盘，并把它正在操作的窗口切到最前面；被你打断后，默认等待 10 秒。
 - **把安全上的限制写清楚。** clawdcursor 的 README 把它强制执行的和不强制执行的分开说明，并解释了它为什么在 2.0 中去掉策略关卡：“a click by coordinates went around it.”（按坐标点击绕过了它。）DeskUse 的拒绝规则也有同类限制：它们匹配的是文本模式，不是沙箱。
 - **分发渠道。** npm、Homebrew、Claude Code 插件和 `.mcpb` 扩展让这些工具更容易安装和更新。clawdcursor 还收录于 MCP Registry。
 

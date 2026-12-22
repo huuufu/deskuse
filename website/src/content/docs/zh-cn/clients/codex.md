@@ -55,8 +55,8 @@ tool_timeout_sec = 120
 ```
 
 - 路径用的是单引号。在 TOML 里，单引号中的反斜杠按字面处理；如果用双引号，就得把每个反斜杠都写成两个。
-- `tool_timeout_sec` 默认是 60 秒。包含很多步骤的 `batch` 或耗时长的 Shell 命令可能会超过这个时间，所以设成 120 留出一些余量。`startup_timeout_sec` 默认是 10 秒。
-- 要开放 35 个工具（`deskuse` 加上 34 个细分工具）而不是一个，使用 `args = ["serve", "--stdio", "--full-tools"]`。
+- `tool_timeout_sec` 默认为 60 秒。步骤很多的 `batch`、耗时较长的 Shell 命令，或者在你使用电脑时等待的调用，都可能会超过这个时间，所以设成 120 留出一些余量。`startup_timeout_sec` 默认为 10 秒。
+- 要开放 41 个工具（`deskuse` 加上 40 个细分工具）而不是一个，使用 `args = ["serve", "--stdio", "--full-tools"]`。
 
 厂商页面没有给出 `config.toml` 在 Windows 上的具体路径。`codex mcp add` 会替你写入正确的文件。
 
@@ -105,9 +105,9 @@ Codex 应该调用 `deskuse` 工具，执行观测或列出窗口的操作。然
 
 ## 需要了解的事
 
-- 客户端只会看到一个工具 `deskuse`。要改为列出 35 个工具（`deskuse` 加上 34 个细分工具），在参数里的 `"--stdio"` 后面加上 `"--full-tools"`。见[工具参考](../reference/tools.md)。
+- 客户端只会看到一个工具 `deskuse`。要改为列出 41 个工具（`deskuse` 加上 40 个细分工具），在参数里的 `"--stdio"` 后面加上 `"--full-tools"`。见[工具参考](../reference/tools.md)。
 - 审批提示默认关闭：高风险操作，例如点击“删除”按钮、关闭窗口或运行 `Remove-Item`，都会无需确认直接执行。`--strict-approvals` 可以开启审批提示，但在 stdio 模式下没有任何界面能显示询问，所以这时每个高风险操作都会在 60 秒后以 `APPROVAL_TIMEOUT` 失败。见[严格审批模式](../guides/strict-approvals.md)。破坏性操作有一份基于模式匹配的清单，清单里的操作始终会被拒绝；但它不是沙箱。见[安全模型](../concepts/security-model.md)。
-- 要立即让 AI 停下，按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd>。stdio 模式下没有控制台和托盘，也就没有恢复按钮：要继续，请重启 Codex（在 ChatGPT 桌面应用中则选择 **Restart**）。请读 [stdio 模式的限制](./index.md#limits-of-stdio-mode)。
+- 要立即让 AI 停下，按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd>。要让它继续，按屏幕顶部状态条里的**恢复**；stdio 模式下没有控制台和托盘，只能在状态条里恢复。请读 [stdio 模式的限制](./index.md#limits-of-stdio-mode)。
 - 服务器观测到的内容，包括截图，都会发给 Codex 及其模型提供商。密码管理器窗口会被涂黑。密码框在完整观测中会被涂黑，在操作后返回的截图中，只要 UI Automation（UI 自动化）及时响应，也会被涂黑（操作刚结束时才出现的登录表单，在那一帧里仍可能未经遮蔽就被发送）；屏幕上其他可见内容都按原样发送。见[哪些数据会离开你的电脑](../concepts/privacy.md)。
 
 ### 这不是 Codex 内置的 Computer Use
@@ -124,7 +124,7 @@ Codex 应用有自己的 Computer Use 功能。DeskUse 是一个独立的 MCP �
 
 ### 工具调用超时
 
-为 `deskuse` 调大 `tool_timeout_sec`。如果在你碰了鼠标或按下紧急停止之后，每次调用都立即失败，说明服务器处于暂停状态；请重启它。见 [stdio 模式的限制](./index.md#limits-of-stdio-mode)。
+为 `deskuse` 调大 `tool_timeout_sec`。如果在你碰了鼠标或按下紧急停止之后，每次调用都失败，说明服务器处于暂停状态：按屏幕顶部状态条里的**恢复**。见 [stdio 模式的限制](./index.md#limits-of-stdio-mode)。
 
 ### `redirect_uri does not exactly match any registered URI for this client`
 

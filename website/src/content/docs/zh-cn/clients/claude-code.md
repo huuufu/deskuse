@@ -96,9 +96,9 @@ Claude 应该调用 `deskuse` 工具，执行观测或列出窗口的操作，�
 
 ## 需要了解的事
 
-- 客户端只会看到一个工具 `deskuse`。要改为列出 35 个工具（`deskuse` 加上 34 个细分工具），在 `--stdio` 后面加上 `--full-tools`。见[工具参考](../reference/tools.md)。
+- 客户端只会看到一个工具 `deskuse`。要改为列出 41 个工具（`deskuse` 加上 40 个细分工具），在 `--stdio` 后面加上 `--full-tools`。见[工具参考](../reference/tools.md)。
 - 审批提示默认关闭：高风险操作，例如点击“删除”按钮、关闭窗口或运行 `Remove-Item`，都会无需确认直接执行。`--strict-approvals` 可以开启审批提示，但在 stdio 模式下没有任何界面能显示询问，所以这时每个高风险操作都会在 60 秒后以 `APPROVAL_TIMEOUT` 失败。见[严格审批模式](../guides/strict-approvals.md)。破坏性操作有一份基于模式匹配的清单，清单里的操作始终会被拒绝；但它不是沙箱。见[安全模型](../concepts/security-model.md)。
-- 要立即让 AI 停下，按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd>。stdio 模式下没有控制台和托盘，也就没有恢复按钮：要继续，请在 Claude Code 里重启 MCP 服务器（`/mcp`）。请读 [stdio 模式的限制](./index.md#limits-of-stdio-mode)。
+- 要立即让 AI 停下，按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd>。要让它继续，按屏幕顶部状态条里的**恢复**；stdio 模式下没有控制台和托盘，只能在状态条里恢复。请读 [stdio 模式的限制](./index.md#limits-of-stdio-mode)。
 - 服务器观测到的内容，包括截图，都会发给 Claude Code 及其模型提供商。密码管理器窗口会被涂黑。密码框在完整观测中会被涂黑，在操作后返回的截图中，只要 UI Automation（UI 自动化）及时响应，也会被涂黑（操作刚结束时才出现的登录表单，在那一帧里仍可能未经遮蔽就被发送）；屏幕上其他可见内容都按原样发送。见[哪些数据会离开你的电脑](../concepts/privacy.md)。
 
 ### 这里会碰到的 Claude Code 限制
@@ -127,7 +127,11 @@ C:\Tools\deskuse\deskuse.exe serve --stdio
 
 ### Claude 因 `USER_CONTROL` 或 `EMERGENCY_STOPPED` 而停下
 
-在 Claude 点击或输入的过程中你碰了鼠标或键盘，或者按下了紧急停止快捷键。stdio 模式下唯一的恢复办法是重启服务器：输入 `/mcp` 并重新连接 `deskuse`，或者重启 Claude Code。（如果你只是在两次操作之间用了鼠标，阻止只持续 1.5 秒，之后自动解除。）见 [stdio 模式的限制](./index.md#limits-of-stdio-mode)。
+在 Claude 点击或输入的过程中你碰了鼠标或键盘，或者按下了紧急停止快捷键。按屏幕顶部状态条里的**恢复**。如果是你的输入造成的暂停，等你空闲满 10 秒，控制权也会自动交还给 AI；在此期间调用会一直等着，然后以 `CONTROL_RETURNED` 结束，Claude 会重新查看屏幕。如果你关闭了状态条，或者用 `--no-guards` 启动了服务器，就需要重启服务器：输入 `/mcp` 并重新连接 `deskuse`，或者重启 Claude Code。见 [stdio 模式的限制](./index.md#limits-of-stdio-mode)。
+
+### 中止单个操作
+
+按 <kbd>Esc</kbd> 会撤回正在运行的调用。DeskUse 很快就会结束这个操作，并松开所有按键和鼠标按钮；已经点击或输入的内容会保留。见[撤回调用](../concepts/human-control.md#taking-a-call-back)。
 
 ## 报告你的结果
 
