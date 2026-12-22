@@ -14,11 +14,11 @@ use image::RgbImage;
 
 use crate::capture::{capture_screen_or_window, encode_image, shrink, RawCapture};
 use crate::dpi::{floating_popups, get_foreground_window_info, get_window_info, list_windows};
-use crate::ocr::run_winrt_ocr_bgra;
+use crate::ocr::{run_winrt_ocr_bgra, OcrOutcome};
 use crate::som::draw_som_overlay;
 use crate::uia::{
-    collect_uia_elements, uia_last_password_field_answer, uia_password_field_rects,
-    PasswordFieldAnswer, UiaCollectRequest,
+    start_collecting, uia_ask_password_fields, uia_last_password_field_answer, PasswordFieldAnswer,
+    PasswordQuery, UiaCollectRequest,
 };
 
 /// Longest wait for the password-field query that precedes a post-action screenshot.
@@ -209,6 +209,43 @@ pub fn should_run_ocr(
     }
 }
 
+/// Programs whose windows told UI Automation next to nothing the last time, so that text
+/// recognition had to help. For them it starts at once instead of after the search for controls.
+static NEEDS_OCR: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+fn needed_ocr_before(pid: u32) -> bool {
+    NEEDS_OCR.lock().contains(&pid)
+}
+
+fn remember_ocr_need(pid: u32, needed: bool) {
+    const MOST: usize = 16;
+    let mut known = NEEDS_OCR.lock();
+    known.retain(|p| *p != pid);
+    if needed && pid != 0 {
+        if known.len() >= MOST {
+            known.remove(0);
+        }
+        known.push(pid);
+    }
+}
+
+/// The part of a picture in which text is read. When the caller asked for it: everything.
+/// When it is only the fallback for a program that UI Automation cannot see into: the window
+/// of that program with what floats above it.
+fn ocr_area(asked_for: bool, capture_rect: Rect, window: Option<Rect>, popups: &[Rect]) -> Rect {
+    let Some(window) = window.filter(|w| !asked_for && w.intersects(&capture_rect)) else {
+        return capture_rect;
+    };
+    popups.iter().fold(window, |all, p| {
+        Rect::new(
+            all.left.min(p.left),
+            all.top.min(p.top),
+            all.right.max(p.right),
+            all.bottom.max(p.bottom),
+        )
+    })
+}
+
 /// A captured picture that is made ready for the model: scaled down, with a black box over
 /// everything that must not be seen.
 struct Picture {
@@ -258,8 +295,23 @@ impl Picture {
     }
 }
 
-/// Full ultra-fast desktop observation pipeline:
-/// Capture (GDI/PrintWindow) -> UIA (warm STA COM) -> Optional WinRT OCR -> PII Redaction -> SIMD Resize -> SoM -> JPEG.
+/// The password fields of window `hwnd` that have to be masked, from a query that was asked
+/// right after the picture was taken.
+fn password_rects_for(hwnd: isize, query: PasswordQuery) -> Vec<Rect> {
+    let wait_ms = password_query_wait_ms(uia_last_password_field_answer(hwnd).as_ref());
+    password_rects_for_fast_visual(
+        &LAST_PASSWORD_RECTS,
+        hwnd,
+        query.wait(wait_ms),
+        uia_last_password_field_answer(hwnd),
+    )
+}
+
+/// A full observation: the picture, the controls in it (numbered), and the text that UI
+/// Automation does not know when it knows too little.
+///
+/// The picture is taken first. The controls, the password fields and, where it is likely to
+/// be needed, the text are then looked up side by side, while the picture is scaled down.
 pub fn observe_desktop(
     params: &ObserveParams,
     cfg: &CaptureConfig,
@@ -285,96 +337,122 @@ pub fn observe_desktop(
 
     let mut raw = capture_screen_or_window(params.hwnd, params.monitor_index)?;
     let capture_rect = raw.capture_rect;
-
-    sensitive_readings.extend(sensitive_windows_now(policy));
-
-    // Collect UIA controls via persistent STA worker thread.
     let root_hwnd = params
         .hwnd
         .filter(|&h| h != 0)
         .or_else(|| active_window.as_ref().map(|w| w.hwnd))
         .unwrap_or(0);
-    let uia_resp = collect_uia_elements(UiaCollectRequest {
+    let pid = active_window.as_ref().map_or(0, |w| w.pid);
+    let popups = floating_popups(root_hwnd);
+
+    // On threads of their own from here: the search for controls and, because that search
+    // can be cut short, a separate question about password fields.
+    let collecting = start_collecting(UiaCollectRequest {
         hwnd: params.hwnd,
-        popups: floating_popups(root_hwnd)
-            .iter()
-            .map(|(hwnd, _)| *hwnd)
-            .collect(),
+        popups: popups.iter().map(|(hwnd, _)| *hwnd).collect(),
         capture_rect,
         max_elements: cfg.som_max_elements,
         max_depth: cfg.uia_max_depth,
         timeout_ms: (cfg.uia_timeout_sec * 1000.0).round() as u64,
     });
-
-    // The element walk takes time too: a sensitive window that opened or moved while it ran
-    // (an approval dialog, for example) is in this third reading, so its controls are dropped
-    // from the element list like those of the windows seen earlier.
+    let password_query = uia_ask_password_fields(root_hwnd, capture_rect);
     sensitive_readings.extend(sensitive_windows_now(policy));
-    let (sensitive_hwnds, sensitive_screen_rects) =
-        sensitive_windows_around_capture(&sensitive_readings, capture_rect);
-    let sensitive_mask_rects_rel = relative_to_capture(&sensitive_screen_rects, capture_rect);
-
-    // Keep the password fields of this window in mind for the fast post-action screenshots
-    // that follow (see `password_rects_for_fast_visual`). An empty answer is not stored: it
-    // may just mean that UI Automation did not answer in time.
-    if !uia_resp.password_rects.is_empty() {
-        remember_password_rects(&LAST_PASSWORD_RECTS, root_hwnd, &uia_resp.password_rects);
-    }
-
-    let mut elements: Vec<ElementNode> = uia_resp.elements;
 
     // Mask sensitive window pixels in raw BGRA BEFORE running offline WinRT OCR so pairing codes
     // or credentials visible inside control console / OAuth / password-manager windows can NEVER
     // be extracted via OCR text.
-    if !sensitive_mask_rects_rel.is_empty() {
-        mask_bgra_regions(
-            &mut raw.bgra,
+    let (_, hidden_so_far) = sensitive_windows_around_capture(&sensitive_readings, capture_rect);
+    mask_bgra_regions(
+        &mut raw.bgra,
+        raw.width,
+        raw.height,
+        &relative_to_capture(&hidden_so_far, capture_rect),
+    );
+    let text_area = ocr_area(
+        params.include_ocr == Some(true),
+        capture_rect,
+        active_window.as_ref().map(|w| w.rect),
+        &popups.iter().map(|(_, r)| *r).collect::<Vec<_>>(),
+    );
+    let read_text = || {
+        run_winrt_ocr_bgra(
+            &raw.bgra,
             raw.width,
             raw.height,
-            &sensitive_mask_rects_rel,
-        );
+            capture_rect,
+            text_area,
+            1,
+            cfg.som_max_elements,
+        )
+    };
+    let ocr_likely = should_run_ocr(params.include_ocr, cfg, 0)
+        && (params.include_ocr == Some(true) || needed_ocr_before(pid));
+
+    let t_picture = Instant::now();
+    let (mut picture, uia_resp, ocr_out) = std::thread::scope(|scope| {
+        let reading = ocr_likely.then(|| scope.spawn(read_text));
+        let picture = Picture::of(&raw, cfg.max_image_edge);
+        let controls = collecting.wait();
+        let text: Option<OcrOutcome> =
+            should_run_ocr(params.include_ocr, cfg, controls.elements.len()).then(|| {
+                reading
+                    .and_then(|reading| reading.join().ok())
+                    .unwrap_or_else(read_text)
+            });
+        (picture, controls, text)
+    });
+    if params.include_ocr.is_none() {
+        remember_ocr_need(pid, ocr_out.is_some());
     }
 
-    // Optional offline WinRT OCR fallback when UIA sees too few elements (Canvas / Electron / Games).
-    let should_ocr = should_run_ocr(params.include_ocr, cfg, elements.len());
-    let mut ocr_ms = 0.0;
-    let mut ocr_used = false;
-    if should_ocr {
-        let start_id = (elements.len() + 1) as u32;
-        let budget = cfg.som_max_elements.saturating_sub(elements.len());
-        if budget > 0 {
-            let ocr_out = run_winrt_ocr_bgra(
-                &raw.bgra,
-                raw.width,
-                raw.height,
-                capture_rect,
-                start_id,
-                budget,
-            );
-            ocr_ms = ocr_out.elapsed_ms;
-            if !ocr_out.elements.is_empty() {
-                ocr_used = true;
-                let default_hwnd = params
-                    .hwnd
-                    .filter(|&h| h != 0)
-                    .or_else(|| active_window.as_ref().map(|w| w.hwnd).filter(|&h| h != 0))
-                    .unwrap_or(0);
-                for mut el in ocr_out.elements {
-                    if el.hwnd == 0 {
-                        if let Some(target_h) = params.hwnd.filter(|&h| h != 0) {
-                            el.hwnd = target_h;
-                        } else {
-                            let (cx, cy) = el.rect.center();
-                            el.hwnd = crate::dpi::window_from_point(cx, cy)
-                                .map(|w| w.hwnd)
-                                .filter(|&h| h != 0)
-                                .unwrap_or(default_hwnd);
-                        }
-                    }
-                    elements.push(el);
-                }
-            }
+    // The search takes time: a sensitive window that opened or moved while it ran (an
+    // approval dialog, for example) is in this reading, so its controls are dropped from the
+    // element list like those of the windows seen earlier.
+    sensitive_readings.extend(sensitive_windows_now(policy));
+    let (sensitive_hwnds, sensitive_screen_rects) =
+        sensitive_windows_around_capture(&sensitive_readings, capture_rect);
+
+    // Password fields: what the search has seen, and what the separate question found. An
+    // empty answer of a search that was cut short is not remembered.
+    let mut password_rects = password_rects_for(root_hwnd, password_query);
+    for rect in &uia_resp.password_rects {
+        if !password_rects.contains(rect) {
+            password_rects.push(*rect);
         }
+    }
+    if !password_rects.is_empty() {
+        remember_password_rects(&LAST_PASSWORD_RECTS, root_hwnd, &password_rects);
+    }
+
+    let mut elements: Vec<ElementNode> = uia_resp.elements;
+    let ocr_ms = ocr_out.as_ref().map_or(0.0, |o| o.elapsed_ms);
+    let mut ocr_used = false;
+    if let Some(ocr_out) = ocr_out {
+        let room = cfg.som_max_elements.saturating_sub(elements.len());
+        let window_at = |rect: Rect| {
+            let (x, y) = rect.center();
+            params
+                .hwnd
+                .filter(|&h| h != 0)
+                .or_else(|| crate::dpi::window_from_point(x, y).map(|w| w.hwnd))
+                .filter(|&h| h != 0)
+                .unwrap_or(root_hwnd)
+        };
+        let first = elements.len() as u32 + 1;
+        let lines = ocr_out
+            .elements
+            .into_iter()
+            // What is typed into a password field is dots, or the password.
+            .filter(|el| !password_rects.iter().any(|p| p.intersects(&el.rect)))
+            .take(room)
+            .zip(first..)
+            .map(|(el, element_id)| ElementNode {
+                element_id,
+                hwnd: window_at(el.rect),
+                ..el
+            });
+        elements.extend(lines);
+        ocr_used = elements.len() >= first as usize;
     }
 
     // Drop any UIA/OCR element belonging to a sensitive window (or an unattributed element whose
@@ -392,15 +470,9 @@ pub fn observe_desktop(
         });
     }
 
-    let t_redact = Instant::now();
-
     // Everything that must not be seen goes black before anything is drawn on the picture.
-    let mut picture = Picture::of(&raw, cfg.max_image_edge);
-    let hidden: Vec<Rect> = sensitive_screen_rects
-        .iter()
-        .chain(&uia_resp.password_rects)
-        .copied()
-        .collect();
+    let mut hidden = sensitive_screen_rects;
+    hidden.extend(password_rects);
     let redacted_regions = picture.black_out(&hidden);
 
     // Map element rects into resized screenshot coordinate space & redact PII text.
@@ -416,17 +488,15 @@ pub fn observe_desktop(
             }
         }
     }
-
     if params.include_som {
         draw_som_overlay(&mut picture.image, &elements, params.draw_grid);
     }
-    let redact_and_som_ms = t_redact.elapsed().as_secs_f64() * 1000.0;
+    let redact_and_som_ms =
+        (t_picture.elapsed().as_secs_f64() * 1000.0 - uia_resp.elapsed_ms.max(ocr_ms)).max(0.0);
 
     let t_enc = Instant::now();
     let (image_bytes, mime_type) = encode_image(&picture.image, cfg)?;
     let encode_ms = t_enc.elapsed().as_secs_f64() * 1000.0;
-
-    let total_ms = total_t0.elapsed().as_secs_f64() * 1000.0;
 
     Ok(ObservationResult {
         observation_id: Uuid::new_v4().to_string(),
@@ -450,16 +520,15 @@ pub fn observe_desktop(
             ocr_ms: round2(ocr_ms),
             redact_and_som_ms: round2(redact_and_som_ms),
             encode_ms: round2(encode_ms),
-            total_ms: round2(total_ms),
+            total_ms: round2(total_t0.elapsed().as_secs_f64() * 1000.0),
         },
     })
 }
 
-/// Fast visual-only screenshot capture for post-action visual verification.
-/// Skips the UIA/OCR tree walks and captures the full composited screen (including
-/// popups/dropdowns), then blacks out sensitive windows and the password fields of the target
-/// (or foreground) window before the SIMD resize + JPEG encoding. The password fields come from
-/// one bounded UI Automation query instead of a tree walk.
+/// Only the picture, for the answer to an action: the screen including popups and dropdowns,
+/// with sensitive windows and the password fields of the target (or foreground) window blacked
+/// out. The password fields come from one bounded UI Automation query that is answered while
+/// the picture is scaled down, instead of from a search for all controls.
 pub fn observe_fast_visual(
     hwnd: Option<isize>,
     monitor_index: i32,
@@ -484,26 +553,16 @@ pub fn observe_fast_visual(
 
     let raw = capture_screen_or_window(hwnd, monitor_index)?;
     let capture_rect = raw.capture_rect;
+    // Same scope as a full observation: the captured window, else the foreground window.
+    let root_hwnd = active_window.as_ref().map(|w| w.hwnd).unwrap_or(0);
+    let password_query = uia_ask_password_fields(root_hwnd, capture_rect);
 
     let t_redact = Instant::now();
     sensitive_readings.extend(sensitive_windows_now(policy));
-    let (_, sensitive_window_rects) =
-        sensitive_windows_around_capture(&sensitive_readings, capture_rect);
-    // Same scope as a full observation: the captured window, else the foreground window.
-    let root_hwnd = active_window.as_ref().map(|w| w.hwnd).unwrap_or(0);
-    let wait_ms = password_query_wait_ms(uia_last_password_field_answer(root_hwnd).as_ref());
-    let live_answer = uia_password_field_rects(root_hwnd, capture_rect, wait_ms);
-    let password_rects = password_rects_for_fast_visual(
-        &LAST_PASSWORD_RECTS,
-        root_hwnd,
-        live_answer,
-        uia_last_password_field_answer(root_hwnd),
-    );
+    let (_, mut hidden) = sensitive_windows_around_capture(&sensitive_readings, capture_rect);
     let mut picture = Picture::of(&raw, cfg.max_image_edge);
-    let mut hidden = sensitive_window_rects;
-    hidden.extend(password_rects);
+    hidden.extend(password_rects_for(root_hwnd, password_query));
     let redacted_regions = picture.black_out(&hidden);
-
     if draw_grid {
         draw_som_overlay(&mut picture.image, &[], true);
     }
@@ -512,7 +571,6 @@ pub fn observe_fast_visual(
     let t_enc = Instant::now();
     let (image_bytes, mime_type) = encode_image(&picture.image, cfg)?;
     let encode_ms = t_enc.elapsed().as_secs_f64() * 1000.0;
-    let total_ms = total_t0.elapsed().as_secs_f64() * 1000.0;
 
     Ok(ObservationResult {
         observation_id: Uuid::new_v4().to_string(),
@@ -536,7 +594,7 @@ pub fn observe_fast_visual(
             ocr_ms: 0.0,
             redact_and_som_ms: round2(redact_and_som_ms),
             encode_ms: round2(encode_ms),
-            total_ms: round2(total_ms),
+            total_ms: round2(total_t0.elapsed().as_secs_f64() * 1000.0),
         },
     })
 }
@@ -615,6 +673,42 @@ mod tests {
             capture_rect: rect,
             elapsed_ms: 0.0,
         }
+    }
+
+    #[test]
+    fn text_is_read_where_the_program_is_unless_the_whole_picture_was_asked_for() {
+        let screen = Rect::new(0, 0, 1920, 1080);
+        let window = Rect::new(200, 100, 900, 700);
+        let menu = Rect::new(850, 300, 1100, 760);
+        assert_eq!(ocr_area(true, screen, Some(window), &[menu]), screen);
+        assert_eq!(ocr_area(false, screen, Some(window), &[]), window);
+        assert_eq!(
+            ocr_area(false, screen, Some(window), &[menu]),
+            Rect::new(200, 100, 1100, 760)
+        );
+        // The window is on another monitor, or there is none.
+        let elsewhere = Rect::new(2000, 0, 2500, 400);
+        assert_eq!(ocr_area(false, screen, Some(elsewhere), &[]), screen);
+        assert_eq!(ocr_area(false, screen, None, &[]), screen);
+    }
+
+    #[test]
+    fn a_program_that_needed_text_recognition_is_remembered_until_it_does_not() {
+        let (a, b) = (4_000_001, 4_000_002);
+        remember_ocr_need(a, true);
+        remember_ocr_need(a, true);
+        assert!(needed_ocr_before(a) && !needed_ocr_before(b));
+        remember_ocr_need(a, false);
+        assert!(!needed_ocr_before(a));
+        remember_ocr_need(0, true);
+        assert!(
+            !needed_ocr_before(0),
+            "an unknown process is not remembered"
+        );
+        for n in 0..40 {
+            remember_ocr_need(5_000_000 + n, true);
+        }
+        assert!(NEEDS_OCR.lock().len() <= 16);
     }
 
     /// Security review S-15: the window list was read once, after the pixels. A sensitive
