@@ -241,6 +241,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The pointer returns to the person 60 ms after a click instead of at once:
   programs read its position while they handle the click.
 - Scrolling sends one wheel event per notch.
+- A request for approval stayed open for ever when its client had closed the
+  connection, and "Allow similar" on it allowed such actions for ten minutes
+  though none was waiting. It is closed with its call now.
 - When `config.json` could not be replaced, for example because an editor had it
   open, `config.json.tmp` stayed next to it with the tokens and secrets in it.
 

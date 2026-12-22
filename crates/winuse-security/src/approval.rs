@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dashmap::DashMap;
+use serde::Serialize;
 use tokio::sync::{broadcast, oneshot};
 use uuid::Uuid;
 use winuse_common::{
@@ -16,14 +17,38 @@ struct PendingApproval {
     stop_generation: u64,
 }
 
+/// Closes the ticket when the call that waits for the answer is over: answered, timed out, or
+/// dropped because its client went away. Without it, a request that nobody waits for would
+/// stay on the console, and "allow similar" on it would still allow the next actions.
+struct OpenTicket<'a> {
+    broker: &'a ApprovalBroker,
+    ticket_id: String,
+}
+
+impl Drop for OpenTicket<'_> {
+    fn drop(&mut self) {
+        if self.broker.pending.remove(&self.ticket_id).is_some() {
+            self.broker.close_unanswered(&self.ticket_id);
+        }
+    }
+}
+
 /// Reason reported to the caller (and so to the model) when a stop ended its request.
 const DENIED_BY_STOP: &str = "The person stopped the AI (emergency stop or human takeover) while this action was waiting for approval, so it was not approved. Do not repeat it unless the person asks.";
 
 pub type NativePromptHook = Arc<dyn Fn(ApprovalTicket) + Send + Sync>;
 
 /// "Allow similar actions for N minutes", as it is stored.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct SessionGrant {
+    /// Names this answer, so that the person can take back exactly the grant they see: a
+    /// later answer for the same scope is another grant.
+    id: String,
+    /// The tool whose request was answered.
+    tool: String,
+    /// When the grant was given and when it ends, for people. `expires_at` decides.
+    granted_at: UtcTimestamp,
+    ends_at: UtcTimestamp,
     expires_at: Instant,
     /// `RuntimeState::stop_generation()` of the ticket whose answer created the grant. The
     /// grant is valid only while the runtime still has this number: an emergency stop or a
@@ -32,26 +57,22 @@ struct SessionGrant {
     stop_generation: u64,
 }
 
-/// A question that somebody waits for. When nobody does any more, because the client has
-/// taken the call back, it goes away everywhere it is shown: an answer would change nothing.
-struct Asked<'a> {
-    broker: &'a ApprovalBroker,
-    ticket_id: String,
+impl SessionGrant {
+    /// Whether the grant still allows anything, `current` being the runtime's stop generation.
+    fn is_valid(&self, current: u64) -> bool {
+        self.stop_generation == current && self.expires_at > Instant::now()
+    }
 }
 
-impl Drop for Asked<'_> {
-    fn drop(&mut self) {
-        if self.broker.pending.remove(&self.ticket_id).is_some() {
-            let gone = ApprovalResolution {
-                ticket_id: self.ticket_id.clone(),
-                decision: ApprovalDecisionKind::Deny,
-                user_feedback: Some("The client took this action back.".to_string()),
-            };
-            self.broker
-                .runtime
-                .emit(RuntimeEvent::ApprovalResolved(gone));
-        }
-    }
+/// A grant that is in force, as the console lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ActiveGrant {
+    pub id: String,
+    /// What it allows, for example `shell:mutating`.
+    pub scope: String,
+    pub tool: String,
+    pub granted_at: UtcTimestamp,
+    pub expires_at: UtcTimestamp,
 }
 
 /// Asynchronous multi-channel approval broker with session grants & fail-closed timeout.
@@ -110,17 +131,28 @@ impl ApprovalBroker {
             .retain(|_, grant| grant.stop_generation == current);
     }
 
-    /// Record "allow similar" for `scope_key`, on behalf of a ticket that was opened under
+    /// Record "allow similar" for `scope_key`, on behalf of a ticket of `tool` that was opened under
     /// `ticket_stop_generation`. If a stop has happened since that ticket was opened, the
     /// grant is void from the start: it is not stored, and if it were, it would not be
     /// honored (see `has_active_session_grant`).
-    fn store_session_grant(&self, scope_key: &str, ticket_stop_generation: u64, ttl_sec: u64) {
+    fn store_session_grant(
+        &self,
+        scope_key: &str,
+        tool: &str,
+        ticket_stop_generation: u64,
+        ttl_sec: u64,
+    ) {
         if ticket_stop_generation != self.runtime.stop_generation() {
             return;
         }
+        let granted_at = UtcTimestamp::now();
         self.session_grants.insert(
             scope_key.to_string(),
             SessionGrant {
+                id: Uuid::new_v4().to_string(),
+                tool: tool.to_string(),
+                granted_at,
+                ends_at: granted_at.plus_seconds(i64::try_from(ttl_sec).unwrap_or(i64::MAX)),
                 expires_at: Instant::now() + Duration::from_secs(ttl_sec),
                 stop_generation: ticket_stop_generation,
             },
@@ -159,25 +191,72 @@ impl ApprovalBroker {
         let _ = pending.tx.send(res);
     }
 
+    /// Tell everyone who shows the ticket that nobody answered it.
+    fn close_unanswered(&self, ticket_id: &str) {
+        self.runtime
+            .emit(RuntimeEvent::ApprovalResolved(ApprovalResolution {
+                ticket_id: ticket_id.to_string(),
+                decision: ApprovalDecisionKind::Timeout,
+                user_feedback: Some("Timed out waiting for user approval.".to_string()),
+            }));
+    }
+
     pub fn has_active_session_grant(&self, scope_key: &str) -> bool {
         self.drop_grants_issued_before_a_stop();
         // Read the generation again for the decision itself: a stop between the sweep and
         // this line must not let an old grant through.
         let current = self.runtime.stop_generation();
-        if let Some(grant) = self.session_grants.get(scope_key).map(|g| *g) {
-            if grant.stop_generation == current && grant.expires_at > Instant::now() {
-                return true;
-            }
+        let valid = self
+            .session_grants
+            .get(scope_key)
+            .map(|grant| grant.is_valid(current));
+        if valid == Some(false) {
             self.session_grants.remove(scope_key);
         }
-        false
+        valid == Some(true)
     }
 
-    pub fn clear_session_grants(&self) {
+    /// The grants that are in force, oldest first.
+    pub fn active_grants(&self) -> Vec<ActiveGrant> {
+        let current = self.runtime.stop_generation();
+        self.session_grants
+            .retain(|_, grant| grant.is_valid(current));
+        let mut grants: Vec<ActiveGrant> = self
+            .session_grants
+            .iter()
+            .map(|entry| ActiveGrant {
+                id: entry.id.clone(),
+                scope: entry.key().clone(),
+                tool: entry.tool.clone(),
+                granted_at: entry.granted_at,
+                expires_at: entry.ends_at,
+            })
+            .collect();
+        grants.sort_by(|a, b| (a.granted_at, &a.id).cmp(&(b.granted_at, &b.id)));
+        grants
+    }
+
+    /// End one grant: the next action of its kind asks again. False when there is no such
+    /// grant (any more).
+    pub fn revoke_grant(&self, id: &str) -> bool {
+        let mut ended = false;
+        self.session_grants.retain(|_, grant| {
+            let this = grant.id == id;
+            ended |= this;
+            !this
+        });
+        ended
+    }
+
+    /// End every grant. Returns how many there were.
+    pub fn revoke_all_grants(&self) -> usize {
+        let ended = self.active_grants().len();
         self.session_grants.clear();
+        ended
     }
 
-    /// Resolve a pending approval ticket from UI, tray dialog, or local HTTP console.
+    /// Resolve a pending approval ticket from UI, tray dialog, or local HTTP console. False
+    /// when nothing waits for the answer (any more): it then has no effect at all.
     pub fn resolve(
         &self,
         ticket_id: &str,
@@ -193,13 +272,23 @@ impl ApprovalBroker {
             self.deny_because_of_a_stop(pending);
             return false;
         }
+        // The call ended in this moment. An answer that no action gets must not leave a grant.
+        if pending.tx.is_closed() {
+            self.close_unanswered(ticket_id);
+            return false;
+        }
 
         if decision == ApprovalDecisionKind::ApproveSession {
             self.drop_grants_issued_before_a_stop();
             if let Some(ref key) = pending.ticket.grant_scope_key {
                 // The grant belongs to the ticket's stop generation, not to "now": a stop
                 // that arrives between the check above and this line voids it.
-                self.store_session_grant(key, pending.stop_generation, session_ttl_sec);
+                self.store_session_grant(
+                    key,
+                    &pending.ticket.tool_name,
+                    pending.stop_generation,
+                    session_ttl_sec,
+                );
             }
         }
 
@@ -267,9 +356,9 @@ impl ApprovalBroker {
                 stop_generation: opened_generation,
             },
         );
-        let _asked = Asked {
+        let _open = OpenTicket {
             broker: self,
-            ticket_id: ticket_id.clone(),
+            ticket_id,
         };
         self.runtime
             .emit(RuntimeEvent::ApprovalRequested(ticket.clone()));
@@ -309,16 +398,7 @@ impl ApprovalBroker {
                 }
                 ApprovalDecisionKind::Timeout => Err(WinUseError::ApprovalTimeout { timeout_sec }),
             },
-            Ok(Err(_)) | Err(_) => {
-                self.pending.remove(&ticket_id);
-                let res = ApprovalResolution {
-                    ticket_id,
-                    decision: ApprovalDecisionKind::Timeout,
-                    user_feedback: Some("Timed out waiting for user approval.".to_string()),
-                };
-                self.runtime.emit(RuntimeEvent::ApprovalResolved(res));
-                Err(WinUseError::ApprovalTimeout { timeout_sec })
-            }
+            Ok(Err(_)) | Err(_) => Err(WinUseError::ApprovalTimeout { timeout_sec }),
         }
     }
 }
@@ -378,33 +458,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res2.ticket_id, "session-grant");
-    }
-
-    /// The client gave up on a call that waited for approval. The question stayed on the
-    /// screen, and an approval had no effect any more.
-    #[tokio::test]
-    async fn a_question_goes_away_with_the_call_it_belongs_to() {
-        let rt = RuntimeState::new(IsolationMode::Host);
-        let mut events = rt.subscribe();
-        let broker = ApprovalBroker::new(rt);
-        let asking = broker.request_approval("t", "s", "r", "rule", "p", "w", None, 60, None);
-        let given_up = tokio::time::timeout(Duration::from_millis(30), asking).await;
-        assert!(given_up.is_err());
-        assert!(broker.list_pending().is_empty());
-        let RuntimeEvent::ApprovalRequested(ticket) = events.try_recv().unwrap() else {
-            panic!("the question comes first");
-        };
-        let RuntimeEvent::ApprovalResolved(gone) = events.try_recv().unwrap() else {
-            panic!("then it is taken back");
-        };
-        assert_eq!(gone.ticket_id, ticket.ticket_id);
-        assert_eq!(gone.decision, ApprovalDecisionKind::Deny);
-        assert!(!broker.resolve(
-            &ticket.ticket_id,
-            ApprovalDecisionKind::ApproveOnce,
-            None,
-            60
-        ));
     }
 
     /// Request approval for `scope` and answer it with "allow similar for N minutes".
@@ -683,7 +736,7 @@ mod tests {
             let broker = ApprovalBroker::new(Arc::clone(&rt));
             let ticket_generation = rt.stop_generation(); // resolve(): ticket is current
             stop(&rt); //                                    the person stops the AI
-            broker.store_session_grant(scope, ticket_generation, 600); // resolve(): too late
+            broker.store_session_grant(scope, "shell_start", ticket_generation, 600); // resolve(): too late
             assert!(!broker.has_active_session_grant(scope));
             resume(&rt);
             assert!(
@@ -700,7 +753,7 @@ mod tests {
             let ticket_generation = rt.stop_generation();
             stop(&rt);
             assert!(!broker.has_active_session_grant("hotkey:alt+f4")); // settles the table
-            broker.store_session_grant(scope, ticket_generation, 600);
+            broker.store_session_grant(scope, "shell_start", ticket_generation, 600);
             resume(&rt);
             assert!(!broker.has_active_session_grant(scope));
             assert!(!broker.has_active_session_grant("hotkey:alt+f4"));
@@ -715,6 +768,10 @@ mod tests {
             broker.session_grants.insert(
                 scope.to_string(),
                 SessionGrant {
+                    id: "old".to_string(),
+                    tool: "shell_start".to_string(),
+                    granted_at: UtcTimestamp::now(),
+                    ends_at: UtcTimestamp::now().plus_seconds(600),
                     expires_at: Instant::now() + Duration::from_secs(600),
                     stop_generation: old_generation,
                 },
@@ -726,6 +783,115 @@ mod tests {
             grant_session(&broker, scope).await;
             assert!(!asks_again(&broker, scope).await);
         }
+    }
+
+    /// "Allow similar" could not be taken back without stopping the AI: the console now lists
+    /// the grants and ends one of them or all. What was ended asks again, and only that.
+    #[tokio::test]
+    async fn a_grant_that_was_taken_back_asks_again() {
+        let rt = RuntimeState::new(IsolationMode::Host);
+        let broker = ApprovalBroker::new(Arc::clone(&rt));
+        assert!(broker.active_grants().is_empty());
+        grant_session(&broker, "shell:mutating").await;
+        grant_session(&broker, "hotkey:alt+f4").await;
+
+        let grants = broker.active_grants();
+        let scopes: Vec<_> = grants.iter().map(|g| g.scope.as_str()).collect();
+        assert_eq!(scopes, ["shell:mutating", "hotkey:alt+f4"]);
+        assert_eq!(grants[0].tool, "shell_start");
+        assert_eq!(
+            grants[0].expires_at.seconds_since(grants[0].granted_at),
+            600
+        );
+
+        assert!(!broker.revoke_grant("no such grant"));
+        assert!(broker.revoke_grant(&grants[0].id));
+        assert!(!broker.revoke_grant(&grants[0].id), "it is gone");
+        assert!(asks_again(&broker, "shell:mutating").await);
+        assert!(!asks_again(&broker, "hotkey:alt+f4").await);
+
+        // A new answer for the same scope is another grant: the old id does not end it.
+        grant_session(&broker, "shell:mutating").await;
+        assert!(!broker.revoke_grant(&grants[0].id));
+        assert!(!asks_again(&broker, "shell:mutating").await);
+
+        assert_eq!(broker.revoke_all_grants(), 2);
+        assert_eq!(broker.revoke_all_grants(), 0);
+        assert!(broker.active_grants().is_empty());
+        assert!(asks_again(&broker, "shell:mutating").await);
+        assert!(asks_again(&broker, "hotkey:alt+f4").await);
+    }
+
+    /// Only what still allows something is listed.
+    #[tokio::test]
+    async fn expired_and_void_grants_are_not_listed() {
+        let rt = RuntimeState::new(IsolationMode::Host);
+        let broker = ApprovalBroker::new(Arc::clone(&rt));
+        broker.store_session_grant("expired", "shell_start", rt.stop_generation(), 0);
+        broker.store_session_grant("current", "shell_start", rt.stop_generation(), 600);
+        let scopes = |broker: &ApprovalBroker| -> Vec<String> {
+            let grants = broker.active_grants();
+            grants.into_iter().map(|g| g.scope).collect()
+        };
+        assert_eq!(scopes(&broker), ["current"]);
+        rt.trigger_emergency_stop("panic button");
+        assert!(scopes(&broker).is_empty());
+        rt.reset_emergency_stop();
+        assert!(scopes(&broker).is_empty(), "resuming brings nothing back");
+        assert_eq!(broker.revoke_all_grants(), 0);
+    }
+
+    /// The server drops a call when its client closes the connection. The request went on
+    /// waiting on the console, for ever, and "allow similar" on it opened the scope for ten
+    /// minutes although no action got the answer.
+    #[tokio::test]
+    async fn a_request_ends_with_the_call_that_waits_for_it() {
+        let rt = RuntimeState::new(IsolationMode::Host);
+        let broker = ApprovalBroker::new(Arc::clone(&rt));
+        let mut events = rt.subscribe();
+        let call = broker.request_approval(
+            "shell_start",
+            "run: Remove-Item x",
+            "",
+            "rule",
+            "system",
+            "",
+            Some("shell:mutating".into()),
+            30,
+            None,
+        );
+        assert!(tokio::time::timeout(Duration::from_millis(20), call)
+            .await
+            .is_err());
+
+        assert!(broker.list_pending().is_empty());
+        let asked = match events.try_recv() {
+            Ok(RuntimeEvent::ApprovalRequested(ticket)) => ticket.ticket_id,
+            other => panic!("{other:?}"),
+        };
+        match events.try_recv() {
+            Ok(RuntimeEvent::ApprovalResolved(res)) => {
+                assert_eq!(res.ticket_id, asked, "the console is told");
+                assert_eq!(res.decision, ApprovalDecisionKind::Timeout);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(!broker.resolve(&asked, ApprovalDecisionKind::ApproveSession, None, 600));
+        assert!(!broker.has_active_session_grant("shell:mutating"));
+        assert!(events.try_recv().is_err(), "once");
+    }
+
+    /// The same when the answer comes in the moment in which the call ends.
+    #[tokio::test]
+    async fn an_answer_that_no_call_gets_grants_nothing() {
+        let broker = ApprovalBroker::new(RuntimeState::new(IsolationMode::Host));
+        let ticket_id = open_ticket(&broker, Some("shell:mutating")).await.0;
+        let (_, mut pending) = broker.pending.remove(&ticket_id).unwrap();
+        (pending.tx, _) = oneshot::channel();
+        broker.pending.insert(ticket_id.clone(), pending);
+        assert!(!broker.resolve(&ticket_id, ApprovalDecisionKind::ApproveSession, None, 600));
+        assert!(!broker.has_active_session_grant("shell:mutating"));
+        assert!(broker.list_pending().is_empty());
     }
 
     #[tokio::test]
