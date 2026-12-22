@@ -36,6 +36,9 @@ winuse-security = { path = "../winuse-security" }
 winuse-sys = { path = "../winuse-sys" }
 winuse-win32 = { path = "../winuse-win32" }
 
+[build-dependencies]
+winresource = { version = "0.1", default-features = false }
+
 [dev-dependencies]
 base64.workspace = true
 sha2.workspace = true
