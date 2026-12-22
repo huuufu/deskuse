@@ -160,10 +160,10 @@ Estos son los valores predeterminados ([tabla completa][docs-defaults]).
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-approval-dark.png">
-    <img src="assets/readme/console-approval-light.png" width="830" alt="Captura de pantalla de la Consola mientras una acción espera aprobación. Una tarjeta titulada «Waiting for your approval» muestra la acción (cerrar una ventana), el programa, la regla, el motivo que da el modelo, el tiempo que queda hasta que se deniegue la acción y los botones «Allow once», «Allow similar for 10 min» y «Deny».">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-approval-dark.webp">
+    <img src="assets/readme/console-approval-light.webp" width="830" alt="Captura de pantalla de la Consola. La IA pide aprobación para ejecutar un comando de PowerShell en una carpeta. La tarjeta muestra el comando, el programa, el motivo que da el modelo, por qué pregunta DeskUse, el tiempo que queda hasta que se deniegue la solicitud y los botones «Allow once», «Deny» y «Allow similar for 10 min».">
   </picture>
-  <br><sub>Una acción de alto riesgo esperando en la Consola, algo que solo ocurre con <code>--strict-approvals</code>. Página real, datos ficticios: la solicitud, el cliente y la ventana son valores de ejemplo.</sub>
+  <br><sub>Un comando de alto riesgo esperando en la Consola, algo que solo ocurre con <code>--strict-approvals</code>. Página real, datos ficticios: el comando, la carpeta y el motivo son valores de ejemplo.</sub>
 </p>
 
 **Conoce estos límites antes de instalarlo**
@@ -208,10 +208,10 @@ En el PC en el que se midió, una observación tarda de 35 a 45 ms (de 115 a 135
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-dark.png">
-    <img src="assets/readme/console-light.png" width="830" alt="Captura de pantalla de la Consola. «Control status»: «Ready», con los botones «Pause AI» y «Emergency stop». Las tarjetas de estado muestran quién puede llegar al servidor, el cliente de IA y que los avisos de aprobación están desactivados. Debajo: «Connect an AI client», con una dirección MCP y un código de emparejamiento; «Latest observation»; y «Activity», una lista de llamadas a herramientas.">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-dark.webp">
+    <img src="assets/readme/console-light.webp" width="830" alt="Captura de pantalla de la Consola mientras trabaja una IA. Una imagen del escritorio muestra el puntero de la IA, su luz ámbar y un marco alrededor de la entrada de menú en la que hace clic. Al lado hay una línea de tiempo de las últimas acciones con lo que tardó cada una. Una barra en la parte superior dice qué ocurre en este momento y tiene los botones «Pause» y «Stop».">
   </picture>
-  <br><sub>La Consola en <code>http://127.0.0.1:18765/ui</code>, que aparece cuando el servidor se ejecuta de forma independiente, no por stdio. Página real, datos ficticios: la dirección, el código de emparejamiento, la imagen, las entradas del registro y las duraciones son valores de ejemplo, no mediciones.</sub>
+  <br><sub>La Consola en <code>http://127.0.0.1:18765/ui</code>, que aparece cuando el servidor se ejecuta de forma independiente, no por stdio. Página real, datos ficticios: la aplicación, las entradas del registro y las duraciones son valores de ejemplo, no mediciones.</sub>
 </p>
 
 ## Comparación con otros proyectos

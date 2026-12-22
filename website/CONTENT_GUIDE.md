@@ -166,7 +166,7 @@ after the block. Amber is never used for asides: on this site amber means "the A
    (`*The local console after the public address is ready.*`). The site shows it as a caption: smaller, muted
    and upright. Leave a blank line between the image and the caption, and write nothing else in that paragraph.
 5. **Dark theme.** The site has a dark and a light theme, and a light screenshot is a white block on the dark one. Save a second file
-   with the same name plus `-dark` next to the first (`console-ready.png` and `console-ready-dark.png`, same pixel
+   with the same name plus `-dark` next to the first (`console-ready.webp` and `console-ready-dark.webp`, same pixel
    size, same content). Keep referencing the plain name in the page: the site puts both pictures in the page with
    the same alt text and shows the one that matches the reader's theme. Nothing else is needed, in any language.
    Without a `-dark` file the one picture is shown in both themes. After adding a `-dark` file for a page you did

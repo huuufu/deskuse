@@ -1,7 +1,7 @@
 # README images
 
-The film at the top of the READMEs, and the five images that the top-level `README.md` shows through `<picture>`,
-each in a dark and a light variant: two illustrations and three real captures.
+The film at the top of the READMEs, and the five images that they show through `<picture>`, each in a dark and a light
+variant: two illustrations and three real captures.
 
 - **Film** (`demo.webp`, `demo-zh-CN.webp`, `demo-ja.webp`): the live overlay over a sample application. See
   [The film](#the-film).
@@ -100,51 +100,35 @@ the labels still fit their boxes, and add the CJK font files to `fontFile` in `r
 
 ## Real captures
 
-Six files in this folder are screenshots of the running product, not illustrations.
+The pictures of the console and of the consent page are screenshots of the product's own pages, not illustrations.
 
-| File | Size as shown | What it shows | Used in the top-level README |
+| File | Size as shown | What it shows | Used in the READMEs |
 | --- | --- | --- | --- |
-| `console-dark.png`, `console-light.png` | 830 x 844 (file: 1660 x 1688) | The Console, connected and ready. Control status "Ready" with the pause and emergency-stop buttons and the emergency-stop hotkey; reachable from the internet; an AI client active; approval prompts off, which is the default; the MCP address and the pairing code; the latest observation; the activity log. | Safety, under "Stop it, or take over" |
-| `console-approval-dark.png`, `console-approval-light.png` | 830 x 656 (file: 1660 x 1312) | The Console while the AI is in control (amber) and one high-risk action waits for approval: summary, tool, program, rule, window, the reason given by the model, the countdown and the three answers. Approval prompts are on in this picture. They appear only when the server runs with `--strict-approvals`; say so wherever the picture is used. | Safety, under the defaults table |
+| `console-dark.webp`, `console-light.webp` | 830 x 520 (file: 1664 x 1040) | The live view of the console while an AI works: the desktop with the pointer of the AI, the timeline, the last pictures, and the pill with Pause and Stop. | Safety, under "Stop it, or take over" |
+| `console-approval-dark.webp`, `console-approval-light.webp` | 830 x 520 (file: 1664 x 1040) | A command waits for an approval: what is going to run and where, the reason the model gives, why DeskUse asks, and the three answers. This happens only when the server runs with `--strict-approvals`; say so wherever the picture is used. | Safety, under the defaults table |
 | `consent-dark.png`, `consent-light.png` | 830 x 603 (file: 1660 x 1206) | The consent page that a remote AI client opens in the browser: who is asking, what is allowed, the pairing-code field and the allow and deny buttons. | Quick start, after "From a hosted app instead" |
 
-**Rule for captions.** Wherever one of these pictures is used, the caption says "real page, staged data".
-The activity log in the Console pictures shows a duration on every row. It is a placeholder, the same
-`10 ms` on every row, not a measurement: never repeat it in a caption, in alt text or in the text around
-the picture. The pictures show no capture time.
+The pictures of the console exist in the three languages of the program (`console-dark-zh-CN.webp` and so on). The
+Chinese and the Japanese README have their own, all others show the English ones, because the program speaks English
+to them.
 
-**Version.** DeskUse 2.0.0, a release build, English, the product's own dark and light themes.
-Every sentence in the pictures is the wording of `locales/en.json` in that version.
+**Rule for captions.** Wherever one of these pictures is used, the caption says "real page, staged data". The
+durations in the timeline are part of the story, not measurements: never repeat them in a caption, in alt text or in
+the text around the picture.
 
-**The pages are real; the data is staged.** HTML, styles and script are served by a development
-instance of the real binary (`serve --tunnel none`, with its own data folder). No value on screen is
-real: the capturing browser answers the console's status requests itself, so no real address, pairing
-code or desktop appears.
+**The console.** One script takes its pictures again, for the READMEs and for the website, after a change of the
+page. It needs what [the film](#the-film) needs:
 
-- MCP address: the placeholder `https://<name>.<tailnet>.ts.net/mcp`.
-- Pairing code: `123 456`, which is not a real code.
-- Observation frame: a hand-drawn stand-in (a "Notes" window with a "Save as" dialog and numbered
-  marks) that carries the words "Staged example image". It is not a capture of any desktop.
-- Activity log, client state, the approval request, the client name "Example AI client" and its
-  return address `https://client.example`: invented, generic entries.
-- Durations in the activity log: one placeholder, `10 ms`, on every row. No capture time is staged, so
-  the "Latest observation" card has no timing line.
-- Remaining and elapsed times (the validity of the pairing code, "Last request ... ago", the approval
-  countdown): staged values as well.
-- Emergency-stop hotkey: staged as registered (`guards_enabled` and `hotkey_registered` are both true),
-  which is what a server with its desktop guards on reports. The development instance itself runs with
-  `--no-guards`, so it registers no hotkey.
+```
+node <repo>/assets/readme/src/console/render.mjs [en] [zh-CN] [ja]
+```
 
-**Frame.** Each picture is a 1280 px wide browser viewport at 2x, set in a drawn window frame (the
-title is the page's real title) on a rounded card in the page colour of its theme, exported 1660 px
-wide as a palette PNG, each under 400 KB. The frame and the card are decoration. Nothing inside the
-viewport is retouched, and the labels are the product's own (`locales/en.json`).
+HTML, styles and scripts come from the real server. The example `console_stage` of the crate `winuse-mcp` tells it a
+story in place of what happens on somebody's desktop: it takes no screenshots, sends no input and runs nothing. The
+application is the sample one of the film. The address, the user, the folder and the pairing code are invented, and
+that server is gone when the script ends. The pages on the website use two more pictures of the same run,
+`website/src/assets/docs/start/console-ready*.webp` and `website/src/assets/docs/clients/console-connect*.webp`.
 
-**Retaking them.** The capture script is not in the repository yet. It drives headless Microsoft Edge
-against a development instance, never a production one, and needs `sharp` for the PNG compression.
-Retake all six together after any change to the pages, and update the version above.
-
-Two images of the documentation site are cut from `console-light.png` and are refreshed with it:
-`website/src/assets/docs/start/console-ready.png` is a copy of that file, and
-`website/src/assets/docs/clients/console-connect.png` is the region of 740 x 426 px at x 106, y 712 of
-it: the "Connect an AI client" card from its heading to the end of the pairing-code box.
+**The consent page** was taken from version 2.0.0, a release build, in English, and has not changed since. The client
+name "Example AI client" and its return address `https://client.example` are invented, and the capturing browser
+answered the page's requests itself. It is set in a drawn window frame on a rounded card, which are decoration.

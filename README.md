@@ -156,10 +156,10 @@ These are the defaults ([full table][docs-defaults]).
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-approval-dark.png">
-    <img src="assets/readme/console-approval-light.png" width="830" alt="Screenshot of the Console while an action waits for approval. A card titled Waiting for your approval shows the action (close a window), the program, the rule, the reason given by the model, a countdown until the action is denied, and the buttons Allow once, Allow similar for 10 min and Deny.">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-approval-dark.webp">
+    <img src="assets/readme/console-approval-light.webp" width="830" alt="Screenshot of the console. The AI asks for approval to run a PowerShell command in a folder. The card shows the command, the program, the reason given by the model, why DeskUse asks, a countdown until the request is denied, and the buttons Allow once, Deny and Allow similar for 10 min.">
   </picture>
-  <br><sub>A high-risk action waiting in the Console, which happens only with <code>--strict-approvals</code>. Real page, staged data: the request, the client and the window are placeholders.</sub>
+  <br><sub>A high-risk command waiting in the console, which happens only with <code>--strict-approvals</code>. Real page, staged data: the command, the folder and the reason are placeholders.</sub>
 </p>
 
 **Know these limits before you install**
@@ -204,10 +204,10 @@ On the PC it was measured on, an observation takes 35 to 45 ms (115 to 135 in 2.
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-dark.png">
-    <img src="assets/readme/console-light.png" width="830" alt="Screenshot of the Console. Control status: Ready, with the buttons Pause AI and Emergency stop. Status cards show who can reach the server, the AI client, and that approval prompts are off. Below: Connect an AI client, with an MCP address and a pairing code; Latest observation; and Activity, a list of tool calls.">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-dark.webp">
+    <img src="assets/readme/console-light.webp" width="830" alt="Screenshot of the console while an AI works. A picture of the desktop shows the pointer of the AI, its amber light and a frame around the menu entry that it clicks. Next to it is a timeline of the last actions with the time each one took. A pill at the top says what happens now and has the buttons Pause and Stop.">
   </picture>
-  <br><sub>The Console at <code>http://127.0.0.1:18765/ui</code>, shown when the server runs on its own, not over stdio. Real page, staged data: address, pairing code, image, log entries and durations are placeholders, not measurements.</sub>
+  <br><sub>The console at <code>http://127.0.0.1:18765/ui</code>, shown when the server runs on its own, not over stdio. Real page, staged data: the application, the log entries and the durations are placeholders, not measurements.</sub>
 </p>
 
 ## How it compares

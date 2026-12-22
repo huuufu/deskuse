@@ -98,9 +98,9 @@ Only one HTTP server runs per configuration: a second copy started with the same
 
 The console, the tray menu and the approval dialog follow the Windows display language: English, Simplified Chinese or Japanese, and English for any other language. Start with `--lang en`, `--lang zh-CN` or `--lang ja` to choose one, or save the choice with `deskuse.exe config --language <tag>`. The language switcher on the console page changes only the web pages, in that browser.
 
-![The DeskUse Console: control status Ready with the Pause AI and Emergency stop buttons; Reachable from: The internet; AI client: Active; Approval prompts: Off; the MCP address and the pairing code under Connect an AI client; the latest observation and the activity list](../../../assets/docs/start/console-ready.png)
+![The view "Connect" of the DeskUse console: a line that says it waits for your client, three choices for where the client runs, the steps for the Gemini app, and next to them the MCP address and the pairing code. The pill at the top has the buttons Pause and Stop.](../../../assets/docs/start/console-ready.webp)
 
-*The local console once the public address is ready. The page is real; the address, pairing code, screenshot, activity and timings on it are staged.*
+*The console once the public address is ready. The page is real; the address and the pairing code are staged.*
 
 ### What tunnel mode `auto` does on first start
 

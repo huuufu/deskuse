@@ -160,10 +160,10 @@ Este é o comportamento padrão ([tabela completa][docs-defaults]).
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-approval-dark.png">
-    <img src="assets/readme/console-approval-light.png" width="830" alt="Captura de tela do Console enquanto uma ação aguarda aprovação. Um cartão com o título Waiting for your approval mostra a ação (fechar uma janela), o programa, a regra, o motivo dado pelo modelo, uma contagem regressiva até a ação ser bloqueada e os botões Allow once, Allow similar for 10 min e Deny.">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-approval-dark.webp">
+    <img src="assets/readme/console-approval-light.webp" width="830" alt="Captura de tela do Console. A IA pede aprovação para executar um comando do PowerShell em uma pasta. O cartão mostra o comando, o programa, o motivo dado pelo modelo, por que o DeskUse pergunta, uma contagem regressiva até a solicitação ser negada e os botões Allow once, Deny e Allow similar for 10 min.">
   </picture>
-  <br><sub>Uma ação de alto risco aguardando no Console, o que só acontece com <code>--strict-approvals</code>. Página real, dados de demonstração: a solicitação, o cliente e a janela são fictícios.</sub>
+  <br><sub>Um comando de alto risco aguardando no Console, o que só acontece com <code>--strict-approvals</code>. Página real, dados de demonstração: o comando, a pasta e o motivo são fictícios.</sub>
 </p>
 
 **Conheça estes limites antes de instalar**
@@ -208,10 +208,10 @@ No PC em que foi medido, uma observação leva de 35 a 45 ms (de 115 a 135 na 2.
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-dark.png">
-    <img src="assets/readme/console-light.png" width="830" alt="Captura de tela do Console. Control status: Ready, com os botões Pause AI e Emergency stop. Os cartões de status mostram quem consegue acessar o servidor, o cliente de IA e que as solicitações de aprovação estão desativadas. Abaixo: Connect an AI client, com um endereço MCP e um código de pareamento; Latest observation; e Activity, uma lista de chamadas de ferramentas.">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-dark.webp">
+    <img src="assets/readme/console-light.webp" width="830" alt="Captura de tela do Console enquanto uma IA trabalha. Uma imagem da área de trabalho mostra o ponteiro da IA, sua luz âmbar e uma moldura em volta do item de menu em que ela clica. Ao lado há uma linha do tempo das últimas ações com o tempo que cada uma levou. Uma barra no topo diz o que está acontecendo e tem os botões Pause e Stop.">
   </picture>
-  <br><sub>O Console em <code>http://127.0.0.1:18765/ui</code>, exibido quando o servidor é iniciado de forma independente, e não via stdio. Página real, dados de demonstração: o endereço, o código de pareamento, a imagem, as entradas de log e as durações são fictícios, não medições.</sub>
+  <br><sub>O Console em <code>http://127.0.0.1:18765/ui</code>, exibido quando o servidor é iniciado de forma independente, e não via stdio. Página real, dados de demonstração: o aplicativo, as entradas de log e as durações são fictícios, não medições.</sub>
 </p>
 
 ## Comparação

@@ -4,9 +4,9 @@
  *
  * A page references one image, as usual:
  *
- *     ![Alt text](../../../assets/docs/start/console-ready.png)
+ *     ![Alt text](../../../assets/docs/start/console-ready.webp)
  *
- * If a file with the same name plus `-dark` exists next to it (`console-ready-dark.png`), this plugin
+ * If a file with the same name plus `-dark` exists next to it (`console-ready-dark.webp`), this plugin
  * puts a second `<img>` for that file right after the first one, with the same alt text and title.
  * The first gets the attribute `data-gwu-theme="light"`, the second `data-gwu-theme="dark"`, and
  * src/styles/docs.css shows the one that matches the theme. (An attribute, not a class: Astro's

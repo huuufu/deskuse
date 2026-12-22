@@ -60,9 +60,9 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 1. **启动服务器并获得公网地址。** 按照[远程访问](../guides/remote-access.md)操作，直到隧道就绪、你拿到 MCP 地址，例如 `https://<name>.<tailnet>.ts.net/mcp`。
 
-   ![DeskUse 控制台的“连接 AI 客户端”部分：MCP 地址及其“复制地址”按钮，6 位配对码及其剩余有效时间，以及“复制配对码”和“换新码”按钮](../../../../assets/docs/clients/console-connect.png)
+   ![DeskUse 控制台“连接”页面上的两张卡片：MCP 地址及其“复制”按钮，6 位配对码及其剩余有效时间，以及“复制”和“换新码”按钮](../../../../assets/docs/clients/console-connect-zh-CN.webp)
 
-   *示例值：地址是占位符，配对码 123 456 也不是真实的配对码。*
+   *示例值：地址和配对码都不是真实的。*
 
 2. **在 Gemini 中打开自定义应用设置。** 在电脑上打开 `gemini.google.com`。点击底部的 **Settings**，再点击 **Connected Apps**。如果看不到 **Connected Apps**，先点击 **Personal Intelligence**。
 3. **添加应用。** 在 **Custom apps** 下选择 **Add a custom app**。把 MCP 地址粘贴到 **MCP server URL**。**Advanced features** 留空：服务器支持动态客户端注册（Dynamic Client Registration），所以 Gemini 不需要客户端 ID 或密钥。点击 **Next**。

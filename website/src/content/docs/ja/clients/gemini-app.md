@@ -60,9 +60,9 @@ Gemini アプリで使う場合は、`tsnet_sidecar_exe`（サイドカーが見
 
 1. **公開アドレス付きでサーバーを起動します。** トンネルの準備ができて MCP URL（例：`https://<name>.<tailnet>.ts.net/mcp`）が手に入るまで、[リモートアクセス](../guides/remote-access.md)の手順に従います。
 
-   ![DeskUse のコンソールの「AI クライアントを接続」セクション（画面は英語表示）：MCP アドレスと「アドレスをコピー」ボタン、6 桁のペアリングコードと残りの有効時間、「コードをコピー」ボタンと「新しいコード」ボタン](../../../../assets/docs/clients/console-connect.png)
+   ![DeskUse のコンソールの「接続」画面にある 2 枚のカード：MCP アドレスと「コピー」ボタン、6 桁のペアリングコードと残りの有効時間、「コピー」と「新しいコード」のボタン](../../../../assets/docs/clients/console-connect-ja.webp)
 
-   *値は例です。アドレスはプレースホルダーで、コード 123 456 は実際のコードではありません。*
+   *値は例です。アドレスもコードも実在するものではありません。*
 
 2. **Gemini でカスタムアプリの設定を開きます。** パソコンで `gemini.google.com` を開きます。画面下部の **Settings**、**Connected Apps** の順にクリックします。**Connected Apps** が見当たらない場合は、先に **Personal Intelligence** をクリックします。
 3. **アプリを追加します。** **Custom apps** で **Add a custom app** を選び、**MCP server URL** に MCP URL を貼り付けます。**Advanced features** は空のままにします。サーバーは Dynamic Client Registration に対応しているため、Gemini 側でクライアント ID やシークレットを用意する必要はありません。**Next** をクリックします。

@@ -156,10 +156,10 @@ claude mcp add --transport stdio ^
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-approval-dark.png">
-    <img src="assets/readme/console-approval-light.png" width="830" alt="操作が承認を待っているときのコンソールのスクリーンショット。「あなたの承認を待っています」のカードに、アクション（ウィンドウを閉じる）、プログラム、ルール、モデルが示した理由、拒否されるまでのカウントダウン、そして「今回だけ許可」「同種の操作を 10 分間許可」「拒否」のボタンが表示されています。">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-approval-dark-ja.webp">
+    <img src="assets/readme/console-approval-light-ja.webp" width="830" alt="コンソールのスクリーンショット。AI が、あるフォルダーで PowerShell のコマンドを実行する承認を求めています。カードには、コマンド、プログラム、モデルが示した理由、DeskUse が確認する理由、拒否されるまでのカウントダウン、そして「今回だけ許可」「拒否」「同種の操作を 10 分間許可」のボタンが表示されています。">
   </picture>
-  <br><sub>コンソールで承認を待つ高リスクの操作。これが表示されるのは <code>--strict-approvals</code> を付けた場合だけです。実際のページで、データは撮影用に用意したものです。リクエスト、クライアント、ウィンドウは仮の値です。</sub>
+  <br><sub>コンソールで承認を待つ高リスクのコマンド。これが表示されるのは <code>--strict-approvals</code> を付けた場合だけです。実際のページで、データは撮影用に用意したものです。コマンド、フォルダー、理由は仮の値です。</sub>
 </p>
 
 **インストールする前に知っておくべき制限**
@@ -204,10 +204,10 @@ claude mcp add --transport stdio ^
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-dark.png">
-    <img src="assets/readme/console-light.png" width="830" alt="コンソールのスクリーンショット。「現在の制御状態」は「待機中」で、「AI を一時停止」と「緊急停止」のボタンがあります。状態カードには、サーバーに接続できる範囲、AI クライアント、承認プロンプトがオフであることが表示されています。その下には、MCP アドレスとペアリングコードがある「AI クライアントを接続」、「最新の観測」、ツール呼び出しを並べた「アクティビティ」があります。">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-dark-ja.webp">
+    <img src="assets/readme/console-light-ja.webp" width="830" alt="AI の作業中のコンソールのスクリーンショット。デスクトップの画像に、AI のポインターと琥珀色の光、クリックしているメニュー項目を囲む枠が見えます。隣には最近の操作のタイムラインと、それぞれにかかった時間があります。上部のバーは今していることを示し、「一時停止」と「停止」のボタンがあります。">
   </picture>
-  <br><sub><code>http://127.0.0.1:18765/ui</code> のコンソール。サーバーを stdio ではなく単独で起動したときに表示されます。実際のページで、データは撮影用に用意したものです。アドレス、ペアリングコード、画像、ログの項目と所要時間は仮の値で、計測値ではありません。</sub>
+  <br><sub><code>http://127.0.0.1:18765/ui</code> のコンソール。サーバーを stdio ではなく単独で起動したときに表示されます。実際のページで、データは撮影用に用意したものです。アプリ、ログの項目、所要時間は仮の値で、計測値ではありません。</sub>
 </p>
 
 ## ほかの方法との比較

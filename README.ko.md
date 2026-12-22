@@ -161,10 +161,10 @@ claude mcp add --transport stdio ^
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-approval-dark.png">
-    <img src="assets/readme/console-approval-light.png" width="830" alt="작업이 승인을 기다리는 동안의 콘솔 스크린샷. Waiting for your approval 카드에 작업(창 닫기), 프로그램, 규칙, 모델이 제시한 이유, 작업이 거부될 때까지의 카운트다운, 그리고 Allow once, Allow similar for 10 min, Deny 버튼이 표시되어 있습니다.">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-approval-dark.webp">
+    <img src="assets/readme/console-approval-light.webp" width="830" alt="콘솔 스크린샷. AI가 한 폴더에서 PowerShell 명령을 실행하는 승인을 요청하고 있습니다. 카드에는 명령, 프로그램, 모델이 제시한 이유, DeskUse가 묻는 이유, 요청이 거부될 때까지의 카운트다운, 그리고 Allow once, Deny, Allow similar for 10 min 버튼이 표시되어 있습니다.">
   </picture>
-  <br><sub>콘솔에서 승인을 기다리는 고위험 작업입니다. 이 화면은 <code>--strict-approvals</code>를 지정했을 때만 나타납니다. 실제 페이지, 시연용 데이터: 요청, 클라이언트, 창은 예시 값입니다.</sub>
+  <br><sub>콘솔에서 승인을 기다리는 고위험 명령입니다. 이 화면은 <code>--strict-approvals</code>를 지정했을 때만 나타납니다. 실제 페이지, 시연용 데이터: 명령, 폴더, 이유는 예시 값입니다.</sub>
 </p>
 
 **설치하기 전에 알아 둘 한계**
@@ -209,10 +209,10 @@ claude mcp add --transport stdio ^
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-dark.png">
-    <img src="assets/readme/console-light.png" width="830" alt="콘솔 스크린샷. 제어 상태는 Control status: Ready이며 Pause AI 버튼과 Emergency stop 버튼이 있습니다. 상태 카드에는 서버에 접근할 수 있는 범위, AI 클라이언트, 승인 프롬프트가 꺼져 있다는 내용이 표시됩니다. 그 아래에는 MCP 주소와 페어링 코드가 있는 Connect an AI client, Latest observation, 도구 호출 목록인 Activity가 있습니다.">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-dark.webp">
+    <img src="assets/readme/console-light.webp" width="830" alt="AI가 작업하는 동안의 콘솔 스크린샷. 데스크톱 화면에 AI의 포인터와 호박색 빛, 클릭하고 있는 메뉴 항목을 둘러싼 테두리가 보입니다. 그 옆에는 최근 작업의 타임라인과 각 작업에 걸린 시간이 있습니다. 위쪽 표시줄은 지금 무엇을 하는지 알려 주고 Pause와 Stop 버튼이 있습니다.">
   </picture>
-  <br><sub><code>http://127.0.0.1:18765/ui</code>의 콘솔입니다. 서버를 stdio가 아니라 단독으로 실행할 때 표시됩니다. 실제 페이지, 시연용 데이터: 주소, 페어링 코드, 이미지, 로그 항목, 소요 시간은 예시 값이며 측정값이 아닙니다.</sub>
+  <br><sub><code>http://127.0.0.1:18765/ui</code>의 콘솔입니다. 서버를 stdio가 아니라 단독으로 실행할 때 표시됩니다. 실제 페이지, 시연용 데이터: 앱, 로그 항목, 소요 시간은 예시 값이며 측정값이 아닙니다.</sub>
 </p>
 
 ## 다른 프로젝트와 비교

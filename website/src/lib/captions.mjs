@@ -4,7 +4,7 @@
  *
  * Writers put a caption under an image as a paragraph that is one emphasised sentence:
  *
- *     ![Alt text](../../../assets/docs/start/console-ready.png)
+ *     ![Alt text](../../../assets/docs/start/console-ready.webp)
  *
  *     *The local console after the public address is ready.*
  *

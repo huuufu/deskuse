@@ -160,10 +160,10 @@ claude mcp add --transport stdio ^
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-approval-dark.png">
-    <img src="assets/readme/console-approval-light.png" width="830" alt="主控台在某個操作等待核准時的螢幕截圖。標題為 Waiting for your approval 的卡片顯示操作內容（關閉視窗）、程式、規則、模型提供的理由、到操作被拒絕為止的倒數，以及 Allow once、Allow similar for 10 min 和 Deny 按鈕。">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-approval-dark.webp">
+    <img src="assets/readme/console-approval-light.webp" width="830" alt="主控台的螢幕截圖。AI 要求核准在一個資料夾中執行 PowerShell 命令。卡片顯示命令、程式、模型提供的理由、DeskUse 詢問的原因、到要求被拒絕為止的倒數，以及 Allow once、Deny 和 Allow similar for 10 min 按鈕。">
   </picture>
-  <br><sub>在主控台中等待核准的高風險操作，只有使用 <code>--strict-approvals</code> 時才會出現。真實頁面，示範資料：要求內容、用戶端和視窗都是預留位置。</sub>
+  <br><sub>在主控台中等待核准的高風險命令，只有使用 <code>--strict-approvals</code> 時才會出現。真實頁面，示範資料：命令、資料夾和理由都是預留位置。</sub>
 </p>
 
 **安裝前請先了解這些限制**
@@ -208,10 +208,10 @@ claude mcp add --transport stdio ^
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-dark.png">
-    <img src="assets/readme/console-light.png" width="830" alt="主控台的螢幕截圖。Control status：Ready，附 Pause AI 和 Emergency stop 按鈕。狀態卡片顯示誰能連到伺服器、AI 用戶端，以及核准提示已關閉。下方是：Connect an AI client，有一個 MCP 位址和配對碼；Latest observation；以及 Activity，列出工具呼叫。">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-dark.webp">
+    <img src="assets/readme/console-light.webp" width="830" alt="AI 工作時主控台的螢幕截圖。桌面畫面上可以看到 AI 的指標、琥珀色光暈，以及它正在點按的選單項目外的方框。旁邊是最近操作的時間軸和每一步的耗時。頂端的狀態列說明現在正在做什麼，並有 Pause 和 Stop 按鈕。">
   </picture>
-  <br><sub>位於 <code>http://127.0.0.1:18765/ui</code> 的主控台，在伺服器單獨執行（而非透過 stdio）時才會顯示。真實頁面，示範資料：位址、配對碼、圖片、紀錄項目和耗時都是預留位置，不是實測值。</sub>
+  <br><sub>位於 <code>http://127.0.0.1:18765/ui</code> 的主控台，在伺服器單獨執行（而非透過 stdio）時才會顯示。真實頁面，示範資料：應用程式、紀錄項目和耗時都是預留位置，不是實測值。</sub>
 </p>
 
 ## 與其他專案比較

@@ -60,9 +60,9 @@ For the Gemini app, look at `tsnet_sidecar_exe` (the sidecar was found), `system
 
 1. **Start the server with a public address.** Follow [Remote access](../guides/remote-access.md) until the tunnel is ready and you have the MCP URL, for example `https://<name>.<tailnet>.ts.net/mcp`.
 
-   ![The "Connect an AI client" section of the DeskUse Console: the MCP address with a Copy address button, and the 6-digit pairing code with its remaining validity and the Copy code and New code buttons](../../../assets/docs/clients/console-connect.png)
+   ![Two cards of the view "Connect" in the DeskUse console: the MCP address with a Copy button, and the 6-digit pairing code with the time it is still valid and the buttons Copy and New code](../../../assets/docs/clients/console-connect.webp)
 
-   *Example values: the address is a placeholder and the code 123 456 is not a real code.*
+   *Example values: neither the address nor the code is a real one.*
 
 2. **Open the custom app settings in Gemini.** On a computer, go to `gemini.google.com`. At the bottom, click **Settings**, then **Connected Apps**. If you do not see **Connected Apps**, click **Personal Intelligence** first.
 3. **Add the app.** Under **Custom apps**, choose **Add a custom app**. Paste the MCP URL into **MCP server URL**. Leave **Advanced features** empty: the server supports Dynamic Client Registration, so Gemini does not need a client ID or secret. Click **Next**.

@@ -160,10 +160,10 @@ Das sind die Standardeinstellungen ([vollständige Tabelle][docs-defaults]).
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-approval-dark.png">
-    <img src="assets/readme/console-approval-light.png" width="830" alt="Screenshot der Konsole, während eine Aktion auf Freigabe wartet. Eine Karte mit dem Titel „Waiting for your approval“ zeigt die Aktion (ein Fenster schließen), das Programm, die Regel, die vom Modell angegebene Begründung, einen Countdown, bis die Aktion abgelehnt wird, und die Schaltflächen „Allow once“, „Allow similar for 10 min“ und „Deny“.">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-approval-dark.webp">
+    <img src="assets/readme/console-approval-light.webp" width="830" alt="Screenshot der Konsole. Die KI bittet um die Freigabe, einen PowerShell-Befehl in einem Ordner auszuführen. Die Karte zeigt den Befehl, das Programm, die vom Modell angegebene Begründung, warum DeskUse fragt, einen Countdown, bis die Anfrage abgelehnt wird, und die Schaltflächen „Allow once“, „Deny“ und „Allow similar for 10 min“.">
   </picture>
-  <br><sub>Eine Hochrisikoaktion wartet in der Konsole; das kommt nur mit <code>--strict-approvals</code> vor. Echte Seite, gestellte Daten: Anfrage, Client und Fenster sind Platzhalter.</sub>
+  <br><sub>Ein Hochrisikobefehl wartet in der Konsole; das kommt nur mit <code>--strict-approvals</code> vor. Echte Seite, gestellte Daten: Befehl, Ordner und Begründung sind Platzhalter.</sub>
 </p>
 
 **Diese Grenzen solltest du vor der Installation kennen**
@@ -208,10 +208,10 @@ Auf dem PC, auf dem gemessen wurde, dauert eine Beobachtung 35 bis 45 ms (115 bi
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-dark.png">
-    <img src="assets/readme/console-light.png" width="830" alt="Screenshot der Konsole. Steuerungsstatus („Control status“): „Ready“, mit den Schaltflächen „Pause AI“ und „Emergency stop“. Statuskarten zeigen, wer den Server erreichen kann, den KI-Client und dass Freigabeabfragen aus sind. Darunter: „Connect an AI client“ mit einer MCP-Adresse und einem Kopplungscode, „Latest observation“ und „Activity“, eine Liste von Tool-Aufrufen.">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/console-dark.webp">
+    <img src="assets/readme/console-light.webp" width="830" alt="Screenshot der Konsole, während eine KI arbeitet. Ein Bild des Desktops zeigt den Zeiger der KI, sein bernsteinfarbenes Licht und einen Rahmen um den Menüeintrag, auf den sie klickt. Daneben steht eine Zeitleiste der letzten Aktionen mit der Dauer jeder einzelnen. Eine Leiste oben sagt, was gerade geschieht, und hat die Schaltflächen „Pause“ und „Stop“.">
   </picture>
-  <br><sub>Die Konsole unter <code>http://127.0.0.1:18765/ui</code>, angezeigt, wenn der Server eigenständig läuft, nicht über stdio. Echte Seite, gestellte Daten: Adresse, Kopplungscode, Bild, Protokolleinträge und Dauern sind Platzhalter, keine Messwerte.</sub>
+  <br><sub>Die Konsole unter <code>http://127.0.0.1:18765/ui</code>, angezeigt, wenn der Server eigenständig läuft, nicht über stdio. Echte Seite, gestellte Daten: Anwendung, Protokolleinträge und Dauern sind Platzhalter, keine Messwerte.</sub>
 </p>
 
 ## Vergleich
