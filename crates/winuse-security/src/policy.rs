@@ -3892,12 +3892,12 @@ fn canonicalize_for_policy(target_path: &Path) -> Result<String, &'static str> {
     )));
     let abs_path = {
         let p = PathBuf::from(&stripped);
-        if p.is_absolute() {
-            p
-        } else if let Ok(cwd) = std::env::current_dir() {
-            cwd.join(p)
-        } else {
-            p
+        // As Windows reads it: `C:..\x` counts from the folder that is current on that drive, and
+        // `folder.\x` is in `folder`. Only behind exactly `\\?\`, not `//?/`, it takes every
+        // letter as it is.
+        match raw_trimmed.starts_with(r"\\?\") {
+            true => p,
+            false => std::path::absolute(&p).unwrap_or(p),
         }
     };
 
@@ -3906,7 +3906,7 @@ fn canonicalize_for_policy(target_path: &Path) -> Result<String, &'static str> {
     // Resolve symlinks/junctions along the deepest existing ancestor so junctions into C:\Windows cannot bypass.
     let mut existing = lexical.as_path();
     let mut tail_parts: Vec<std::ffi::OsString> = Vec::new();
-    while !existing.exists() {
+    while !as_it_is(existing).exists() {
         if let Some(name) = existing.file_name() {
             tail_parts.push(name.to_os_string());
         }
@@ -3916,8 +3916,9 @@ fn canonicalize_for_policy(target_path: &Path) -> Result<String, &'static str> {
         }
     }
 
+    let existing = as_it_is(existing);
     let resolved = if existing.exists() {
-        if let Ok(mut canon) = fs::canonicalize(existing) {
+        if let Ok(mut canon) = fs::canonicalize(&existing) {
             for part in tail_parts.into_iter().rev() {
                 canon.push(part);
             }
@@ -3969,6 +3970,16 @@ fn admin_share_drive_alias(normalized_lower: &str) -> Option<String> {
         && b[1] == b'$'
         && (b.len() == 2 || b[2] == b'\\');
     is_admin_share.then(|| format!("{}:{}", b[0] as char, &after_host[2..]))
+}
+
+/// A path in which every letter is meant as it is. Windows has read it already: a second time it
+/// would drop another dot, or a space, and find a folder with a similar name.
+fn as_it_is(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\") {
+        Some(share) => PathBuf::from(format!(r"\\?\UNC\{share}")),
+        None => PathBuf::from(format!(r"\\?\{text}")),
+    }
 }
 
 /// The forms of a normalized path that the refusing checks look at: the path itself and,
@@ -6314,6 +6325,58 @@ pii_regex_rules:
             "npm run mcp add",
         ] {
             assert_eq!(rate(cmd).action, PolicyAction::Allow, "{cmd}");
+        }
+    }
+
+    /// Windows drops a dot at the end of every folder in a path, and `C:..\x` counts from the
+    /// folder that is current on that drive. Both have led out of the allowed folders.
+    #[test]
+    fn a_path_is_rated_as_windows_reads_it() {
+        let base = std::env::temp_dir().join(format!("winuse_reads_{}", uuid::Uuid::new_v4()));
+        let (root, outside) = (base.join("work"), base.join("outside"));
+        for dir in [&root, &outside] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let link = std::process::Command::new("cmd")
+            .args(["/d", "/c", "mklink", "/J"])
+            .args([root.join("link"), outside])
+            .output()
+            .unwrap();
+        assert!(link.status.success(), "{link:?}");
+        let mut engine = PolicyEngine::from_default();
+        engine.allowed_roots = vec![canonicalize_for_policy(&root).unwrap()];
+        let rule = |file: &str| engine.evaluate_fs_write(&root.join(file)).rule;
+        for file in [r"link\new.txt", r"link.\new.txt", r"link.\a\new.txt"] {
+            assert_eq!(rule(file), "outside_allowed_roots", "{file}");
+        }
+        for before in ["//?/", r"\\?/", r"\\.\"] {
+            let file = format!(r"{before}{}\link.\new.txt", root.display());
+            let rule = engine.evaluate_fs_write(Path::new(&file)).rule;
+            assert_eq!(rule, "outside_allowed_roots", "{file}");
+        }
+        for file in ["new.txt", r"a.\new.txt", r"link.a\new.txt"] {
+            assert_eq!(rule(file), "fs_write_allowed", "{file}");
+        }
+        let _ = fs::remove_dir_all(&base);
+        // Counted from the folder of this process, which is on some drive.
+        let here = std::env::current_dir().unwrap();
+        let drive = here.to_string_lossy()[..2].to_string();
+        let named = |path: &Path| canonicalize_for_policy(path).unwrap();
+        let above = here.parent().unwrap().join("x.txt");
+        assert_eq!(
+            named(Path::new(&format!(r"{drive}..\x.txt"))),
+            named(&above)
+        );
+        assert_eq!(
+            named(Path::new(&format!("{drive}x.txt"))),
+            named(&here.join("x.txt"))
+        );
+        assert_eq!(named(Path::new("x.txt")), named(&here.join("x.txt")));
+        // The short name of a folder is found, too, with a dot behind it.
+        let engine = PolicyEngine::from_default();
+        for file in [r"C:\Windows.\new.txt", r"\\?\C:\Windows\new.txt"] {
+            let rated = engine.evaluate_fs_write(Path::new(file)).rule;
+            assert_eq!(rated, "protected_system_path", "{file}");
         }
     }
 
