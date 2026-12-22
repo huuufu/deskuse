@@ -533,21 +533,22 @@ pub fn list_windows() -> Vec<WindowInfo> {
 
 /// Return the index of the monitor containing the center of `hwnd_val` (falls back to 0).
 pub fn monitor_index_for_hwnd(hwnd_val: isize) -> i32 {
-    let Some(win) = get_window_info(hwnd_val) else {
-        return 0;
-    };
+    monitor_of_window(hwnd_val).unwrap_or(0)
+}
+
+/// The monitor that shows a window. `None` when it is closed or minimized.
+pub fn monitor_of_window(hwnd_val: isize) -> Option<i32> {
+    let win = get_window_info(hwnd_val)?;
     let (cx, cy) = win.rect.center();
     let monitors = list_monitors();
     if let Some(m) = monitors
         .iter()
         .find(|m| cx >= m.rect.left && cx < m.rect.right && cy >= m.rect.top && cy < m.rect.bottom)
     {
-        return m.index as i32;
+        return Some(m.index as i32);
     }
-    if let Some(m) = monitors.iter().find(|m| m.rect.intersects(&win.rect)) {
-        return m.index as i32;
-    }
-    0
+    let some_of_it = monitors.iter().find(|m| m.rect.intersects(&win.rect))?;
+    Some(some_of_it.index as i32)
 }
 
 #[cfg(windows)]

@@ -134,6 +134,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stops there. It used to answer `matched: false` and to count as a success.
 - `launch_app` waits for the window of the program, at most five seconds, and
   returns its handle and a screenshot. `timeout_ms` changes the wait.
+- `window_control` returns a screenshot after everything it does. After `close`
+  it shows whether the program asks to save something.
 - `move_resize` places the visible edges of a window. The invisible border
   around it used to count, so two windows next to each other had a gap.
 - `--full-tools` lists 41 tools: `desktop_find`, `desktop_move`, `desktop_read`,
@@ -163,6 +165,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `type` with `clear_first: false` replaced the text of a field that UI Automation
   can set. It is added at the end now.
+- The screenshot after an action that closes a window shows the monitor on which
+  something is in front now, no longer always the first one.
 - Stopping and resuming between two steps of a batch ends the batch.
 - `INPUT_BLOCKED` while a program that runs as administrator is in front: Windows
   drops all input then, and every action reported success.

@@ -86,6 +86,7 @@ static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
 /// changes the settings of the first.
 pub fn start_live_overlay(runtime: &Arc<RuntimeState>, config: &ControlGuardConfig) {
     let nothing = !config.enable_amber_border && !config.overlay.pointer && !config.overlay.status;
+    runtime.set_overlay_parts(config.overlay.pointer, config.overlay.status);
     if let Some(shared) = SHARED.get() {
         *shared.config.lock() = config.clone();
         shared.config_changed.store(true, Ordering::Release);

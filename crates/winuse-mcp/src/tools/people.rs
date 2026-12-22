@@ -29,11 +29,12 @@ impl ToolRegistry {
         };
         let summary = format!("told the person: {text}");
         self.runtime.cue(LiveCue::Notice { level, text });
-        Ok((
-            vec![text_content(json!({ "ok": true }))],
-            summary,
-            RiskLevel::L0ReadOnly,
-        ))
+        let mut payload = json!({ "ok": true });
+        if !self.runtime.draws_status() {
+            payload["shown"] = json!(false);
+            payload["note"] = json!("The status pill is turned off on this PC, so the person may not see this. Say it in your answer.");
+        }
+        Ok((vec![text_content(payload)], summary, RiskLevel::L0ReadOnly))
     }
 
     /// Show the person where something is: the drawn pointer goes there and a frame marks it.
@@ -41,9 +42,9 @@ impl ToolRegistry {
     pub(super) async fn point(&self, args: &Value) -> WinUseResult<Done> {
         const SECONDS: std::ops::RangeInclusive<u64> = 1..=30;
         self.only_on_this_desktop("point")?;
-        if !self.runtime.has_live_overlay() {
+        if !self.runtime.draws_pointer() {
             return Err(WinUseError::NotSupported(
-                "The live overlay is off, so nothing can be shown. Describe the place instead."
+                "The drawn pointer is turned off on this PC, so nothing can be pointed out. Describe the place instead."
                     .into(),
             ));
         }

@@ -38,11 +38,11 @@ use winuse_win32::{
     get_root_window_hwnd, get_window_info, is_ai_host_browser_window, is_browser_window,
     is_hwnd_owned_by_or_same, is_point_on_any_monitor, is_window_busy,
     is_window_same_app_foreground, list_monitors, list_windows, monitor_index_for_hwnd,
-    observe_place, read_place, text_of_main_control, uia_element_at_point_checked,
-    uia_focused_element_checked, uia_read_text, uia_scroll_into_view, virtual_screen_rect,
-    wait_for_change, wait_until_settled, watch_from_now, window_from_point, ChordActivation,
-    Clipboard, Patience, PointProbe, ProbeError, Settled, TextLine, TextOf, UiaCollectRequest,
-    WINDOW_PLACES,
+    monitor_of_window, observe_place, read_place, text_of_main_control,
+    uia_element_at_point_checked, uia_focused_element_checked, uia_read_text, uia_scroll_into_view,
+    virtual_screen_rect, wait_for_change, wait_until_settled, watch_from_now, window_from_point,
+    ChordActivation, Clipboard, Patience, PointProbe, ProbeError, Settled, TextLine, TextOf,
+    UiaCollectRequest, WINDOW_PLACES,
 };
 
 mod aim;
@@ -635,9 +635,10 @@ impl ToolRegistry {
                 if let Some(wa) = obj.remove("window_action") {
                     obj.insert("action".into(), wa);
                 } else {
-                    return Err(WinUseError::InvalidParams(
-                        "window_control requires 'window_action' (one of: focus, minimize, maximize, restore, close, move_resize, left_half, right_half, top_half, bottom_half, top_left, top_right, bottom_left, bottom_right, center, next_monitor, lock_target, unlock_target)".into(),
-                    ));
+                    return Err(WinUseError::InvalidParams(format!(
+                        "window_control requires 'window_action' (one of: {})",
+                        window_actions().join(", ")
+                    )));
                 }
             } else if mapped == "desktop_clipboard" {
                 route_unified_clipboard_action(obj);
@@ -4023,6 +4024,57 @@ mod tests {
             .recent_actions
             .iter()
             .any(|a| a.tool == "batch:scroll" && a.status == "error"));
+    }
+
+    /// With strict approvals the person was asked to allow a program or the closing of a window,
+    /// and then the call failed all the same, because the AI may only look.
+    #[tokio::test]
+    async fn nobody_is_asked_about_an_action_that_look_only_forbids() {
+        let (reg, rt) = make_registry_with(AppConfig {
+            autonomous_mode: false,
+            ..Default::default()
+        });
+        assert!(rt.is_look_only());
+        let mut events = rt.subscribe();
+        for args in [
+            json!({ "action": "launch_app", "target": "C:\\Tools\\setup.exe" }),
+            json!({ "action": "clipboard", "clipboard_action": "write", "text": "x" }),
+        ] {
+            let res =
+                tokio::time::timeout(Duration::from_secs(5), reg.call("deskuse", args.clone()))
+                    .await
+                    .unwrap_or_else(|_| panic!("{args} waits for an answer"));
+            assert_eq!(result_json(&res)["error"], "LOOK_ONLY", "{args}");
+        }
+        while let Ok(event) = events.try_recv() {
+            assert!(!matches!(event, RuntimeEvent::ApprovalRequested(_)));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unknown_window_action_is_named_as_such() {
+        let (reg, _rt) = make_registry();
+        let args = json!({ "action": "window_control", "hwnd": 1, "window_action": "shake" });
+        let res = result_json(&reg.call("deskuse", args).await);
+        assert_eq!(res["error"], "INVALID_PARAMS", "{res}");
+        let why = res["message"].as_str().unwrap();
+        assert!(
+            why.contains("'shake'") && why.contains("next_monitor"),
+            "{why}"
+        );
+    }
+
+    /// Without an overlay nobody sees what the AI points at, or the line it shows.
+    #[tokio::test]
+    async fn the_model_learns_that_nothing_is_drawn() {
+        let (reg, rt) = make_registry();
+        let call = |args: Value| async { result_json(&reg.call("deskuse", args).await) };
+        let point = json!({ "action": "point", "x": 5, "y": 5 });
+        let line = json!({ "action": "notify", "text": "Half of it is done" });
+        assert_eq!(call(point).await["error"], "NOT_SUPPORTED");
+        assert_eq!(call(line.clone()).await["shown"], false);
+        rt.set_overlay_parts(true, true);
+        assert!(call(line).await.get("shown").is_none());
     }
 
     /// Steps that have worked are kept under a name and run again with other values. What

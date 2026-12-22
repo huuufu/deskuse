@@ -86,6 +86,8 @@ impl ToolRegistry {
     /// Start a program or open a file or an address.
     pub(super) async fn launch_app(&self, args: &Value) -> WinUseResult<Done> {
         self.runtime.ensure_can_act()?;
+        // Nobody is asked about something that cannot happen anyway.
+        self.runtime.ensure_may_touch()?;
         let target = args
             .get("target")
             .and_then(|v| v.as_str())
@@ -173,7 +175,11 @@ impl ToolRegistry {
                     self.runtime.set_last_target_window(Some(window.clone()));
                 }
             }
-            None => payload["note"] = json!("No window has opened yet."),
+            // Nobody has looked in a guest.
+            None if self.is_host_desktop() => {
+                payload["note"] = json!("No window has opened yet.");
+            }
+            None => {}
         }
         let content = self
             .finalize_gui_result(

@@ -31,7 +31,7 @@ pub(super) fn approval_mode_description(cfg: &AppConfig) -> &'static str {
 }
 
 /// What a window can be made to do.
-fn window_actions() -> Vec<&'static str> {
+pub(super) fn window_actions() -> Vec<&'static str> {
     let mut all = vec![
         "focus",
         "minimize",
@@ -366,7 +366,7 @@ Key rules for reliable GUI control: \
             "include_som": { "type": "boolean", "default": true },
             "include_ocr": { "type": "boolean", "description": include_ocr_description(cfg) },
             "draw_grid": { "type": "boolean", "default": false },
-            "return_screenshot": { "type": "boolean", "description": "Attach fresh composited screenshot after GUI action (default true; false for the steps of a batch, for clipboard, and for a wait of a fixed time)." },
+            "return_screenshot": { "type": "boolean", "description": "Attach fresh composited screenshot after GUI action (default true; false for the steps of a batch, for clipboard, and for a wait for a fixed time or a file)." },
             "wait_after_ms": { "type": "integer", "description": "Take the screenshot after exactly this many ms instead of when the screen has come to rest." },
             "ms": { "type": "integer", "description": "For wait: a fixed time (default 800, at most 15000). With until='rest': how long nothing may change (default 600)." },
             "wait_for_window_title": { "type": "string", "description": "For wait: until a window with this in its title is open." },
@@ -557,7 +557,7 @@ pub(super) fn build_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
             "gone": { "type": "boolean", "default": false },
             "ms": { "type": "integer", "description": "A fixed time (default 800, at most 15000). With until='rest': how long nothing may change (default 600)." },
             "timeout_ms": { "type": "integer", "default": 8000, "maximum": 30000 },
-            "return_screenshot": { "type": "boolean", "description": "Default true, false for a fixed time." }
+            "return_screenshot": { "type": "boolean", "description": "Default true, false for a fixed time or a file." }
         })], &[]), true, false),
         tool_def("desktop_point", "Show the person at the PC where something is: the drawn pointer goes there and a frame marks it, with a few words if text is given. Nothing is clicked or moved.", takes(&[target_args(), window_args(), json!({
             "text": { "type": "string", "description": "What to say about it, a few words." },

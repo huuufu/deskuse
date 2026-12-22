@@ -264,10 +264,6 @@ impl LiveHub {
         self.tx.subscribe()
     }
 
-    pub(crate) fn has_sink(&self) -> bool {
-        self.sink.get().is_some()
-    }
-
     /// False when a sink is already installed (one overlay per process).
     pub(crate) fn install_sink(&self, sink: CueSink) -> bool {
         self.sink.set(sink).is_ok()

@@ -145,6 +145,9 @@ pub struct RuntimeState {
     events_tx: broadcast::Sender<RuntimeEvent>,
     /// Drawing hints for the overlay and the console; see `cue`.
     live: LiveHub,
+    /// See `set_overlay_parts`.
+    draws_pointer: AtomicBool,
+    draws_status: AtomicBool,
     active_control_sessions: AtomicU32,
     /// Counts emergency stops and human takeovers; see `stop_generation`.
     stop_generation: AtomicU64,
@@ -204,6 +207,8 @@ impl RuntimeState {
             console_boot_tickets: Mutex::new(HashMap::new()),
             events_tx,
             live: LiveHub::new(),
+            draws_pointer: AtomicBool::new(false),
+            draws_status: AtomicBool::new(false),
             active_control_sessions: AtomicU32::new(0),
             stop_generation: AtomicU64::new(0),
             guards_enabled: AtomicBool::new(false),
@@ -323,9 +328,19 @@ impl RuntimeState {
         self.live.subscribe()
     }
 
-    /// Whether something is drawn on this desktop at all.
-    pub fn has_live_overlay(&self) -> bool {
-        self.live.has_sink()
+    /// What of the overlay is drawn on this desktop now: the pointer with its frame, and the
+    /// status pill. Nothing without an overlay.
+    pub fn set_overlay_parts(&self, pointer: bool, status: bool) {
+        self.draws_pointer.store(pointer, Ordering::Release);
+        self.draws_status.store(status, Ordering::Release);
+    }
+
+    pub fn draws_pointer(&self) -> bool {
+        self.draws_pointer.load(Ordering::Acquire)
+    }
+
+    pub fn draws_status(&self) -> bool {
+        self.draws_status.load(Ordering::Acquire)
     }
 
     /// Install the overlay's queue. `sink` runs on the thread that sends the cue, so it must

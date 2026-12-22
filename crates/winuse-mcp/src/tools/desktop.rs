@@ -50,6 +50,24 @@ fn arg_bool(args: &Value, key: &str) -> Option<bool> {
     args.get(key).and_then(Value::as_bool)
 }
 
+/// Notches of the wheel for one `scroll`.
+fn notches_arg(args: &Value) -> i32 {
+    const NOTCHES: i64 = 4;
+    let amount = args.get("amount").and_then(Value::as_i64);
+    amount.unwrap_or(NOTCHES) as i32
+}
+
+/// The monitor that shows the first of these windows, or else the window in front: a window
+/// may have closed because of the action, and what it has opened is in front now.
+fn monitor_that_shows(windows: impl IntoIterator<Item = Option<isize>>) -> i32 {
+    let in_front = || get_foreground_window_info().and_then(|w| monitor_of_window(w.hwnd));
+    let mut windows = windows.into_iter().flatten();
+    windows
+        .find_map(monitor_of_window)
+        .or_else(in_front)
+        .unwrap_or(0)
+}
+
 /// `modifiers`: keys that are held during a mouse action, as a list or as `ctrl+shift`.
 fn modifiers_arg(args: &Value) -> WinUseResult<Vec<String>> {
     match args.get("modifiers") {
@@ -785,7 +803,7 @@ impl ToolRegistry {
         if let Some(window) = pinned {
             return window.rect;
         }
-        let monitor = hwnd.map_or(0, monitor_index_for_hwnd) as usize;
+        let monitor = monitor_that_shows([hwnd]) as usize;
         let monitors = list_monitors();
         monitors
             .get(monitor)
@@ -918,11 +936,8 @@ impl ToolRegistry {
             let (cap_hwnd, mon_idx) = if let Some(lh) = locked {
                 (Some(lh), 0)
             } else if self.is_host_desktop() {
-                let ref_hwnd = target_hwnd_hint
-                    .or_else(|| refocused.as_ref().map(|w| w.hwnd))
-                    .or_else(|| fg_now.as_ref().map(|w| w.hwnd));
-                let mon = ref_hwnd.map(monitor_index_for_hwnd).unwrap_or(0);
-                (None, mon)
+                let refocused = refocused.as_ref().map(|w| w.hwnd);
+                (None, monitor_that_shows([target_hwnd_hint, refocused]))
             } else {
                 (target_hwnd_hint, 0)
             };
@@ -1403,7 +1418,7 @@ impl ToolRegistry {
             element: aimed.element(),
             screen_xy: aimed.point,
             direction: arg_str(args, "direction").unwrap_or("down").to_string(),
-            amount: args.get("amount").and_then(Value::as_i64).unwrap_or(4) as i32,
+            amount: notches_arg(args),
             modifiers: modifiers_arg(args)?,
         };
         self.before_action().await;
@@ -1454,7 +1469,7 @@ impl ToolRegistry {
             element: None,
             screen_xy: aimed.point.or(middle),
             direction: arg_str(args, "direction").unwrap_or("down").to_string(),
-            amount: args.get("amount").and_then(Value::as_i64).unwrap_or(5) as i32,
+            amount: notches_arg(args),
             modifiers: Vec::new(),
         };
         let until = Instant::now() + LONGEST;
@@ -1674,6 +1689,13 @@ impl ToolRegistry {
             .get("action")
             .and_then(|v| v.as_str())
             .ok_or_else(|| WinUseError::InvalidParams("missing 'action'".into()))?;
+        if !window_actions().contains(&action) {
+            return Err(WinUseError::InvalidParams(format!(
+                "unknown window action '{}' (one of: {})",
+                truncate(action, 40),
+                window_actions().join(", ")
+            )));
+        }
         if action == "unlock_target" {
             self.runtime.set_locked_hwnd(None);
             return Ok((
@@ -1722,6 +1744,8 @@ impl ToolRegistry {
                 RiskLevel::L1Low,
             ));
         }
+        // Nobody is asked about something that cannot happen anyway.
+        self.runtime.ensure_may_touch()?;
         let title = win.as_ref().map(|w| self.safe_window_title(w));
         let shown = Shown::start_named(&self.runtime, LiveAction::Window, title.as_deref());
         let reason = args
@@ -1764,7 +1788,7 @@ impl ToolRegistry {
                 win.filter(|_| matches!(action, "focus" | "maximize" | "restore")),
                 Some(hwnd),
                 Some(Patience::AfterClick),
-                matches!(action, "focus" | "maximize" | "restore" | "move_resize"),
+                true,
             )
             .await;
         shown.done();
@@ -1798,6 +1822,7 @@ impl ToolRegistry {
 
     /// Put text or files on the clipboard.
     async fn clipboard_write(&self, args: &Value) -> WinUseResult<Done> {
+        self.runtime.ensure_may_touch()?;
         let reason = arg_str(args, "reason").unwrap_or("clipboard write");
         if let Some(paths) = args.get("paths").filter(|v| !v.is_null()) {
             return self.clipboard_write_files(paths, reason).await;
