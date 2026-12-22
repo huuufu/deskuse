@@ -2604,7 +2604,7 @@ mod tests {
     }
 
     /// A registry with the Chrome tools on, built from a configuration made in code.
-    fn chrome_registry(
+    pub(super) fn chrome_registry(
         adjust: impl FnOnce(&mut AppConfig),
     ) -> (Arc<ToolRegistry>, Arc<RuntimeState>) {
         let mut cfg = AppConfig::default();
@@ -2691,53 +2691,86 @@ mod tests {
         }
     }
 
-    /// A stand-in for the extension's native messaging host: one discovery record in `dir`
-    /// and a pipe that answers every request with an empty result. Returns the methods it was
-    /// asked for, as they arrive.
+    /// What a stand-in for the extension answers: a result, or an error code.
     #[cfg(windows)]
-    async fn fake_extension_host(
-        dir: &std::path::Path,
-    ) -> tokio::sync::mpsc::UnboundedReceiver<String> {
-        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-        use tokio::net::windows::named_pipe::ServerOptions;
-        std::fs::create_dir_all(dir).unwrap();
-        let pipe = format!(
-            r"\\.\pipe\deskuse-test-host-{}",
-            uuid::Uuid::new_v4().simple()
-        );
-        let mut server = ServerOptions::new()
-            .first_pipe_instance(true)
-            .create(&pipe)
-            .unwrap();
-        let record = json!({
-            "pipe": pipe,
-            "pid": std::process::id(),
-            "token": "t",
-            "started_unix_ms": 1,
-            "protocol": winuse_browser::ext_bridge::PIPE_PROTOCOL,
-        });
-        std::fs::write(dir.join("1.json"), record.to_string()).unwrap();
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        tokio::spawn(async move {
-            loop {
-                if server.connect().await.is_err() {
-                    return;
+    pub(super) type FakeAnswer = Result<Value, &'static str>;
+
+    /// A stand-in for the extension and its native messaging host: a discovery record in the
+    /// bridge folder of a registry, and a pipe that answers every request as told.
+    #[cfg(windows)]
+    pub(super) struct FakeExtension {
+        asked: tokio::sync::mpsc::UnboundedReceiver<(String, Value)>,
+        dir: std::path::PathBuf,
+    }
+
+    #[cfg(windows)]
+    impl FakeExtension {
+        /// `answer` gets the method and the parameters of each request.
+        pub(super) async fn start(
+            reg: &ToolRegistry,
+            answer: impl Fn(&str, &Value) -> FakeAnswer + Send + Sync + 'static,
+        ) -> Self {
+            use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+            use tokio::net::windows::named_pipe::ServerOptions;
+            let dir = reg.chrome_bridge_dir.clone().expect("a folder of its own");
+            std::fs::create_dir_all(&dir).unwrap();
+            let pipe = format!(
+                r"\\.\pipe\deskuse-test-host-{}",
+                uuid::Uuid::new_v4().simple()
+            );
+            let mut server = ServerOptions::new()
+                .first_pipe_instance(true)
+                .create(&pipe)
+                .unwrap();
+            let record = json!({
+                "pipe": pipe,
+                "pid": std::process::id(),
+                "token": "t",
+                "started_unix_ms": 1,
+                "protocol": winuse_browser::ext_bridge::PIPE_PROTOCOL,
+            });
+            std::fs::write(dir.join("1.json"), record.to_string()).unwrap();
+            let (tx, asked) = tokio::sync::mpsc::unbounded_channel();
+            tokio::spawn(async move {
+                loop {
+                    if server.connect().await.is_err() {
+                        return;
+                    }
+                    let client = server;
+                    server = ServerOptions::new().create(&pipe).unwrap();
+                    let (read, mut write) = tokio::io::split(client);
+                    let mut line = String::new();
+                    let _ = BufReader::new(read).read_line(&mut line).await;
+                    let request = serde_json::from_str::<Value>(&line).unwrap_or_default();
+                    let method = request["method"].as_str().unwrap_or("").to_string();
+                    let reply = match answer(&method, &request["params"]) {
+                        Ok(result) => json!({ "ok": true, "result": result }),
+                        Err(code) => {
+                            json!({ "ok": false, "error": { "code": code, "message": "m" } })
+                        }
+                    };
+                    let _ = tx.send((method, request["params"].clone()));
+                    let _ = write.write_all(format!("{reply}\n").as_bytes()).await;
+                    let _ = write.shutdown().await;
                 }
-                let client = server;
-                server = ServerOptions::new().create(&pipe).unwrap();
-                let (read, mut write) = tokio::io::split(client);
-                let mut line = String::new();
-                let _ = BufReader::new(read).read_line(&mut line).await;
-                let method = serde_json::from_str::<Value>(&line).unwrap_or_default()["method"]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_string();
-                let _ = tx.send(method);
-                let _ = write.write_all(b"{\"ok\":true,\"result\":{}}\n").await;
-                let _ = write.shutdown().await;
-            }
-        });
-        rx
+            });
+            Self { asked, dir }
+        }
+
+        /// The next request, with its parameters.
+        pub(super) async fn next(&mut self) -> (String, Value) {
+            tokio::time::timeout(Duration::from_secs(10), self.asked.recv())
+                .await
+                .expect("a request within 10 s")
+                .expect("the stand-in is running")
+        }
+    }
+
+    #[cfg(windows)]
+    impl Drop for FakeExtension {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
     }
 
     /// The emergency stop and a takeover tell the extension that the registry itself talks
@@ -2746,29 +2779,21 @@ mod tests {
     #[tokio::test]
     async fn a_stop_reaches_the_extension_the_registry_uses() {
         let (reg, runtime) = chrome_registry(|_| {});
-        let dir = reg.chrome_bridge_dir.clone().expect("a folder of its own");
-        let mut asked = fake_extension_host(&dir).await;
+        let mut extension = FakeExtension::start(&reg, |_, _| Ok(json!({}))).await;
         // The registry's own calls go to it ...
         let res = reg.call("chrome_tabs", json!({})).await;
         assert_eq!(
             result_json(&res)["error"],
             "NOT_SUPPORTED",
-            "the fake host speaks no protocol version"
+            "the stand-in speaks no protocol version"
         );
-        assert_eq!(asked.recv().await.unwrap(), "tabs_list");
+        assert_eq!(extension.next().await.0, "tabs_list");
         // ... and so does the stop.
         runtime.trigger_emergency_stop("test");
-        let got = tokio::time::timeout(Duration::from_secs(10), asked.recv())
-            .await
-            .expect("stop_all within 10 s");
-        assert_eq!(got.unwrap(), "stop_all");
+        assert_eq!(extension.next().await.0, "stop_all");
         runtime.reset_emergency_stop();
         runtime.set_human_takeover(true);
-        let got = tokio::time::timeout(Duration::from_secs(10), asked.recv())
-            .await
-            .expect("stop_all within 10 s");
-        assert_eq!(got.unwrap(), "stop_all");
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(extension.next().await.0, "stop_all");
     }
 
     #[tokio::test]
@@ -2970,7 +2995,7 @@ mod tests {
     }
 
     /// Parse the JSON payload of a tool result, with or without the untrusted-content wrapper.
-    fn result_json(res: &Value) -> Value {
+    pub(super) fn result_json(res: &Value) -> Value {
         let text = res["content"]
             .as_array()
             .unwrap()

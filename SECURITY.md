@@ -450,8 +450,10 @@ the extension; that command sets `system_tools.enable_chrome_extension`, and
   Cancel on Chrome's debugging bar or Stop in the extension's popup stops
   everything until you press Resume. Emergency stop and human takeover stop
   the Chrome tools too and detach the debugger; a yield to physical input does
-  not, because these tools do not use the mouse or the keyboard. In `sandbox`
-  and `hyperv` mode the tools are refused.
+  not, because these tools do not use the mouse or the keyboard. Each of these
+  stops also ends a call that is already running, before its next input.
+  Dragging a tab out of the group does the same for that tab. In `sandbox` and
+  `hyperv` mode the tools are refused.
 - **Who decides.** The server, not the extension. Before each call it reads
   the tab's address and title and refuses DeskUse's own Console and sign-in
   pages, the hosts on `system_tools.chrome_blocked_sites` (banking, payment
@@ -753,9 +755,10 @@ item is removed when its fix is merged, and the fix is recorded in
   started for the test, and once on Chrome 158 through the whole path (a
   DeskUse server, the host that Chrome started, the installed extension) with
   a script that is not part of this repository. Fenced frames, embedded PDF
-  documents and a page zoom other than 100% were not tested. No test in this
-  repository covers the whole path from an AI client through a host that
-  Chrome started to a page.
+  documents and a page zoom other than 100% were not tested. The tests in
+  `scripts/extension-tests` call the request handlers in a test browser; no
+  test in this repository covers the whole path from an AI client through a
+  host that Chrome started to a page.
 
 ## Recommended setup
 

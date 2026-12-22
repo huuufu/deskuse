@@ -52,7 +52,8 @@ are a good place to start.
 | `sidecars/tsfunnel` | Go sidecar `deskuse-tsfunnel.exe` (embedded Tailscale `tsnet` Funnel) |
 | `locales/` | UI message catalogs (`en.json`, `ja.json`, `zh-CN.json`); see [`locales/README.md`](locales/README.md) |
 | `config/` | `default_policy.yaml`, the one default policy embedded into every build |
-| `scripts/` | Release packaging script, and the launchers and readme files shipped in the zip |
+| `scripts/` | Release packaging script, the launchers and readme files shipped in the zip, and the tests of the Chrome extension (`extension-tests/`) |
+| `browser-extension/` | The Chrome extension behind the `chrome_*` tools; `deskuse chrome-install` writes these files |
 | `packaging/` | Templates and scripts for the MCP Bundle, MCP Registry, winget and Scoop files of a release; see [`packaging/README.md`](packaging/README.md) |
 | `skill_template/` | Source of the `deskuse-computer-use.zip` skill bundle |
 | `assets/` | Brand files (logo, icons, design tokens) and the README images |
@@ -198,6 +199,23 @@ cargo test --workspace --locked --no-default-features --features winuse-common/l
 cargo test --workspace --locked --no-default-features --features winuse-common/locale-zh-cn
 ```
 
+### The Chrome extension
+
+The tests in `scripts/extension-tests` call the extension's request handlers in
+a headless Chromium with a throw-away profile. They need Node 22 or later,
+nothing from npm, and a Chromium build such as Playwright's (Google Chrome does
+not take `--load-extension` any more):
+
+```powershell
+$env:DESKUSE_TEST_CHROMIUM = "C:\path\to\chrome-win64\chrome.exe"
+node --test "scripts/extension-tests/*.test.mjs"
+```
+
+Without the variable they are skipped. Never load the extension from the
+repository into a second browser yourself: its fixed ID lets it start the
+installed host, and DeskUse would then talk to that browser instead of your own
+Chrome. The tests load a copy without that ID.
+
 ## Formatting and lints
 
 A pull request must pass these checks, which CI runs on every push:
@@ -216,8 +234,9 @@ variants listed under [Test](#test).
 The CI jobs are `rustfmt`, `clippy` (universal and en-only), `test` (the four
 variants), `Go sidecar`, `release script self-test`
 (`scripts\build-release.ps1 -SelfTest` under PowerShell 7 and Windows
-PowerShell 5.1), `cargo-deny` (advisories; bans, licenses and sources) and
-`third-party notices`, which checks that the license notices can be generated.
+PowerShell 5.1), `Chrome extension`, `cargo-deny` (advisories; bans, licenses
+and sources) and `third-party notices`, which checks that the license notices
+can be generated.
 `deny.toml` has no ignored advisory; keep it that way. If you add a
 dependency, make sure its license is in the `allow` list of
 [`deny.toml`](deny.toml) and explain in the pull request why the dependency is

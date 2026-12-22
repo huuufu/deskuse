@@ -134,6 +134,27 @@ jobs:
       - name: go build (release tags)
         run: go build -buildvcs=false -trimpath -tags "$env:GO_BUILD_TAGS" '-ldflags=-s -w' -o "$env:RUNNER_TEMP\deskuse-tsfunnel.exe" .
 
+  # The Chrome extension's request handlers, called in a test browser. The runner image comes
+  # with Chromium; Google Chrome does not take --load-extension any more.
+  extension:
+    name: Chrome extension
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Check the syntax
+        run: for f in browser-extension/*.js; do node --check "$f"; done
+      - name: Test
+        run: |
+          DESKUSE_TEST_CHROMIUM="$(command -v chromium || command -v chromium-browser)"
+          export DESKUSE_TEST_CHROMIUM
+          "$DESKUSE_TEST_CHROMIUM" --version
+          node --test "scripts/extension-tests/*.test.mjs"
+
   # scripts/build-release.ps1 checks its own helper functions (version lookup,
   # locale scan rules, checksum format, readme list) without building anything.
   # Windows PowerShell 5.1 is what `powershell -File` uses on a user's PC,

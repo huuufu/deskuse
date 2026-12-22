@@ -54,6 +54,31 @@ function withTimeout(promise, ms, makeError) {
 // Stop / resume
 // ---------------------------------------------------------------------------------------
 
+const running = new Set(); // the Calls under way
+
+// One request under way. Whatever attaches the debugger, sends input or changes a page asks
+// `ensureLive` right before it. So a stop also ends what was already running, a tab dragged out
+// of the group is left alone at once, and nothing is left over after the answer (a dialog that
+// interrupts the typing, for example, ends the steps after it).
+class Call {
+  constructor(tabId) {
+    this.tabId = Number(tabId);
+    this.over = null;
+  }
+
+  end(error) {
+    this.over = this.over || error;
+  }
+
+  ensureLive() {
+    if (this.over) throw this.over;
+  }
+}
+
+function endCalls(error, tabId) {
+  for (const call of running) if (tabId === undefined || call.tabId === tabId) call.end(error);
+}
+
 let pausedCache = null;
 
 async function isPaused() {
@@ -66,20 +91,23 @@ async function isPaused() {
 
 async function setPaused(paused) {
   pausedCache = !!paused;
+  if (pausedCache) endCalls(pausedError());
   await chrome.storage.local.set({ paused: pausedCache });
   if (pausedCache) await detachAll();
   updateBadge();
 }
 
+function pausedError() {
+  return new BridgeError(
+    'PAUSED',
+    'The person stopped DeskUse in Chrome (Stop in the DeskUse extension, or Cancel on ' +
+      "Chrome's debugging bar). Nothing can be done in the browser until they press Resume " +
+      'in the DeskUse extension. Do not retry; tell the person.',
+  );
+}
+
 async function ensureNotPaused() {
-  if (await isPaused()) {
-    throw new BridgeError(
-      'PAUSED',
-      'The person stopped DeskUse in Chrome (Stop in the DeskUse extension, or Cancel on ' +
-        "Chrome's debugging bar). Nothing can be done in the browser until they press Resume " +
-        'in the DeskUse extension. Do not retry; tell the person.',
-    );
-  }
+  if (await isPaused()) throw pausedError();
 }
 
 // ---------------------------------------------------------------------------------------
@@ -132,9 +160,7 @@ async function handleHostMessage(p, msg) {
   const { id, method, params } = msg;
   let reply;
   try {
-    const handler = HANDLERS[method];
-    if (!handler) throw new BridgeError('UNKNOWN_METHOD', `Unknown method "${method}".`);
-    const result = await handler(params || {});
+    const result = await handle(method, params || {});
     reply = { id, ok: true, result: result === undefined ? null : result };
   } catch (e) {
     const code = (e && e.code) || 'ERROR';
@@ -145,6 +171,20 @@ async function handleHostMessage(p, msg) {
     p.postMessage(reply);
   } catch (_) {
     // The host went away; the request is lost with it.
+  }
+}
+
+// Carry out one request.
+async function handle(method, params) {
+  const handler = HANDLERS[method];
+  if (!handler) throw new BridgeError('UNKNOWN_METHOD', `Unknown method "${method}".`);
+  const call = new Call(params.tab_id);
+  running.add(call);
+  try {
+    return await handler(params, call);
+  } finally {
+    running.delete(call);
+    call.end(new BridgeError('CALL_OVER', 'This request has been answered.'));
   }
 }
 
@@ -192,15 +232,35 @@ async function ownTab(tabId) {
   } catch (_) {
     throw new BridgeError('NO_TAB', `There is no tab ${id} (it may have been closed).`);
   }
-  if (!(await groupIds()).has(tab.groupId)) {
-    throw new BridgeError(
-      'TAB_NOT_IN_GROUP',
-      `Tab ${id} is not in the "${GROUP_TITLE}" tab group. DeskUse only works in tabs it opened ` +
-        `with chrome_open, or that the person dragged into that group.`,
-    );
-  }
+  if (!(await groupIds()).has(tab.groupId)) throw notInGroupError(id);
   return tab;
 }
+
+function notInGroupError(id) {
+  return new BridgeError(
+    'TAB_NOT_IN_GROUP',
+    `Tab ${id} is not in the "${GROUP_TITLE}" tab group. DeskUse only works in tabs it opened ` +
+      `with chrome_open, or that the person dragged into that group.`,
+  );
+}
+
+// Dragging a tab out of the group takes it back: let go of it at once, not only at the next
+// request or when the debugger's idle time is over. Renaming the group does the same to all of
+// its tabs.
+async function releaseIfOut(tabId) {
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab || (await groupIds()).has(tab.groupId)) return;
+  endCalls(notInGroupError(tabId), tabId);
+  await detach(tabId);
+}
+
+chrome.tabs.onUpdated.addListener((tabId, change) => {
+  if (change.groupId !== undefined) releaseIfOut(tabId);
+});
+
+chrome.tabGroups.onUpdated.addListener(() => {
+  for (const tabId of sessions.keys()) releaseIfOut(tabId);
+});
 
 // The Rust side checks a tab's site before it acts; this refuses to act if the tab has
 // moved to another site since: another origin for an http(s) page (expect_origin), any other
@@ -400,6 +460,13 @@ function cdp(tabId, method, params = {}) {
   return chrome.debugger.sendCommand({ tabId }, method, params);
 }
 
+// A debugger command that acts on the page. (Letting go of a button or a key goes through `cdp`:
+// it must not stay down when the call ends in between.)
+async function act(call, method, params) {
+  call.ensureLive();
+  return cdp(call.tabId, method, params);
+}
+
 // Chrome lets no extension debug a tab while the page shows a frame of another extension (a
 // password manager's "save this login?" bar, for example): it detaches the debugger when such
 // a frame appears and refuses to attach until it is gone. Reloading does not help when that
@@ -434,8 +501,9 @@ async function attachedByUs(tabId) {
   return targets.some((t) => t.tabId === tabId && t.attached && t.extensionId === chrome.runtime.id);
 }
 
-async function attach(tabId) {
+async function attach(call, tabId) {
   await ensureNotPaused();
+  call.ensureLive();
   let session = sessions.get(tabId);
   if (!session) {
     let fromBefore = false;
@@ -454,9 +522,15 @@ async function attach(tabId) {
         if (attempt >= OTHER_FRAME_TRIES) throw new BridgeError('PAGE_UNREACHABLE', OTHER_EXTENSION_FRAME_HELP);
         await sleep(OTHER_FRAME_WAIT_MS);
         await ensureNotPaused();
+        call.ensureLive();
         // Another call may have attached meanwhile.
-        if (sessions.get(tabId)) return attach(tabId);
+        if (sessions.get(tabId)) return attach(call, tabId);
       }
+    }
+    // A stop that came while Chrome was attaching found no session to end.
+    if (call.over) {
+      if (!sessions.get(tabId)) await chrome.debugger.detach({ tabId }).catch(() => {});
+      throw call.over;
     }
     session = {
       idleTimer: null, console: [], network: [], netIndex: new Map(),
@@ -542,9 +616,9 @@ async function forgetIfDetached(tabId, session) {
 // the element at a point, the logs), so when Chrome takes the debugger away in the middle, it
 // is attached again and fn runs once more. An action is not repeated: part of it may have
 // reached the page already, and the caller is told so.
-async function withDebugger(tabId, fn, { repeatable = false } = {}) {
+async function withDebugger(call, tabId, fn, { repeatable = false } = {}) {
   for (let attempt = 1; ; attempt++) {
-    const session = await attach(tabId);
+    const session = await attach(call, tabId);
     ensureNoDialog(session);
     try {
       return await fn();
@@ -552,8 +626,9 @@ async function withDebugger(tabId, fn, { repeatable = false } = {}) {
       if (!lostDebugger(e)) throw e;
       await sleep(50);
       await forgetIfDetached(tabId, session);
-      // Cancel on Chrome's debugging bar ends it the same way: say that instead.
+      // A stop, or Cancel on Chrome's debugging bar, ends it the same way: say that instead.
       await ensureNotPaused();
+      call.ensureLive();
       if (!repeatable || attempt >= 3) throw new BridgeError('DETACHED', LOST_DEBUGGER_HELP);
       await sleep(OTHER_FRAME_WAIT_MS);
     } finally {
@@ -1254,17 +1329,17 @@ async function screenThroughFrames(tabId, quick) {
 
 // The element at a point of the tab's viewport, looking into frames of other origins when
 // there is one at the point (the debugger is then attached).
-async function hitAt(tabId, x, y) {
+async function hitAt(call, tabId, x, y) {
   const quick = await inPage(tabId, 'hitTest', { x, y });
   if (!quick || !quick.hop) return { element: (quick && quick.element) || null };
-  return withDebugger(tabId, () => lookThroughFrames(tabId, 'hitTest', { x, y }), { repeatable: true });
+  return withDebugger(call, tabId, () => lookThroughFrames(tabId, 'hitTest', { x, y }), { repeatable: true });
 }
 
 // The element with the keyboard focus, likewise.
-async function focusNow(tabId) {
+async function focusNow(call, tabId) {
   const quick = await inPage(tabId, 'focused');
   if (!quick || !quick.hop) return { element: (quick && quick.element) || null };
-  return withDebugger(tabId, () => lookThroughFrames(tabId, 'focused', null), { repeatable: true });
+  return withDebugger(call, tabId, () => lookThroughFrames(tabId, 'focused', null), { repeatable: true });
 }
 
 // What DeskUse compares to tell "the same frames": the origin of an http(s) address (a frame
@@ -1313,8 +1388,8 @@ function isMoveAwayKeys(keys) {
 // Right before text or a key goes to the focused element: refuse a password field and a frame
 // that cannot be looked into (unless the key only moves away), and focus that is now in other
 // frames than DeskUse checked. `done`: what was already done, for the message.
-async function checkFocus(tabId, expect, moveAway, done) {
-  const { element } = await focusNow(tabId);
+async function checkFocus(call, tabId, expect, moveAway, done) {
+  const { element } = await focusNow(call, tabId);
   const el = element || {};
   const already = done ? ` (${done} already done)` : '';
   if (!moveAway && el.is_password) {
@@ -1394,7 +1469,7 @@ function keyInfo(name, modifiers) {
 // keys: ["ctrl", "a"] or ["Enter"]: modifiers first, then one key. beforeKey, if given, runs
 // after the modifiers are down and right before the key (pressing a modifier can already make
 // the page move the focus); if it throws, the modifiers are let go and nothing else is pressed.
-async function pressKeys(tabId, keys, beforeKey) {
+async function pressKeys(call, tabId, keys, beforeKey) {
   const names = keys.map((k) => String(k).trim()).filter(Boolean);
   if (!names.length) throw new BridgeError('BAD_PARAMS', 'keys is empty');
   let modifiers = 0;
@@ -1426,7 +1501,7 @@ async function pressKeys(tabId, keys, beforeKey) {
       const k = modKeys[m];
       held |= MODIFIER_BITS[m];
       pressed.push(m);
-      await cdp(tabId, 'Input.dispatchKeyEvent', { type: 'rawKeyDown', key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, modifiers: held });
+      await act(call, 'Input.dispatchKeyEvent', { type: 'rawKeyDown', key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, modifiers: held });
     }
     if (beforeKey) await beforeKey();
     if (info) {
@@ -1444,7 +1519,7 @@ async function pressKeys(tabId, keys, beforeKey) {
         down.text = info.text;
         down.unmodifiedText = info.text;
       }
-      await cdp(tabId, 'Input.dispatchKeyEvent', down);
+      await act(call, 'Input.dispatchKeyEvent', down);
       await cdp(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', key: info.key, code: info.code, windowsVirtualKeyCode: info.vk, nativeVirtualKeyCode: info.vk, modifiers });
     }
   } finally {
@@ -1471,14 +1546,14 @@ const SETTLE_BEFORE_PRESS_MS = 150;
 
 // Move to (x, y), let Chrome settle if `settle`, then run beforePress (the last check; it
 // returns the modifiers to press with) and click.
-async function clickAt(tabId, x, y, button, clickCount, modifiers, settle, beforePress) {
+async function clickAt(call, tabId, x, y, button, clickCount, modifiers, settle, beforePress) {
   const b = BUTTON_MASK[button] ? button : 'left';
   const n = Math.max(1, Math.min(3, Number(clickCount) || 1));
-  await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers, button: 'none', buttons: 0 });
+  await act(call, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers, button: 'none', buttons: 0 });
   if (settle) await sleep(SETTLE_BEFORE_PRESS_MS);
   const mods = beforePress ? await beforePress() : modifiers;
   for (let i = 1; i <= n; i++) {
-    await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: b, buttons: BUTTON_MASK[b], clickCount: i, modifiers: mods });
+    await act(call, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: b, buttons: BUTTON_MASK[b], clickCount: i, modifiers: mods });
     await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: b, buttons: 0, clickCount: i, modifiers: mods });
   }
 }
@@ -1563,7 +1638,7 @@ const HANDLERS = {
     return { ...summary(tab), window_state: win.state, window_focused: win.focused, bridge_protocol: BRIDGE_PROTOCOL };
   },
 
-  async tab_create(params) {
+  async tab_create(params, call) {
     await ensureNotPaused();
     const url = params.url || 'about:blank';
     let tab;
@@ -1575,6 +1650,7 @@ const HANDLERS = {
         windowId = undefined;
       }
     }
+    call.ensureLive();
     if (windowId === undefined) {
       const win = await chrome.windows.create({ url, focused: false, type: 'normal' });
       tab = win.tabs[0];
@@ -1586,18 +1662,20 @@ const HANDLERS = {
     return { ...summary(await chrome.tabs.get(tab.id)), loaded, bridge_protocol: BRIDGE_PROTOCOL };
   },
 
-  async tab_close(params) {
+  async tab_close(params, call) {
     await ensureNotPaused();
     const tab = await ownTab(params.tab_id);
+    call.ensureLive();
     await detach(tab.id);
     await chrome.tabs.remove(tab.id);
     return { closed: tab.id };
   },
 
-  async navigate(params) {
+  async navigate(params, call) {
     await ensureNotPaused();
     const tab = await ownTab(params.tab_id);
     checkExpected(tab, params);
+    call.ensureLive();
     try {
       if (params.url) await chrome.tabs.update(tab.id, { url: params.url });
       else if (params.history === 'back') await chrome.tabs.goBack(tab.id);
@@ -1612,7 +1690,7 @@ const HANDLERS = {
     return { ...summary(await chrome.tabs.get(tab.id)), loaded };
   },
 
-  async screenshot(params) {
+  async screenshot(params, call) {
     await ensureNotPaused();
     const tab = await ownTab(params.tab_id);
     checkExpected(tab, params);
@@ -1630,7 +1708,7 @@ const HANDLERS = {
     const inFront = !!(tab.active && win.focused);
     let quick = await inPage(tab.id, 'screenInfo');
     let again = false;
-    return withDebugger(tab.id, async () => {
+    return withDebugger(call, tab.id, async () => {
       // A second run, after Chrome took the debugger away in the first: look anew.
       if (again) quick = await inPage(tab.id, 'screenInfo');
       again = true;
@@ -1673,11 +1751,11 @@ const HANDLERS = {
     return { width: info.width, height: info.height, dpr: info.dpr };
   },
 
-  async hit_test(params) {
+  async hit_test(params, call) {
     await ensureNotPaused();
     const tab = await ownTab(params.tab_id);
     checkExpected(tab, params);
-    return { ...(await hitAt(tab.id, Number(params.x), Number(params.y))), url: tab.url };
+    return { ...(await hitAt(call, tab.id, Number(params.x), Number(params.y))), url: tab.url };
   },
 
   async ref_point(params) {
@@ -1687,14 +1765,14 @@ const HANDLERS = {
     return { ...(await inPage(tab.id, 'pointOf', { ref: params.ref })), url: tab.url };
   },
 
-  async focused_info(params) {
+  async focused_info(params, call) {
     await ensureNotPaused();
     const tab = await ownTab(params.tab_id);
     checkExpected(tab, params);
-    return { ...(await focusNow(tab.id)), url: tab.url };
+    return { ...(await focusNow(call, tab.id)), url: tab.url };
   },
 
-  async click(params) {
+  async click(params, call) {
     await ensureNotPaused();
     await armFocusGuard();
     const tab = await ownTab(params.tab_id);
@@ -1703,14 +1781,14 @@ const HANDLERS = {
     const y = Number(params.y);
     const modifiers = Number(params.modifiers) || 0;
     const before = new Set((await groupTabs()).map((t) => t.id));
-    return withDebugger(tab.id, async () => {
+    return withDebugger(call, tab.id, async () => {
       const session = sessions.get(tab.id);
       const settle = (session && session.frameSessions.size > 0) || (await inPage(tab.id, 'closedFrameCount')) > 0;
       // After the move (the page sees the pointer arrive and may react) and right before the
       // press: is the point still in the frames DeskUse checked?
       const lastCheck = async () => {
         await recheckTab(tab.id, params);
-        const { element } = await hitAt(tab.id, x, y);
+        const { element } = await hitAt(call, tab.id, x, y);
         checkFrames(element, params.expect_frames, 'The point to click');
         // A plain click on a link that opens a new tab makes Chrome bring its window to the
         // front. Ctrl+click opens the same link in a tab behind, without touching the window.
@@ -1722,7 +1800,7 @@ const HANDLERS = {
       };
       const r = await untilDialog(
         tab.id,
-        clickAt(tab.id, x, y, params.button, params.click_count, modifiers, settle, lastCheck).then(() => sleep(120)),
+        clickAt(call, tab.id, x, y, params.button, params.click_count, modifiers, settle, lastCheck).then(() => sleep(120)),
       );
       // Tabs the click opened (they join the group, behind): tell the caller.
       let opened = [];
@@ -1735,49 +1813,50 @@ const HANDLERS = {
     });
   },
 
-  async type(params) {
+  async type(params, call) {
     await ensureNotPaused();
     await armFocusGuard();
     const tab = await ownTab(params.tab_id);
     checkExpected(tab, params);
-    return withDebugger(tab.id, async () => {
-      // Every step checks, right before it, where the focus is now (see checkFocus). Once a
-      // dialog has interrupted the typing, the steps left are dropped.
-      const state = { stopped: false };
+    return withDebugger(call, tab.id, async () => {
+      // Every step checks, right before it, where the focus is now (see checkFocus). When a
+      // dialog interrupts the typing, the call is answered and the steps left are dropped.
       const guard = async () => {
-        if (state.stopped) throw new BridgeError('DIALOG_OPEN', 'A dialog interrupted the typing.');
         await recheckTab(tab.id, params);
-        await checkFocus(tab.id, params.expect_frames, false, '');
+        await checkFocus(call, tab.id, params.expect_frames, false, '');
       };
       // Focus after attaching: focus emulation makes a tab that is not in front take it.
-      if (params.ref) await inPage(tab.id, 'focusRef', { ref: params.ref });
+      if (params.ref) {
+        call.ensureLive();
+        await inPage(tab.id, 'focusRef', { ref: params.ref });
+      }
       if (params.clear_first) {
         await guard();
+        call.ensureLive();
         const selected = await inPage(tab.id, 'selectAllIn', { ref: params.ref || '' });
         if (!selected || !selected.ok) {
           // A field in a frame of another origin: select its text with the keyboard instead.
-          const { element } = await focusNow(tab.id);
+          const { element } = await focusNow(call, tab.id);
           if (element && element.editable && element.frames && element.frames.length) {
-            await pressKeys(tab.id, ['ctrl', 'a'], guard);
+            await pressKeys(call, tab.id, ['ctrl', 'a'], guard);
           }
         }
-        await pressKeys(tab.id, ['Delete'], guard);
+        await pressKeys(call, tab.id, ['Delete'], guard);
       }
       const text = String(params.text || '');
       const r = await untilDialog(tab.id, (async () => {
         if (text) {
           await guard();
-          await cdp(tab.id, 'Input.insertText', { text });
+          await act(call, 'Input.insertText', { text });
         }
-        if (params.press_enter) await pressKeys(tab.id, ['Enter'], guard);
+        if (params.press_enter) await pressKeys(call, tab.id, ['Enter'], guard);
         await sleep(80);
       })());
-      if (r.dialog) state.stopped = true;
       return { ...summary(await chrome.tabs.get(tab.id)), dialog: r.dialog || null };
     });
   },
 
-  async key(params) {
+  async key(params, call) {
     await ensureNotPaused();
     await armFocusGuard();
     const tab = await ownTab(params.tab_id);
@@ -1787,26 +1866,24 @@ const HANDLERS = {
     // Tab, Shift+Tab and Escape are pressed anywhere; when repeated, the focus they move is
     // checked only before the first press.
     const moveAway = isMoveAwayKeys(keys);
-    return withDebugger(tab.id, async () => {
-      const state = { stopped: false, done: 0 };
+    return withDebugger(call, tab.id, async () => {
+      let done = 0;
       const r = await untilDialog(tab.id, (async () => {
         for (let i = 0; i < repeat; i++) {
-          await pressKeys(tab.id, keys, async () => {
-            if (state.stopped) throw new BridgeError('DIALOG_OPEN', 'A dialog interrupted the key presses.');
+          await pressKeys(call, tab.id, keys, async () => {
             if (moveAway && i > 0) return;
             await recheckTab(tab.id, params);
-            await checkFocus(tab.id, params.expect_frames, moveAway, state.done ? `${state.done} of ${repeat} presses` : '');
+            await checkFocus(call, tab.id, params.expect_frames, moveAway, done ? `${done} of ${repeat} presses` : '');
           });
-          state.done++;
+          done++;
         }
         await sleep(80);
       })());
-      if (r.dialog) state.stopped = true;
-      return { ...summary(await chrome.tabs.get(tab.id)), dialog: r.dialog || null, pressed: state.done };
+      return { ...summary(await chrome.tabs.get(tab.id)), dialog: r.dialog || null, pressed: done };
     });
   },
 
-  async scroll(params) {
+  async scroll(params, call) {
     await ensureNotPaused();
     const tab = await ownTab(params.tab_id);
     checkExpected(tab, params);
@@ -1818,15 +1895,17 @@ const HANDLERS = {
     // Chrome does not draw a hidden tab, and a wheel scroll waits for frames: scroll it by
     // script. A visible tab gets a real wheel event (pages may react to the wheel itself).
     if (before.visibility !== 'visible') {
+      call.ensureLive();
       await inPage(tab.id, 'scrollByScript', { x, y, dx, dy });
       return { ...summary(await chrome.tabs.get(tab.id)), method: 'script' };
     }
-    return withDebugger(tab.id, async () => {
-      await cdp(tab.id, 'Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: dx, deltaY: dy, modifiers: 0 });
+    return withDebugger(call, tab.id, async () => {
+      await act(call, 'Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: dx, deltaY: dy, modifiers: 0 });
       await sleep(300);
       const after = await inPage(tab.id, 'scrollState', { x, y, vertical: dy !== 0 });
       let method = 'wheel';
       if (after.left === before.left && after.top === before.top) {
+        call.ensureLive();
         await inPage(tab.id, 'scrollByScript', { x, y, dx, dy });
         method = 'script';
       }
@@ -1850,12 +1929,13 @@ const HANDLERS = {
     return withTabNow(tab.id, res);
   },
 
-  async form_input(params) {
+  async form_input(params, call) {
     await ensureNotPaused();
     await armFocusGuard();
     const tab = await ownTab(params.tab_id);
     checkExpected(tab, params);
-    return withDebugger(tab.id, async () => {
+    return withDebugger(call, tab.id, async () => {
+      call.ensureLive();
       const r = await untilDialog(tab.id, inPage(tab.id, 'formInput', { ref: params.ref, value: params.value }));
       return r.dialog ? { element: null, dialog: r.dialog } : { ...r.value, dialog: null };
     });
@@ -1869,13 +1949,13 @@ const HANDLERS = {
     return withTabNow(tab.id, res);
   },
 
-  async evaluate(params) {
+  async evaluate(params, call) {
     await ensureNotPaused();
     await armFocusGuard();
     const tab = await ownTab(params.tab_id);
     checkExpected(tab, params);
-    return withDebugger(tab.id, async () => {
-      const run = await untilDialog(tab.id, cdp(tab.id, 'Runtime.evaluate', {
+    return withDebugger(call, tab.id, async () => {
+      const run = await untilDialog(tab.id, act(call, 'Runtime.evaluate', {
         expression: String(params.code || ''),
         awaitPromise: true,
         returnByValue: true,
@@ -1897,11 +1977,11 @@ const HANDLERS = {
     });
   },
 
-  async console_log(params) {
+  async console_log(params, call) {
     await ensureNotPaused();
     const tab = await ownTab(params.tab_id);
     checkExpected(tab, params);
-    return withDebugger(tab.id, async () => {
+    return withDebugger(call, tab.id, async () => {
       const session = sessions.get(tab.id);
       let startedNow = false;
       if (!session.tracking.console) {
@@ -1921,11 +2001,11 @@ const HANDLERS = {
     }, { repeatable: true });
   },
 
-  async network_log(params) {
+  async network_log(params, call) {
     await ensureNotPaused();
     const tab = await ownTab(params.tab_id);
     checkExpected(tab, params);
-    return withDebugger(tab.id, async () => {
+    return withDebugger(call, tab.id, async () => {
       const session = sessions.get(tab.id);
       let startedNow = false;
       if (!session.tracking.network) {
@@ -1948,7 +2028,7 @@ const HANDLERS = {
     }, { repeatable: true });
   },
 
-  async upload(params) {
+  async upload(params, call) {
     await ensureNotPaused();
     const tab = await ownTab(params.tab_id);
     checkExpected(tab, params);
@@ -1961,13 +2041,14 @@ const HANDLERS = {
       throw new BridgeError('BAD_PARAMS', 'This file input takes one file.');
     }
     try {
-      return await withDebugger(tab.id, async () => {
+      return await withDebugger(call, tab.id, async () => {
         const doc = await cdp(tab.id, 'DOM.getDocument', { depth: 0 });
         const found = await cdp(tab.id, 'DOM.querySelector', { nodeId: doc.root.nodeId, selector: `[data-deskuse-upload="${mark}"]` });
         if (!found || !found.nodeId) throw new BridgeError('STALE_REF', 'The file input is gone from the page.');
         try {
-          await cdp(tab.id, 'DOM.setFileInputFiles', { files, nodeId: found.nodeId });
+          await act(call, 'DOM.setFileInputFiles', { files, nodeId: found.nodeId });
         } catch (e) {
+          if (e instanceof BridgeError) throw e;
           throw new BridgeError(
             'UPLOAD_FAILED',
             `Chrome refused to set the files: ${(e && e.message) || e}. If the message is about ` +
@@ -2000,25 +2081,27 @@ const HANDLERS = {
     return { url: tab.url, title: tab.title, dialog: (session && session.dialog) || null };
   },
 
-  async dialog(params) {
+  async dialog(params, call) {
     await ensureNotPaused();
     await armFocusGuard();
     const tab = await ownTab(params.tab_id);
     checkExpected(tab, params);
-    const session = await attach(tab.id);
+    const session = await attach(call, tab.id);
     if (!session.dialog) throw new BridgeError('NO_DIALOG', 'The page shows no dialog.');
     const answered = session.dialog;
     const args = { accept: !!params.accept };
     if (params.prompt_text !== undefined && params.prompt_text !== null) args.promptText = String(params.prompt_text);
-    await cdp(tab.id, 'Page.handleJavaScriptDialog', args);
+    await act(call, 'Page.handleJavaScriptDialog', args);
     session.dialog = null;
     touch(tab.id);
     await sleep(150);
     return { ...summary(await chrome.tabs.get(tab.id)), answered, accepted: args.accept };
   },
 
+  // DeskUse's emergency stop, or the person took over there.
   async stop_all() {
     const count = sessions.size;
+    endCalls(new BridgeError('STOPPED', 'DeskUse was stopped while this call was running. What it had not done yet was not done.'));
     await detachAll();
     return { detached: count };
   },

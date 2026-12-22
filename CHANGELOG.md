@@ -397,6 +397,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its call now.
 - When `config.json` could not be replaced, for example because an editor had it
   open, `config.json.tmp` stayed next to it with the tokens and secrets in it.
+- Chrome extension: an emergency stop, a takeover, and Stop in the extension's
+  popup now also end a call that is already running there. A click into an
+  embedded frame of another site used to attach the debugger again after the
+  stop and to go through.
+- Chrome extension: dragging a tab out of the DeskUse group detaches the debugger
+  at once and ends a running call, instead of 20 seconds after the last action.
 
 ## [2.1.1] - 2026-12-15
 

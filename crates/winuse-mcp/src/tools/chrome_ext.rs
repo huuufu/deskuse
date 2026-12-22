@@ -875,10 +875,23 @@ impl ToolRegistry {
         if reply.ok {
             return Ok(reply.result);
         }
-        Err(extension_error(&reply.error.unwrap_or(BridgeErrorBody {
+        let error = reply.error.unwrap_or(BridgeErrorBody {
             code: "ERROR".into(),
             message: "the extension reported an error without details".into(),
-        })))
+        });
+        // `stop_all` ended the call: say what stopped DeskUse, as the calls after it are told.
+        if error.code == "STOPPED" {
+            return Err(match self.runtime.state() {
+                EngineState::EmergencyStopped => WinUseError::EmergencyStopped,
+                EngineState::HumanTakeover => WinUseError::HumanTakeoverActive,
+                // The person has let DeskUse go on in the meantime.
+                _ => WinUseError::StaleElement(format!(
+                    "{} Look at the page again before you go on.",
+                    error.message
+                )),
+            });
+        }
+        Err(extension_error(&error))
     }
 
     /// Refuse a tab DeskUse must not use, given its current URL and title.
@@ -2181,6 +2194,8 @@ pub(super) fn chrome_tool_definitions(cfg: &AppConfig) -> Vec<Value> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    use super::super::tests::{chrome_registry, result_json, FakeExtension};
     use super::*;
 
     /// The log is shown in the console. A password can be typed one key press at a time.
@@ -2678,6 +2693,39 @@ mod tests {
         assert_eq!(e("PASSWORD_FIELD"), "POLICY_DENIED");
         assert_eq!(e("TAB_CHANGED"), "STALE_ELEMENT");
         assert_eq!(e("WHATEVER"), "INTERNAL");
+    }
+
+    /// The stop reaches the extension while a call runs there: the call ends with what stopped
+    /// it, not with an error that reads like a fault of the page.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_call_that_a_stop_ended_says_what_stopped_it() {
+        // The last one: stopped, and already let go on again.
+        for code in ["EMERGENCY_STOPPED", "HUMAN_TAKEOVER", "STALE_ELEMENT"] {
+            let (reg, runtime) = chrome_registry(|_| {});
+            let _extension = FakeExtension::start(&reg, move |method, _| match method {
+                "tab_info" => Ok(json!({
+                    "tab_id": 1,
+                    "url": "https://example.com/",
+                    "title": "Example",
+                    "bridge_protocol": BRIDGE_PROTOCOL,
+                })),
+                "read_page" => {
+                    match code {
+                        "EMERGENCY_STOPPED" => {
+                            runtime.trigger_emergency_stop("test");
+                        }
+                        "HUMAN_TAKEOVER" => runtime.set_human_takeover(true),
+                        _ => {}
+                    }
+                    Err("STOPPED")
+                }
+                _ => Ok(json!({})),
+            })
+            .await;
+            let res = reg.call("chrome_read_page", json!({ "tab_id": 1 })).await;
+            assert_eq!(result_json(&res)["error"], code);
+        }
     }
 
     #[test]
