@@ -51,7 +51,7 @@ mod front;
 
 pub use fields::{
     ensure_takes, field_in, field_kind, has_lines, move_slider, place_cursor, put_text_in,
-    type_into, wait_for_cursor, FieldKind, Into,
+    text_over, type_into, wait_for_cursor, FieldKind, Into,
 };
 pub use front::{KeepsFront, KeysCome, WorksBehind};
 

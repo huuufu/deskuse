@@ -46,7 +46,7 @@ use winuse_win32::{
     move_slider, observe_desktop, observe_place, observe_place_behind, page_at, place_in_menu_bar,
     place_on_window, pointer_position, post_click, post_keys, post_text, post_wheel,
     program_that_opens, put_behind, read_behind, read_place, shift_between, show_behind,
-    since_last_input, surface_at, take_turn, type_into, uia_control_under,
+    since_last_input, surface_at, take_turn, text_over, type_into, uia_control_under,
     uia_element_at_point_checked, uia_focused_element_checked, uia_for_text, uia_give_focus,
     uia_invoke_element, uia_is_in_open_list, uia_look_through, uia_open_element, uia_read_text,
     uia_read_window, uia_scroll_element, uia_scroll_into_view, uia_set_value, uia_value_of,

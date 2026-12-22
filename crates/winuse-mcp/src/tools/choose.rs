@@ -71,7 +71,9 @@ impl ToolRegistry {
                 "Automated typing into password fields is blocked.".into(),
             )),
             ForText::In(field) => {
-                aimed.point = Some(field.rect.center());
+                // The point that was found is not covered.
+                let point = aimed.point.filter(|&(x, y)| field.rect.contains(x, y));
+                aimed.point = point.or(Some(field.rect.center()));
                 let field = ElementNode {
                     // The policy has judged this name, and the answer shows it.
                     name: el.name,
@@ -94,16 +96,21 @@ impl ToolRegistry {
         /// A longer text is not compared.
         const LONGEST: usize = 500;
         let field = aimed.known.as_ref().filter(|el| el.source != "ocr")?;
-        let is_sent = input.press_enter || input.text.contains('\n');
-        if is_sent || field.is_password || input.text.len() > LONGEST || !self.is_host_desktop() {
+        let is_long = input.text.chars().count() > LONGEST;
+        if input.press_enter || field.is_password || is_long || !self.is_host_desktop() {
             return None;
         }
+        // Whatever stood there before, a slider has only one number.
+        let is_slider = field.control_type == "Slider";
+        let cleared = input.clear_first || is_slider;
         let control = ControlAt::behind(field);
-        let may_be_moment = Moment::parse(&input.text).is_some() || input.text.is_empty();
-        let field = field.clone();
+        let may_be_moment =
+            !is_slider && (Moment::parse(&input.text).is_some() || input.text.is_empty());
+        let field = Arc::new(field.clone());
+        let (same, text) = (Arc::clone(&field), input.text.clone());
         let of_moment = move || {
-            let window = child_at(field.hwnd, field.rect.center());
-            MomentField::of(Some(&field), window, "")
+            let window = child_at(same.hwnd, same.rect.center());
+            MomentField::of(Some(&same), window, &text)
         };
         let moment = match may_be_moment {
             true => tokio::task::spawn_blocking(of_moment).await.ok()?,
@@ -111,19 +118,30 @@ impl ToolRegistry {
         };
         let typed = Instant::now();
         loop {
+            let field = Arc::clone(&field);
             let asked = tokio::task::spawn_blocking(move || match moment {
-                Some(field) => field.shown(),
-                None => uia_value_of(control),
+                Some(moment) => moment.shown(),
+                // A cell says what it has said before until its field is closed.
+                None if matches!(field.control_type.as_str(), "DataItem" | "ListItem") => {
+                    text_over(&field)
+                }
+                None => text_over(&field).or_else(|| uia_value_of(control)),
             });
             let now = asked.await.ok().flatten()?;
-            if says(&now, &input.text, input.clear_first) {
+            if says(&now, &input.text, cleared) || was_sent(&now, &input.text) {
                 return None;
             }
             if typed.elapsed() >= SHOWS_WITHIN {
-                return Some(self.policy.redact_text(&truncate(&now, 200)));
+                return Some(self.shown_text(&now));
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+    }
+
+    /// A text of the screen for an answer. What is secret in it is taken out before it is cut: a
+    /// half of it would not be recognized any more.
+    fn shown_text(&self, text: &str) -> String {
+        truncate(&self.policy.redact_text(text), 200)
     }
 
     /// Open a drop-down list and click the entry that says `text`.
@@ -227,20 +245,46 @@ fn is_a_colour(control: &ElementNode) -> bool {
     control.control_type == "Button" && says.matches('%').count() == 3
 }
 
+/// Whether the line breaks in a text have sent it line by line, as Enter does in a field of one
+/// line: only the last line is left, which can be empty.
+fn was_sent(now: &str, typed: &str) -> bool {
+    let typed = typed.replace("\r\n", "\n").replace('\r', "\n");
+    let last = typed.rsplit_once('\n').map(|(_, last)| last.trim());
+    last == Some(now.trim())
+}
+
 /// Whether a field says what was typed: just that when it was cleared before, else among others.
 /// A date can be written in another order, a number in another way, and a mask puts in signs of
 /// its own: (555) 123-4567.
 fn says(now: &str, typed: &str, cleared: bool) -> bool {
-    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let (now, typed) = (words(now), words(typed));
-    let number = |text: &str| text.replace(',', "").parse::<f64>().ok();
+    let breaks = |text: &str| {
+        let text = text.replace("\r\n", "\n");
+        text.trim_end().matches(['\r', '\n']).count()
+    };
+    if breaks(now) < breaks(typed) {
+        return false;
+    }
+    let (now, typed) = (in_lines(now), in_lines(typed));
+    let digits = |text: &str| {
+        text.chars()
+            .filter(char::is_ascii_digit)
+            .collect::<String>()
+    };
+    // Nothing else is in it, whether it was cleared or not.
+    let is_all = cleared || digits(&now) == digits(&typed);
+    if let (true, Some(now), Some(typed)) = (is_all, numbers(&now), typed_number(&typed)) {
+        // For a mask, 1.5 would be a 15 with a sign of its own in it.
+        return typed
+            .iter()
+            .any(|typed| now.iter().any(|now| typed.is_kept_in(now)));
+    }
     let begins = |now: &str| {
         let mut rest = typed.chars().peekable();
         for sign in now.chars() {
             match rest.peek() {
                 Some(next) if *next == sign => _ = rest.next(),
                 None if !cleared => return true,
-                _ if sign.is_alphanumeric() => return false,
+                _ if sign.is_alphanumeric() || sign == '\n' => return false,
                 _ => {}
             }
         }
@@ -250,9 +294,96 @@ fn says(now: &str, typed: &str, cleared: bool) -> bool {
         true => begins(&now),
         false => now.char_indices().any(|(at, _)| begins(&now[at..])) || typed.is_empty(),
     };
-    is_said
-        || number(&now).is_some_and(|now| Some(now) == number(&typed))
-        || Moment::parse(&typed).is_some_and(|moment| moment.is_said_by(&now))
+    is_said || Moment::parse(&typed).is_some_and(|moment| moment.is_said_by(&now))
+}
+
+/// A text with one line break between its lines, however they are written, and one space between
+/// its words. An editor can make an empty line of its own between two paragraphs.
+fn in_lines(text: &str) -> String {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let words = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lines: Vec<String> = text
+        .lines()
+        .map(words)
+        .filter(|line| !line.is_empty())
+        .collect();
+    lines.join("\n")
+}
+
+/// A number that is written somewhere.
+#[derive(Debug)]
+struct Written {
+    number: f64,
+    /// The digits before the point, without what groups them. None for a single zero, which some
+    /// leave out.
+    whole: String,
+}
+
+impl Written {
+    fn new(number: f64, whole: String) -> Option<Self> {
+        let whole = if whole == "0" { String::new() } else { whole };
+        number.is_finite().then_some(Self { number, whole })
+    }
+
+    /// Whether `now` is this number, with all the digits that it was typed with. A postcode is not
+    /// the same without the zero that it begins with, and a long number of an account can end in
+    /// other digits than those that were typed.
+    fn is_kept_in(&self, now: &Self) -> bool {
+        let digits = |it: &Self| it.whole.trim_start_matches('0').len();
+        self.number == now.number && digits(self) == digits(now) && now.whole.ends_with(&self.whole)
+    }
+}
+
+/// What a text can mean as a number. In one country 1,234.50 is what is 1.234,50 in another one, and
+/// 1.234 can be more than a thousand or little more than one. `None` when it is no number.
+fn numbers(text: &str) -> Option<Vec<Written>> {
+    /// They stand beside a number and change nothing in it.
+    const UNITS: [char; 8] = [
+        '$', '\u{20ac}', '\u{a3}', '\u{a5}', '\u{20b9}', '\u{20bd}', '\u{20a9}', '%',
+    ];
+    let text = text.replace(UNITS, "");
+    let text = text.trim();
+    let read = |point: char, thousands: char| {
+        let (whole, part) = text.split_once(point).unwrap_or((text, ""));
+        let is_plain = |digits: &str| digits.chars().all(|c| c.is_ascii_digit());
+        let bare = whole.strip_prefix(['-', '+']).unwrap_or(whole);
+        let groups: Vec<&str> = bare
+            .split([thousands, ' ', '\u{a0}', '\u{202f}', '\''])
+            .collect();
+        let (first, others) = groups.split_first()?;
+        let are_groups = others.is_empty() || (1..=3).contains(&first.len());
+        let is_number = groups.iter().all(|group| is_plain(group))
+            && is_plain(part)
+            && are_groups
+            && others.iter().all(|group| group.len() == 3)
+            && !(bare.is_empty() && part.is_empty());
+        let sign = if whole.starts_with('-') { "-" } else { "" };
+        let whole = groups.concat();
+        let number = format!("{sign}0{whole}.{part}0").parse::<f64>().ok();
+        number
+            .filter(|_| is_number)
+            .and_then(|number| Written::new(number, whole))
+    };
+    let mut all: Vec<Written> = [read('.', ','), read(',', '.')]
+        .into_iter()
+        .flatten()
+        .collect();
+    if all.is_empty() {
+        let is_like_one = text.starts_with(|c: char| c.is_ascii_digit() || "+-.".contains(c));
+        // Such as 1e3.
+        let number = text.parse::<f64>().ok().filter(|_| is_like_one);
+        all.extend(number.and_then(|it| Written::new(it, it.trunc().abs().to_string())));
+    }
+    (!all.is_empty()).then_some(all)
+}
+
+/// The same for a number that was typed. One with a point means what it means everywhere in a call.
+fn typed_number(text: &str) -> Option<Vec<Written>> {
+    let mut all = numbers(text)?;
+    if text.parse::<f64>().is_ok() {
+        all.truncate(1);
+    }
+    Some(all)
 }
 
 /// The entry that is meant: the one that says just this, or the only one that contains it.
@@ -360,6 +491,84 @@ mod tests {
         assert!(!says("9:45", "10:45", true));
         assert!(!says("Old New", "New", true));
         assert!(!says("12345", "1234567", false));
+    }
+
+    #[test]
+    fn a_number_that_became_another_one_is_told() {
+        for (now, typed) in [
+            ("15", "1,5"),
+            ("1.2345", "1.234,50"),
+            ("1.23450", "1.234,50"),
+            // Not only digits with a sign of its own between them.
+            ("1.5", "15"),
+            ("12.34", "1234"),
+            ("-5", "5"),
+            ("5", "-5"),
+            ("1234", "1.234"),
+            ("", "1,5"),
+            ("$12.34", "1234"),
+            // Digits were lost that a number does not need, and a postcode or an account does.
+            ("2134", "02134"),
+            ("7", "007"),
+            ("0", "00"),
+            ("9007199254740992", "9007199254740993"),
+            ("9,007,199,254,740,992", "9007199254740993"),
+            ("12345678901234567000", "12345678901234567890"),
+            ("1.2345678901234567e+19", "12345678901234567890"),
+        ] {
+            assert!(!says(now, typed, true), "{typed} is no {now}");
+            assert!(!says(now, typed, false), "{typed} is no {now}, added");
+        }
+        assert!(!says("-$5.00", "5", true));
+        for (now, typed) in [
+            ("1,234.50", "1234.5"),
+            ("1.234,50", "1234.5"),
+            ("1.234,50", "1,234.50"),
+            ("1,5", "1.5"),
+            ("1.5", "1,5"),
+            ("1 234", "1234"),
+            ("1234", "1,234"),
+            ("1e3", "1e3"),
+            ("0.50", ".5"),
+            ("-0.5", "-0,5"),
+            ("$1,234.00", "1234"),
+            ("12,5 %", "12.5"),
+            ("0.5", ".5"),
+            (".5", "0.5"),
+            ("02134", "2134"),
+            ("0,555,123", "0555123"),
+            ("1000", "1e3"),
+            ("1e+21", "1000000000000000000000"),
+            ("3.1400000000000001", "3.14"),
+            ("0", "0.0"),
+            ("0", "-0"),
+        ] {
+            assert!(says(now, typed, true), "{typed} is {now}");
+        }
+        // It was added to what stood there.
+        assert!(says("125", "5", false));
+    }
+
+    #[test]
+    fn texts_with_several_lines_are_compared() {
+        assert!(says("x\r\n\r\ny", "x\n\ny", true));
+        assert!(says("x\ry", "x\r\ny", true));
+        assert!(says("one\ntwo\nthree", "\nthree", false));
+        // An editor puts a line of its own between two paragraphs.
+        assert!(says("one\n\ntwo\n", "one\ntwo", true));
+        // The line breaks, or a tab, are gone.
+        assert!(!says("xy", "x\n\ny", true));
+        assert!(!says("x y", "x\ny", true));
+        assert!(!says("x\ny", "x\n\ny", true));
+        assert!(!says("pq\r\nr", "p\tq\r\nr", true));
+    }
+
+    #[test]
+    fn a_line_break_can_have_sent_the_text() {
+        assert!(was_sent("", "dog\n") && was_sent("", "a\r\nb\r\n") && was_sent("b", "a\nb"));
+        assert!(!was_sent("ab", "a\nb") && !was_sent("dog", "dog"));
+        // Only the line break has not come.
+        assert!(says("dog", "dog\n", true));
     }
 
     #[test]

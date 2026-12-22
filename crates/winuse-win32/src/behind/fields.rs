@@ -53,6 +53,19 @@ pub fn field_in(control: isize) -> Option<isize> {
     None
 }
 
+/// What is being written in a cell of a table. A small field lies over the cell while the cursor is
+/// in it, and until that is left, the cell itself says what was in it before.
+pub fn text_over(cell: &ElementNode) -> Option<String> {
+    const LONGEST: usize = 1_000;
+    let field = child_at(cell.hwnd, cell.rect.center());
+    let is_cell = cell.native_hwnd == 0 && field != cell.hwnd;
+    let place = place_of(field);
+    let lies_over = place.intersection(cell.rect) == Some(place);
+    (is_cell && lies_over && field_kind(field) == FieldKind::Text)
+        .then(|| text_of_control(field, LONGEST))
+        .flatten()
+}
+
 /// Which part of the text in a field is replaced by what is typed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Into {
