@@ -36,14 +36,14 @@ agent-desktop、Cua Driver 和 clawdcursor 为 AI 智能体提供 Windows、macO
 | 始终拒绝的规则 | 未找到 | 未核实 | 一小份会锁定电脑或结束会话的按键清单；从不向 AI 助手窗口输入；从不读取密码值 | 基于模式匹配的破坏性命令和受保护路径清单；遮蔽敏感窗口；在观测中遮蔽密码框，UI Automation 及时响应时，操作后也会遮蔽；不是沙箱 |
 | 停止与让位 | 未找到 | 未核实 | 屏幕上浮动小条里的停止按钮和暂停；等你空闲 1 秒后自行继续 | 紧急停止快捷键；控制权在你手里时，屏幕上的状态条有“恢复”和“停止”按钮；控制台和托盘（HTTP 模式）；检测到你的输入就让出控制权，等你空闲 10 秒后自行继续 |
 | 云端 AI 应用的远程访问 | 未找到 | Cua Driver 未找到（cua SDK 的 `cua host setup` 可以让你自己的计算机通过 cua.ai 中继被访问；README 没有说明可以把它用于云端 AI 应用） | 没有面向云端应用的文档；它的 HTTP 服务器绑定在 `127.0.0.1`，README 建议用 SSH 隧道从其他机器访问 | 支持，通过随包附带的 Tailscale Funnel 边车程序或 `cloudflared`；目前尚未用云端客户端测试过 |
-| GitHub 发布版本 | 52 个，最新为 2026-12-01 的 v1.4.0 | 随 cua 仓库的其他包一起发布 | 57 个，最新为 2026-11-20 的 v2.3.0 | 新项目，没有发布历史 |
+| GitHub 发布版本 | 52 个，最新为 2026-12-01 的 v1.4.0 | 随 cua 仓库的其他包一起发布 | 57 个，最新为 2026-11-20 的 v2.3.0 | 新项目，2026-12-07 首次发布 |
 
 出处：[agent-desktop README](https://github.com/vercel-labs/agent-desktop)、[cua README](https://github.com/trycua/cua) 和 [Cua Driver README](https://github.com/trycua/cua/tree/main/libs/cua-driver)、[clawdcursor README](https://github.com/AmrDab/clawdcursor)，以及各项目的 Releases 页面；均于 2026-12-03 读取。
 
 ## 它们更强的地方
 
 - **平台。** 三者除了 Windows，都还能在 macOS 和 Linux 上运行。DeskUse 只支持 Windows；它的屏幕读取、输入和策略都建立在 Windows API 之上。
-- **背后的支持和发布节奏。** agent-desktop 是 Vercel Labs 的产品，cua 背后是一家有文档网站和基准测试的公司。agent-desktop 和 clawdcursor 各有 50 多个 GitHub 发布版本。DeskUse 是新项目，没有发布历史。
+- **背后的支持和发布节奏。** agent-desktop 是 Vercel Labs 的产品，cua 背后是一家有文档网站和基准测试的公司。agent-desktop 和 clawdcursor 各有 50 多个 GitHub 发布版本。DeskUse 是新项目，2026-12-07 首次发布。
 - **和你同时工作。** agent-desktop 默认通过无障碍树操作，不移动指针。clawdcursor 会在你使用电脑时等待，之后自行恢复。DeskUse 默认会把要操作的窗口切到最前面，回退到真实输入时会和你共用鼠标键盘；被你打断后，它会等待 10 秒。如果调用或设置要求，它可以[在后台工作](../guides/work-in-background.md)。
 - **把安全上的限制写清楚。** clawdcursor 的 README 把它强制执行的和不强制执行的分开说明，并解释了它为什么在 2.0 中去掉策略关卡：“a click by coordinates went around it.”（按坐标点击绕过了它。）DeskUse 的拒绝规则也有同类限制：它们匹配的是文本模式，不是沙箱。
 - **分发渠道。** npm、Homebrew、Claude Code 插件和 `.mcpb` 扩展让这些工具更容易安装和更新。clawdcursor 还收录于 MCP Registry。

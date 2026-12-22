@@ -41,7 +41,7 @@ sidebar:
 | 遥测 | 源码中未找到它自己的遥测（2026-12-03）；随附的 Tailscale 辅助程序只要运行，就会上传 Tailscale 的客户端日志 | 匿名使用数据，默认开启，可选择关闭 | 匿名错误报告，默认开启，可选择关闭 | 假名化数据，可选择关闭 | 未找到 |
 | Windows 程序的代码签名 | **没有** | 不适用（Python 包） | 不适用（npm 包） | 不适用（npm 包） | 未核实 |
 | 是否收录于 MCP Registry | 否 | 是 | 是 | 是 | 搜索未找到 |
-| 过往记录 | 新项目，没有发布历史 | 自 2025-06 起发布 21 个版本；已列入 Claude 的连接器目录 | 自 2026-04 起发布 57 个版本 | 自 2025-03 起发布 46 个版本 | 52 个版本；Vercel Labs 的产品 |
+| 过往记录 | 新项目，2026-12-07 首次发布 | 自 2025-06 起发布 21 个版本；已列入 Claude 的连接器目录 | 自 2026-04 起发布 57 个版本 | 自 2025-03 起发布 46 个版本 | 52 个版本；Vercel Labs 的产品 |
 
 出处，均于 2026-12-03 读取：各项目链接仓库中的 README 和 Releases 页面；[MCP Registry](https://registry.modelcontextprotocol.io/) 的搜索 API；[Windows-MCP 的连接器页面](https://claude.com/connectors/windows-mcp)。DeskUse：2.2.0 版的源代码。
 

@@ -41,7 +41,7 @@ For computer use on Windows, Windows-MCP is the established open-source MCP serv
 | Telemetry | None of its own found in the source (2026-12-03); the bundled Tailscale helper, whenever it runs, uploads Tailscale's client logs | Anonymous usage data, on by default, opt-out | Anonymous error reports, on by default, opt-out | Pseudonymous, opt-out | Not found |
 | Code-signed Windows binary | **No** | Not applicable (Python package) | Not applicable (npm package) | Not applicable (npm package) | Unverified |
 | In the MCP Registry | No | Yes | Yes | Yes | Not found by search |
-| Track record | New project, no release history | 21 releases since 2025-06; listed in Claude's connector directory | 57 releases since 2026-04 | 46 releases since 2025-03 | 52 releases; a Vercel Labs product |
+| Track record | New project, first release on 2026-12-07 | 21 releases since 2025-06; listed in Claude's connector directory | 57 releases since 2026-04 | 46 releases since 2025-03 | 52 releases; a Vercel Labs product |
 
 Sources, all read 2026-12-03: each project's README and releases page at the linked repository; the [MCP Registry](https://registry.modelcontextprotocol.io/) search API; the [Windows-MCP connector page](https://claude.com/connectors/windows-mcp). DeskUse: its source code, version 2.2.0.
 
