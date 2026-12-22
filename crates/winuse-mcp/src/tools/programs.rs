@@ -7,6 +7,9 @@ use super::*;
 const WINDOW_LIMIT: Duration = Duration::from_secs(5);
 /// Smaller windows are not what a person would call the window of a program.
 const WINDOW_MIN: (i32, i32) = (120, 60);
+/// A window of another program only counts when the program itself has not shown one by then:
+/// the title of a terminal or a player changes all the time.
+const MAY_BE_ANOTHER: Duration = Duration::from_millis(1_000);
 
 /// The windows there were before a program was started.
 struct Before {
@@ -29,17 +32,20 @@ impl Before {
 
     /// The window a program has opened since, or an existing one that it has brought to the
     /// front: a second start of many programs only does that. `pid` is the started process
-    /// and `name` the name of its program, as far as they are known.
+    /// and `target` what was started, as far as they are known; `after` is the time since.
     fn opened<'a>(
         &self,
         now: &'a [WindowInfo],
         front: Option<&WindowInfo>,
         pid: Option<u32>,
-        name: &str,
+        target: &str,
+        after: Duration,
     ) -> Option<&'a WindowInfo> {
+        let name = launch_name(target).to_lowercase();
+        let is_address = target.contains("://");
         let of_program = |w: &WindowInfo| {
             let process = launch_name(&w.process_name).to_lowercase();
-            pid == Some(w.pid) || (!process.is_empty() && process == name.to_lowercase())
+            pid == Some(w.pid) || (!process.is_empty() && process == name)
         };
         let in_front = |w: &WindowInfo| front.is_some_and(|f| f.hwnd == w.hwnd);
         let large = |w: &WindowInfo| {
@@ -51,12 +57,27 @@ impl Before {
             .find(|w| of_program(w))
             .or_else(|| now.iter().filter(new).find(|w| in_front(w)))
             .or_else(|| {
-                let changed = |w: &&WindowInfo| {
-                    self.front
-                        .as_ref()
-                        .is_none_or(|(hwnd, title)| *hwnd != w.hwnd || *title != w.title)
+                let w = now.iter().find(|w| large(w) && in_front(w))?;
+                let (was_in_front, same_title) = match &self.front {
+                    Some((hwnd, title)) => (*hwnd == w.hwnd, *title == w.title),
+                    None => (false, false),
                 };
-                now.iter().filter(|w| large(w) && in_front(w)).find(changed)
+                let waited = after >= MAY_BE_ANOTHER;
+                let meant = if was_in_front {
+                    // It was there before and only its title is new: an open browser shows
+                    // the page, an editor the file.
+                    let stem = name
+                        .rsplit_once('.')
+                        .map_or(name.as_str(), |(stem, _)| stem);
+                    let says_so = !is_address
+                        && stem.chars().count() >= 3
+                        && w.title.to_lowercase().contains(stem);
+                    let page = is_address && waited && is_browser_window(w);
+                    !same_title && (of_program(w) || says_so || page)
+                } else {
+                    of_program(w) || waited
+                };
+                meant.then_some(w)
             })
     }
 }
@@ -177,15 +198,16 @@ impl ToolRegistry {
         limit: Duration,
     ) -> WinUseResult<Option<WindowInfo>> {
         let _opening = phase("open");
-        let until = Instant::now() + limit;
-        let name = launch_name(target);
+        let started = Instant::now();
+        let until = started + limit;
         loop {
             self.runtime.ensure_can_act()?;
             let (now, front) =
                 tokio::task::spawn_blocking(|| (list_windows(), get_foreground_window_info()))
                     .await
                     .unwrap_or_default();
-            if let Some(window) = before.opened(&now, front.as_ref(), pid, name) {
+            let after = started.elapsed();
+            if let Some(window) = before.opened(&now, front.as_ref(), pid, target, after) {
                 return Ok(Some(window.clone()));
             }
             if Instant::now() >= until {
@@ -257,8 +279,13 @@ mod tests {
             windows: vec![1],
             front: Some((1, "Chat".into())),
         };
-        let opened = |now: &[WindowInfo], front: &WindowInfo, pid, name: &str| {
-            before.opened(now, Some(front), pid, name).map(|w| w.hwnd)
+        let look = |now: &[WindowInfo], front: &WindowInfo, pid, target: &str, after: u64| {
+            let after = Duration::from_millis(after);
+            let window = before.opened(now, Some(front), pid, target, after);
+            window.map(|w| w.hwnd)
+        };
+        let opened = |now: &[WindowInfo], front: &WindowInfo, pid, target: &str| {
+            look(now, front, pid, target, 0)
         };
         let both = [chat.clone(), editor.clone()];
         // By its process, by its name, or because it is new and in front.
@@ -269,12 +296,47 @@ mod tests {
         assert_eq!(opened(&both, &chat, None, "report"), None);
         // Nothing has happened yet.
         assert_eq!(opened(&both[..1], &chat, None, "report"), None);
-        // An open browser shows the new page in the same window.
-        let page = window(1, "News", "chat.exe", 10);
+        // The title of the window in front changes all the time: a terminal in which something
+        // runs, a player. That is not the program, however long it takes to come.
+        let busy = [window(1, "Chat (3)", "chat.exe", 10)];
+        assert_eq!(look(&busy, &busy[0], None, "report", 0), None);
+        assert_eq!(look(&busy, &busy[0], None, "report", 4_000), None);
         assert_eq!(
-            opened(std::slice::from_ref(&page), &page, None, "example.com"),
+            look(&busy, &busy[0], None, "https://a.example/", 4_000),
+            None
+        );
+        // The same program shows it in the window that was in front.
+        let file = [window(1, "report.txt - Chat", "chat.exe", 10)];
+        assert_eq!(
+            look(&file, &file[0], None, r"C:\Docs\Report.txt", 0),
             Some(1)
         );
+        // An open browser shows the page in the window it has, a moment later.
+        let browsing = Before {
+            windows: vec![1],
+            front: Some((1, "New tab".into())),
+        };
+        let page = [window(1, "News", "chrome.exe", 10)];
+        let shows = |after: u64| {
+            let after = Duration::from_millis(after);
+            browsing.opened(&page, Some(&page[0]), None, "https://example.com", after)
+        };
+        assert!(shows(0).is_none());
+        assert_eq!(shows(1_000).map(|w| w.hwnd), Some(1));
+        // Another window that was there comes to the front: a second start of its program.
+        let other = [chat.clone(), window(3, "Mail", "mail.exe", 30)];
+        let before = Before {
+            windows: vec![1, 3],
+            front: Some((1, "Chat".into())),
+        };
+        let raised = |target: &str, after: u64| {
+            let after = Duration::from_millis(after);
+            let window = before.opened(&other, Some(&other[1]), None, target, after);
+            window.map(|w| w.hwnd)
+        };
+        assert_eq!(raised("mail", 0), Some(3));
+        assert_eq!(raised("inbox", 0), None);
+        assert_eq!(raised("inbox", 1_000), Some(3));
         // A splash of a few pixels is not a window yet.
         let mut dot = editor;
         dot.rect = Rect::new(0, 0, 10, 10);

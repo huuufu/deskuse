@@ -1110,15 +1110,18 @@ pub fn find_window_by_query(query: &str) -> Option<WindowInfo> {
     find_window_candidates(query).into_iter().next()
 }
 
+/// Whether it is the window of a web browser.
+pub fn is_browser_window(win: &WindowInfo) -> bool {
+    matches!(
+        win.process_name.to_ascii_lowercase().as_str(),
+        "chrome.exe" | "msedge.exe" | "brave.exe" | "firefox.exe" | "arc.exe" | "opera.exe"
+    )
+}
+
 /// Detect whether a window is a web browser hosting an AI web chat (Gemini / AI Studio / Claude / ChatGPT),
 /// which commonly steals focus when clicking browser-side "Allow" confirmation popups.
 pub fn is_ai_host_browser_window(win: &WindowInfo) -> bool {
-    let proc_l = win.process_name.to_ascii_lowercase();
-    let is_browser = matches!(
-        proc_l.as_str(),
-        "chrome.exe" | "msedge.exe" | "brave.exe" | "firefox.exe" | "arc.exe" | "opera.exe"
-    );
-    if !is_browser {
+    if !is_browser_window(win) {
         return false;
     }
     let title_l = win.title.to_ascii_lowercase();
