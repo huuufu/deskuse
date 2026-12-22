@@ -337,6 +337,7 @@ async fn the_stream_begins_with_the_status_and_tells_what_happens_in_order() {
         point: Some((10, 20)),
         target: Some(Rect::new(0, 0, 30, 40)),
         name: Some("Save".into()),
+        behind: false,
     });
     assert_eq!(
         stream.expect("started").await,

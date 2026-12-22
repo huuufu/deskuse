@@ -45,7 +45,7 @@ function createScene(host) {
   let view = [0, 0, 1, 1]; // the part of the desktop the picture shows
   const x = { v: 0, d: 0 }, y = { v: 0, d: 0 };
   let goal = null, settle = 0, track = null, last = 0, raf = 0;
-  let shown = false, busy = false, acted = false, breatheUntil = 0, breath = null;
+  let shown = false, busy = false, acted = false, behind = false, breatheUntil = 0, breath = null; // behind: in a window that stays where it is
   let active = false; // the signs belong to something now, also while it is outside the picture
   let labelIndex = 0, labelWidth = [0, 0, 0], nextRing = 0;
   let aimed = null, frameRect = null; // the target, and the same when the picture has it
@@ -243,7 +243,7 @@ function createScene(host) {
     breath.oncancel = () => { breath = null; };
   }
   function light() {
-    fade(edges, options.edges ? (acted ? 1 : .5) : false);
+    fade(edges, options.edges && !behind ? (acted ? 1 : .5) : false);
   }
   function touch() {
     breatheUntil = performance.now() + SCENE.breatheFor;
@@ -272,14 +272,23 @@ function createScene(host) {
     if (api.onElsewhere) api.onElsewhere(false);
   }
 
+  // Words of the moment next to the pointer, in place of the two it always has.
+  function sayOnce(text) {
+    pills[2].replaceChildren(document.createTextNode(text));
+    labelWidth[2] = pills[2].offsetWidth;
+    say(2);
+  }
+
   function cue(c) {
     switch (c.cue) {
       case 'aim':
         busy = true;
+        behind = !!c.behind;
         acted = !(c.action === 'look' || c.action === 'wait');
         touch();
         if (c.point) fly(c.point);
-        if (c.action === 'type') say(1);
+        if (behind) sayOnce(t('overlay.behind'));
+        else if (c.action === 'type') say(1);
         else if (c.action === 'click' || c.action === 'hover' || c.action === 'scroll' || c.action === 'drag') say(0);
         showTarget(c.target);
         break;
@@ -289,7 +298,7 @@ function createScene(host) {
         fly(c.point);
         settle = Math.min(settle, 80);
         for (let n = 0; n < Math.min(3, Math.max(1, c.clicks)); n++) ring(c.point, c.button, n * 95);
-        say(0);
+        if (!behind) say(0);
         targetGoes(SCENE.targetRest);
         break;
       case 'drag':
@@ -308,12 +317,12 @@ function createScene(host) {
         touch();
         if (c.point) fly(c.point);
         turnWheel(c.dx, c.dy);
-        say(0);
+        if (!behind) say(0);
         break;
       case 'typing':
         acted = true;
         touch();
-        say(1);
+        if (!behind) say(1);
         break;
       case 'keys': {
         acted = true;
@@ -328,15 +337,13 @@ function createScene(host) {
       }
       case 'point':
         // The AI shows the person something: the pointer, a frame, and its words.
-        busy = acted = false;
+        busy = acted = behind = false;
         touch();
         clearTimeout(restTimer);
         fly(c.point);
         showTarget(c.target);
         targetGoes(c.duration_ms);
-        pills[2].replaceChildren(document.createTextNode(c.text || t('overlay.here')));
-        labelWidth[2] = pills[2].offsetWidth;
-        say(2);
+        sayOnce(c.text || t('overlay.here'));
         restTimer = setTimeout(() => fade(label, false), c.duration_ms);
         clearTimeout(lingerTimer);
         lingerTimer = setTimeout(clear, Math.max(options.linger, c.duration_ms + 500));

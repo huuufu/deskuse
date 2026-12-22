@@ -93,6 +93,8 @@ pub(crate) enum Activity {
     Doing {
         action: LiveAction,
         name: Option<String>,
+        /// In a window behind the person's.
+        behind: bool,
     },
     Notice {
         level: NoticeLevel,
@@ -253,6 +255,9 @@ pub(crate) struct Scene {
     touched: f64,
     /// The AI did something with the desktop, not only looked at it.
     acted: bool,
+    /// It works in a window behind the person's. Then only the pill says so: the pointer, the
+    /// frame and the lit edges mean that the screen is not theirs at the moment.
+    behind: bool,
     last_frame: f64,
 
     x: Spring,
@@ -288,6 +293,7 @@ impl Scene {
             busy: false,
             touched: f64::MIN,
             acted: false,
+            behind: false,
             last_frame: 0.0,
             x: Spring::default(),
             y: Spring::default(),
@@ -353,6 +359,7 @@ impl Scene {
                 self.touch(now);
                 self.busy = false;
                 self.acted = false;
+                self.behind = false;
                 self.activity = Activity::Pointing;
                 self.fly_to((point.0 as f32, point.1 as f32), now, mouse);
                 self.say(LabelText::Here(text.clone()), now);
@@ -365,14 +372,22 @@ impl Scene {
                 point,
                 target,
                 name,
+                behind,
             } => {
                 self.touch(now);
                 self.busy = true;
                 self.hold_until = f64::MIN;
+                self.behind = *behind;
                 self.activity = Activity::Doing {
                     action: *action,
                     name: name.clone(),
+                    behind: *behind,
                 };
+                if *behind {
+                    self.acted = false;
+                    self.take_away(now);
+                    return;
+                }
                 self.acted = !matches!(action, LiveAction::Look | LiveAction::Wait);
                 if let Some(p) = point {
                     self.fly_to((p.0 as f32, p.1 as f32), now, mouse);
@@ -386,6 +401,15 @@ impl Scene {
                     _ => {}
                 }
                 self.frame_target(*target, now);
+            }
+            LiveCue::Press { .. }
+            | LiveCue::Drag { .. }
+            | LiveCue::Scroll { .. }
+            | LiveCue::Typing { .. }
+            | LiveCue::Keys { .. }
+                if self.behind =>
+            {
+                self.touch(now);
             }
             LiveCue::Press {
                 point,
@@ -481,14 +505,19 @@ impl Scene {
             }
         } else {
             // The person is in control: nothing may look as if the AI still were.
-            self.track = None;
-            self.wheel = None;
-            self.presses.clear();
-            self.pointer_alpha.go(0.0, 160.0, now);
-            self.label_alpha.go(0.0, 120.0, now);
-            self.target_alpha.go(0.0, 120.0, now);
-            self.edges.go(0.0, 200.0, now);
+            self.take_away(now);
         }
+    }
+
+    /// Take away everything that says that the AI uses the screen.
+    fn take_away(&mut self, now: f64) {
+        self.track = None;
+        self.wheel = None;
+        self.presses.clear();
+        self.pointer_alpha.go(0.0, 160.0, now);
+        self.label_alpha.go(0.0, 120.0, now);
+        self.target_alpha.go(0.0, 120.0, now);
+        self.edges.go(0.0, 200.0, now);
     }
 
     /// How long the pill stays while the person is in control.
@@ -611,6 +640,7 @@ impl Scene {
         } else {
             let level = match (self.mode, self.acted) {
                 (Mode::Approval, _) => 1.0,
+                _ if self.behind => 0.0,
                 (_, true) if quiet < BREATHE_FOR_MS => 1.0,
                 (_, true) => 0.6,
                 (_, false) => 0.45,
@@ -834,6 +864,7 @@ mod tests {
             point: Some((x, y)),
             target: Some(Rect::new(x - 40, y - 12, x + 40, y + 12)),
             name: Some("Save".into()),
+            behind: false,
         }
     }
 
@@ -1121,6 +1152,42 @@ mod tests {
         assert!(f.status.is_none());
     }
 
+    /// The pointer, the frame and the lit edges say that the screen is not the person's at the
+    /// moment. While the AI works behind their window it is, so only the pill tells about it.
+    #[test]
+    fn work_in_the_background_is_only_told_by_the_pill() {
+        let mut scene = Scene::new(Options::default());
+        scene.handle(&aim(500, 300), 0.0, MOUSE);
+        let front = run(&mut scene, 0.0, 300.0);
+        assert!(front.pointer.is_some() && front.edges > 0.5);
+        let behind = LiveCue::Aim {
+            action: LiveAction::Click,
+            point: Some((800, 400)),
+            target: Some(Rect::new(760, 388, 840, 412)),
+            name: Some("Save".into()),
+            behind: true,
+        };
+        scene.handle(&behind, 300.0, MOUSE);
+        scene.handle(&press(800, 400), 320.0, MOUSE);
+        scene.handle(&LiveCue::Typing { chars: 3 }, 340.0, MOUSE);
+        let frame = run(&mut scene, 300.0, 900.0);
+        assert_eq!(
+            (frame.pointer, frame.target, frame.label),
+            (None, None, None)
+        );
+        assert!(frame.presses.iter().all(Option::is_none));
+        assert_eq!(frame.edges, 0.0);
+        let status = frame.status.unwrap();
+        assert!(matches!(
+            status.activity,
+            Activity::Doing { behind: true, .. }
+        ));
+        // And back.
+        scene.handle(&aim(500, 300), 900.0, MOUSE);
+        let front = run(&mut scene, 900.0, 1_200.0);
+        assert!(front.pointer.is_some() && front.edges > 0.5);
+    }
+
     #[test]
     fn looking_at_the_screen_moves_nothing() {
         let mut scene = Scene::new(Options::default());
@@ -1129,6 +1196,7 @@ mod tests {
             point: None,
             target: None,
             name: None,
+            behind: false,
         };
         scene.handle(&look, 0.0, MOUSE);
         let f = run(&mut scene, 0.0, 400.0);

@@ -110,7 +110,10 @@ function nowText(now) {
   if (!now) return '';
   if (now.text) return t('overlay.status.notice', { text: now.text }); // the AI's words, not DeskUse's
   const says = DOING[now.kind];
-  if (says) return now.name && says.named ? t(says.named, { name: now.name }) : t(says.plain);
+  if (says) {
+    const what = now.name && says.named ? t(says.named, { name: now.name }) : t(says.plain);
+    return now.behind ? t('overlay.status.behind', { what: what }) : what;
+  }
   if (!now.action) return '';
   const group = DOING_ELSEWHERE[actionInfo(now.action).kind];
   return group ? t(group) : actionTitle(now.action);
@@ -428,7 +431,7 @@ function takeCue(cue, at) {
     S.touched = at;
     if (cue.cue === 'aim') {
       const again = S.now && S.now.kind === cue.action && !S.now.over;
-      S.now = { kind: cue.action, name: cue.name || (again ? S.now.name : ''), at: again ? S.now.at : at };
+      S.now = { kind: cue.action, name: cue.name || (again ? S.now.name : ''), at: again ? S.now.at : at, behind: !!cue.behind };
       if (cue.name) {
         const run = desktopRun();
         if (run && run.seen !== cue.name) { run.seen = cue.name; soon(renderTimeline); }

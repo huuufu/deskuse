@@ -694,6 +694,7 @@ fn the_overlay_is_seen_by_the_person_and_by_nobody_else() {
             point: Some((x, y)),
             target: Some(target),
             name: Some("Save".into()),
+            behind: false,
         });
         runtime.cue(LiveCue::Press {
             point: (x, y),

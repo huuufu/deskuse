@@ -110,6 +110,7 @@ fn story(places: &Places, words: &Words) -> Vec<(f64, LiveCue)> {
         point: Some(place.center()),
         target: Some(place),
         name: Some(name.to_string()),
+        behind: false,
     };
     let press = |place: Rect| LiveCue::Press {
         point: place.center(),

@@ -574,6 +574,7 @@ mod tests {
                 point: Some((x, y)),
                 target: Some(Rect::new(x - 40, y - 12, x + 40, y + 12)),
                 name: Some("Save".into()),
+                behind: false,
             },
             LiveCue::Press {
                 point: (x, y),

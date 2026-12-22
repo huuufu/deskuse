@@ -95,6 +95,11 @@ pub enum LiveCue {
         /// Name of that control, or of the program that is opened. See [`live_name`].
         #[serde(skip_serializing_if = "Option::is_none")]
         name: Option<String>,
+        /// It happens in a window that stays where it is, perhaps behind others, without mouse
+        /// and keyboard: the screen belongs to the person meanwhile. What comes until the next
+        /// `Aim` belongs to it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        behind: bool,
     },
     /// A click goes out now, with the mouse pointer or without it (UI Automation or a posted
     /// message).
@@ -351,6 +356,7 @@ mod tests {
             point: Some((10, 20)),
             target: Some(Rect::new(1, 2, 3, 4)),
             name: Some("Save".into()),
+            behind: false,
         };
         assert_eq!(
             serde_json::to_value(&aim).unwrap(),

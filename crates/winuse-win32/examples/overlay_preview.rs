@@ -21,6 +21,7 @@ fn aim(action: LiveAction, p: (i32, i32), half: (i32, i32), name: &str) -> LiveC
             p.1 + half.1,
         )),
         name: Some(name.to_string()),
+        behind: false,
     }
 }
 
@@ -181,6 +182,7 @@ fn main() {
                     point: None,
                     target: None,
                     name: None,
+                    behind: false,
                 });
                 p.run(500.0);
             }),

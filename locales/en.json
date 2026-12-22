@@ -714,6 +714,7 @@
   "tray.menu.exit": "Exit DeskUse",
 
   "overlay.here": "Look here",
+  "overlay.behind": "In the background",
   "overlay.pointer": "Controlling the pointer",
   "overlay.typing": "Typing",
   "overlay.status.notice": "AI: {text}",
@@ -734,6 +735,7 @@
   "overlay.status.launch_name": "Opening {name}",
   "overlay.status.clipboard": "Using the clipboard",
   "overlay.status.wait": "Waiting for the screen to change",
+  "overlay.status.behind": "In the background: {what}",
   "overlay.status.approval": "Waiting for your approval",
   "overlay.status.paused": "Paused, you are in control",
   "overlay.status.resumes_in": "resumes in {sec} s",

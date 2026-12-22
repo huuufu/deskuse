@@ -48,6 +48,7 @@ impl<'a> Shown<'a> {
             point,
             target,
             name: name.and_then(live_name),
+            behind: false,
         });
     }
 }

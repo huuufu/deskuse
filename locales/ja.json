@@ -714,6 +714,7 @@
   "tray.menu.exit": "DeskUse を終了",
 
   "overlay.here": "ここです",
+  "overlay.behind": "バックグラウンドで操作中",
   "overlay.pointer": "マウスポインターを操作中",
   "overlay.typing": "文字を入力中",
   "overlay.status.notice": "AI：{text}",
@@ -734,6 +735,7 @@
   "overlay.status.launch_name": "{name} を開いています",
   "overlay.status.clipboard": "クリップボードを使っています",
   "overlay.status.wait": "画面が変わるのを待っています",
+  "overlay.status.behind": "バックグラウンド: {what}",
   "overlay.status.approval": "あなたの承認を待っています",
   "overlay.status.paused": "一時停止中：あなたが操作しています",
   "overlay.status.resumes_in": "{sec} 秒後に再開",

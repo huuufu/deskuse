@@ -26,8 +26,20 @@ fn activity(locale: Locale, activity: &Activity) -> String {
         Activity::Notice { text, .. } => {
             return locale.tf("overlay.status.notice", &[("text", text)])
         }
-        Activity::Doing { action, name } => (*action, name.as_deref()),
+        Activity::Doing {
+            action,
+            name,
+            behind: true,
+        } => {
+            let what = doing(locale, *action, name.as_deref());
+            return locale.tf("overlay.status.behind", &[("what", &what)]);
+        }
+        Activity::Doing { action, name, .. } => (*action, name.as_deref()),
     };
+    doing(locale, action, name)
+}
+
+fn doing(locale: Locale, action: LiveAction, name: Option<&str>) -> String {
     let named = |with: &'static str, without: &'static str| match name {
         Some(name) => locale.tf(with, &[("name", &name)]),
         None => locale.t(without).to_string(),
@@ -84,8 +96,20 @@ mod tests {
             for action in actions {
                 for name in [None, Some("Save".to_string())] {
                     let named = name.is_some();
-                    let line = activity(locale, &Activity::Doing { action, name });
+                    let line = |behind: bool| {
+                        let name = name.clone();
+                        activity(
+                            locale,
+                            &Activity::Doing {
+                                action,
+                                name,
+                                behind,
+                            },
+                        )
+                    };
+                    let (line, behind) = (line(false), line(true));
                     assert!(!line.is_empty() && !line.contains('{'), "{line}");
+                    assert!(behind.contains(&line) && behind != line, "{behind}");
                     if named && matches!(action, LiveAction::Click | LiveAction::Launch) {
                         assert!(line.contains("Save"), "{line}");
                     }
