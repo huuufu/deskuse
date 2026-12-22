@@ -486,6 +486,10 @@ impl RuntimeState {
     /// nobody waits for the person to take their hands off. After a true answer it has to
     /// stop listening; an action that begins from then on wakes it.
     pub fn guards_may_sleep(&self, rest: Duration) -> bool {
+        if !self.running.lock().is_empty() {
+            // A command can run for minutes, and the keys must stop it to its end.
+            self.watch_the_stop_keys();
+        }
         let unused = || {
             let used = self.desktop_used_ms.load(Ordering::SeqCst);
             let needed = used.max(self.guards_needed_ms.load(Ordering::SeqCst));
@@ -1839,6 +1843,15 @@ mod tests {
         rt.guards_woke_up(Duration::from_secs(5));
         assert!(!rt.guards_may_sleep(rest));
         assert!(!rt.desktop_used_within(rest), "it did not use the desktop");
+        // To the end of a command that runs for minutes, and a while longer.
+        let command = rt.begin_action("shell_start", Some("npm test".into()), None);
+        rt.guards_needed_ms.fetch_sub(61_000, Ordering::SeqCst);
+        assert!(!rt.guards_may_sleep(rest));
+        rt.log_action(ActionLogEntry {
+            id: command,
+            ..ActionLogEntry::event("deskuse", "done", crate::RiskLevel::L2Medium)
+        });
+        assert!(!rt.guards_may_sleep(rest));
         rt.guards_needed_ms.fetch_sub(61_000, Ordering::SeqCst);
         assert!(rt.guards_may_sleep(rest));
         // Hooks that must not look for the keys are not woken for them.

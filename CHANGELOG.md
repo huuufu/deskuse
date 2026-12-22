@@ -266,6 +266,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `read` with `find` or `element_id` returns what the control says when it has
   no text document, for example a label. It tried to read the pixels, which
   fails for small letters.
+- Ctrl+Alt+F12 stops the AI also while the terminal of the server holds its
+  output back, because text is selected in it. The keys waited for a line in the
+  log then, and nothing was stopped. The log is written by a thread of its own
+  now.
+- With the mouse buttons swapped in Windows, for the left hand, a click with the
+  pointer is a left click. It opened the context menu.
+- A mouse button does not stay down when a UAC prompt comes up in the middle of
+  a click.
 - A click on a file or another entry of a list selects it, as with a hand.
   DeskUse asked UI Automation to do what the entry is for, which opened it. In
   lists that Windows brings along, the program was not even told that something

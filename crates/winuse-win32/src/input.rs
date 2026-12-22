@@ -45,8 +45,8 @@ use windows::Win32::UI::Shell::{
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetSystemMetrics, PostMessageW, SetCursorPos, SM_CXVIRTUALSCREEN,
-    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOWNORMAL, WM_CHAR,
-    WM_LBUTTONDOWN, WM_LBUTTONUP,
+    SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOWNORMAL,
+    WM_CHAR, WM_LBUTTONDOWN, WM_LBUTTONUP,
 };
 
 const DETACHED_PROCESS: u32 = 0x0000_0008;
@@ -134,7 +134,7 @@ fn pulled_away() -> WinUseError {
 /// Send the press or the release of `held`, or both, and see to it that they happen at `place`.
 /// What comes somewhere else no program gets (`aimed_at`): then `all` of it is sent again, or
 /// only the release when the press was right. False when that does not help; nothing is held
-/// down then.
+/// down then. When Windows takes no more input in between, the release follows later.
 #[cfg(windows)]
 fn send_there(
     runtime: &Arc<RuntimeState>,
@@ -146,8 +146,14 @@ fn send_there(
     let release = [held.input(true, Some(place))];
     let mut next = all;
     let mut down = false;
+    let or_later = |down: bool, why: WinUseError| {
+        if down {
+            still_held(held);
+        }
+        why
+    };
     for _ in 0..TRIES {
-        let lost = aimed_at(place, || send(next))?;
+        let lost = aimed_at(place, || send(next)).map_err(|why| or_later(down, why))?;
         if lost.press {
             // Nothing has happened yet, so a person who takes over prevents it.
             still_in_control(runtime, generation)?;
@@ -162,9 +168,21 @@ fn send_there(
         thread::sleep(TRY_AGAIN_AFTER);
     }
     if down {
-        send(&[held.input(true, None)])?;
+        send(&[held.input(true, None)]).map_err(|why| or_later(true, why))?;
     }
     Ok(false)
+}
+
+/// The release of something that is down could not be sent: see to it that it is, as soon as
+/// Windows takes input again.
+#[cfg(windows)]
+fn still_held(held: Held) {
+    let mut all = HELD.lock();
+    if !all.contains(&held) {
+        all.push(held);
+    }
+    drop(all);
+    release_later();
 }
 
 /// Stop in the middle of a longer input when the person has taken over or stopped the AI
@@ -244,8 +262,7 @@ fn let_go(runtime: &Arc<RuntimeState>, held: Held, at: Option<(i32, i32)>) -> Wi
         Ok(true) => Ok(()),
         Ok(false) => Err(pulled_away()),
         Err(e) => {
-            HELD.lock().push(held);
-            release_later();
+            still_held(held);
             Err(e)
         }
     }
@@ -463,6 +480,20 @@ fn move_input(to: (i32, i32)) -> INPUT {
 
 #[cfg(windows)]
 fn button_flag(button: PointerButton, up: bool) -> MOUSE_EVENT_FLAGS {
+    // SAFETY: reads a setting.
+    let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
+    flag_of(button, up, swapped)
+}
+
+/// Input names the button of the mouse, not what it does. For somebody who uses the mouse with
+/// the left hand (`swapped`), the click that presses a button is the one with the right one.
+#[cfg(windows)]
+fn flag_of(button: PointerButton, up: bool, swapped: bool) -> MOUSE_EVENT_FLAGS {
+    let button = match (button, swapped) {
+        (PointerButton::Left, true) => PointerButton::Right,
+        (PointerButton::Right, true) => PointerButton::Left,
+        (button, _) => button,
+    };
     match (button, up) {
         (PointerButton::Left, false) => MOUSEEVENTF_LEFTDOWN,
         (PointerButton::Left, true) => MOUSEEVENTF_LEFTUP,
@@ -1610,6 +1641,21 @@ mod tests {
 
     /// 2.1.1 lost a pixel near the left and the top edge of the desktop: Windows cuts the
     /// fraction off when it turns the absolute position back into a pixel.
+    #[cfg(windows)]
+    #[test]
+    fn a_click_presses_what_it_should_also_for_the_left_hand() {
+        use PointerButton::{Left, Middle, Right};
+        for (button, usual, swapped) in [
+            (Left, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_RIGHTDOWN),
+            (Right, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_LEFTDOWN),
+            (Middle, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEDOWN),
+        ] {
+            assert_eq!(flag_of(button, false, false), usual);
+            assert_eq!(flag_of(button, false, true), swapped);
+        }
+        assert_eq!(flag_of(Left, true, true), MOUSEEVENTF_RIGHTUP);
+    }
+
     /// While a UAC prompt is on the screen, Windows takes no input. A button that was down then
     /// stayed down for good, because the list had already forgotten it.
     #[test]

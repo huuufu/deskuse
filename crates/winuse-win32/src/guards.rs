@@ -366,10 +366,11 @@ fn run_win32_guard_loop(
             }
             let id = msg.wParam.0;
             if KeyHolder::were_pressed(&msg) || msg.message == STOP_KEYS_PRESSED {
-                tracing::warn!("HARDWARE EMERGENCY STOP TRIGGERED");
+                // Nothing may stand between the keys and the stop, not even a log line.
                 release_held_input();
                 release_all_modifiers();
                 runtime.stop_everywhere("Global hardware hotkey Ctrl+Alt+F12/Pause");
+                tracing::warn!("HARDWARE EMERGENCY STOP TRIGGERED");
             } else if msg.message == WAKE {
                 let idle = idle();
                 if hooks.is_none() {

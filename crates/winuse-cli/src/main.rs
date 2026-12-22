@@ -1,4 +1,5 @@
 mod chrome_setup;
+mod log_writer;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -347,9 +348,11 @@ async fn main() -> Result<()> {
     // In stdio mode, NEVER log to stdout (reserved exclusively for JSON-RPC frames).
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new(cfg.log_level.to_ascii_lowercase()));
+    let log = log_writer::LogQueue::to(std::io::stderr());
+    let _last_lines = log.until_the_end();
     tracing_subscriber::fmt()
         .with_env_filter(filter)
-        .with_writer(std::io::stderr)
+        .with_writer(log)
         .with_target(false)
         .init();
 
