@@ -12,7 +12,8 @@ use parking_lot::RwLock;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use winuse_common::{
-    is_protected_control_window_title, ElementNode, PolicyDecision, RiskLevel, WindowInfo,
+    chord_name, is_protected_control_window_title, ElementNode, PolicyDecision, RiskLevel,
+    WindowInfo,
 };
 
 use crate::pii::{PiiRedactor, PiiRegexRule};
@@ -194,6 +195,10 @@ impl CompiledPolicy {
         let to_set = |v: &[String]| -> HashSet<String> {
             v.iter().map(|s| s.trim().to_ascii_lowercase()).collect()
         };
+        // Whoever writes the policy and whoever presses the keys may call them differently.
+        let to_chords = |v: &[String]| -> HashSet<String> {
+            v.iter().map(|chord| chord_name(chord.split('+'))).collect()
+        };
         let to_regex = |label: &str, v: &[String]| -> Vec<Regex> {
             v.iter()
                 .filter_map(|p| match Regex::new(p) {
@@ -217,8 +222,8 @@ impl CompiledPolicy {
             high_risk_procs: to_set(&raw.high_risk_processes),
             messaging_procs: to_set(&raw.messaging_processes),
             allowed_launch: to_set(&raw.allowed_launch_apps),
-            high_risk_hotkeys: to_set(&raw.high_risk_hotkeys),
-            messaging_send_hotkeys: to_set(&raw.messaging_send_hotkeys),
+            high_risk_hotkeys: to_chords(&raw.high_risk_hotkeys),
+            messaging_send_hotkeys: to_chords(&raw.messaging_send_hotkeys),
             sensitive_title_re: to_regex(
                 "sensitive_window_title_patterns",
                 &raw.sensitive_window_title_patterns,
@@ -740,11 +745,7 @@ impl PolicyEngine {
             return denied;
         }
         let g = self.compiled.read();
-        let combo = keys
-            .iter()
-            .map(|k| k.trim().to_ascii_lowercase())
-            .collect::<Vec<_>>()
-            .join("+");
+        let combo = chord_name(keys);
 
         if g.high_risk_hotkeys.contains(&combo) {
             return PolicyDecision::approve(
@@ -4055,6 +4056,40 @@ pub fn is_local_control_url(raw: &str) -> bool {
 mod tests {
     use super::*;
     use winuse_common::PolicyAction;
+
+    /// `shift+del` was not taken for `shift+delete`, and "Return" in a chat sent the message
+    /// without a question.
+    #[test]
+    fn a_risky_chord_is_one_whatever_its_keys_are_called() {
+        let engine = PolicyEngine::from_default();
+        let press = |window: Option<&WindowInfo>, keys: &[&str]| {
+            let keys: Vec<String> = keys.iter().map(|k| k.to_string()).collect();
+            engine.evaluate_hotkey(window, &keys)
+        };
+        for keys in [
+            &["ctrl", "shift", "escape"][..],
+            &["Shift", "Control", "Esc"],
+            &["shift", "del"],
+            &["super", "r"],
+            &["f4", "alt"],
+        ] {
+            assert_eq!(press(None, keys).rule, "high_risk_hotkey", "{keys:?}");
+        }
+        assert_eq!(press(None, &["ctrl", "c"]).action, PolicyAction::Allow);
+        let chat = WindowInfo {
+            hwnd: 7,
+            title: "General".into(),
+            process_name: "slack.exe".into(),
+            is_visible: true,
+            ..WindowInfo::default()
+        };
+        for keys in [&["enter"][..], &["Return"], &["Control", "return"]] {
+            let decision = press(Some(&chat), keys);
+            assert_eq!(decision.rule, "messaging_send_hotkey", "{keys:?}");
+        }
+        let line = press(Some(&chat), &["shift", "enter"]);
+        assert_eq!(line.action, PolicyAction::Allow);
+    }
 
     #[test]
     fn enforces_high_risk_and_deny_rules() {

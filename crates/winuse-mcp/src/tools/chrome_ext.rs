@@ -1532,13 +1532,8 @@ impl ToolRegistry {
                 Some(&win),
             )
             .await?;
-        // Enter or Space on a focused control activates it like a click.
-        let lone = keys.len() == 1
-            && matches!(
-                keys[0].to_ascii_lowercase().as_str(),
-                "enter" | "return" | "space"
-            );
-        if lone {
+        // Enter or Space on a focused control activates it like a click, also with Shift.
+        if chord_activation(&keys).is_some() {
             if let Some(decision) =
                 element_node(&focused).and_then(|e| self.policy.evaluate_activation_key(&e))
             {

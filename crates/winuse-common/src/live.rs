@@ -185,57 +185,6 @@ fn one_line(name: &str, most: usize) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
-/// A key chord as people write it ("Ctrl + Shift + T"), or `None` when showing it could give
-/// away what is typed: a single character without Ctrl, Alt or Win is text, not a shortcut.
-pub fn display_chord(keys: &[String]) -> Option<String> {
-    let mut parts: Vec<String> = Vec::with_capacity(keys.len());
-    let mut has_command_modifier = false;
-    let mut has_plain_character = false;
-    for key in keys {
-        let key = key.trim();
-        if key.is_empty() {
-            continue;
-        }
-        let lower = key.to_ascii_lowercase();
-        let shown = match lower.as_str() {
-            "ctrl" | "control" | "lctrl" | "rctrl" => {
-                has_command_modifier = true;
-                "Ctrl".to_string()
-            }
-            "alt" | "menu" | "lalt" | "ralt" => {
-                has_command_modifier = true;
-                "Alt".to_string()
-            }
-            "win" | "meta" | "cmd" | "super" | "lwin" | "rwin" => {
-                has_command_modifier = true;
-                "Win".to_string()
-            }
-            "shift" | "lshift" | "rshift" => "Shift".to_string(),
-            "esc" | "escape" => "Esc".to_string(),
-            "enter" | "return" => "Enter".to_string(),
-            "del" | "delete" => "Delete".to_string(),
-            "pgup" | "pageup" | "page_up" => "PgUp".to_string(),
-            "pgdn" | "pagedown" | "page_down" => "PgDn".to_string(),
-            _ if key.chars().count() == 1 => {
-                has_plain_character = true;
-                key.to_uppercase()
-            }
-            _ => {
-                let mut chars = lower.chars();
-                match chars.next() {
-                    Some(first) => first.to_uppercase().chain(chars).collect(),
-                    None => continue,
-                }
-            }
-        };
-        parts.push(shown);
-    }
-    if parts.is_empty() || (has_plain_character && !has_command_modifier) {
-        return None;
-    }
-    Some(parts.join(" + "))
-}
-
 type CueSink = Box<dyn Fn(&LiveCue) + Send + Sync>;
 
 /// Hands cues to the listeners. Sending is a queue push at most: the overlay registers one
@@ -278,29 +227,6 @@ impl LiveHub {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn chord(keys: &[&str]) -> Option<String> {
-        display_chord(&keys.iter().map(|k| k.to_string()).collect::<Vec<_>>())
-    }
-
-    #[test]
-    fn a_chord_is_shown_only_when_it_is_a_shortcut_and_not_text() {
-        assert_eq!(chord(&["ctrl", "f"]).as_deref(), Some("Ctrl + F"));
-        assert_eq!(
-            chord(&["control", "SHIFT", "t"]).as_deref(),
-            Some("Ctrl + Shift + T")
-        );
-        assert_eq!(chord(&["win", "r"]).as_deref(), Some("Win + R"));
-        assert_eq!(chord(&["enter"]).as_deref(), Some("Enter"));
-        assert_eq!(chord(&["f12"]).as_deref(), Some("F12"));
-        assert_eq!(chord(&["page_down"]).as_deref(), Some("PgDn"));
-        // One character could be a letter of a password that is typed key by key.
-        assert_eq!(chord(&["a"]), None);
-        assert_eq!(chord(&["shift", "a"]), None);
-        assert_eq!(chord(&["\u{65e5}"]), None);
-        assert_eq!(chord(&[]), None);
-        assert_eq!(chord(&["  "]), None);
-    }
 
     #[test]
     fn a_name_is_one_short_line() {
