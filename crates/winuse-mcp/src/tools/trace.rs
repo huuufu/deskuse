@@ -213,6 +213,7 @@ fn target_arguments(action: &str, args: &Value) -> &'static [&'static str] {
         "browser_navigate" | "browser_scrape" | "chrome_open" | "chrome_navigate" => &["url"],
         "batch" if given("recipe") => &["recipe"],
         "window_control" | "batch" if by_handle => &[],
+        "click" if given("menu") => &["menu"],
         // A number goes before a name.
         "click" | "move" | "type" | "scroll" | "read" | "zoom" | "point"
             if !given("element_id") =>
@@ -233,10 +234,19 @@ fn target_arguments(action: &str, args: &Value) -> &'static [&'static str] {
 /// be a password. True when that is only the window in which something is done.
 pub(super) fn action_target(action: &str, args: &Value) -> Option<(String, bool)> {
     let mut names = target_arguments(action, args).iter();
-    let (name, target) = names.find_map(|name| Some((*name, text_arg(args, name)?)))?;
+    let (name, target) = names.find_map(|name| {
+        let target = match args.get(*name) {
+            Some(Value::Array(steps)) if *name == "menu" => {
+                let steps: Vec<&str> = steps.iter().filter_map(Value::as_str).collect();
+                Some(steps.join(" > ")).filter(|way| !way.is_empty())
+            }
+            _ => text_arg(args, name).map(str::to_string),
+        };
+        Some((*name, target?))
+    })?;
     let about_it = matches!(action, "observe" | "focus_window" | "window_control");
     let in_window = name == "target_window" && !about_it;
-    let mut target = target.to_string();
+    let mut target = target;
     if action == "launch_app" {
         // What a program is told to do can say more than its name.
         let told = args.get("args").and_then(Value::as_array);
@@ -386,6 +396,21 @@ mod tests {
                 None,
             ),
             ("launch_app", json!({"target": "calc"}), Some("calc")),
+            (
+                "click",
+                json!({"menu": "Edit > Delete all", "target_window": "Notes"}),
+                Some("Edit > Delete all"),
+            ),
+            (
+                "click",
+                json!({"menu": ["View", "Zoom > 100 %"]}),
+                Some("View > Zoom > 100 %"),
+            ),
+            (
+                "type",
+                json!({"menu": "Edit > Delete all", "text": "x"}),
+                None,
+            ),
             (
                 "launch_app",
                 json!({"target": "powershell", "args": ["-Command", "dir"]}),
