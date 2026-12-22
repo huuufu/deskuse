@@ -144,16 +144,19 @@ fn include_asset(name: &str) -> Option<String> {
 }
 
 /// The assets carry their explanations with them, and the page does not need to: comments and
-/// indentation are a seventh of the console. In a style sheet the space after a semicolon or a
-/// comma goes too. (Tests keep text over several lines and ` // ` out of the strings of the
-/// scripts, and comment marks, semicolons and commas out of those of the style sheets.)
+/// indentation are a seventh of the console. In a style sheet the spaces at semicolons, commas,
+/// colons and braces go too. (Tests keep text over several lines and ` // ` out of the strings
+/// of the scripts, and comment marks and those signs out of the strings of the style sheets.)
 fn without_comments(name: &str, source: &str) -> String {
     let is_script = name.ends_with(".js");
     let source = match name.rsplit('.').next() {
         Some("css") => without_blocks(source, "/*", "*/")
             .replace("; }", "}")
             .replace("; ", ";")
-            .replace(", ", ","),
+            .replace(", ", ",")
+            .replace(": ", ":")
+            .replace(" {", "{")
+            .replace("{ ", "{"),
         Some("svg" | "html") => without_blocks(source, "<!--", "-->"),
         _ => source.to_string(),
     };
@@ -867,9 +870,9 @@ mod tests {
         // The hint with the key combination is in the pill, hidden until the server says that
         // the hotkey is registered.
         assert!(page.contains("<p class=\"control-hotkey\" id=\"hotkeyOn\" hidden>"));
-        assert!(page.contains(".notice-text { flex: 1 1 0;min-width: 0;"));
+        assert!(page.contains(".notice-text{flex:1 1 0;min-width:0;"));
         // `hidden` must still hide a `display: flex` element.
-        assert!(page.contains("[hidden] { display: none !important}"));
+        assert!(page.contains("[hidden]{display:none !important}"));
     }
 
     /// The control pill with its buttons is above the views and not inside of one, so it is on
@@ -1236,10 +1239,7 @@ mod tests {
             assert_eq!(CONSOLE_HTML.matches(&token).count(), 1, "{name}");
         }
         let css = "/* one */\na { b: c; } /* gone */\n/* two\n   lines */ d { e: f; }\n\n  /* x */ /* y */ g {}\n";
-        assert_eq!(
-            without_comments("x.css", css),
-            "a { b: c}\nd { e: f}\ng {}\n"
-        );
+        assert_eq!(without_comments("x.css", css), "a{b:c}\nd{e:f}\ng{}\n");
         let js = "// one\n  let a = 'http://x'; // gone\n\n    // two\n/* kept */ b();\n";
         assert_eq!(
             without_comments("x.js", js),
@@ -1269,10 +1269,10 @@ mod tests {
                     "{name}: a string over a comment: {quoted}"
                 );
             }
-            // A semicolon or a comma in a string would lose its space.
+            // One of these signs in a string would lose its space.
             for quote in ['"', '\''] {
                 for quoted in left.split(quote).skip(1).step_by(2) {
-                    assert!(!quoted.contains([';', ',']), "{name}: {quoted}");
+                    assert!(!quoted.contains([';', ',', ':', '{']), "{name}: {quoted}");
                 }
             }
         }
@@ -1568,14 +1568,14 @@ mod tests {
         let page = console_page(Locale::EN);
         for class in [".approval-summary", ".approval-quote"] {
             let rule = page
-                .split(&format!("\n{class} {{ "))
+                .split(&format!("\n{class}{{"))
                 .nth(1)
                 .and_then(|rest| rest.split('}').next())
                 .expect(class);
             for part in [
-                "overflow: auto;",
-                "overflow-wrap: anywhere;",
-                "white-space: pre-wrap;",
+                "overflow:auto;",
+                "overflow-wrap:anywhere;",
+                "white-space:pre-wrap;",
             ] {
                 assert!(rule.contains(part), "{class}: {part}");
             }
