@@ -238,7 +238,7 @@ The action `find` does not end with this code. It answers with `"found": 0`, and
 - the observation that `element_id` comes from is more than 60 seconds old;
 - it was taken in another isolation mode;
 - another window covers the target point (`is occluded by window …`), or all places where the control could be hit;
-- something else in the same window lies over the control: a banner, a dialog or an open list in a page, when scrolling does not free the control (`Something else in the page lies over this control, …`), or another control of the program;
+- something else in the same window lies over the control: a banner, a dialog or an open list in a page, when scrolling does not free the control (`Something else in the page lies over this control, …`, or `… over a part of this field, …` for a date), or another control of the program;
 - the control has moved, and looking for it in its window did not lead to exactly one control of the same kind, name and automation ID;
 - several controls have this name, and what stood beside the one with the number is beside none of them now (`Several controls have the name of element #<n>, …`);
 - no window is at the target point;
@@ -331,7 +331,7 @@ A control that the last picture does not show is listed without a place. In a ba
 
 - a required argument is missing (`missing 'text'`, `click requires 'find', 'element_id', 'menu' or both '(x, y)' coordinates`, `window_control requires 'window_action' …`);
 - `desktop_clipboard` called directly without a valid `action` (`missing 'action' for clipboard (expected "read" or "write")`, `unknown clipboard action '…' (expected "read" or "write")`);
-- `type` of something else than a date into a field for one (`This field takes a date, written like 2026-12-24. Nothing was typed.`; the same for a time and a month), or of something else than a number between its limits into a slider;
+- `type` of something else than a date into a field for one (`This field takes a date, written like 2026-12-24. Nothing was typed.`; the same for a time and a month), of a date that does not exist, or that a field of a page does not allow (`… its month can only be from 3 to 10. Nothing was typed.`), or of something else than a number between its limits into a slider;
 - a `filter` on `list_windows` or `browser_list_tabs` that is not a string (`'filter' must be a string`) or longer than 256 characters (`'filter' is too long (at most 256 characters)`);
 - an unknown tool or action (`unknown tool or action '<name>'. The actions are: …`), or an unknown operation of `window_control` (`unknown window action '<name>' (one of: …)`);
 - `find` without a text or with more than 200 characters, an empty `near`, or an unknown `role`;
@@ -360,6 +360,7 @@ A control that the last picture does not show is listed without a place. In a ba
 - **`wait`:** what the call waited for did not come: `Waited 8.0 s: nothing says 'Done'. Call observe to see what is there instead.` The message says what was missing: a control, a window, a complete file, a change, or a still screen. It can also mean that DeskUse could not tell: `the program did not answer, so it is not known whether 'Done' is there`. Or, with `gone`: `The program did not answer, or its text could not be read.` When nothing says it, the message goes on with [what it may be](#element_not_found). In the background, a browser that other windows cover completely shows no change, and the message says so. If no window had the name in `target_window`, the message says that. Versions up to 2.1.1 answered `matched: false` instead, which counted as a success.
 - **A program that is busy:** `Window '<title>' (<program>) does not answer, so it is not known whether anything there says 'Save'. Nothing was done.` The call has waited for about 2.5 seconds. In the background also `The program does not answer in time, so nothing was done.`: it was asked to act, and has not begun with it for 2 seconds.
 - **Another AI app:** several DeskUse servers share this desktop, and another one kept using it: `Another AI app has been using this desktop for 45 s, so nothing was done. Try again later, or ask the person which of the two should go on.` The other server may also be waiting for an approval.
+- **`type` of a date or a time:** `This field did not follow the keys in time, so not all of it was filled in. …` or `The program does not tell what this field shows, so nothing more was typed. …` The program was too busy. Look at the field before you type it again.
 - **UI Automation:** an action (Invoke or SetValue) started but did not confirm in time. The server then sends no mouse or keyboard input as a fallback, because the first action may already have taken effect (for example a dialog opened).
 - **`menu`:** `The program did not answer when it was asked for its menu. Nothing was chosen.`
 - **A picture in the background:** `the program does not answer, so there is no picture of its window`.
@@ -387,6 +388,8 @@ A control that the last picture does not show is listed without a place. In a ba
 | `This is a box to tick, and it takes no text, …`, `This is a colour, and it takes no text, …` | `type` at a control that is used in another way. | Do what the message says. |
 | `This entry of the list is disabled, so nothing was chosen.` | `type` with the text of an entry of a drop-down list that cannot be chosen. | Choose another entry. |
 | `The order of the parts of this field is not known, …` | `type` of a date into a field that shows it in a way DeskUse cannot read, for example with two digits for the year. | Click a part of the field and use the arrow keys. |
+| `This field does not show whether its time is before or after noon, …` | `type` of a time into a field that counts its hours to 12 and does not say which half of the day it means. The time could be wrong by half a day. | Click a part of the field and use the arrow keys. |
+| `This field did not take this date or time, so it says again what it said before. …` | `type` of a date or a time outside of the limits of the field, or one that its program changes into another. | Use one that the field allows. When the message says that it could not be put back, look at the field first. |
 | `This menu opens only in the window in front, so nothing was done. …` | A click in the background on a menu that Windows draws. | Choose the entry with [`menu`](./tools.md#entries-of-menus), which works there. |
 | `A dialog of this window is open, and the window takes nothing until that is closed.` | A click, a text or a `menu` for a window that waits for the answer to one of its own dialogs. | Call `observe` and answer the dialog first. |
 | `… draws the entries of the menu '…' itself, so their names cannot be read. …` | `menu` in an older program whose menu entries have no names. | Open the menu with `find` and `role: "menuitem"`, with `background: false`, and click the entry in the picture. |

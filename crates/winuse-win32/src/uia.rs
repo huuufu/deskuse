@@ -30,8 +30,8 @@ pub use collect::{IS_CLOSED, IS_OPEN};
 pub(crate) use fields::entries_around;
 pub use fields::{
     uia_cell_around, uia_control_under, uia_field_around, uia_for_text, uia_give_focus,
-    uia_is_in_open_list, uia_is_shut_off, uia_is_written_in, uia_parts_of, uia_value_of, ForText,
-    NumberPart, CELL_OF_WPF,
+    uia_is_in_open_list, uia_is_shut_off, uia_is_written_in, uia_parts_of, uia_selected_in,
+    uia_takes_a_number, uia_value_of, ForText, NumberPart, CELL_OF_WPF,
 };
 
 const UIA_STATE_PENDING: u8 = 0;

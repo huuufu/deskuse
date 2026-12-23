@@ -8,16 +8,18 @@ use windows::core::VARIANT;
 use windows::Win32::UI::Accessibility::{
     ExpandCollapseState_Expanded, IUIAutomation, IUIAutomationElement,
     IUIAutomationExpandCollapsePattern, IUIAutomationLegacyIAccessiblePattern,
-    IUIAutomationRangeValuePattern, IUIAutomationValuePattern, TreeScope_Children,
-    TreeScope_Descendants, UIA_BoundingRectanglePropertyId, UIA_ComboBoxControlTypeId,
-    UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
-    UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId, UIA_HeaderItemControlTypeId,
-    UIA_IsKeyboardFocusablePropertyId, UIA_IsTextPatternAvailablePropertyId,
-    UIA_IsTogglePatternAvailablePropertyId, UIA_IsValuePatternAvailablePropertyId,
-    UIA_LegacyIAccessiblePatternId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
-    UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId, UIA_SliderControlTypeId,
-    UIA_SpinnerControlTypeId, UIA_TabItemControlTypeId, UIA_ValuePatternId,
-    UIA_WindowControlTypeId, UIA_WindowIsModalPropertyId,
+    IUIAutomationRangeValuePattern, IUIAutomationTextPattern, IUIAutomationTextRange,
+    IUIAutomationValuePattern, TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start,
+    TreeScope_Children, TreeScope_Descendants, UIA_BoundingRectanglePropertyId,
+    UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
+    UIA_EditControlTypeId, UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId,
+    UIA_HeaderItemControlTypeId, UIA_IsKeyboardFocusablePropertyId,
+    UIA_IsTextPatternAvailablePropertyId, UIA_IsTogglePatternAvailablePropertyId,
+    UIA_IsValuePatternAvailablePropertyId, UIA_LegacyIAccessiblePatternId,
+    UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId,
+    UIA_RangeValuePatternId, UIA_SliderControlTypeId, UIA_SpinnerControlTypeId,
+    UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ValuePatternId, UIA_WindowControlTypeId,
+    UIA_WindowIsModalPropertyId,
 };
 use winuse_common::{ElementNode, Rect};
 
@@ -65,16 +67,41 @@ pub fn uia_value_of(control: ControlAt) -> Option<String> {
     answer.flatten()
 }
 
+/// What is selected in a field of one line: after how many signs it begins, and how many it has.
+/// None of them is a cursor. `None` when the field does not tell.
+pub fn uia_selected_in(control: ControlAt) -> Option<(usize, usize)> {
+    let answer = ask(move |uia, _| unsafe {
+        // SAFETY: as above.
+        let field = find_control(uia, control).ok()?;
+        let text = pattern::<IUIAutomationTextPattern>(&field, UIA_TextPatternId)?;
+        let selected = text.GetSelection().ok()?.GetElement(0).ok()?;
+        let before = text.DocumentRange().ok()?;
+        let (start, end) = (TextPatternRangeEndpoint_Start, TextPatternRangeEndpoint_End);
+        before.MoveEndpointByRange(end, &selected, start).ok()?;
+        let length = |range: &IUIAutomationTextRange| {
+            let text = range.GetText(-1).ok()?.to_string();
+            Some(text.chars().count())
+        };
+        Some((length(&before)?, length(&selected)?))
+    });
+    answer.flatten()
+}
+
 /// A part of a field that takes a number of its own, for example the month of a date.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NumberPart {
     pub rect: Rect,
-    /// What it is, and the most that it can be.
+    /// What it is, and between which two numbers it can be.
     pub now: u32,
+    pub least: u32,
     pub most: u32,
     /// Nothing was entered.
     pub is_empty: bool,
+    /// It shows a word, for example the name of a month.
+    pub is_word: bool,
     pub is_enabled: bool,
+    /// The keys go there.
+    pub has_focus: bool,
 }
 
 /// The parts that a field of a page consists of, as they are shown. Only those for dates and
@@ -92,13 +119,22 @@ pub fn uia_parts_of(control: ControlAt) -> Vec<NumberPart> {
             let place = part.CurrentBoundingRectangle().ok()?;
             // A zero that was entered fills the part: 00.
             let text = pattern::<IUIAutomationValuePattern>(&part, UIA_ValuePatternId)?;
-            let is_empty = text.CurrentValue().ok()? == *"0";
+            let text = text.CurrentValue().ok()?.to_string();
+            // One outside of the limits is told as the nearest one inside, but it says the right one.
+            let told = limits.CurrentValue().ok()? as u32;
+            let most = limits.CurrentMaximum().ok()? as u32;
+            // Without a name it has as many dashes as the longest one has letters.
+            let dashes = part.CurrentHelpText().ok()?.to_string();
+            let has_name = most < 100 && dashes.len() > 2 && !dashes.contains(|it| it != '-');
             Some(NumberPart {
-                is_empty,
+                is_empty: text == "0",
+                is_word: has_name || text.contains(char::is_alphabetic),
                 rect: Rect::new(place.left, place.top, place.right, place.bottom),
-                now: limits.CurrentValue().ok()? as u32,
-                most: limits.CurrentMaximum().ok()? as u32,
+                now: text.parse().unwrap_or(told),
+                least: limits.CurrentMinimum().ok()? as u32,
+                most,
                 is_enabled: part.CurrentIsEnabled().ok()?.as_bool(),
+                has_focus: part.CurrentHasKeyboardFocus().ok()?.as_bool(),
             })
         });
         parts.collect::<Option<Vec<_>>>()
@@ -106,16 +142,39 @@ pub fn uia_parts_of(control: ControlAt) -> Vec<NumberPart> {
     answer.flatten().unwrap_or_default()
 }
 
-/// The field that a control is a part of.
+/// The field of a page that a control is a part of, for example the one for a date around the
+/// number of its month. `None` for a number that is a field of its own.
 pub fn uia_field_around(part: ControlAt) -> Option<ControlAt> {
     let answer = ask(move |uia, _| unsafe {
         // SAFETY: as above.
         let el = find_control(uia, part).ok()?;
+        // Text can be entered into a field of its own, but not into a part.
+        let is_field = el.GetCurrentPropertyValue(UIA_IsTextPatternAvailablePropertyId);
+        if bool::try_from(&is_field.ok()?).ok()? {
+            return None;
+        }
         let field = uia.ControlViewWalker().ok()?.GetParentElement(&el).ok()?;
+        // The one for a time is a group.
+        let kind = field.CurrentControlType().ok()?;
+        if kind != UIA_EditControlTypeId && kind != UIA_GroupControlTypeId {
+            return None;
+        }
         let node = describe_live(&field, Some(part.hwnd))?;
         Some(ControlAt::behind(&node))
     });
     answer.flatten()
+}
+
+/// Whether a number with arrows takes a number between two others. One for a date or a time is the
+/// same kind of control in Qt, but has no such limits.
+pub fn uia_takes_a_number(control: ControlAt) -> bool {
+    let answer = ask(move |uia, _| unsafe {
+        // SAFETY: as above.
+        let el = find_control(uia, control).ok()?;
+        let limits = pattern::<IUIAutomationRangeValuePattern>(&el, UIA_RangeValuePatternId)?;
+        Some(limits.CurrentMinimum().ok()? < limits.CurrentMaximum().ok()?)
+    });
+    answer.flatten().unwrap_or(false)
 }
 
 /// The control that a text or a picture stands on: a button, an entry, a tab. A click on the text
