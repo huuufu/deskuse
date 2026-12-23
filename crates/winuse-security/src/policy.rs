@@ -6075,6 +6075,11 @@ pii_regex_rules:
         };
         let shell = |cmd: &str| fresh().evaluate_shell_command(cmd);
         let renamed_s = renamed.to_string_lossy().to_string();
+        // Without quotes a path with a space in it starts something else.
+        let bare = match renamed_s.contains(' ') {
+            true => format!("& '{renamed_s}'"),
+            false => renamed_s.clone(),
+        };
         let b64 = |script: &str| {
             let bytes: Vec<u8> = script
                 .encode_utf16()
@@ -6144,7 +6149,7 @@ pii_regex_rules:
             format!("powershell -EncodedCommand {}", b64("gemini-winuse.exe guest-agent")),
             // By path: the running executable under its own (renamed) file name.
             format!(r#"& "{renamed_s}" guest-agent"#),
-            format!("{renamed_s} serve"),
+            format!("{bare} serve"),
             renamed_s.clone(),
             "gw-renamed guest-agent".to_string(),
             "deskuse-old.exe serve --config D:\\x.json".to_string(),
@@ -6310,6 +6315,11 @@ pii_regex_rules:
         };
         let shell = |cmd: &str| fresh().evaluate_shell_command(cmd);
         let renamed_s = renamed.to_string_lossy().to_string();
+        // Without quotes a path with a space in it starts something else.
+        let bare = match renamed_s.contains(' ') {
+            true => format!("& '{renamed_s}'"),
+            false => renamed_s.clone(),
+        };
         let b64 = |script: &str| {
             let bytes: Vec<u8> = script
                 .encode_utf16()
@@ -6360,7 +6370,7 @@ pii_regex_rules:
             ),
             // The running executable under its own (renamed) file name.
             format!(r#"& "{renamed_s}" chrome-install"#),
-            format!("{renamed_s} {ORIGIN}"),
+            format!("{bare} {ORIGIN}"),
             "du-renamed chrome-status".to_string(),
             format!("Start-Process '{renamed_s}' -ArgumentList chrome-uninstall"),
         ])

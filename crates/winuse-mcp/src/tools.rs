@@ -4995,14 +4995,15 @@ mod tests {
         rt.install_neighbours(Arc::clone(&other) as Arc<dyn winuse_common::Neighbours>);
         rt.set_resume_after_idle(Some(Duration::from_millis(600)));
         let wait = async || {
-            rt.record_human_input_timestamp();
             let started = Instant::now();
+            rt.record_human_input_timestamp();
             reg.wait_for_the_person().await.unwrap();
             started.elapsed().as_millis()
         };
         assert!(wait().await < 400);
         other.0.store(true, Ordering::Release);
-        assert!(wait().await >= 600);
+        // The time of the input is kept in whole milliseconds.
+        assert!(wait().await >= 599);
         // They say that they are done, in the middle of the wait.
         let done = Arc::clone(&other);
         tokio::spawn(async move {
