@@ -198,7 +198,7 @@ Lee esto antes de confiar en él: [modelo de seguridad][docs-security] · [limit
 1. **Tu cliente de IA llama a `deskuse`,** por stdio o por HTTPS con un token de OAuth.
 2. **El servidor comprueba primero:** la parada de emergencia, tu entrada reciente, la ventana de destino, el elemento y la política.
 3. **Para encontrar un control,** pregunta a UI Automation por las palabras y después las busca en los píxeles con el OCR de Windows. **Para ver,** captura la pantalla, tapa en negro las ventanas sensibles, lee los controles, agrega texto de OCR si hace falta y numera cada elemento.
-4. **Para actuar,** intenta una acción de UI Automation, luego un mensaje al control y, por último, entrada real de mouse y teclado. En segundo plano prescinde de esto último.
+4. **Para hacer clic,** intenta una acción de UI Automation, luego un mensaje al control y, por último, el mouse real. **Para escribir,** hace clic en el campo y envía un carácter tras otro, como desde un teclado. En segundo plano no usa ni tu mouse ni tu teclado.
 5. **Devuelve la respuesta** cuando la pantalla está quieta: el resultado, qué se ha tocado, qué ha cambiado y una captura nueva. Más: [cómo funciona][docs-how].
 
 En el PC en el que se midió, observar una ventana pequeña tarda de 50 a 55 ms (de 460 a 485 en la 2.1.1), y una página en Chrome, unos 100 ms (de 285 a 320 en la 2.1.1). Una vez que la pantalla está quieta, la imagen posterior a una acción tarda de 28 a 45 ms (de 93 a 102 en la 2.1.1).

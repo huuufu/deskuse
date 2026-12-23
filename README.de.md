@@ -198,7 +198,7 @@ Lies das, bevor du dich darauf verlässt: [Sicherheitsmodell][docs-security] · 
 1. **Dein KI-Client ruft `deskuse` auf**, über stdio oder über HTTPS mit einem OAuth-Token.
 2. **Der Server prüft zuerst:** Not-Stopp, deine letzten Eingaben, das Zielfenster, das Element, die Richtlinie.
 3. **Um ein Steuerelement zu finden,** fragt er UI Automation nach den Wörtern und sucht sie dann mit der Windows-OCR in den Pixeln. **Zum Sehen** nimmt er den Bildschirm auf, schwärzt sensible Fenster, liest die Steuerelemente, ergänzt bei Bedarf OCR-Text und nummeriert jedes Element.
-4. **Zum Handeln** versucht er eine UI-Automation-Aktion, dann eine Nachricht an das Steuerelement, dann echte Maus- und Tastatureingaben. Im Hintergrund entfällt dieser letzte Weg.
+4. **Zum Klicken** versucht er eine UI-Automation-Aktion, dann eine Nachricht an das Steuerelement, dann die echte Maus. **Zum Tippen** klickt er das Feld an und sendet ein Zeichen nach dem anderen, wie von einer Tastatur. Im Hintergrund benutzt er weder deine Maus noch deine Tastatur.
 5. **Er meldet sich zurück,** wenn der Bildschirm ruht: mit dem Ergebnis, was getroffen wurde, was sich geändert hat und einem neuen Screenshot. Mehr: [Funktionsweise][docs-how].
 
 Auf dem PC, auf dem gemessen wurde, dauert die Beobachtung eines kleinen Fensters 50 bis 55 ms (460 bis 485 in 2.1.1) und die einer Seite in Chrome etwa 100 ms (285 bis 320 in 2.1.1). Sobald der Bildschirm ruht, dauert das Bild nach einer Aktion 28 bis 45 ms (93 bis 102 in 2.1.1).

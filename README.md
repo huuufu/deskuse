@@ -194,7 +194,7 @@ Read before you rely on it: [security model][docs-security] · [known limitation
 1. **Your AI client calls `deskuse`,** over stdio or over HTTPS with an OAuth token.
 2. **The server checks first:** emergency stop, your recent input, the target window, the element, the policy.
 3. **To find a control,** it asks UI Automation for the words, then looks for them in the pixels with Windows OCR. **To see,** it captures the screen, blacks out sensitive windows, reads the controls, adds OCR text if needed and numbers each element.
-4. **To act,** it tries a UI Automation action, then a message to the control, then real mouse and keyboard input. In the background it leaves out the last of these.
+4. **To click,** it tries a UI Automation action, then a message to the control, then the real mouse. **To type,** it clicks the field and sends one character after the other, as from a keyboard. In the background it uses neither your mouse nor your keyboard.
 5. **It reports back** when the screen is at rest: the result, what was hit, what changed, and a fresh screenshot. More: [how it works][docs-how].
 
 On the PC it was measured on, observing a small window takes 50 to 55 ms (460 to 485 in 2.1.1), and a page in Chrome about 100 ms (285 to 320 in 2.1.1). Once the screen is at rest, the picture after an action takes 28 to 45 ms (93 to 102 in 2.1.1).

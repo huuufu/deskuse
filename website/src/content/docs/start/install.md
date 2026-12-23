@@ -131,6 +131,8 @@ Through a tunnel, `/mcp` requires an OAuth token, and a new client gets one only
 
 Your settings, policy and paired clients stay in the data folder.
 
+An older version ignores the settings it does not know. If you go back to 2.1.1, **Look, but do not touch** no longer holds, and the `config` command of that version removes such settings from `config.json`. Keep a copy of the file before you go back.
+
 If you moved the program to another folder, everything that starts it still has the old path. Run these again with the `deskuse.exe` in the new folder, and with the same `--config` option, if you use one:
 
 - `connect` with the names of your AI clients;

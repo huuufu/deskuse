@@ -198,7 +198,7 @@ Leia antes de confiar nele: [modelo de segurança][docs-security] · [limitaçõ
 1. **O seu cliente de IA chama `deskuse`,** via stdio ou via HTTPS com um token OAuth.
 2. **O servidor verifica antes:** parada de emergência, se você usou o mouse ou o teclado há pouco, a janela de destino, o elemento, a política.
 3. **Para encontrar um controle,** ele pergunta ao UI Automation pelas palavras e depois as procura nos pixels com o OCR do Windows. **Para ver,** ele captura a tela, cobre de preto as janelas sensíveis, lê os controles, acrescenta texto de OCR se necessário e numera cada elemento.
-4. **Para agir,** ele tenta uma ação do UI Automation, depois uma mensagem ao controle e, por último, entrada real de mouse e teclado. Em segundo plano, ele deixa de fora esta última.
+4. **Para clicar,** ele tenta uma ação do UI Automation, depois uma mensagem ao controle e, por último, o mouse real. **Para digitar,** ele clica no campo e envia um caractere após o outro, como em um teclado. Em segundo plano, ele não usa nem o seu mouse nem o seu teclado.
 5. **Ele responde** quando a tela está parada: o resultado, o que foi atingido, o que mudou e uma captura de tela nova. Mais: [como funciona][docs-how].
 
 No PC em que foi medido, observar uma janela pequena leva de 50 a 55 ms (de 460 a 485 na 2.1.1), e uma página no Chrome, cerca de 100 ms (de 285 a 320 na 2.1.1). Quando a tela já está parada, a imagem depois de uma ação leva de 28 a 45 ms (de 93 a 102 na 2.1.1).

@@ -645,9 +645,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A path with a drive letter and no slash behind it, `C:..\notes.txt`, was rated
   as a file in the current folder, while Windows opens another one. With it the
-  file tools could get out of `allowed_roots`, into the protected folders of
-  Windows, and to DeskUse's own `config.json`. A path is read as Windows reads it
-  now, and rated after that.
+  file tools could read and write DeskUse's own `config.json` and the protected
+  folders of Windows, also with the default settings, and get out of
+  `allowed_roots`. A path is read as Windows reads it now, and rated after that.
 - A tab with a site on `chrome_blocked_sites` is listed without its title and its
   address, also when another address has led to it, and a dialog of such a page
   without its message. They can hold the balance of an account.
