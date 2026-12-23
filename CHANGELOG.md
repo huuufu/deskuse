@@ -74,6 +74,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   time `2026-12-24`, `18:05` or `2026-12-24T18:05`. Each part of a date goes to
   where the field has it, in the order of the country, in pages as well as in the
   fields of Windows and of Qt.
+- `type` fills in the cells of a table, in Windows Forms, WPF and Qt and in pages
+  that have one: it opens the cell, and adds the text to what is in it or replaces
+  that.
 - When a field shows something else than what was typed into it, because it has a
   limit, changes the text or did not take all of it, the answer says what it
   shows (`shows`).

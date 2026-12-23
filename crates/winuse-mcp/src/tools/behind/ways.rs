@@ -434,6 +434,7 @@ impl Typing {
             }
             // To anything else a letter can be one of the keys that press a button.
             Made::Wpf if is_field(kind) => self.for_wpf(runtime, target),
+            Made::Wpf => self.for_cell_of_wpf(runtime, target),
             // A table that draws its cells itself, and may not tell of them.
             Made::WindowsForms if is_field(kind) || is_cell(kind) => self.for_cell(runtime, target),
             _ => self.as_a_whole(runtime, target),
@@ -451,6 +452,35 @@ impl Typing {
             Some(window) => self.with_keys(runtime, window, None, None),
             None => self.as_a_whole(runtime, target),
         }
+    }
+
+    /// The cell of a table of WPF: it gets the focus, and F2 opens its field.
+    fn for_cell_of_wpf(
+        &self,
+        runtime: &RuntimeState,
+        target: &Target,
+    ) -> WinUseResult<ActionOutcome> {
+        const OPENS_WITHIN: Duration = Duration::from_millis(500);
+        let cell = target.asked().and_then(|(_, at)| uia_cell_around(at));
+        let Some(cell) = cell.map(|cell| ControlAt::behind(&cell)) else {
+            return self.as_a_whole(runtime, target);
+        };
+        let has_focus = uia_give_focus(cell).ok_or_else(does_not_answer)?;
+        let window = keyboard_focus_in(self.hwnd).filter(|_| has_focus);
+        let Some(window) = window else {
+            return self.as_a_whole(runtime, target);
+        };
+        post_keys(runtime, window, &["f2".to_string()], 1)?;
+        let asked = Instant::now();
+        while !matches!(uia_for_text(cell), ForText::In(_)) {
+            if asked.elapsed() >= OPENS_WITHIN {
+                return Err(WinUseError::NotSupported(
+                    "This cell does not open for text, so nothing was typed.".into(),
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        self.with_keys(runtime, window, None, None)
     }
 
     /// The cell of a table of Windows Forms: a click, and then F2 opens the field of the cell. A

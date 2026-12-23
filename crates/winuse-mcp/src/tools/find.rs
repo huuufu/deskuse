@@ -201,8 +201,9 @@ impl Wanted {
                         (true, false, _) => 1,
                     },
                     likeness,
-                    // With the mouse the words themselves are the better place.
-                    by_words: by_words && !self.behind,
+                    // With the mouse the words themselves are the better place, and text goes into
+                    // the cell in which they are, not into the row.
+                    by_words: by_words && (!self.behind || self.for_text),
                     // What can be used goes before a plain text next to it, what is enabled
                     // before what is not.
                     only_text: !el.is_interactive,
@@ -1668,6 +1669,10 @@ mod tests {
             first(json!({"find": "file 3", "exact": true, "background": true})),
             "ListItem"
         );
+        // Text goes into the cell in which the words are.
+        let typing = wanted(json!({"find": "file 3", "background": true})).for_text();
+        let fits = typing.fits(&[row.clone(), words.clone()]);
+        assert_eq!(fits.all[0].control_type, "Text");
         assert_eq!(first(json!({"find": "file 3", "role": "item"})), "ListItem");
         assert_eq!(first(json!({"find": "9 kb", "exact": true})), "ListItem");
         // Each word is compared, not all of them together.

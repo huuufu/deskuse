@@ -12,7 +12,7 @@ use winuse_win32::{
     page_at, place_cursor, post_text, put_text_in, send_hotkey, send_key_up, send_mouse_click,
     send_unicode_text, uia_element_at_point_checked, uia_focused_element_checked, uia_for_text,
     uia_set_value, wait_for_cursor, window_from_point, ClickStyle, Clicked, ControlAt, FieldKind,
-    Fill, FocusProbe, ForText, Hands, Into, Moment, MomentField, UiaActionError,
+    Fill, FocusProbe, ForText, Hands, Into, Moment, MomentField, UiaActionError, CELL_OF_WPF,
 };
 
 use crate::{ActionOutcome, TypeInput};
@@ -378,6 +378,8 @@ impl<'a> Field<'a> {
         });
         let in_text = Cursor::InText(field_of_windows(now.native_hwnd));
         match (is_it, is_field) {
+            // In WPF the cell gets the focus, whatever in it was clicked.
+            (true, _) if now.class_name == CELL_OF_WPF => Some(Cursor::OnCell),
             (true, true) if self.is_closed(now) => Some(Cursor::OnCell),
             (true, true) => Some(in_text),
             // A table that has the focus while one of its cells is meant.
@@ -412,7 +414,9 @@ impl<'a> Field<'a> {
             Cursor::InText(own) => own,
             Cursor::InCell => None,
             // The first key replaces what is in it.
-            Cursor::OnCell if input.clear_first && !input.text.is_empty() => return Ok(None),
+            Cursor::OnCell if input.clear_first && !input.text.is_empty() && !self.in_wpf => {
+                return Ok(None);
+            }
             Cursor::OnCell => {
                 return Err(WinUseError::NotSupported(
                     "Text cannot be added to this cell. Give the whole new content with 'clear_first'. Nothing was typed."
@@ -651,6 +655,16 @@ mod tests {
             in_forms.cursor_in(&editor, None),
             Some(Cursor::InText(None)),
             "it is open"
+        );
+        // WPF gives the focus to the cell when the words in it are clicked.
+        let words = control("Text", (104, 44, 140, 56));
+        let of_wpf = ElementNode {
+            class_name: CELL_OF_WPF.into(),
+            ..control("Control", (100, 40, 200, 60))
+        };
+        assert_eq!(
+            field(Some(&words)).cursor_in(&of_wpf, None),
+            Some(Cursor::OnCell)
         );
         let slider = control("Slider", (100, 40, 200, 60));
         assert_eq!(field(Some(&slider)).cursor_in(&table, None), None);

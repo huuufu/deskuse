@@ -124,7 +124,8 @@ pub fn uia_field_around(part: ControlAt) -> Option<ControlAt> {
 pub fn uia_control_under(text: ControlAt) -> Option<ElementNode> {
     /// Between a text and its button there can be some panels.
     const HIGHEST: usize = 8;
-    let answer = ask(move |uia, _| unsafe {
+    let answer = ask_for(ANSWERS_SLOWLY_WITHIN, move |uia, questions| unsafe {
+        questions.limit(ANSWERS_SLOWLY_WITHIN);
         // SAFETY: as above.
         let walker = uia.ControlViewWalker().ok()?;
         let mut at = find_control(uia, text).ok()?;
@@ -146,6 +147,29 @@ pub fn uia_control_under(text: ControlAt) -> Option<ElementNode> {
     });
     answer.flatten()
 }
+
+/// The cell of a table of WPF that a control is in, or is itself.
+pub fn uia_cell_around(control: ControlAt) -> Option<ElementNode> {
+    /// Between a text and its cell there can be some panels.
+    const HIGHEST: usize = 4;
+    let answer = ask_for(ANSWERS_SLOWLY_WITHIN, move |uia, questions| unsafe {
+        questions.limit(ANSWERS_SLOWLY_WITHIN);
+        // SAFETY: as above.
+        let walker = uia.ControlViewWalker().ok()?;
+        let mut at = find_control(uia, control).ok()?;
+        for _ in 0..HIGHEST {
+            if at.CurrentClassName().ok()? == *CELL_OF_WPF {
+                return describe_live(&at, Some(control.hwnd));
+            }
+            at = walker.GetParentElement(&at).ok()?;
+        }
+        None
+    });
+    answer.flatten()
+}
+
+/// The class of a cell in a table of WPF. It has the focus until its field is opened.
+pub const CELL_OF_WPF: &str = "DataGridCell";
 
 /// Whether a control is an entry of a list that a field has opened. Such a list is a window of
 /// its own, also where the entry is told by the window that the field is in.
