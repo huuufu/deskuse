@@ -201,7 +201,7 @@ Lee esto antes de confiar en él: [modelo de seguridad][docs-security] · [limit
 4. **Para actuar,** intenta una acción de UI Automation, luego un mensaje al control y, por último, entrada real de mouse y teclado. En segundo plano prescinde de esto último.
 5. **Devuelve la respuesta** cuando la pantalla está quieta: el resultado, qué se ha tocado, qué ha cambiado y una captura nueva. Más: [cómo funciona][docs-how].
 
-En el PC en el que se midió, una observación tarda de 35 a 45 ms (de 115 a 135 en la 2.1.1), y la imagen posterior a una acción, de 21 a 25 ms una vez que la pantalla está quieta (63 en la 2.1.1).
+En el PC en el que se midió, observar una ventana pequeña tarda de 50 a 55 ms (de 460 a 485 en la 2.1.1), y una página en Chrome, unos 100 ms (de 285 a 320 en la 2.1.1). Una vez que la pantalla está quieta, la imagen posterior a una acción tarda de 28 a 45 ms (de 93 a 102 en la 2.1.1).
 
 <p align="center">
   <picture>

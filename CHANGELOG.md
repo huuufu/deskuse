@@ -279,9 +279,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is not what the person approved.
 - `observe` finds all controls of a window with one question to UI Automation,
   also in menus and lists that float above it, and reads the screen through
-  desktop duplication. On the PC it was measured on, an observation takes 35 to
-  45 ms instead of 115 to 135, and the picture after an action 21 to 25 ms
-  instead of 63.
+  desktop duplication. On the PC it was measured on, observing a small window
+  takes 50 to 55 ms instead of 460 to 485, a page in Chrome about 100 instead of
+  285 to 320, and the picture after an action 28 to 45 ms instead of 93 to 102.
 - Answers are compact JSON, and a control is described without what models do not
   use: `center`, `patterns`, and the id of its programmer when it has a name.
   Whether a control is disabled is new. While a dialog is open, that is said of

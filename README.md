@@ -197,7 +197,7 @@ Read before you rely on it: [security model][docs-security] · [known limitation
 4. **To act,** it tries a UI Automation action, then a message to the control, then real mouse and keyboard input. In the background it leaves out the last of these.
 5. **It reports back** when the screen is at rest: the result, what was hit, what changed, and a fresh screenshot. More: [how it works][docs-how].
 
-On the PC it was measured on, an observation takes 35 to 45 ms (115 to 135 in 2.1.1), and the picture after an action 21 to 25 ms once the screen is at rest (63 in 2.1.1).
+On the PC it was measured on, observing a small window takes 50 to 55 ms (460 to 485 in 2.1.1), and a page in Chrome about 100 ms (285 to 320 in 2.1.1). Once the screen is at rest, the picture after an action takes 28 to 45 ms (93 to 102 in 2.1.1).
 
 <p align="center">
   <picture>

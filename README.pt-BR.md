@@ -201,7 +201,7 @@ Leia antes de confiar nele: [modelo de segurança][docs-security] · [limitaçõ
 4. **Para agir,** ele tenta uma ação do UI Automation, depois uma mensagem ao controle e, por último, entrada real de mouse e teclado. Em segundo plano, ele deixa de fora esta última.
 5. **Ele responde** quando a tela está parada: o resultado, o que foi atingido, o que mudou e uma captura de tela nova. Mais: [como funciona][docs-how].
 
-No PC em que foi medido, uma observação leva de 35 a 45 ms (de 115 a 135 na 2.1.1), e a imagem depois de uma ação, de 21 a 25 ms quando a tela já está parada (63 na 2.1.1).
+No PC em que foi medido, observar uma janela pequena leva de 50 a 55 ms (de 460 a 485 na 2.1.1), e uma página no Chrome, cerca de 100 ms (de 285 a 320 na 2.1.1). Quando a tela já está parada, a imagem depois de uma ação leva de 28 a 45 ms (de 93 a 102 na 2.1.1).
 
 <p align="center">
   <picture>

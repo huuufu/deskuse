@@ -201,7 +201,7 @@ Lies das, bevor du dich darauf verlässt: [Sicherheitsmodell][docs-security] · 
 4. **Zum Handeln** versucht er eine UI-Automation-Aktion, dann eine Nachricht an das Steuerelement, dann echte Maus- und Tastatureingaben. Im Hintergrund entfällt dieser letzte Weg.
 5. **Er meldet sich zurück,** wenn der Bildschirm ruht: mit dem Ergebnis, was getroffen wurde, was sich geändert hat und einem neuen Screenshot. Mehr: [Funktionsweise][docs-how].
 
-Auf dem PC, auf dem gemessen wurde, dauert eine Beobachtung 35 bis 45 ms (115 bis 135 in 2.1.1) und das Bild nach einer Aktion 21 bis 25 ms, sobald der Bildschirm ruht (63 in 2.1.1).
+Auf dem PC, auf dem gemessen wurde, dauert die Beobachtung eines kleinen Fensters 50 bis 55 ms (460 bis 485 in 2.1.1) und die einer Seite in Chrome etwa 100 ms (285 bis 320 in 2.1.1). Sobald der Bildschirm ruht, dauert das Bild nach einer Aktion 28 bis 45 ms (93 bis 102 in 2.1.1).
 
 <p align="center">
   <picture>
