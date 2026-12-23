@@ -384,6 +384,10 @@ impl ToolRegistry {
         let pause = looked.elapsed();
         let pause = pause.clamp(Duration::from_millis(30), LOOK_AGAIN);
         tokio::time::sleep(pause).await;
+        // It has changed already, and is told any moment.
+        if window.is_some_and(|window| self.is_told_soon(window)) {
+            return Ok(());
+        }
         let next = (Instant::now() + LOOK_AGAIN).min(until);
         if self.next_look(window, next).await?.is_none() {
             let left = next.saturating_duration_since(Instant::now());

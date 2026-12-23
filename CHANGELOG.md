@@ -60,9 +60,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An editor to which its page gives no role, as many libraries make them, and a
   field for a time are fields like any other. They were not in the list.
 - What a call names is waited for when the action before it may only be about to
-  bring it: a menu, a dialog, the next page, a button that is still grey. The
-  steps of a batch need no `wait` in between. When nothing was done in the last
-  2.5 seconds, the answer comes at once.
+  bring it: a menu, a dialog, the next page, a button that is still grey. What
+  slides open in a page is used once it stays in its place. The steps of a batch
+  need no `wait` in between. When nothing was done in the last 2.5 seconds, the
+  answer comes at once.
 - The action `find` lists what fits without touching anything. `scroll` with
   `find` scrolls until it is in view, also in lists that make their entries only
   then. In a list that is in order it goes right to where the entry has to be.

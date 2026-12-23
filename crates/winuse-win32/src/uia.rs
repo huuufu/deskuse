@@ -26,6 +26,8 @@ mod options;
 #[cfg(windows)]
 mod parts;
 #[cfg(windows)]
+mod told_anew;
+#[cfg(windows)]
 pub(crate) mod uncover;
 #[cfg(windows)]
 mod views;
@@ -42,6 +44,8 @@ pub use fields::{
 pub use open_list::{FieldList, ListEntry, ListLook, ListPassed};
 #[cfg(windows)]
 pub use options::{may_be_an_option, uia_choose_option, uia_options_out_of_sight, OUT_OF_SIGHT};
+#[cfg(windows)]
+pub use told_anew::{uia_told_anew, ToldAnew};
 
 const UIA_STATE_PENDING: u8 = 0;
 const UIA_STATE_STARTED: u8 = 1;

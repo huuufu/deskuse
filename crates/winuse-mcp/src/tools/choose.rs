@@ -316,7 +316,11 @@ impl ToolRegistry {
             let looked = self.look_at(choice).await;
             let is_over = asked >= until;
             match looked {
-                Ok(now) if now.has_entries() => return Ok(now),
+                Ok(now) if now.has_entries() => {
+                    // The click before that can be long ago when the page had to ask for them.
+                    self.note_arrival(&choice.window);
+                    return Ok(now);
+                }
                 Ok(now) if is_over => return Err(no_entries(&now)),
                 Err(why) if is_over => return Err(why),
                 Ok(now) if now.is_open == Some(false) && is_time(again) => {

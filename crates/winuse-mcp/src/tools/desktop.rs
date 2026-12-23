@@ -1053,6 +1053,7 @@ impl ToolRegistry {
         if settled.is_none() {
             tokio::time::sleep(without_looking(patience)).await;
         }
+        self.note_rest(settled.as_ref(), None);
         settled
     }
 
@@ -1554,7 +1555,18 @@ impl ToolRegistry {
         self.wait_for_the_list(&aimed).await;
         self.keep_apart_from_the_last_click(&aimed).await;
         let out = if aimed.behind {
-            self.click_behind(&input, &aimed).await?
+            let may_slide = Instant::now() < self.last_effects_until();
+            let mut done = self.click_behind(&input, &aimed).await;
+            // Nothing was done then. A menu can have begun to slide after the last look at it.
+            if may_slide && matches!(done, Err(WinUseError::StaleElement(_))) {
+                if let Some(now) = self.where_it_went(&aimed, &spot, LABEL, &shown).await {
+                    aimed = now;
+                    input.element = aimed.element();
+                    input.screen_xy = aimed.point;
+                    done = self.click_behind(&input, &aimed).await;
+                }
+            }
+            done?
         } else {
             self.before_action().await;
             self.isolation.active().click(&input).await?

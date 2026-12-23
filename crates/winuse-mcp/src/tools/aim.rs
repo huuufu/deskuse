@@ -195,10 +195,19 @@ impl ToolRegistry {
         label: &str,
         shown: &Shown<'_>,
     ) -> WinUseResult<Aimed> {
-        let mut aimed = match spot.behind && self.is_host_desktop() {
-            true => self.aim_behind(spot, care, shown).await?,
-            false => self.aim_in_front(spot, care, label, shown).await?,
+        let mut watched = self.watch(spot);
+        let mut aimed = loop {
+            let aimed = match spot.behind && self.is_host_desktop() {
+                true => self.aim_behind(spot, care, shown).await?,
+                false => self.aim_in_front(spot, care, label, shown).await?,
+            };
+            if care == Care::Keys || self.stands_still(&aimed, &mut watched).await {
+                break aimed;
+            }
         };
+        if care != Care::Keys && !watched.is_page_asked {
+            self.ask_page_early(&aimed);
+        }
         if care != Care::Keys && self.is_host_desktop() {
             self.ensure_not_shut_off(&aimed).await?;
         }

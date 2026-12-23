@@ -22,6 +22,9 @@ pub(super) const IN_ALL_ROWS: Duration = Duration::from_secs(3);
 /// well come up by itself, so only the next ones take longer.
 const IN_SOME_ROWS: Duration = Duration::from_millis(250);
 
+/// So long something may still come of an action.
+pub(super) const LAST_EFFECTS: Duration = Duration::from_millis(2_500);
+
 /// A program that needs longer for an empty message is busy with something else.
 pub(super) const ANSWERS_WITHIN: Duration = Duration::from_millis(150);
 /// How long a program that does not answer is waited for before a call gives up.
@@ -742,6 +745,12 @@ impl ToolRegistry {
         // A program that tells its controls tells its text, too. Where it tells next to
         // nothing, only the pixels can say what is there.
         let tells = found.told >= self.cfg.capture.ocr_min_uia_elements;
+        // In the pixels of a menu there is "Large" in "Extra large", too.
+        if tells && self.is_told_soon(window) {
+            fits.missing = reason;
+            return Ok(fits);
+        }
+        self.look_before_reading(window).await;
         let read = self.text_in_pixels(window, wanted).await;
         let sure = fits.sure && (tells || read.is_some());
         let mut read = self.shown_names(read.unwrap_or_default());
@@ -965,9 +974,16 @@ impl ToolRegistry {
     /// Until when something may still come of the last action: a menu that opens, a page that
     /// loads, a button that can be used at last. In the past when nothing was done lately.
     pub(super) fn last_effects_until(&self) -> Instant {
-        const LONGEST: Duration = Duration::from_millis(2_500);
         let acted = *self.acted.lock();
-        acted.map_or_else(Instant::now, |at| at + LONGEST)
+        acted.map_or_else(Instant::now, |at| at + LAST_EFFECTS)
+    }
+
+    /// Whether an action was carried out so shortly before that a page may not have told yet what
+    /// it has opened. A menu is told a moment after it is drawn.
+    pub(super) fn is_told_soon(&self, window: &WindowInfo) -> bool {
+        const TELLS_WITHIN: Duration = Duration::from_millis(250);
+        let acted = *self.acted.lock();
+        is_page(window.hwnd) && acted.is_some_and(|at| at.elapsed() < TELLS_WITHIN)
     }
 
     /// The one control a call names, and its window. When it is not there yet, or cannot be
@@ -983,6 +999,8 @@ impl ToolRegistry {
         let give_up = Instant::now() + BUSY_FOR;
         let mut watching = false;
         let mut search = IN_SOME_ROWS;
+        let mut was_missing = false;
+        let mut has_come = false;
         loop {
             let looked = Instant::now();
             let is_last = looked >= until;
@@ -1010,7 +1028,19 @@ impl ToolRegistry {
                 }
                 Err(e) => Err(e),
             };
+            let page = window.as_ref().filter(|window| is_page(window.hwnd));
+            let comes_now = was_missing && !has_come && found.is_ok() && page.is_some();
+            // Right after an action it can be there all the same, and nobody was told.
+            was_missing = found.is_err() && !page.is_some_and(|page| self.is_told_soon(page));
+            if let Some(page) = page.filter(|_| comes_now) {
+                has_come = true;
+                self.note_arrival(page);
+                until = until.max(self.last_effects_until());
+            }
             let not_yet = match &found {
+                // It is drawn a moment before the page tells of it, and what it tells goes before
+                // words from the pixels.
+                Ok(el) if comes_now && el.source == "ocr" => true,
                 Ok(el) => to_use && !el.is_enabled,
                 // For a moment no window is in front while one closes and another one opens.
                 Err(
@@ -1189,10 +1219,14 @@ impl ToolRegistry {
         let asked = self.window_of_call(args).await?;
         let mut until = self.last_effects_until();
         let give_up = Instant::now() + BUSY_FOR;
+        let mut was_missing = false;
         let (window, all, missing) = loop {
             let looked = Instant::now();
             let window = self.window_to_search(asked.as_ref())?;
             let fits = self.look_for(&window, &wanted).await?;
+            if std::mem::replace(&mut was_missing, fits.none()) && !fits.none() {
+                self.note_arrival(&window);
+            }
             let is_over = match fits.missing.may_pass() {
                 // The program may have become free in the middle of this look.
                 true => {

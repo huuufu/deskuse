@@ -278,7 +278,7 @@ If two fit equally well, a control that can be used goes before plain text, and 
 
 **When several are equal**, the call fails with [`AMBIGUOUS`](./error-codes.md#ambiguous) and lists them. Repeat it with `nth`, `near`, `role`, or more of the name.
 
-**When it is not there yet.** An action often opens what the next one names. So for 2.5 seconds after the last action, or after a `wait` that saw something appear or change, DeskUse goes on looking for the window in `target_window` and for the control. An action that uses the control also waits until it is enabled. If nothing was done in the last 2.5 seconds, the answer comes at once.
+**When it is not there yet.** An action often opens what the next one names. So for 2.5 seconds after the last action, or after a `wait` that saw something appear or change, DeskUse goes on looking for the window in `target_window` and for the control. An action that uses the control also waits until it is enabled, and, when something slides open in a page, until the control stays in its place. If nothing was done in the last 2.5 seconds, the answer comes at once.
 
 **When no control fits:**
 

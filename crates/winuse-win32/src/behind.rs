@@ -898,6 +898,112 @@ impl Look {
             picture: picture_of(hwnd).ok(),
         }
     }
+
+    pub fn is_of(&self, hwnd: isize) -> bool {
+        self.hwnd == hwnd
+    }
+
+    /// Whether the window looks the same in both at this place of the screen. True when there is
+    /// no picture of it.
+    pub fn is_same_at(&self, other: &Self, place: Rect) -> bool {
+        let both = self.picture.as_ref().zip(other.picture.as_ref());
+        both.is_none_or(|(one, other)| looks_the_same_at(one, other, place))
+    }
+
+    pub fn sketch(&self) -> Option<Sketch> {
+        let picture = self.picture.as_ref()?;
+        Some(Sketch {
+            hwnd: self.hwnd,
+            place: picture.capture_rect,
+            tiles: tiles_of(picture),
+        })
+    }
+}
+
+/// What a window looked like, in some kilobytes instead of megabytes: enough to tell later where
+/// it has changed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sketch {
+    hwnd: isize,
+    place: Rect,
+    /// A number for each square of the picture, which is another one when a pixel is.
+    tiles: Vec<u64>,
+}
+
+impl Sketch {
+    /// The side of a square.
+    const TILE: usize = 32;
+
+    pub fn is_of(&self, hwnd: isize) -> bool {
+        self.hwnd == hwnd
+    }
+
+    /// The part of the screen in which the window looks different `now`.
+    pub fn changed_in(&self, now: &Self) -> Option<Rect> {
+        if self.place != now.place || self.tiles.len() != now.tiles.len() {
+            return Some(now.place);
+        }
+        let (place, tile) = (now.place, Self::TILE as i32);
+        let wide = (place.width().max(1) as usize).div_ceil(Self::TILE);
+        let both = self.tiles.iter().zip(&now.tiles).enumerate();
+        let changed = both.filter(|(_, (before, now))| before != now);
+        let changed = changed.map(|(n, _)| {
+            let left = place.left + (n % wide) as i32 * tile;
+            let top = place.top + (n / wide) as i32 * tile;
+            Rect::new(left, top, left + tile, top + tile)
+        });
+        changed.reduce(|a, b| a.union(b))
+    }
+}
+
+fn tiles_of(picture: &RawCapture) -> Vec<u64> {
+    const MIXES: u64 = 0x9e37_79b9_7f4a_7c15;
+    /// The fourth byte of a pixel says nothing.
+    const COLOURS: u64 = 0x00ff_ffff_00ff_ffff;
+    let line = picture.width as usize * 4;
+    let wide = (picture.width as usize).div_ceil(Sketch::TILE);
+    let high = (picture.height as usize).div_ceil(Sketch::TILE);
+    let mut tiles = vec![0_u64; wide * high];
+    if tiles.is_empty() {
+        return tiles;
+    }
+    for (y, line) in picture.bgra.chunks_exact(line).enumerate() {
+        let row = &mut tiles[y / Sketch::TILE * wide..][..wide];
+        for (tile, part) in row.iter_mut().zip(line.chunks(Sketch::TILE * 4)) {
+            for pixels in part.chunks(8) {
+                let mut two = [0; 8];
+                two[..pixels.len()].copy_from_slice(pixels);
+                let two = u64::from_le_bytes(two) & COLOURS;
+                *tile = (*tile ^ two).wrapping_mul(MIXES).rotate_left(29);
+            }
+        }
+    }
+    tiles
+}
+
+fn looks_the_same_at(one: &RawCapture, other: &RawCapture, place: Rect) -> bool {
+    let whole = one.capture_rect;
+    if whole != other.capture_rect || one.bgra.len() != other.bgra.len() {
+        return false;
+    }
+    let Some(place) = whole.intersection(place) else {
+        return true;
+    };
+    let (left, right) = (place.left - whole.left, place.right - whole.left);
+    (place.top - whole.top..place.bottom - whole.top).all(|y| {
+        let line = y as usize * one.width as usize;
+        let part = (line + left as usize) * 4..(line + right as usize) * 4;
+        let pixels = |picture: &RawCapture| -> Vec<[u8; 3]> {
+            let part = picture.bgra.get(part.clone()).unwrap_or_default();
+            // The fourth byte of a pixel says nothing.
+            part.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&[b, g, r, _]| [b, g, r])
+                .collect()
+        };
+        pixels(one) == pixels(other)
+    })
 }
 
 fn picture_of(hwnd: isize) -> WinUseResult<RawCapture> {
@@ -948,12 +1054,12 @@ fn difference(before: &RawCapture, now: &RawCapture) -> Option<Rect> {
 /// Wait until a window has come to rest after an action, as
 /// [`wait_until_settled`](crate::settle::wait_until_settled) does it for the screen. Windows
 /// does not tell what changes where nobody can see it, so the window is looked at again and
-/// again.
+/// again. Returns the last look, too.
 pub fn wait_until_at_rest(
     before: &Look,
     patience: Patience,
     carry_on: impl Fn() -> bool,
-) -> Option<Settled> {
+) -> Option<(Settled, Look)> {
     let first = before.picture.as_ref()?;
     let started = Instant::now();
     let now = || started.elapsed().as_secs_f64() * 1_000.0;
@@ -986,12 +1092,17 @@ pub fn wait_until_at_rest(
             Verdict::StillMoving => break false,
         }
     };
-    Some(Settled {
+    let settled = Settled {
         changed: judge.changed(),
         at_rest,
         as_it_was: false,
         waited: started.elapsed(),
-    })
+    };
+    let look = Look {
+        hwnd: before.hwnd,
+        picture: last,
+    };
+    Some((settled, look))
 }
 
 /// Wait until something in a window looks different, or, with `rest`, until nothing has for so
@@ -1108,6 +1219,57 @@ mod tests {
         moved.capture_rect = Rect::new(0, 0, 20, 10);
         assert_eq!(difference(&before, &moved), Some(moved.capture_rect));
         assert!(difference(&before, &picture(20, 11)).is_some());
+    }
+
+    #[test]
+    fn a_sketch_tells_where_a_window_has_changed() {
+        let sketch = |picture: RawCapture| {
+            let picture = Some(picture);
+            Look { hwnd: 7, picture }.sketch().unwrap()
+        };
+        let before = sketch(picture(100, 70));
+        assert!(before.is_of(7) && !before.is_of(8));
+        let mut now = picture(100, 70);
+        now.bgra[(40 * 100 + 33) * 4 + 3] ^= 0xff;
+        assert_eq!(before.changed_in(&sketch(now)), None, "no colour");
+        // The pixel at (33, 40), and one more in the last square.
+        let mut now = picture(100, 70);
+        let (left, top) = (now.capture_rect.left, now.capture_rect.top);
+        now.bgra[(40 * 100 + 33) * 4] ^= 1;
+        let one = before.changed_in(&sketch(now));
+        assert_eq!(
+            one,
+            Some(Rect::new(left + 32, top + 32, left + 64, top + 64))
+        );
+        let mut now = picture(100, 70);
+        now.bgra[(40 * 100 + 33) * 4] ^= 1;
+        now.bgra[(69 * 100 + 99) * 4 + 1] ^= 1;
+        let both = before.changed_in(&sketch(now));
+        assert_eq!(
+            both,
+            Some(Rect::new(left + 32, top + 32, left + 128, top + 96))
+        );
+        // It has another size now.
+        let larger = picture(110, 70);
+        let place = larger.capture_rect;
+        assert_eq!(before.changed_in(&sketch(larger)), Some(place));
+    }
+
+    #[test]
+    fn a_change_beside_a_control_is_none_of_its_own() {
+        let before = picture(20, 10);
+        let mut now = picture(20, 10);
+        now.bgra[(6 * 20 + 9) * 4 + 1] = 200; // at 109, 56 of the screen
+        let same = |place| looks_the_same_at(&before, &now, place);
+        assert!(!same(Rect::new(105, 54, 115, 58)));
+        assert!(!same(Rect::new(0, 0, 900, 900)), "larger than the window");
+        assert!(same(Rect::new(105, 57, 115, 60)) && same(Rect::new(110, 50, 120, 60)));
+        assert!(same(Rect::new(300, 300, 310, 310)), "not in the window");
+        now.bgra[(6 * 20 + 9) * 4 + 1] = 7;
+        now.bgra[(6 * 20 + 9) * 4 + 3] = 0;
+        assert!(looks_the_same_at(&before, &now, before.capture_rect));
+        let other = picture(20, 11);
+        assert!(!looks_the_same_at(&before, &other, before.capture_rect));
     }
 
     /// Programs read these bits: a key with a wrong scan code or without the sign for the arrow

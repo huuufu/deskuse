@@ -159,16 +159,20 @@ impl ToolRegistry {
             let window = aimed.window.clone().unwrap_or_default();
             self.ensure_cursor_is_in_a_field(&window).await?;
         }
-        if let Some(el) = aimed.known.as_ref().filter(|el| el.source != "ocr") {
-            // What it finds out is needed in a moment, after the picture of the window.
+        shown.aim(aimed.point, aimed.known.as_ref().or(aimed.live.as_ref()));
+        Ok(aimed)
+    }
+
+    /// Let a page begin to find out what is at the place of a control. That is needed in a moment,
+    /// after the picture of the window.
+    pub(super) fn ask_page_early(&self, aimed: &Aimed) {
+        let control = aimed.known.as_ref().filter(|el| el.source != "ocr");
+        if let Some(el) = control.filter(|_| aimed.behind) {
             let place = super::aim::places_on(el)[0];
-            let page = page_at(aimed.hwnd().unwrap_or(0), place).filter(|_| care != Care::Keys);
-            if let Some(page) = page {
+            if let Some(page) = page_at(aimed.hwnd().unwrap_or(0), place) {
                 ask_early(page, el, place);
             }
         }
-        shown.aim(aimed.point, aimed.known.as_ref().or(aimed.live.as_ref()));
-        Ok(aimed)
     }
 
     /// What a call is about in a window that stays where it is. `to_use`: when it is scrolled
@@ -228,7 +232,8 @@ impl ToolRegistry {
                         )),
                     });
                 };
-                aimed.moved = !stays(el.rect, now.rect);
+                // Whoever made the call never saw where one was that it has found by itself.
+                aimed.moved = el.element_id != 0 && !stays(el.rect, now.rect);
                 aimed.known = Some(now);
             }
             (None, At::Named(wanted)) => {
@@ -348,9 +353,10 @@ impl ToolRegistry {
     ) -> WinUseResult<T> {
         self.runtime.ensure_may_touch()?;
         let (runtime, front) = (Arc::clone(&self.runtime), self.front.clone());
+        let seen = self.seen_just_now(hwnd);
         let (before, done) = tokio::task::spawn_blocking(move || {
             let works = front.work_behind(&runtime, hwnd);
-            let before = Look::at(hwnd);
+            let before = seen.unwrap_or_else(|| Look::at(hwnd));
             let _keys = sends_keys.then(|| works.keys_come());
             (before, act(&runtime))
         })
@@ -379,13 +385,19 @@ impl ToolRegistry {
         let before = self.before.lock().take()?;
         let runtime = Arc::clone(&self.runtime);
         let settled = tokio::task::spawn_blocking(move || {
-            wait_until_at_rest(&before, patience, || runtime.ensure_may_go_on().is_ok())
+            let carry_on = || runtime.ensure_may_go_on().is_ok();
+            let (settled, look) = wait_until_at_rest(&before, patience, carry_on)?;
+            let sketch = look.sketch();
+            Some((settled, (look, sketch)))
         });
-        let settled = settled.await.ok().flatten();
+        let (settled, last) = settled.await.ok().flatten().unzip();
+        let (look, sketch) = last.unzip();
         if settled.is_none() {
             // It had no picture yet, or has none at all.
             tokio::time::sleep(desktop::without_looking(patience)).await;
         }
+        self.note_rest(settled.as_ref(), sketch.flatten());
+        *self.seen.lock() = look.map(|look| (Instant::now(), look));
         settled
     }
 

@@ -57,11 +57,12 @@ use winuse_win32::{
     watch_from_now, window_from_point, Brought, ChordActivation, Clicked, Clipboard, ControlAt,
     FieldKind, FieldText, Fill, ForText, Hands, InPage, Into, KeepsFront, Look, MenuEntry, MenuWay,
     Moment, MomentField, ObserveParams, Only, Passage, Patience, PointProbe, ProbeError, Quest,
-    Row, Seek, Settled, Step, TextLine, TextOf, Turn, UiaActionError, UiaCollectRequest,
+    Row, Seek, Settled, Sketch, Step, TextLine, TextOf, Turn, UiaActionError, UiaCollectRequest,
     WorksBehind, IS_CLOSED, IS_OPEN, OF_A_TABLE, OUT_OF_SIGHT, WINDOW_PLACES,
 };
 
 mod aim;
+mod at_rest;
 mod batch;
 mod behind;
 mod choose;
@@ -147,8 +148,9 @@ struct Desktop<'a> {
     /// Of the calls that touch something; see [`needs_turn`].
     turn: Option<Turn>,
     _in_line: Option<tokio::sync::MutexGuard<'a, ()>>,
-    /// See [`ToolRegistry::before`].
+    /// See [`ToolRegistry::before`] and [`ToolRegistry::seen`].
     before: &'a parking_lot::Mutex<Option<Look>>,
+    seen: &'a parking_lot::Mutex<Option<(Instant, Look)>>,
 }
 
 impl Drop for Desktop<'_> {
@@ -156,6 +158,7 @@ impl Drop for Desktop<'_> {
         self.runtime.set_call_on_desktop(None);
         // Nobody waits for the last action any more, and a picture takes some megabytes.
         *self.before.lock() = None;
+        *self.seen.lock() = None;
     }
 }
 
@@ -182,6 +185,12 @@ pub struct ToolRegistry {
     turn_lock: tokio::sync::Mutex<()>,
     /// When the last action that changes the screen was carried out.
     acted: parking_lot::Mutex<Option<Instant>>,
+    /// When everything stood still after an action that was waited for.
+    rested: parking_lot::Mutex<Option<at_rest::Rested>>,
+    /// What a window looked like at the end of the last wait in the background, before words were
+    /// read from its pixels, or when the target of an action was found to stand still. The next
+    /// action takes it.
+    seen: parking_lot::Mutex<Option<(Instant, Look)>>,
     /// What a window in the background looked like before the last action on it, until somebody
     /// has waited for the effect.
     before: parking_lot::Mutex<Option<Look>>,
@@ -243,6 +252,8 @@ impl ToolRegistry {
                 gui_lock: tokio::sync::Mutex::new(()),
                 turn_lock: tokio::sync::Mutex::new(()),
                 acted: parking_lot::Mutex::new(None),
+                rested: parking_lot::Mutex::new(None),
+                seen: parking_lot::Mutex::new(None),
                 before: parking_lot::Mutex::new(None),
                 front: KeepsFront::default(),
                 definitions,
@@ -358,6 +369,7 @@ impl ToolRegistry {
             turn,
             _in_line: in_line,
             before: &self.before,
+            seen: &self.seen,
         })
     }
 
