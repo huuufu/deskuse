@@ -121,7 +121,7 @@ How these are used: [observation](../concepts/observation.md).
 | `jpeg_quality` | u8 | `78` | JPEG quality, limited to 40 to 98. |
 | `som_max_elements` | usize | `120` | Maximum numbered elements per observation (UI Automation plus OCR). |
 | `enable_ocr_fallback` | bool | `true` | Run OCR automatically when UI Automation finds too few elements. |
-| `ocr_min_uia_elements` | usize | `8` | "Too few" for that fallback. A window with fewer controls that have a name or a value than this counts as one that shows its text only in the picture (see [`wait`](./tools.md#desktop_wait)). |
+| `ocr_min_uia_elements` | usize | `8` | "Too few" for that fallback. A window with fewer controls that have a name or a value than this, not counting its title bar, menus and scroll bars, counts as one that shows its text only in the picture (see [`wait`](./tools.md#desktop_wait)). |
 | `uia_max_depth` | u32 | `14` | How deep the UI Automation tree is walked. |
 | `uia_timeout_sec` | f64 | `2.5` | Time limit for collecting UI Automation elements. |
 

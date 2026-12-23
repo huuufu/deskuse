@@ -25,9 +25,10 @@ pub struct TextLine {
 }
 
 impl TextLine {
-    fn of(words: Vec<(String, Rect)>) -> Option<Self> {
+    fn of(mut words: Vec<(String, Rect)>) -> Option<Self> {
         let rect = words.iter().map(|(_, r)| *r).reduce(|a, b| a.union(b))?;
         let height = words.iter().map(|(_, r)| r.height()).max()?;
+        with_capital_i(&mut words, height);
         let mut text = String::new();
         let mut end = rect.left;
         for (word, at) in &words {
@@ -53,11 +54,7 @@ impl TextLine {
     /// With `loosely` letters that look alike are the same, for whole words: small ones are read
     /// as `lnsert` and `TooIs`.
     pub fn part(&self, wanted: &str, loosely: bool) -> Option<(Self, String)> {
-        let seen = |c| match c {
-            'i' | '|' if loosely => 'l',
-            c => c,
-        };
-        let (first, last, whole_words) = self.words_with(wanted, seen)?;
+        let (first, last, whole_words) = self.words_with(wanted, loosely)?;
         if loosely && !whole_words {
             return None;
         }
@@ -71,19 +68,9 @@ impl TextLine {
         Some((part, Self::of(words)?.text))
     }
 
-    /// The first and the last word that `wanted` is in, when its letters are compared as `seen`
-    /// makes them, and whether these words say nothing else.
-    fn words_with(
-        &self,
-        wanted: &str,
-        seen: impl Fn(char) -> char,
-    ) -> Option<(usize, usize, bool)> {
-        let plain = |s: &str| -> Vec<char> {
-            let visible = s.chars().filter(|c| !c.is_whitespace());
-            let small = visible.map(half_width).flat_map(char::to_lowercase);
-            small.map(&seen).collect()
-        };
-        let wanted = plain(wanted);
+    /// The first and the last word that `wanted` is in, and whether these words say nothing else.
+    fn words_with(&self, wanted: &str, loosely: bool) -> Option<(usize, usize, bool)> {
+        let wanted = letters_of(wanted, loosely);
         if wanted.is_empty() {
             return None;
         }
@@ -92,7 +79,10 @@ impl TextLine {
             .words
             .iter()
             .enumerate()
-            .flat_map(|(n, (word, _))| plain(word).into_iter().map(move |c| (c, n)))
+            .flat_map(|(n, (word, _))| {
+                let letters = letters_of(word, loosely);
+                letters.into_iter().map(move |c| (c, n))
+            })
             .collect();
         let at = letters
             .windows(wanted.len())
@@ -102,6 +92,42 @@ impl TextLine {
         let begins = at == 0 || letters[at - 1].1 != first;
         let ends = letters.get(end).is_none_or(|(_, n)| *n != last);
         Some((first, last, begins && ends))
+    }
+}
+
+/// The letters of a text as they are compared: small ones, without spaces. With `loosely` those
+/// that are taken for each other are the same one. A recognizer for an East Asian language reads
+/// a capital I also as one of three of its own signs.
+pub(crate) fn letters_of(text: &str, loosely: bool) -> Vec<char> {
+    let visible = text.chars().filter(|c| !c.is_whitespace());
+    let small = visible.map(half_width).flat_map(char::to_lowercase);
+    let seen = |c| match c {
+        'i' | '|' | '\u{4E28}' | '\u{300A}' | '\u{5DE5}' if loosely => 'l',
+        c => c,
+    };
+    small.map(seen).collect()
+}
+
+/// Puts a capital I where the stroke U+4E28 was read as a part of a Latin word. No text has that
+/// one there.
+fn with_capital_i(words: &mut [(String, Rect)], height: i32) {
+    const STROKE: char = '\u{4E28}';
+    let is_latin = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphabetic());
+    for n in 0..words.len() {
+        let (before, rest) = words.split_at(n);
+        let Some(((word, at), after)) = rest.split_first() else {
+            return;
+        };
+        let is_in_a_word = word.contains(|c: char| c.is_ascii_alphabetic())
+            || before.last().is_some_and(|(word, was)| {
+                is_one_word(at.left - was.right, height) && is_latin(word.chars().next_back())
+            })
+            || after.first().is_some_and(|(word, next)| {
+                is_one_word(next.left - at.right, height) && is_latin(word.chars().next())
+            });
+        if word.contains(STROKE) && is_in_a_word {
+            words[n].0 = word.replace(STROKE, "I");
+        }
     }
 }
 
@@ -123,9 +149,7 @@ fn are_joined(before: &str, word: &str, gap: i32, height: i32) -> bool {
     if is_east_asian(last) && is_east_asian(first) {
         return true;
     }
-    // A space is wider than a fifth of the height, and the gap between two letters narrower than
-    // a tenth. Words are often read in pieces.
-    if gap * 100 <= height * 15 {
+    if is_one_word(gap, height) {
         return true;
     }
     let is_sign = |c: char| matches!(c, '.' | ',' | ':');
@@ -135,6 +159,13 @@ fn are_joined(before: &str, word: &str, gap: i32, height: i32) -> bool {
         is_sign(last) && first.is_ascii_digit() && before.next().is_some_and(|c| c.is_ascii_digit())
     };
     near && (in_a_number() || (is_sign(first) && last.is_ascii_alphanumeric()))
+}
+
+/// Whether so many pixels lie between two letters of a word, in a line that is `height` pixels
+/// high. A space is wider than a fifth of the height, and this gap narrower than a tenth. Words
+/// are often read in pieces.
+fn is_one_word(gap: i32, height: i32) -> bool {
+    gap * 100 <= height * 15
 }
 
 /// Characters that are written without spaces between them.
@@ -593,6 +624,32 @@ mod tests {
         let line = TextLine::of(cjk).unwrap();
         let (part, _) = line.part("\u{53d1}\u{9001}", false).unwrap();
         assert_eq!((part.rect.left, part.rect.right), (0, 33));
+    }
+
+    /// The recognizer for Chinese read every "Invoice" of a list as a stroke and "nvoice", and
+    /// nothing found it.
+    #[test]
+    fn a_capital_i_that_was_read_as_a_chinese_sign_is_found() {
+        let line = |sign: char| {
+            let sign = sign.to_string();
+            let read = words(&[(&sign, 0, 4), ("nvoice", 5, 40), ("105", 46, 66)]);
+            TextLine::of(read).unwrap()
+        };
+        let read = line('\u{4E28}');
+        assert_eq!(read.text, "Invoice 105");
+        assert_eq!(read.part("Invoice 1", false).unwrap().0.rect.left, 0);
+        for sign in ['\u{300A}', '\u{5DE5}', '|', 'l'] {
+            let read = line(sign);
+            assert_eq!(read.part("Invoice 105", false), None);
+            let (part, name) = read.part("Invoice 105", true).unwrap();
+            assert_eq!((part.rect.left, name.as_str()), (0, "Invoice 105"));
+        }
+        // A line between two things stays one.
+        let text = |read: &[(&str, i32, i32)]| TextLine::of(words(read)).unwrap().text;
+        let apart = [("File", 0, 20), ("\u{4E28}", 30, 34), ("Edit", 44, 64)];
+        assert_eq!(text(&apart), "File \u{4E28} Edit");
+        let chinese = [("\u{6587}", 0, 16), ("\u{4E28}", 17, 33)];
+        assert_eq!(text(&chinese), "\u{6587}\u{4E28}");
     }
 
     /// Where small letters were read as others, or a word in two pieces, what a call looked for

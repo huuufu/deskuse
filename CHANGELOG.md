@@ -291,7 +291,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Text recognition finds small letters: the picture is enlarged before it is
   read, depending on the scaling of the monitor. In windows at 100 % three
   quarters of the words were found instead of less than a third. `observe` uses
-  it as well for a program that tells many controls, but no names for them.
+  it as well for a program that tells many controls, but no names for them, or
+  only its title bar, menus and scroll bars, and leaves out what a control says.
 - A `wait` that ends without what it waited for fails with `TIMEOUT`, so a batch
   stops there. It used to answer `matched: false` and to count as a success.
 - `launch_app` waits for the window of the program, at most five seconds, and

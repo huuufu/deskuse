@@ -17,7 +17,7 @@ use crate::capture::{
 };
 use crate::dpi::{floating_popups, get_foreground_window_info, get_window_info, window_from_point};
 use crate::hidden::Hidden;
-use crate::ocr::{read_text, run_winrt_ocr_bgra, OcrOutcome, TextLine};
+use crate::ocr::{letters_of, read_text, run_winrt_ocr_bgra, OcrOutcome, TextLine};
 use crate::som::draw_som_overlay;
 use crate::uia::{
     start_collecting, uia_ask_password_fields, uia_last_password_field_answer, PasswordFieldAnswer,
@@ -235,6 +235,32 @@ pub fn is_of_a_scroll_bar(control: &ElementNode) -> bool {
     control.control_type == "Button"
         && control.class_name.is_empty()
         && IDS.contains(&control.automation_id.as_str())
+}
+
+/// Whether a text that was read is known without that: the control it stands in says it, or it is
+/// the title of the window in its title bar.
+fn is_known(read: &ElementNode, controls: &[ElementNode], title: &str) -> bool {
+    let letters = |text: &str| letters_of(text, true).into_iter().collect::<String>();
+    let (text, (x, y)) = (letters(&read.name), read.rect.center());
+    let says = |said: &str| letters(said).contains(&text);
+    let has_text = |said: &str| !said.trim().is_empty();
+    // One with room for a line or two has nothing in it but what it says. What was read there is
+    // the same with other letters.
+    let is_small = |el: &ElementNode| {
+        let kind = el.control_type.as_str();
+        !matches!(kind, "Document" | "ListItem" | "DataItem" | "TreeItem")
+            && el.rect.height() < 4 * read.rect.height()
+    };
+    let mut there = controls.iter().filter(|el| el.rect.contains(x, y));
+    let is_in_the_title = || {
+        let mut buttons = controls.iter().filter(|el| is_in_the_title_bar(el));
+        buttons.any(|button| (button.rect.top..button.rect.bottom).contains(&y))
+    };
+    there.any(|el| {
+        let columns = el.cells.iter().map(|cell| &cell.text);
+        let mut told = [&el.name].into_iter().chain(&el.value).chain(columns);
+        told.clone().any(|text| says(text)) || (is_small(el) && told.any(|text| has_text(text)))
+    }) || (says(title) && is_in_the_title())
 }
 
 /// Programs whose windows told UI Automation next to nothing the last time, so that text
@@ -510,18 +536,22 @@ pub fn observe_desktop(
                 .unwrap_or(root_hwnd)
         };
         let first = elements.len() as u32 + 1;
-        let lines = ocr_out
+        let title = active_window.as_ref().map_or("", |w| w.title.as_str());
+        let lines: Vec<ElementNode> = ocr_out
             .elements
             .into_iter()
             // What is typed into a password field is dots, or the password.
             .filter(|el| !password_rects.iter().any(|p| p.intersects(&el.rect)))
+            // As a help for what the program does not tell, it need not say again what it does.
+            .filter(|el| params.include_ocr.is_some() || !is_known(el, &elements, title))
             .take(room)
             .zip(first..)
             .map(|(el, element_id)| ElementNode {
                 element_id,
                 hwnd: window_at(el.rect),
                 ..el
-            });
+            })
+            .collect();
         elements.extend(lines);
         ocr_used = elements.len() >= first as usize;
     }
@@ -866,6 +896,7 @@ fn round2(v: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use winuse_common::RowCell;
 
     #[test]
     fn a_picture_is_scaled_marked_and_encoded() {
@@ -1178,6 +1209,53 @@ mod tests {
                 elapsed.as_secs_f64() * 1000.0
             );
         }
+    }
+
+    /// Reading the pixels of a small dialog gave every label and every button twice.
+    #[test]
+    fn text_that_is_known_is_not_given_again() {
+        let at = |kind: &str, name: &str, at: [i32; 4]| ElementNode {
+            control_type: kind.into(),
+            name: name.into(),
+            rect: Rect::new(at[0], at[1], at[2], at[3]),
+            ..Default::default()
+        };
+        let controls = [
+            ElementNode {
+                automation_id: "Close".into(),
+                ..at("Button", "Close", [300, 0, 340, 30])
+            },
+            at("Button", "Cancel", [0, 100, 100, 130]),
+            ElementNode {
+                value: Some("Bonn".into()),
+                ..at("Edit", "", [200, 100, 300, 130])
+            },
+            at("Button", "Weather", [0, 200, 100, 300]),
+            ElementNode {
+                cells: vec![RowCell {
+                    head: "Paid".into(),
+                    text: "tomorrow".into(),
+                }],
+                ..at("DataItem", "Row 3", [200, 200, 300, 220])
+            },
+            at("Button", "", [0, 400, 100, 430]),
+        ];
+        let known = |text: &str, x: i32, y: i32| {
+            let line = at("OcrText", text, [x, y, x + 60, y + 12]);
+            is_known(&line, &controls, "Orders - Mail")
+        };
+        assert!(known("CanceI", 20, 110) && known("Bonn", 210, 110));
+        assert!(
+            known("C\u{98de}c", 20, 110),
+            "nothing else is in this button"
+        );
+        assert!(!known("Cancel", 120, 110), "it stands somewhere else");
+        // A tile and a row show more than their name.
+        assert!(known("Weather", 20, 210) && !known("21 degrees", 20, 240));
+        assert!(!known("Miller", 210, 204) && known("tomorrow", 210, 204));
+        assert!(!known("Send", 20, 410), "the button does not say so");
+        assert!(known("Orders", 30, 10) && !known("Reply", 30, 10));
+        assert!(!known("Orders", 30, 60), "that is not the title bar");
     }
 
     #[test]

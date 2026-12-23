@@ -111,7 +111,7 @@ If the command starts, it prints log lines and waits; end it with <kbd>Ctrl</kbd
 
 - An observation reads only the foreground window, or the target window, up to 120 elements and within 2.5 seconds. Windows behind it and the taskbar are not read. In a large window, `find` with the name of the control looks further.
 - Games, canvas-based and some custom-drawn apps expose few controls. OCR then adds text lines, which are positions of text, not controls.
-- When the AI leaves `include_ocr` out, OCR runs on its own only if UI Automation found fewer than 8 elements with a name or a value, or none besides the title bar and the menus. `include_ocr: false` turns it off.
+- When the AI leaves `include_ocr` out, OCR runs on its own only if UI Automation found fewer than 8 elements with a name or a value, not counting the title bar, the menus and the scroll bars. `include_ocr: false` turns it off.
 - OCR recognizes only the languages installed for your Windows user. `doctor` reports `winrt_ocr_available`.
 
 **More:** [the UI Automation tree](../concepts/observation.md#3-the-ui-automation-tree), [offline OCR](../concepts/observation.md#4-offline-ocr).
