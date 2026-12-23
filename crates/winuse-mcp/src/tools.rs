@@ -48,7 +48,7 @@ use winuse_win32::{
     place_in_menu_bar, place_of_page, place_on_window, pointer_position, post_click, post_keys,
     post_text, post_wheel, program_that_opens, put_behind, read_behind, read_place,
     rest_of_a_double_click, shift_between, show_behind, since_last_input, surface_at, take_turn,
-    text_over, type_into, uia_cell_around, uia_choose_option, uia_control_under,
+    text_over, type_into, uia_cell_around, uia_choose_option, uia_close_list_of, uia_control_under,
     uia_element_at_point_checked, uia_focused_element_checked, uia_for_text, uia_give_focus,
     uia_invoke_element, uia_is_shut_off, uia_look_through, uia_open_element,
     uia_options_out_of_sight, uia_page_stands_at, uia_read_text, uia_read_window,

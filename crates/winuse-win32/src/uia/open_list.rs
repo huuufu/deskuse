@@ -28,6 +28,7 @@ use super::by_place::{self, distance};
 use super::collect::{describe, name_by_words, Questions};
 use super::fields::said_by;
 use super::lists::{ask as send, List};
+use super::options::has_window_for_options;
 use super::parts::find_all;
 use super::told_anew::tell_places;
 use super::{
@@ -51,7 +52,7 @@ pub(super) const TELLS_WITHIN: Duration = Duration::from_millis(900);
 /// The same for a page on a PC that has something else to do.
 const BUSY_FOR: Duration = Duration::from_millis(2_700);
 /// How long a list may take to move with the wheel, or to close.
-const MOVES_WITHIN: Duration = Duration::from_millis(350);
+pub(super) const MOVES_WITHIN: Duration = Duration::from_millis(350);
 /// The same for a list of Qt, which has moved when it has heard the wheel.
 const QT_MOVES_WITHIN: Duration = Duration::from_millis(120);
 /// The time between two looks while something is on its way.
@@ -688,6 +689,14 @@ impl FieldList {
         runtime.ensure_may_go_on()?;
         match self.of_windows {
             Some((field, _)) => _ = send(field, CB_SHOWDROPDOWN, 0, 0),
+            // A page that draws the list of options itself hears nothing but the mouse. When it is
+            // closing the list just now, the click would open it again.
+            None if now.is_all && !has_window_for_options(self.field.hwnd) => {
+                if self.closes_within(MOVES_WITHIN)? {
+                    return Ok(true);
+                }
+                post_click(runtime, self.field.hwnd, self.field.rect.center(), 1)?;
+            }
             None => self.collapse(runtime, &now)?,
         }
         // A page tells late that it has closed one. Whoever clicked the field too soon would open it

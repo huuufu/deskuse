@@ -204,6 +204,7 @@ impl ToolRegistry {
             may_have_a_better_one: false,
             seen: Vec::new(),
             has_opened_a_dialog: false,
+            is_left_open: false,
         };
         let mut chosen = self.choose_in(&mut choice).await;
         // To ask the person takes the front away from the program, and its list closes. They are
@@ -244,6 +245,8 @@ impl ToolRegistry {
                 "'{}' was chosen, which is not written quite like the text. The list may have more entries than those that were seen.",
                 self.shown_text(&entry)
             ));
+        } else if choice.is_left_open {
+            answer["note"] = json!(behind::LEFT_OPEN);
         }
         // It would answer the dialog, or send a form with another entry in it.
         if press_enter && !goes_on {
@@ -628,15 +631,16 @@ impl ToolRegistry {
         }
         let list = choice.list.clone();
         let taken = self.with_list(choice, move |runtime| {
-            let taken = list.take(runtime, &meant)?;
-            if taken.is_some() {
-                // One that was only asked for its entry stays open.
-                let closed = list.close(runtime);
-                tracing::debug!("took an entry, and its list is closed: {closed:?}");
-            }
-            Ok(taken)
+            let Some(method) = list.take(runtime, &meant)? else {
+                return Ok(None);
+            };
+            // One that was only asked for its entry stays open.
+            let closed = list.close(runtime);
+            tracing::debug!("took an entry, and its list is closed: {closed:?}");
+            Ok(Some((method, matches!(closed, Ok(false)))))
         });
-        let method = taken.await?.ok_or_else(list_has_changed)?;
+        let (method, is_open) = taken.await?.ok_or_else(list_has_changed)?;
+        choice.is_left_open = is_open;
         let label = entry.label().into_owned();
         let out = ActionOutcome::new(method, format!("Chose '{label}'"));
         let aimed = Aimed {
@@ -739,6 +743,8 @@ struct Choice<'a> {
     seen: Vec<String>,
     /// The click on the entry has opened a dialog of the page.
     has_opened_a_dialog: bool,
+    /// The list has taken the entry, and does not close.
+    is_left_open: bool,
 }
 
 /// An entry that was chosen.

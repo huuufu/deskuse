@@ -20,6 +20,9 @@ const SAME_PLACE: i32 = 4;
 /// Said about the picture of a browser window of which nothing can be seen.
 pub(super) const OLD_PICTURE: &str = "This window is covered completely. A browser, or a program built on one, does not draw then: its picture and its texts can be old, and what was done does not show in them. In Chrome use the chrome_* actions; elsewhere ask the person to leave a strip of the window visible, or call again with background=false.";
 
+/// Said about an entry that was chosen without a click.
+pub(super) const LEFT_OPEN: &str = "The entry was chosen, but its list is still open. Close it with esc (hotkey) before you go on, or the next click may choose another entry.";
+
 /// For what only the real mouse and keyboard can do.
 pub(super) fn needs_the_front(what: &str) -> WinUseError {
     WinUseError::NotSupported(format!(
@@ -450,8 +453,21 @@ impl ToolRegistry {
             button: input.button,
             clicks: input.clicks,
         });
-        self.act_behind(hwnd, move |runtime| ways::click(runtime, &target, clicks))
-            .await
+        self.act_behind(hwnd, move |runtime| {
+            let done = ways::click(runtime, &target, clicks)?;
+            let entry = target.control.filter(|el| el.control_type == "ListItem");
+            let was_asked = done.method == "uia_select" && is_page(hwnd);
+            let is_closed = match entry.filter(|_| was_asked) {
+                // Whatever goes wrong with that, it is chosen.
+                Some(entry) => uia_close_list_of(runtime, &entry).unwrap_or(false),
+                None => true,
+            };
+            Ok(match is_closed {
+                true => done,
+                false => done.with_note(LEFT_OPEN),
+            })
+        })
+        .await
     }
 
     /// Text for a window that stays behind.

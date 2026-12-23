@@ -8,12 +8,15 @@ use std::time::Instant;
 
 use windows::core::VARIANT;
 use windows::Win32::UI::Accessibility::*;
-use winuse_common::{ElementNode, WinUseError, WinUseResult};
+use winuse_common::{ElementNode, RuntimeState, WinUseError, WinUseResult};
 
 use super::collect::describe;
-use super::open_list::{act, ask, few_details, is_entry, is_kind, LOOK_LIMIT, PAUSE, TELLS_WITHIN};
+use super::open_list::{
+    act, ask, few_details, is_entry, is_kind, LOOK_LIMIT, MOVES_WITHIN, PAUSE, TELLS_WITHIN,
+};
 use super::parts::find_all;
 use super::{find_control, pattern, ControlAt};
+use crate::behind::post_click;
 use crate::dpi::floating_popups;
 use crate::page::is_page;
 
@@ -57,8 +60,48 @@ pub fn uia_options_out_of_sight(hwnd: isize) -> Vec<ElementNode> {
 /// Whether a control of window `hwnd` may be one of these options. The list that the browser itself
 /// has opened is a window of its own, and its options are told by the page.
 pub fn may_be_an_option(hwnd: isize, el: &ElementNode) -> bool {
+    el.control_type == "ListItem" && el.told_by == hwnd && has_window_for_options(hwnd)
+}
+
+/// Whether the browser has opened a window for the options of a page. It does not for a list that
+/// the page draws itself (`appearance: base-select`).
+pub(super) fn has_window_for_options(hwnd: isize) -> bool {
     let mut above = floating_popups(hwnd).into_iter();
-    el.control_type == "ListItem" && el.told_by == hwnd && above.any(|(window, _)| is_page(window))
+    above.any(|(window, _)| is_page(window))
+}
+
+/// Close the list of an option that was chosen without a click, when it is still open: a page that
+/// draws its list itself does not close it then, and the next click would choose another option.
+/// False when it stays open.
+pub fn uia_close_list_of(runtime: &RuntimeState, option: &ElementNode) -> WinUseResult<bool> {
+    let field = || {
+        let option = ControlAt::behind(option);
+        let field = ask(LOOK_LIMIT, move |uia| unsafe {
+            // SAFETY: as above.
+            let Ok(option) = find_control(uia, option) else {
+                return Ok(None);
+            };
+            let field = open_field_around(uia, &option);
+            field
+                .map(|(field, _)| field.CurrentBoundingRectangle())
+                .transpose()
+        });
+        field.ok().flatten()
+    };
+    let (mut since, mut is_clicked) = (Instant::now(), false);
+    while let Some(at) = field() {
+        match is_clicked {
+            true if since.elapsed() >= TELLS_WITHIN => return Ok(false),
+            // When the page is closing it just now, the click would open it again.
+            false if since.elapsed() >= MOVES_WITHIN => {
+                let middle = ((at.left + at.right) / 2, (at.top + at.bottom) / 2);
+                post_click(runtime, option.hwnd, middle, 1)?;
+                (since, is_clicked) = (Instant::now(), true);
+            }
+            _ => std::thread::sleep(PAUSE),
+        }
+    }
+    Ok(true)
 }
 
 /// What came of looking for the list of an option.
@@ -77,7 +120,7 @@ pub fn uia_choose_option(option: ControlAt) -> WinUseResult<bool> {
         let Ok(option) = find_control(uia, option) else {
             return Ok(Found::Another);
         };
-        let Some(list) = open_list_around(uia, &option) else {
+        let Some((_, list)) = open_field_around(uia, &option) else {
             return Ok(Found::Another);
         };
         // One that is disabled does not say that it can be chosen.
@@ -113,11 +156,11 @@ unsafe fn is_open(list: &IUIAutomationExpandCollapsePattern) -> bool {
     list.CurrentExpandCollapseState() == Ok(ExpandCollapseState_Expanded)
 }
 
-/// The open drop-down list that an option is in.
-unsafe fn open_list_around(
+/// The field that an option is in, when its list is open.
+unsafe fn open_field_around(
     uia: &IUIAutomation,
     option: &IUIAutomationElement,
-) -> Option<IUIAutomationExpandCollapsePattern> {
+) -> Option<(IUIAutomationElement, IUIAutomationExpandCollapsePattern)> {
     /// An option can be in a group of its list.
     const HIGHEST: usize = 2;
     let walker = uia.ControlViewWalker().ok()?;
@@ -125,7 +168,7 @@ unsafe fn open_list_around(
     for _ in 0..HIGHEST {
         if at.CurrentControlType().ok()? == UIA_ComboBoxControlTypeId {
             let list = pattern(&at, UIA_ExpandCollapsePatternId)?;
-            return is_open(&list).then_some(list);
+            return is_open(&list).then_some((at, list));
         }
         at = walker.GetParentElement(&at).ok()?;
     }

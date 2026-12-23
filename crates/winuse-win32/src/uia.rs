@@ -43,7 +43,9 @@ pub use fields::{
 #[cfg(windows)]
 pub use open_list::{FieldList, ListEntry, ListLook, ListPassed};
 #[cfg(windows)]
-pub use options::{may_be_an_option, uia_choose_option, uia_options_out_of_sight, OUT_OF_SIGHT};
+pub use options::{
+    may_be_an_option, uia_choose_option, uia_close_list_of, uia_options_out_of_sight, OUT_OF_SIGHT,
+};
 #[cfg(windows)]
 pub use told_anew::{uia_told_anew, ToldAnew};
 
