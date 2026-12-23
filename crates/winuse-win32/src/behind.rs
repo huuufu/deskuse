@@ -9,6 +9,7 @@
 
 use std::time::{Duration, Instant};
 
+use parking_lot::Mutex;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
@@ -17,10 +18,10 @@ use windows::Win32::UI::HiDpi::{
     SetThreadDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyboardState, IsWindowEnabled, MapVirtualKeyW, SetKeyboardState, MAPVK_VK_TO_VSC,
-    VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_INSERT, VK_LCONTROL, VK_LEFT,
-    VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PACKET, VK_PRIOR, VK_RCONTROL, VK_RETURN,
-    VK_RIGHT, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_UP,
+    GetAsyncKeyState, GetKeyboardState, IsWindowEnabled, MapVirtualKeyW, SetKeyboardState,
+    MAPVK_VK_TO_VSC, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_INSERT,
+    VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PACKET, VK_PRIOR,
+    VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetClientRect, GetGUIThreadInfo, GetMenu, GetWindow, GetWindowLongW,
@@ -320,7 +321,7 @@ pub fn post_click(
     point: (i32, i32),
     clicks: u32,
 ) -> WinUseResult<bool> {
-    runtime.ensure_may_go_on()?;
+    until_no_key_is_held(runtime)?;
     let there = child_at(hwnd, point);
     if ignores_messages(there) || hears_no_click(there) || is_held_by_a_dialog(hwnd) {
         return Ok(false);
@@ -391,6 +392,7 @@ pub fn post_wheel(
         x: point.0,
         y: point.1,
     };
+    until_no_key_is_held(runtime)?;
     for _ in 0..notches.clamp(1, 20) {
         runtime.ensure_may_go_on()?;
         // SAFETY: as for a click. This message counts from the corner of the screen.
@@ -494,6 +496,30 @@ fn about_key(key: VIRTUAL_KEY, up: bool, with_alt: bool) -> LPARAM {
     LPARAM(bits as i32 as isize)
 }
 
+/// Wait until the person holds no key that changes what others mean. A program asks for the state of
+/// these keys when it gets to a message, and Windows tells it what is really held: with the Shift
+/// of a capital letter that somebody types in front, Delete would become Shift+Delete.
+fn until_no_key_is_held(runtime: &RuntimeState) -> WinUseResult<()> {
+    const KEYS: [VIRTUAL_KEY; 5] = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN];
+    const LONGEST: Duration = Duration::from_millis(400);
+    /// Somebody who plays or draws holds one for much longer. Then nothing waits for that again in
+    /// this time.
+    const AGAIN_AFTER: Duration = Duration::from_secs(3);
+    static IN_VAIN: Mutex<Option<Instant>> = Mutex::new(None);
+    // SAFETY: reads the state of a key.
+    let is_held = |key: &VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0;
+    let mut in_vain = IN_VAIN.lock();
+    if in_vain.is_none_or(|at| at.elapsed() > AGAIN_AFTER) {
+        let began = Instant::now();
+        while KEYS.iter().any(is_held) && began.elapsed() < LONGEST {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        *in_vain = (began.elapsed() >= LONGEST).then(Instant::now);
+    }
+    drop(in_vain);
+    runtime.ensure_may_go_on()
+}
+
 /// Lets this thread and the one of a window share the state of the keyboard, for as long as it
 /// exists. The keys of the person are not part of that: they go to the window in front.
 struct SharedKeys {
@@ -550,7 +576,7 @@ pub fn post_keys(
     keys: &[String],
     repeat: u32,
 ) -> WinUseResult<bool> {
-    runtime.ensure_may_go_on()?;
+    until_no_key_is_held(runtime)?;
     let mut held = Vec::new();
     let mut pressed = Vec::new();
     for key in keys {
@@ -595,8 +621,10 @@ pub fn post_keys(
         unsafe { PostMessageW(window(there), message, WPARAM(usize::from(key.0)), about) }.is_ok()
     };
     let mut taken = true;
-    for _ in 0..repeat.max(1) {
-        runtime.ensure_may_go_on()?;
+    for n in 0..repeat.max(1) {
+        if n > 0 {
+            until_no_key_is_held(runtime)?;
+        }
         for &key in &pressed {
             taken = taken && post(down, key, false);
         }
@@ -679,12 +707,15 @@ fn type_in_page(runtime: &RuntimeState, page: isize, text: &str) -> WinUseResult
     let text = text.replace("\r\n", "\n");
     let mut typed = 0;
     for (n, line) in text.split('\n').enumerate() {
-        if n > 0 && press(VK_RETURN, Some(b'\r')).is_none() {
-            return Err(stopped_taking_text(typed));
+        if n > 0 {
+            until_no_key_is_held(runtime)?;
+            if press(VK_RETURN, Some(b'\r')).is_none() {
+                return Err(stopped_taking_text(typed));
+            }
         }
         let units: Vec<u16> = line.encode_utf16().collect();
         for some in units.chunks(AT_ONCE) {
-            runtime.ensure_may_go_on()?;
+            until_no_key_is_held(runtime)?;
             // It answers after all of them.
             if !some.iter().all(write) || ask(page, WM_NULL, 0, 0).is_none() {
                 return Err(stopped_taking_text(typed));
@@ -736,7 +767,7 @@ fn post_characters(runtime: &RuntimeState, hwnd: isize, text: &str) -> WinUseRes
             if n > 0 {
                 is_window_answering(hwnd, ANSWER_LIMIT);
             }
-            runtime.ensure_may_go_on()?;
+            until_no_key_is_held(runtime)?;
         }
         if write(unit).is_err() {
             if n == 0 {

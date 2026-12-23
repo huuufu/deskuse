@@ -25,8 +25,9 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE,
-    MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT,
+    GetAsyncKeyState, GetKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
+    KEYBDINPUT, KEYEVENTF_KEYUP, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK,
+    MOUSEINPUT, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use winuse_common::{
@@ -36,7 +37,7 @@ use winuse_common::{
 use winuse_win32::overlay::{covered_rects, start_live_overlay, step_aside};
 use winuse_win32::{
     capture_screen_or_window, focus_window, get_foreground_window_info, get_window_info,
-    init_dpi_awareness, send_hotkey, send_mouse_click, send_mouse_drag, send_mouse_move,
+    init_dpi_awareness, post_keys, send_hotkey, send_mouse_click, send_mouse_drag, send_mouse_move,
     send_mouse_scroll, send_unicode_text, wait_for_change, wait_until_settled, watch_from_now,
     window_from_point, with_the_front, ClickStyle, DesktopGuardHandle, Patience, Settled,
 };
@@ -77,7 +78,7 @@ const ONCE: ClickStyle<'static> = ClickStyle {
 /// What the test window was told, in the order in which it was told.
 #[derive(Debug, Clone, PartialEq)]
 enum Got {
-    /// A mouse button with the keys that were down (`MK_CONTROL`, `MK_SHIFT`).
+    /// A mouse button or a key with the keys that were down (`MK_CONTROL`, `MK_SHIFT`).
     With(usize),
     Down(u32, i32, i32),
     Up(u32, i32, i32),
@@ -137,7 +138,13 @@ unsafe extern "system" fn window_proc(
             i32::from((lparam.0 >> 16) as i16),
         ),
         WM_CHAR => Got::Char(wparam.0 as u16),
-        WM_KEYDOWN => Got::Key(wparam.0 as u16, (lparam.0 as u32 >> 16) & 0xff),
+        WM_KEYDOWN => {
+            let is_shift = wparam.0 == usize::from(VK_SHIFT.0);
+            if !is_shift && GetKeyState(i32::from(VK_SHIFT.0)) < 0 {
+                GOT.lock().unwrap().push(Got::With(MK_SHIFT));
+            }
+            Got::Key(wparam.0 as u16, (lparam.0 as u32 >> 16) & 0xff)
+        }
         PAINT => {
             let screen = GetDC(hwnd);
             let brush = CreateSolidBrush(COLORREF(wparam.0 as u32));
@@ -527,6 +534,45 @@ fn text_and_keys_arrive_complete_and_with_scan_codes() {
     let mut keys = window.take();
     keys.retain(|g| matches!(g, Got::Key(..)));
     assert_eq!(keys, [Got::Key(0x10, 0x2a), Got::Key(0x27, 0x4d)]);
+}
+
+/// A program asks for the state of Shift when it gets to a key. A person who types a capital letter
+/// in front made Shift+Delete of the Delete that was meant for a window behind.
+#[test]
+#[ignore = "holds a key on the real desktop"]
+fn a_key_for_a_window_behind_comes_without_those_that_the_person_holds() {
+    let (_turn, runtime) = desktop();
+    let window = Window::open();
+    let shift = |goes_up: bool| {
+        let key = KEYBDINPUT {
+            wVk: VK_SHIFT,
+            dwFlags: if goes_up {
+                KEYEVENTF_KEYUP
+            } else {
+                Default::default()
+            },
+            ..Default::default()
+        };
+        let event = INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 { ki: key },
+        };
+        unsafe { SendInput(&[event], std::mem::size_of::<INPUT>() as i32) };
+    };
+    shift(false);
+    let person = std::thread::spawn(move || {
+        // Windows repeats a key that is held.
+        for _ in 0..5 {
+            pause(30);
+            shift(false);
+        }
+        shift(true);
+    });
+    let sent = post_keys(runtime, window.hwnd, &["delete".into()], 1);
+    person.join().unwrap();
+    assert!(sent.unwrap());
+    pause(60);
+    assert_eq!(window.take(), [Got::Key(0x2e, 0x53)]);
 }
 
 #[test]
