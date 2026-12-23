@@ -620,9 +620,12 @@ fn newest_file(path: &Path, since: SystemTime, any: bool) -> Option<(PathBuf, u6
     };
     let free = {
         use std::os::windows::fs::OpenOptionsExt;
+        // Nobody may be writing. Whoever has made the file can rename and delete it meanwhile.
         const SHARE_READ: u32 = 1;
+        const SHARE_DELETE: u32 = 4;
         let mut open = std::fs::OpenOptions::new();
-        about.is_dir() || open.read(true).share_mode(SHARE_READ).open(&file).is_ok()
+        let open = open.read(true).share_mode(SHARE_READ | SHARE_DELETE);
+        about.is_dir() || open.open(&file).is_ok()
     };
     Some((file, about.len(), free))
 }
