@@ -43,6 +43,8 @@ This list describes version 2.2.0. Each item links to the page with the details.
 
 **Finding a control by name.** `find` needs a name. A button that shows only an icon and tells UI Automation neither a name nor a tool tip cannot be named; the model has to use a number or a position. Names are compared as they are written on the screen, so the model has to use the language of the program. When several controls fit equally well, nothing is clicked and the model has to say which one. See [naming a control](../concepts/observation.md#naming-a-control-instead).
 
+**Dates and times.** `type` fills in a field for a date only when it is certain which of its numbers is the day. Years with two digits, times with dots between the numbers, weeks (`<input type="week">`) and fields that do not tell what they show are refused, and the field says what it said before. The model can then click a part of the field and use the arrow keys. See [`desktop_type`](../reference/tools.md#desktop_type).
+
 **Text that only pixels show.** `read` asks a program for its text in several ways. When only the pixels are left, it returns what is visible, not what is scrolled out of sight, and it can misread characters. See [reading text](../concepts/observation.md#reading-text-and-enlarging-details).
 
 **Waiting for the screen to come to rest.** A video or an animation in the program that is worked with never comes to rest. The server recognizes that and goes on after at most 0.9 seconds, so the picture may show a state in between; the answer then says `still_changing`. A program that shows its result later, without looking busy, can be missed too: the model should [wait](../concepts/observation.md#the-screenshot-after-each-action) for what it expects.
