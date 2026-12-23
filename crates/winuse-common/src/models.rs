@@ -148,6 +148,44 @@ pub struct ControlState {
     pub open: Option<bool>,
 }
 
+/// What stands in one of the other columns of a row.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RowCell {
+    /// The head of the column, empty when it has none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub head: String,
+    pub text: String,
+}
+
+impl RowCell {
+    /// The cell as an answer shows it, with a text that is no longer than `most`.
+    fn shown(&self, most: usize) -> String {
+        let text = shortened(&self.text, most);
+        match self.head.as_str() {
+            "" => text,
+            head => format!("{head}: {text}"),
+        }
+    }
+}
+
+/// Longest text in a control that an answer shows.
+const SHOWN_MAX: usize = 200;
+/// The same for all columns of a row together.
+const ROW_SHOWN_MAX: usize = 600;
+/// Longest text on a control that is a part of what it is called.
+const WORD_SHOWN_MAX: usize = 80;
+/// So much of a long text is looked through for what a call names.
+const KEPT_MAX: usize = 4_000;
+
+/// The beginning of a long text, with a sign that it goes on.
+fn shortened(text: &str, most: usize) -> String {
+    match text.char_indices().nth(most) {
+        Some((end, _)) => format!("{}\u{2026}", &text[..end]),
+        None => text.to_string(),
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ElementNode {
     pub element_id: u32,
@@ -155,7 +193,11 @@ pub struct ElementNode {
     pub control_type: String,
     pub automation_id: String,
     pub class_name: String,
+    /// The text in it. An answer shows the beginning of a long one, see `shown_value`.
     pub value: Option<String>,
+    /// The other columns of a row in a list. Each of them is looked for on its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cells: Vec<RowCell>,
     pub rect: Rect,
     /// Bounding rect mapped into the resized screenshot coordinate space.
     pub image_rect: Rect,
@@ -195,8 +237,50 @@ impl ElementNode {
         if self.words.is_empty() || (!name.is_empty() && self.words.iter().any(says_a_word)) {
             Cow::Borrowed(&self.name)
         } else {
-            Cow::Owned(self.words.join(", "))
+            let words = self
+                .words
+                .iter()
+                .map(|word| shortened(word, WORD_SHOWN_MAX));
+            Cow::Owned(words.collect::<Vec<_>>().join(", "))
         }
+    }
+
+    /// Take out of everything that it says what must not be seen. That has to be done with whole
+    /// texts: of a number that has been cut in the middle nobody can tell that it is secret.
+    pub fn redact(&mut self, redact: impl Fn(&str) -> String) {
+        self.name = redact(&self.name);
+        for word in &mut self.words {
+            *word = redact(word);
+        }
+        if self.is_password {
+            self.value = None;
+            self.words.clear();
+        }
+        if let Some(value) = &mut self.value {
+            *value = redact(value).chars().take(KEPT_MAX).collect();
+        }
+        for cell in &mut self.cells {
+            // Its head can be what says that it is secret.
+            let whole = redact(&cell.shown(usize::MAX));
+            cell.text = match whole.strip_prefix(&cell.head) {
+                Some(text) if !cell.head.is_empty() => text.trim_start_matches(": ").to_string(),
+                _ => whole,
+            };
+        }
+    }
+
+    /// What is in it, as an answer shows it: its text, or the columns of a row with their heads.
+    pub fn shown_value(&self) -> Option<String> {
+        if self.is_password {
+            return None;
+        }
+        if self.cells.is_empty() {
+            let value = self.value.as_deref().filter(|value| !value.is_empty());
+            return value.map(|value| shortened(value, SHOWN_MAX));
+        }
+        let cells = self.cells.iter().map(|cell| cell.shown(SHOWN_MAX));
+        let cells = cells.collect::<Vec<_>>().join(", ");
+        Some(shortened(&cells, ROW_SHOWN_MAX))
     }
 
     /// The state of a control in an answer. What says nothing new is left out: that something is
@@ -238,8 +322,7 @@ impl ElementNode {
         } else if !self.automation_id.is_empty() {
             map.insert("aid".into(), Value::from(self.automation_id.as_str()));
         }
-        let value = self.value.as_deref().unwrap_or("");
-        if !value.is_empty() && value != label && !self.is_password {
+        if let Some(value) = self.shown_value().filter(|value| *value != label) {
             map.insert("value".into(), Value::from(value));
         }
         for (key, value) in self.state_json() {
@@ -727,6 +810,77 @@ mod tests {
             told("ComboBox", None, false, Some(true)),
             r#"{"open":true}"#
         );
+    }
+
+    /// Of a card number that was cut in the middle, the first nine digits were shown.
+    #[test]
+    fn what_is_secret_is_taken_out_before_a_text_is_cut() {
+        const CARD: &str = "4111 1111 1111 1111";
+        let redact = |text: &str| {
+            text.replace(CARD, "[CARD]")
+                .replace("Code: 77", "Code: [X]")
+        };
+        let notes = |before: usize| format!("{} {CARD} end", "n".repeat(before));
+        let cell = |head: &str, text: &str| RowCell {
+            head: head.into(),
+            text: text.into(),
+        };
+        for before in [0, 70, 75, 188, 195, 250] {
+            let mut el = ElementNode {
+                words: vec![notes(before)],
+                value: Some(notes(before)),
+                ..Default::default()
+            };
+            el.redact(redact);
+            let shown = el.to_compact_json().to_string();
+            assert!(!shown.contains("4111"), "{before}: {shown}");
+            assert!(
+                shown.contains('\u{2026}') || before < 70,
+                "{before}: {shown}"
+            );
+            let mut row = ElementNode {
+                cells: vec![cell("Note", &notes(before)), cell("Code", "77")],
+                ..Default::default()
+            };
+            row.redact(redact);
+            assert_eq!(row.cells[1].text, "[X]", "its head says what it is");
+            assert!(!row.shown_value().unwrap().contains("4111"), "{before}");
+        }
+    }
+
+    #[test]
+    fn of_a_long_text_the_beginning_is_shown() {
+        let value = |text: &str| {
+            let el = ElementNode {
+                value: Some(text.into()),
+                ..Default::default()
+            };
+            el.shown_value()
+        };
+        assert_eq!(value(""), None);
+        assert_eq!(value("short").as_deref(), Some("short"));
+        let long = "\u{6587}".repeat(SHOWN_MAX);
+        assert_eq!(value(&long), Some(long.clone()));
+        assert_eq!(
+            value(&format!("{long}more")),
+            Some(format!("{long}\u{2026}"))
+        );
+        // Sixteen columns are told; only one that is long itself is cut.
+        let cells = |texts: &[&str]| {
+            let cell = |text: &&str| RowCell {
+                head: "Column".into(),
+                text: (*text).into(),
+            };
+            let el = ElementNode {
+                cells: texts.iter().map(cell).collect(),
+                ..Default::default()
+            };
+            el.shown_value().unwrap()
+        };
+        assert!(cells(&["12345"; 16]).ends_with("12345"));
+        let shown = cells(&[&"a".repeat(300), "b"]);
+        assert!(shown.ends_with("a\u{2026}, Column: b"), "{shown}");
+        assert_eq!(cells(&["12345"; 100]).chars().count(), ROW_SHOWN_MAX + 1);
     }
 
     /// Every row of a list was called "Plain", which is the class of what it stands for.

@@ -482,14 +482,23 @@ fn likeness_of_name(wanted: &str, exact: bool, el: &ElementNode) -> Option<u8> {
     if !el.automation_id.is_empty() && el.automation_id.to_lowercase() == wanted {
         return Some(1);
     }
+    let cells = el.cells.iter();
+    let cell = cells.filter_map(|cell| likeness_of_text(wanted, &cell.text));
+    let cell = cell.min();
+    if cell == Some(0) {
+        return Some(1);
+    }
     if exact || wanted.is_empty() {
         return None;
     }
     if name.is_some() {
         return name;
     }
-    let value = plain(el.value.as_deref().unwrap_or(""));
-    value.contains(wanted).then_some(5)
+    // What an answer shows of a row, "Size: 10 KB", can be looked for as well.
+    let shown = |with_heads: bool| with_heads.then(|| el.shown_value()).flatten();
+    let value = shown(!el.cells.is_empty() && wanted.contains(": "));
+    let value = plain(value.as_deref().or(el.value.as_deref()).unwrap_or(""));
+    (cell.is_some() || value.contains(wanted)).then_some(5)
 }
 
 /// How far two controls are apart. The row counts more than the column: "Delete" in the row
@@ -669,17 +678,9 @@ pub(super) fn shown_names(
     mut controls: Vec<ElementNode>,
 ) -> Vec<ElementNode> {
     for el in &mut controls {
-        el.name = policy.redact_text(&el.name);
-        if el.is_password {
-            el.words.clear();
-        }
-        for word in &mut el.words {
-            *word = policy.redact_text(word);
-        }
         // A password field can be found like any other control, so that an action on it is
         // refused by the policy. What is in it is never known here.
-        let value = el.value.take().filter(|_| !el.is_password);
-        el.value = value.map(|v| policy.redact_text(&v));
+        el.redact(|text| policy.redact_text(text));
     }
     controls
 }
@@ -1203,7 +1204,7 @@ impl ToolRegistry {
                     Some(place) => out["bbox"] = json!(place),
                     None => elsewhere = true,
                 }
-                if let Some(value) = el.value.as_deref().filter(|v| !v.is_empty()) {
+                if let Some(value) = el.shown_value() {
                     out["value"] = json!(value);
                 }
                 for (key, value) in el.state_json() {
@@ -1270,6 +1271,7 @@ impl ToolRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use winuse_common::RowCell;
 
     fn control(name: &str, kind: &str, x: i32) -> ElementNode {
         placed(name, kind, Rect::new(x, 10, x + 60, 34))
@@ -1573,6 +1575,39 @@ mod tests {
         field.value = Some("invoice 2026".into());
         assert_eq!(found(json!({"find": "txtquery"}), &[field.clone()]), [5]);
         assert_eq!(found(json!({"find": "invoice"}), &[field]), [5]);
+    }
+
+    /// All columns of a row were one text, and that ended after 200 letters. An exact name found
+    /// none of them, and what stood in the last ones was said to be gone.
+    #[test]
+    fn each_column_of_a_row_is_looked_for_on_its_own() {
+        let row = |name: &str, x: i32, cells: &[(&str, &str)]| {
+            let cell = |&(head, text): &(&str, &str)| RowCell {
+                head: head.into(),
+                text: text.into(),
+            };
+            let mut row = control(name, "ListItem", x);
+            row.cells = cells.iter().map(cell).collect();
+            row
+        };
+        let path = format!("{}final\\invoice-4711.pdf", "folder\\".repeat(60));
+        let all = [
+            row("Order 12", 0, &[("Pieces", "7"), ("File", &path)]),
+            row("Order 7", 100, &[("Pieces", "12"), ("Note", "Pieces")]),
+        ];
+        let look = |text: &str, exact: bool| found(json!({"find": text, "exact": exact}), &all);
+        assert_eq!(look("12", true), [100]);
+        assert_eq!(
+            look("Pieces", true),
+            [100],
+            "and not every row that has the column"
+        );
+        assert_eq!(look("pieces: 7", false), [0]);
+        assert_eq!(look("invoice-4711", false), [0]);
+        assert_eq!(look("Order 7", true), [100]);
+        assert_eq!(look("folder", true), NOTHING);
+        // The name of a row goes before a column of another one.
+        assert_eq!(look("order 12", false), [0]);
     }
 
     /// The link in an entry of a side bar was missed: the entry was clicked in its middle, beside

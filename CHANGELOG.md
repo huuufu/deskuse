@@ -385,13 +385,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A window with a long list, tree or table is seen as quickly as any other, with
   20,000 rows as well. UI Automation goes through every row, and until it was
   through, the program did not answer the person, and its buttons were "not
-  there". Now only the rows that can be seen are asked about. A row that is out
-  of sight is found by its name among all of them, and the list scrolls to it.
+  there". Now only the rows that can be seen are asked about, as details, icons
+  or in groups. A row that is out of sight is found by its name among all of
+  them, and the list scrolls to it.
+- A click on a row of a list with columns, or on a tile, hits its name. The
+  middle of it was clicked, and nothing was chosen when the name was shorter.
 - Of a text field with more than 200 characters `observe` tells the beginning. It
   looked like an empty one.
 - While the picker of a date or a colour is open in a browser, every control is
   listed once, and what stands behind the field is listed as well.
-- The first look at a page with thousands of rows has the page in it.
+- The first looks at a page with thousands of rows wait for the page. They had
+  only the buttons of the browser.
 - A command that had ended was looked after until DeskUse itself ended when its
   console took a moment longer: the handle was kept, and an emergency stop
   counted it as one more command that it had stopped.

@@ -10,6 +10,8 @@ mod circle;
 #[cfg(windows)]
 mod collect;
 #[cfg(windows)]
+mod columns;
+#[cfg(windows)]
 mod cut_off;
 #[cfg(windows)]
 mod fields;
@@ -347,7 +349,7 @@ enum UiaCommand {
         state: &'static Mutex<PasswordQueryState>,
         hwnd: isize,
         capture_rect: Rect,
-        reply: mpsc::Sender<Option<Vec<Rect>>>,
+        reply: mpsc::Sender<Option<PasswordFields>>,
     },
     FocusedElement {
         cancel: Arc<AtomicBool>,
@@ -449,12 +451,21 @@ fn password_worker() -> &'static PersistentUiaWorker {
     UIA_PASSWORD_WORKER.get_or_init(|| PersistentUiaWorker::spawn("winuse-uia-password"))
 }
 
+/// The password fields of a window.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PasswordFields {
+    /// Screen rectangles of those that intersect the capture.
+    pub rects: Vec<Rect>,
+    /// Everything was looked at. When it is false, a part of the window has not told of all that
+    /// is in it, and there may be more.
+    pub complete: bool,
+}
+
 /// Answer of one finished password-field query.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PasswordFieldAnswer {
     pub hwnd: isize,
-    /// Screen rectangles of the password fields that intersected the capture.
-    pub rects: Vec<Rect>,
+    pub fields: PasswordFields,
     pub finished_at: Instant,
     /// How long UI Automation needed to answer.
     pub took: Duration,
@@ -953,8 +964,8 @@ pub struct PasswordQuery {
 }
 
 enum PasswordReply {
-    Coming(mpsc::Receiver<Option<Vec<Rect>>>),
-    Known(Result<Vec<Rect>, String>),
+    Coming(mpsc::Receiver<Option<PasswordFields>>),
+    Known(Result<PasswordFields, String>),
 }
 
 impl PasswordQuery {
@@ -963,14 +974,14 @@ impl PasswordQuery {
     /// still running, or UI Automation failed. Callers must not read that as "no password
     /// fields". A query that is not finished when its caller stops waiting runs on; its
     /// answer is kept and returned by [`uia_last_password_field_answer`].
-    pub fn wait(self, timeout_ms: u64) -> Result<Vec<Rect>, String> {
+    pub fn wait(self, timeout_ms: u64) -> Result<PasswordFields, String> {
         let reply = match self.reply {
             PasswordReply::Coming(reply) => reply,
             PasswordReply::Known(answer) => return answer,
         };
         let limit = Duration::from_millis(timeout_ms);
         match reply.recv_timeout(limit.saturating_sub(self.asked.elapsed())) {
-            Ok(Some(rects)) => Ok(rects),
+            Ok(Some(fields)) => Ok(fields),
             Ok(None) => Err("UIA password-field query failed".to_string()),
             Err(_) => Err(format!(
                 "UIA password-field query has not finished after {timeout_ms}ms"
@@ -995,7 +1006,7 @@ pub fn uia_password_field_rects(
     hwnd: isize,
     capture_rect: Rect,
     timeout_ms: u64,
-) -> Result<Vec<Rect>, String> {
+) -> Result<PasswordFields, String> {
     uia_ask_password_fields(hwnd, capture_rect).wait(timeout_ms)
 }
 
@@ -1017,7 +1028,10 @@ fn ask_password_fields_on(
         reply: PasswordReply::Known(answer),
     };
     if hwnd == 0 {
-        return known(Ok(Vec::new()));
+        return known(Ok(PasswordFields {
+            complete: true,
+            ..PasswordFields::default()
+        }));
     }
     let id = {
         let mut state = state.lock();
@@ -1099,7 +1113,7 @@ impl IsolatedPasswordQuery {
         hwnd: isize,
         capture_rect: Rect,
         timeout_ms: u64,
-    ) -> Result<Vec<Rect>, String> {
+    ) -> Result<PasswordFields, String> {
         ask_password_fields_on(&self.worker, self.state, hwnd, capture_rect).wait(timeout_ms)
     }
 }
@@ -1333,17 +1347,17 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                 } => {
                     let started = Instant::now();
                     limit(PASSWORD_QUERY_STUCK_AFTER);
-                    let rects = questions.as_ref().and_then(|questions| {
-                        password_rects_impl(uia, questions, hwnd, capture_rect)
+                    let fields = questions.as_ref().and_then(|questions| {
+                        password_fields_impl(uia, questions, hwnd, capture_rect)
                     });
-                    let answer = rects.clone().map(|rects| PasswordFieldAnswer {
+                    let answer = fields.clone().map(|fields| PasswordFieldAnswer {
                         hwnd,
-                        rects,
+                        fields,
                         finished_at: Instant::now(),
                         took: started.elapsed(),
                     });
                     finish_password_query(state, id, answer);
-                    let _ = reply.send(rects);
+                    let _ = reply.send(fields);
                 }
                 UiaCommand::FocusedElement { cancel, reply } => {
                     if cancel.load(Ordering::Acquire) {
@@ -2441,7 +2455,7 @@ unsafe fn texts_in(
         let is_password = control.CachedIsPassword().map_or(true, |b| b.as_bool());
         let value = match is_password {
             true => None,
-            false => collect::value_of(&control),
+            false => collect::value_in(&control),
         };
         let kind = control.CachedControlType()?;
         let part = TextPart {
@@ -2574,28 +2588,35 @@ const MAX_PASSWORD_RECTS: usize = 64;
 /// `None` when UI Automation could not answer (the window is gone, the provider failed):
 /// that is "unknown", never "no password fields". The search itself cannot be interrupted.
 #[cfg(windows)]
-unsafe fn password_rects_impl(
+unsafe fn password_fields_impl(
     uia: &IUIAutomation,
     questions: &collect::Questions,
     hwnd: isize,
     capture_rect: Rect,
-) -> Option<Vec<Rect>> {
+) -> Option<PasswordFields> {
     let condition = uia
         .CreatePropertyCondition(UIA_IsPasswordPropertyId, &VARIANT::from(true))
         .ok()?;
     // Without the rows of long lists: going through them would hold up the program, and there
     // are no fields in them. One that is open for editing is a window of its own.
-    let found = match password_fields_around_a_picker(uia, questions, hwnd) {
-        Some(fields) => fields,
-        None => parts::find_all(uia, hwnd, &condition, &questions.details).ok()?,
+    let told = match password_fields_around_a_picker(uia, questions, hwnd) {
+        Some(controls) => parts::Told {
+            controls,
+            ..parts::Told::default()
+        },
+        None => parts::ask_all(uia, hwnd, &condition, &questions.details).ok()?,
     };
-    let rects = found.iter().take(MAX_PASSWORD_RECTS).filter_map(|el| {
+    let found = told.controls.iter().take(MAX_PASSWORD_RECTS);
+    let rects = found.filter_map(|el| {
         let hidden = el.CachedIsOffscreen().is_ok_and(|off| off.as_bool());
         let at = el.CachedBoundingRectangle().ok()?;
         let rect = Rect::new(at.left, at.top, at.right, at.bottom);
         (!hidden && rect.is_valid() && rect.intersects(&capture_rect)).then_some(rect)
     });
-    Some(rects.collect())
+    Some(PasswordFields {
+        rects: rects.collect(),
+        complete: told.slow.is_empty() && !told.has_silent,
+    })
 }
 
 /// The password fields of a browser with an open picker: the usual question does not find those
@@ -2898,7 +2919,10 @@ mod tests {
         // it, and a later failure does not replace it.
         let answer = PasswordFieldAnswer {
             hwnd: no_window,
-            rects: vec![Rect::new(10, 10, 60, 30)],
+            fields: PasswordFields {
+                rects: vec![Rect::new(10, 10, 60, 30)],
+                complete: true,
+            },
             finished_at: Instant::now(),
             took: Duration::from_millis(520),
         };

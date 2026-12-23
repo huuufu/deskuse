@@ -50,8 +50,11 @@ pub(super) const BROWSER_NEEDS: Duration = Duration::from_millis(90);
 const PAGE_MAY_COME: Duration = Duration::from_secs(10);
 /// UI Automation takes no shorter limit than this.
 const SHORTEST_MS: u32 = 50;
-/// Longest text of a control that is passed on.
-const VALUE_MAX_CHARS: usize = 200;
+/// Longest text of a control that is passed on. An answer shows much less, but secrets have to be
+/// found in it before it is cut, and they can be long: a private key has three thousand letters.
+const TEXT_MAX: usize = 8_000;
+/// The address of a link is only told when it is short enough to be of use.
+const ADDRESS_MAX: usize = 200;
 /// Controls smaller than this cannot be hit.
 pub(super) const SMALLEST: i32 = 6;
 
@@ -77,7 +80,7 @@ const INTERACTIVE: [(UIA_CONTROLTYPE_ID, &str); 17] = [
 ];
 
 /// The head of a column. Some programs use the kind that is meant for all of them together.
-const HEAD: &str = "Header";
+pub(super) const HEAD: &str = "Header";
 /// The class that a head in a table of Windows Forms gets here. It has none of its own.
 const HEAD_OF_A_TABLE: &str = "DataGridView";
 /// The class that a field of a page gets here which UI Automation calls a group: an editor whose
@@ -579,7 +582,8 @@ impl Found {
             // The row of a list tells its other columns as well. A control with neither a name
             // nor a value is just a place.
             if !is_of_the_frame(&node) {
-                self.told += usize::from(said) + usize::from(node.value.is_some());
+                let has_value = usize::from(node.value.is_some());
+                self.told += usize::from(said) + has_value + node.cells.len();
             }
             let menu = self.silent.iter().find(|(_, menu)| {
                 is_entry && menu.contains(x, y) && r.width() * 4 >= menu.width() * 3
@@ -622,9 +626,8 @@ unsafe fn label_of(hwnd: isize) -> isize {
     before.map_or(0, |before| before.0 as isize)
 }
 
-/// Most words that stand for a control, and the longest one of them.
+/// Most words that stand for a control.
 const WORDS_MAX: usize = 8;
-const WORD_MAX_CHARS: usize = 80;
 
 /// Give what is told of a window from `from` on the names that a person reads. The parts of a
 /// control come right after it.
@@ -667,8 +670,7 @@ fn name_by_words(elements: &mut Vec<ElementNode>, from: usize) {
             _ => false,
         };
         if holds_words && !words.is_empty() {
-            let short = |word: &String| word.chars().take(WORD_MAX_CHARS).collect();
-            el.words = words.iter().take(WORDS_MAX).map(short).collect();
+            el.words = words.iter().take(WORDS_MAX).cloned().collect();
         }
         let label = bare(&el.label());
         let is_named_by_words = label != bare(&el.name);
@@ -696,9 +698,11 @@ fn leave_out_heads_of_rows(elements: &mut Vec<ElementNode>, from: usize) {
         let (head, next) = (&elements[n], elements.get(n + 1));
         is_head(head)
             && next.is_some_and(|next| {
-                !is_head(next)
-                    && (next.rect.top - head.rect.top).abs() <= SAME
-                    && (next.rect.left - head.rect.right).abs() <= SAME
+                let (head, cell) = (head.rect, next.rect);
+                // The first cell is on the left when the program is written from the right.
+                let is_beside = (cell.left - head.right).abs() <= SAME
+                    || (cell.right - head.left).abs() <= SAME;
+                !is_head(next) && (cell.top - head.top).abs() <= SAME && is_beside
             })
     };
     let heads: Vec<usize> = (from..elements.len()).filter(|&n| heads_a_row(n)).collect();
@@ -845,6 +849,7 @@ impl<'a> Look<'a> {
                     None => false,
                 },
                 Part::List(list) => self.ask_list(list, found),
+                Part::Silent => false,
                 Part::Slow(control) => {
                     !self.questions.busy.get() && {
                         let Self { req, hwnd, .. } = *self;
@@ -894,7 +899,7 @@ impl<'a> Look<'a> {
         Some(ElementNode {
             control_type: DATE.to_string(),
             is_interactive: true,
-            value: value.and_then(|v| cut(&v.to_string())),
+            value: value.and_then(|v| kept(&v.to_string())),
             ..node
         })
     }
@@ -905,7 +910,11 @@ impl<'a> Look<'a> {
             return true;
         }
         let left = self.deadline.saturating_duration_since(Instant::now());
-        match list.rows_on_screen(left.min(LIST_LIMIT)) {
+        let text = match &self.req.only {
+            Some(Only::Named(text) | Only::Around(text)) => Some(text.as_str()),
+            _ => None,
+        };
+        match list.rows_on_screen(text, self.req.max_elements, left.min(LIST_LIMIT)) {
             Rows::These { rows, all } => {
                 found.add_all(rows, self.req.capture_rect);
                 all
@@ -979,7 +988,9 @@ impl<'a> Look<'a> {
         loop {
             let left = self.deadline.saturating_duration_since(Instant::now());
             let most = match is_whole_window {
-                true => bulk_limit(window),
+                // A page cannot be taken apart, so nothing better can be done with the time.
+                true if is_page(window) => left,
+                true => BULK_LIMIT,
                 false => PART_LIMIT,
             };
             self.questions.limit_until(self.deadline, most);
@@ -1118,17 +1129,17 @@ pub(super) unsafe fn reveal(
     Ok(Revealed::Nothing)
 }
 
-/// What is in a control, as an answer shows it: the beginning of a long text.
-pub(super) fn cut(value: &str) -> Option<String> {
-    if value.is_empty() {
-        return None;
-    }
-    let mut left = value.chars();
-    let mut shown: String = left.by_ref().take(VALUE_MAX_CHARS).collect();
-    if left.next().is_some() {
-        shown.push('\u{2026}');
-    }
-    Some(shown)
+/// A text as it is passed on, `None` when there is none.
+fn kept(text: &str) -> Option<String> {
+    (!text.is_empty()).then(|| text.chars().take(TEXT_MAX).collect())
+}
+
+/// What is in a control of this type. Of a page with a hundred links that count their visitors,
+/// the addresses would be most of an answer, and cut they are of no use.
+fn value_of(kind: i32, value: &str) -> Option<String> {
+    let is_link = kind == UIA_HyperlinkControlTypeId.0;
+    let is_too_long = is_link && value.chars().nth(ADDRESS_MAX).is_some();
+    kept(value).filter(|_| !is_too_long)
 }
 
 /// What a control of this type and id tells of its state.
@@ -1187,9 +1198,7 @@ fn repeats_the_state(value: &str, state: ControlState) -> bool {
 fn tool_tip(tips: impl Iterator<Item = BSTR>) -> Vec<String> {
     let mut tips = tips.map(|tip| tip.to_string().trim().to_string());
     let tip = tips.find(|tip| !tip.is_empty());
-    tip.map(|tip| tip.chars().take(VALUE_MAX_CHARS).collect())
-        .into_iter()
-        .collect()
+    tip.and_then(|tip| kept(&tip)).into_iter().collect()
 }
 
 /// A control as an answer describes it. Nothing is asked again. `None` when the answer lacks
@@ -1241,7 +1250,7 @@ pub(super) unsafe fn describe(
         .map(str::to_string)
         .collect();
     let value = (is_interactive && !is_password)
-        .then(|| value_of(el))
+        .then(|| value_in(el))
         .flatten();
     let name = text(el.CachedName());
     let property = |id| {
@@ -1282,14 +1291,16 @@ pub(super) unsafe fn describe(
         hwnd: window_of(native_hwnd, window, rect),
         native_hwnd,
         told_by: 0,
+        cells: Vec::new(),
         runtime_id: Vec::new(),
     })
 }
 
-/// What a control says as its value, as an answer shows it.
-pub(super) unsafe fn value_of(el: &IUIAutomationElement) -> Option<String> {
+/// What is in a control, as far as it is passed on.
+pub(super) unsafe fn value_in(el: &IUIAutomationElement) -> Option<String> {
     let value = el.GetCachedPropertyValue(UIA_ValueValuePropertyId).ok()?;
-    cut(&BSTR::try_from(&value).ok()?.to_string())
+    let kind = el.CachedControlType().ok()?.0;
+    value_of(kind, &BSTR::try_from(&value).ok()?.to_string())
 }
 
 /// The top-level window a control belongs to: by its own handle, by what the caller knows, or
@@ -1408,7 +1419,7 @@ pub(super) unsafe fn describe_live(
         .then(|| el.GetCurrentPropertyValue(UIA_ValueValuePropertyId).ok())
         .flatten()
         .and_then(|v| BSTR::try_from(&v).ok())
-        .and_then(|v| cut(&v.to_string()));
+        .and_then(|v| value_of(kind, &v.to_string()));
     let id = text(el.CurrentAutomationId());
     let can_have_one = patterns.iter().any(|p| p == "Toggle" || p == "Select")
         || kind == UIA_TreeItemControlTypeId.0;
@@ -1444,19 +1455,32 @@ pub(super) unsafe fn describe_live(
         hwnd: window_of(native_hwnd, window, rect),
         native_hwnd,
         told_by: 0,
+        cells: Vec::new(),
         runtime_id: Vec::new(),
     })
 }
 
 /// At most `most` controls, numbered from 1 in the order in which they were found. When
-/// there are more, what can be used goes before plain text.
+/// there are more, what can be used goes before plain text. The rows of lists and everything
+/// else that can be used have half of the places each, and what the other one does not need: a
+/// list of a thousand pictures must not hide the buttons behind it.
 fn choose(all: Vec<ElementNode>, most: usize) -> Vec<ElementNode> {
-    let usable = all.iter().filter(|e| e.is_interactive).count();
-    let (mut usable_left, mut text_left) = (most.min(usable), most.saturating_sub(usable));
+    let is_row = |e: &ElementNode| {
+        let kind = e.control_type.as_str();
+        matches!(kind, "ListItem" | "TreeItem" | "DataItem")
+    };
+    let count = |is: &dyn Fn(&ElementNode) -> bool| all.iter().filter(|&e| is(e)).count();
+    let rows = count(&is_row);
+    let others = count(&|e| e.is_interactive && !is_row(e));
+    let mut rows_left = rows.min((most / 2).max(most.saturating_sub(others)));
+    let mut others_left = others.min(most - rows_left);
+    let mut text_left = most - rows_left - others_left;
     let mut chosen: Vec<ElementNode> = Vec::with_capacity(all.len().min(most));
     for mut node in all {
-        let left = if node.is_interactive {
-            &mut usable_left
+        let left = if is_row(&node) {
+            &mut rows_left
+        } else if node.is_interactive {
+            &mut others_left
         } else {
             &mut text_left
         };
@@ -1642,11 +1666,14 @@ mod tests {
             // One with its head at the same height as the first row of the table next to it.
             head("Size", 0, 150),
             cell("Oil", 90, 151),
+            // A row that is written from the right to the left.
+            head("3", 150, 190),
+            cell("Zinc", 100, 191),
         ];
         leave_out_heads_of_rows(&mut table, 0);
         let names: Vec<&str> = table.iter().map(|el| el.name.as_str()).collect();
         let told = [
-            "Name", "Sum", "Bolts", "12", "Nails", "Name", "Price", "Glue", "Size", "Oil",
+            "Name", "Sum", "Bolts", "12", "Nails", "Name", "Price", "Glue", "Size", "Oil", "Zinc",
         ];
         assert_eq!(names, told);
     }
@@ -1676,14 +1703,22 @@ mod tests {
         assert_eq!(labels(&found.elements), told);
     }
 
-    /// It was left out, as if there was nothing in the field.
     #[test]
-    fn of_a_long_text_the_beginning_is_told() {
-        assert_eq!(cut(""), None);
-        assert_eq!(cut("short").as_deref(), Some("short"));
-        let long = "\u{6587}".repeat(VALUE_MAX_CHARS);
-        assert_eq!(cut(&long), Some(long.clone()));
-        assert_eq!(cut(&format!("{long}more")), Some(format!("{long}\u{2026}")));
+    fn only_of_a_link_a_long_text_is_left_out() {
+        let (field, link) = (UIA_EditControlTypeId.0, UIA_HyperlinkControlTypeId.0);
+        let long = "\u{6587}".repeat(ADDRESS_MAX);
+        for kind in [field, link] {
+            assert_eq!(value_of(kind, ""), None);
+            assert_eq!(value_of(kind, &long), Some(long.clone()));
+        }
+        let longer = format!("{long}more");
+        assert_eq!(value_of(field, &longer), Some(longer.clone()));
+        assert_eq!(value_of(link, &longer), None);
+        let much = "a".repeat(TEXT_MAX * 2);
+        assert_eq!(
+            value_of(field, &much).map(|text| text.len()),
+            Some(TEXT_MAX)
+        );
     }
 
     #[test]
@@ -1831,6 +1866,23 @@ mod tests {
         // Numbered in their order, from 1.
         let ids: Vec<u32> = some.iter().map(|e| e.element_id).collect();
         assert_eq!(ids, (1..=13).collect::<Vec<u32>>());
+    }
+
+    #[test]
+    fn many_rows_do_not_hide_the_buttons_behind_them() {
+        let place = Rect::new(0, 0, 50, 20);
+        let kinds = |rows: usize, buttons: usize| {
+            let rows = (0..rows).map(|_| node("a", "ListItem", place));
+            let buttons = (0..buttons).map(|_| node("b", "Button", place));
+            let texts = (0..5).map(|_| node("c", "Text", place));
+            let chosen = choose(rows.chain(buttons).chain(texts).collect(), 20);
+            let count = |kind: &str| chosen.iter().filter(|e| e.control_type == kind).count();
+            [count("ListItem"), count("Button"), count("Text")]
+        };
+        assert_eq!(kinds(100, 3), [17, 3, 0]);
+        assert_eq!(kinds(4, 100), [4, 16, 0]);
+        assert_eq!(kinds(100, 100), [10, 10, 0]);
+        assert_eq!(kinds(8, 8), [8, 8, 4]);
     }
 
     #[test]

@@ -65,13 +65,13 @@ An explicit `observe` of a sensitive or protected window (by `hwnd`) is refused 
 UI Automation is the Windows accessibility interface that describes buttons, fields and menus. One background thread keeps a UI Automation client ready and does the reading.
 
 - **Which window.** The given window, or, when none is given, the **foreground window**, together with the menus, lists and dialogs that float above it. The rest of the desktop, the taskbar and windows behind the foreground one are not read.
-- **How.** The program is asked one question: all controls that are on the screen and can be used. The answer arrives in one piece. When a window does not answer within 1.2 seconds, the windows inside of it are asked one after the other, and the one that takes so long comes last, briefly, for the next minute or longer. A window with nothing inside is walked control by control instead, depth-first through the Control View.
-- **Lists, trees and tables** of Windows and Windows Forms can have many thousand rows, and UI Automation would go through all of them while the program does nothing else. So only the rows that can be seen are asked about, one by one. A row of a list with columns is one element: `name` is what stands in the first column, `value` the others, for example `Size: 10 KB, Kind: Text`.
+- **How.** The program is asked one question: all controls that are on the screen and can be used. The answer arrives in one piece. When a window does not answer within 1.2 seconds, the windows inside of it are asked one after the other, and the one that takes so long comes last, briefly, for the next minute or longer. One whose thread hangs is left out. A window with nothing inside is walked control by control instead, depth-first through the Control View.
+- **Lists, trees and tables** of Windows and Windows Forms can have many thousand rows, and UI Automation would go through all of them while the program does nothing else. So only the rows that can be seen are asked about, one by one. A row of a list with columns is one element: `name` is what stands in the first column, `value` the others, for example `Size: 10 KB, Kind: Text`. In most lists only the name takes a click, and `bbox` is about the name then.
 - **Limits** (from the `capture` settings, plus fixed caps in the code):
 
   | Limit | Value |
   | --- | --- |
-  | Elements kept | 120 (`som_max_elements`, shared with OCR). When there are more, controls that can be used go before plain text. |
+  | Elements kept | 120 (`som_max_elements`, shared with OCR). When there are more, controls that can be used go before plain text, and rows of lists take no more than half of the places that others need. |
   | Time | 2.5 seconds (`uia_timeout_sec`); partial results are kept when the time runs out, and if the reading thread does not answer at all the observation has no UI Automation elements |
   | Depth | 14 levels (`uia_max_depth`), only for the walk |
   | Nodes visited | 1,400 (fixed), only for the walk |
@@ -81,7 +81,7 @@ UI Automation is the Windows accessibility interface that describes buttons, fie
 - **Skipped.** Controls that are not on the screen, for example entries of a list that are scrolled out of sight. An action that [names](#naming-a-control-instead) such a control brings it into view. The text on a button that says the same as the button, and the heads of rows, which only count them.
 - **Names.** A control without a name is called by the words in it, or by its tool tip. So is a row, or a tab, whose name says nothing of what it shows: WPF calls the rows of many lists after the class of their data.
 - **States.** Which box is ticked (`checked`), which radio button, tab or entry is chosen (`selected`), and which branch or section is open (`open`).
-- **Values.** For non-password elements with a value, the first 200 characters are read, with "…" at the end when there are more. Password fields are never read; their rectangles are recorded for masking.
+- **Values.** For non-password elements with a value, the first 200 characters are shown, with "…" at the end when there are more. That holds for each column of a row; all of them together have 600. The address of a link is left out when it is longer than 200. Password fields are never read; their rectangles are recorded for masking.
 
 Apps that expose little through UI Automation (games, some canvas-based or custom-drawn apps) return few elements. That is when OCR helps.
 
@@ -98,7 +98,7 @@ DeskUse uses the OCR engine built into Windows (`Windows.Media.Ocr`). It runs in
 ## 5. Masking and text redaction
 
 - **Image.** Sensitive windows and password fields are filled with a dark color and a thin red border before anything is drawn on the image or sent. Sensitive windows are also blacked out before OCR runs, and text that OCR finds in a password field is dropped. The number of masked areas is returned as `redacted_regions`.
-- **Text.** Element names and values are scrubbed with the policy's redaction rules (for example private keys, API keys and card numbers). Matches are replaced with `[REDACTED:<RULE>]`. Password fields appear as `[PASSWORD_FIELD]` with no value.
+- **Text.** Element names and values are scrubbed with the policy's redaction rules (for example private keys, API keys and card numbers). Matches are replaced with `[REDACTED:<RULE>]`, before a long text is cut. Password fields appear as `[PASSWORD_FIELD]` with no value.
 - **Not covered.** The pixels of ordinary windows are not scanned. A card number, a postal or e-mail address, or an API key that is merely visible on screen goes to the AI client in the image. See [privacy](./privacy.md).
 
 ## 6 to 8. Resize, numbered marks, encode
@@ -161,7 +161,7 @@ An action can name its target by what it says, without an observation before it:
 
 The server looks into the named window, or into the one in front, and clicks the control that fits. This works for `click`, `move`, `type`, `scroll`, `wait`, `read`, `zoom` and `point`, and for both ends of a `drag` (`start_find`, `end_find`). The answer says in `hit` which control was used.
 
-- **How names are compared.** Capitals, "..." at the end, the letter for the Alt key ("(S)", "&") and a shortcut behind the name do not matter. The exact name comes first, then the automation ID, then a whole word, then a part of a word, then what a field contains. Controls that can be used go before plain text, enabled ones before disabled ones, a link or a button before the entry of a list that holds it, and for typing, fields before their labels. While a dialog is open, the controls of the window behind it count as disabled, so "Cancel" is the one in the dialog. `exact: true` accepts only the whole name.
+- **How names are compared.** Capitals, "..." at the end, the letter for the Alt key ("(S)", "&") and a shortcut behind the name do not matter. The exact name comes first, then the automation ID, then a whole word, then a part of a word, then what a field or another column of a row contains. A column that says exactly the text counts like the automation ID. Controls that can be used go before plain text, enabled ones before disabled ones, a link or a button before the entry of a list that holds it, and for typing, fields before their labels. While a dialog is open, the controls of the window behind it count as disabled, so "Cancel" is the one in the dialog. `exact: true` accepts only the whole name, or all of one column.
 - **Twins.** `role` limits the search to one kind of control (`button`, `link`, `field`, `checkbox`, `radio`, `combobox`, `tab`, `menuitem`, `item`, `header`, `slider`, `text`). `near` picks the one closest to another text, for example "Delete" near "Invoice 42". `nth` picks by number.
 - **Several fit equally well.** The call ends with `AMBIGUOUS` and lists them with their numbers. Nothing is clicked. When nothing fits, the error is `ELEMENT_NOT_FOUND`.
 - **Not there yet.** What the last action may still bring is waited for: a menu that opens, a dialog, the next page, a button that is still grey. That lasts until 2.5 seconds after the last action; without a recent action the answer comes at once.

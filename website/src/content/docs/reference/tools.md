@@ -255,7 +255,7 @@ Run them again for another month:
 | `role` | string | any | Only this kind of control; see [Roles](#roles). |
 | `near` | string | | Text next to the wanted control. Of the controls that fit equally well, the one closest to this text is taken. A control in the same row counts as closer than one above or below. If nothing in the window says this text, nothing fits. |
 | `nth` | integer, 1 or more | | Which one of several, in the order in which `find` and `AMBIGUOUS` list them. |
-| `exact` | boolean | `false` | The whole name or automation ID, not a part of it. |
+| `exact` | boolean | `false` | The whole name or automation ID, or all of a column in the row of a list, not a part of it. |
 
 **Order.** A call can say where it acts in three ways. If it gives more than one, the first of these is used: `element_id`, then `find`, then `x` and `y`. For an entry of a menu, `click` has a fourth way, [`menu`](#entries-of-menus), which goes with none of them. `drag` has the same parameters for each end; see [`desktop_drag`](#desktop_drag).
 
@@ -266,11 +266,11 @@ Run them again for another month:
 **Which one is taken.** The best fit, in this order:
 
 1. the exact name;
-2. the exact automation ID;
+2. the exact automation ID, or a column in the row of a list that says exactly this;
 3. whole words at the beginning of the name;
 4. whole words elsewhere in the name;
 5. a part of a word;
-6. the content of a field.
+6. the content of a field or of another column.
 
 If two fit equally well, a control that can be used goes before plain text, and an enabled one before a disabled one. For `type`, a field goes before any other control, so the label next to it is not taken. An entry of a list and the text inside of it count as one. A link, a button or a box in an entry or a cell goes before the entry when both say the same.
 
@@ -553,7 +553,7 @@ Each entry of `elements` holds what is needed to choose and use the control:
 | `type` | The kind of control, for example `Button`, `Edit` or `OcrText` (text read from pixels). |
 | `name` | What it says: its name, else the words in it, else its tool tip. A password field is called `[PASSWORD_FIELD]`. |
 | `aid` | The automation ID; only when there is no name. |
-| `value` | Its content, when it has any that differs from the name: the first 200 characters, with `…` when there is more. For a row of a list with columns, what stands in the other columns. Never for a password field. |
+| `value` | Its content, when it has any that differs from the name: the first 200 characters, with `…` when there is more. For a row of a list with columns, what stands in the other columns: `Size: 10 KB, Kind: Text`, up to 200 characters for each and 600 for all of them. Missing for a link with a longer address. Never for a password field. |
 | `checked` | Of a box, a switch or a button that stays down: `true`, `false`, or `"partly"` when only some of what it stands for is ticked. Missing when the program does not tell. |
 | `selected` | `true` for the radio button, the tab or the entry that is chosen. Otherwise missing. |
 | `open` | `true` when its branch, section, list or menu is open; `false` for a branch or a section that is closed. |

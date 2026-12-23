@@ -2412,9 +2412,13 @@ fn may_be_the_same(seen: &ElementNode, now: &ElementNode) -> bool {
         seen.name.trim().to_lowercase(),
         now.name.trim().to_lowercase(),
     );
-    // The middle of a row can lie on another column, which the row has as its value, and on a
-    // text that is not in its name.
-    let columns = seen.value.as_deref().unwrap_or("").to_lowercase();
+    // The middle of a row can lie on another one of its columns, and on a text that is not in its
+    // name.
+    let mut columns = seen.cells.iter().map(|cell| cell.text.to_lowercase());
+    let is_column = |text: String| match text.strip_suffix('\u{2026}') {
+        Some(beginning) => is.starts_with(beginning),
+        None => text == is,
+    };
     let is_word = seen.words.iter().any(|word| word.to_lowercase() == is);
     // A cell that somebody writes in has a small field over it, with a name of its own.
     let is_open_cell = matches!(seen.control_type.as_str(), "Edit" | "DataItem")
@@ -2426,7 +2430,7 @@ fn may_be_the_same(seen: &ElementNode, now: &ElementNode) -> bool {
         || is.contains(&was)
         || was.contains(&is)
         || is_word
-        || (seen.control_type == "ListItem" && columns.contains(&is))
+        || columns.any(is_column)
 }
 
 /// Ask UI Automation what is at a point of the screen.
@@ -2586,12 +2590,22 @@ mod tests {
             value: value.map(str::to_string),
             ..ElementNode::default()
         };
-        let row = control("Order 101", "ListItem", Some("Client: Miller, Sum: 37"));
+        let mut row = control("Order 101", "ListItem", None);
+        row.cells = [("Client", "Miller"), ("Sum", "37")]
+            .map(|(head, text)| winuse_common::RowCell {
+                head: head.into(),
+                text: text.into(),
+            })
+            .to_vec();
         let cell = |name: &str| control(name, "Text", None);
         for name in ["Order 101", "order 101 (new)", "Miller", "37", ""] {
             assert!(may_be_the_same(&row, &cell(name)), "{name}");
         }
-        assert!(!may_be_the_same(&row, &cell("Order 102")));
+        for name in ["Order 102", "3", "Client"] {
+            assert!(!may_be_the_same(&row, &cell(name)), "{name}");
+        }
+        row.cells[0].text = "A very long\u{2026}".into();
+        assert!(may_be_the_same(&row, &cell("A very long name")));
         let mut plain = control("Shop.Plain", "DataItem", None);
         assert!(!may_be_the_same(&plain, &cell("File 3")));
         plain.words = vec!["File 3".into()];

@@ -89,7 +89,11 @@ fn surroundings(place: Rect, monitor: Rect) -> Option<Rect> {
 
 /// What a control says: its name, and what is in it.
 fn says(el: &ElementNode) -> String {
-    let value = el.value.as_deref().unwrap_or("").trim();
+    let value = match el.cells.is_empty() {
+        true => el.value.clone().unwrap_or_default(),
+        false => el.shown_value().unwrap_or_default(),
+    };
+    let value = value.trim();
     match el.label().trim() {
         "" => value.to_string(),
         name if value.is_empty() || value == name => name.to_string(),

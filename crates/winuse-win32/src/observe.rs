@@ -21,7 +21,7 @@ use crate::ocr::{read_text, run_winrt_ocr_bgra, OcrOutcome, TextLine};
 use crate::som::draw_som_overlay;
 use crate::uia::{
     start_collecting, uia_ask_password_fields, uia_last_password_field_answer, PasswordFieldAnswer,
-    PasswordQuery, UiaCollectRequest,
+    PasswordFields, PasswordQuery, UiaCollectRequest,
 };
 
 /// Longest wait for the password-field query that precedes a post-action screenshot.
@@ -61,6 +61,27 @@ fn remember(memo: &Mutex<Vec<PasswordRectMemo>>, seen: PasswordRectMemo) {
     windows.push(seen);
 }
 
+/// The password fields of a window as far as they are known now: those that it has told of and,
+/// when that was not everything, those that were known before. A field that is not told of may be
+/// in the part of the window that has not answered.
+fn with_those_known_before(
+    memo: &Mutex<Vec<PasswordRectMemo>>,
+    hwnd: isize,
+    told: PasswordFields,
+) -> Vec<Rect> {
+    let mut rects = told.rects;
+    if !told.complete {
+        let memo = memo.lock();
+        let before = memo.iter().find(|m| hwnd != 0 && m.hwnd == hwnd);
+        for rect in before.iter().flat_map(|m| &m.rects) {
+            if !rects.contains(rect) {
+                rects.push(*rect);
+            }
+        }
+    }
+    rects
+}
+
 /// How long a post-action screenshot waits for the live password-field query of a window.
 ///
 /// Normally the whole budget. When the last query of the same window used up the budget or
@@ -84,7 +105,8 @@ fn password_query_wait_ms(last_answer: Option<&PasswordFieldAnswer>) -> u64 {
 /// Password fields to mask in a post-action screenshot of window `hwnd`.
 ///
 /// `query` is the result of the live UI Automation query. When it succeeded, its answer is
-/// used and remembered. When the answer is unknown (not finished in time, an earlier query
+/// used and remembered, and with it what was known before when a part of the window has not told
+/// of everything. When the answer is unknown (not finished in time, an earlier query
 /// still running, UI Automation failed), the rectangles last seen in the same window are
 /// masked instead, if they are at most `PASSWORD_RECT_MEMO_TTL` old: a field that was known a
 /// moment ago must not show up unmasked because one query was slow. They come from a full
@@ -94,11 +116,12 @@ fn password_query_wait_ms(last_answer: Option<&PasswordFieldAnswer>) -> u64 {
 fn password_rects_for_fast_visual(
     memo: &Mutex<Vec<PasswordRectMemo>>,
     hwnd: isize,
-    query: Result<Vec<Rect>, String>,
+    query: Result<PasswordFields, String>,
     late_answer: Option<PasswordFieldAnswer>,
 ) -> Vec<Rect> {
     match query {
-        Ok(rects) => {
+        Ok(fields) => {
+            let rects = with_those_known_before(memo, hwnd, fields);
             remember_password_rects(memo, hwnd, &rects);
             rects
         }
@@ -110,12 +133,13 @@ fn password_rects_for_fast_visual(
                     .find(|m| m.hwnd == hwnd)
                     .map(|m| m.seen_at);
                 if known.is_none_or(|seen_at| answer.finished_at > seen_at) {
+                    let rects = with_those_known_before(memo, hwnd, answer.fields);
                     remember(
                         memo,
                         PasswordRectMemo {
                             hwnd,
                             seen_at: answer.finished_at,
-                            rects: answer.rects,
+                            rects,
                         },
                     );
                 }
@@ -525,18 +549,9 @@ pub fn observe_desktop(
     // Map element rects into resized screenshot coordinate space & redact PII text.
     for el in &mut elements {
         el.image_rect = picture.place(el.rect);
+        el.redact(|text| policy.redact_text(text));
         if el.is_password {
-            el.value = None;
             el.name = "[PASSWORD_FIELD]".to_string();
-            el.words.clear();
-        } else {
-            el.name = policy.redact_text(&el.name);
-            for word in &mut el.words {
-                *word = policy.redact_text(word);
-            }
-            if let Some(ref v) = el.value {
-                el.value = Some(policy.redact_text(v));
-            }
         }
     }
     if params.include_som {
@@ -982,11 +997,52 @@ mod tests {
         }
     }
 
+    /// An answer about all of a window.
+    fn all(rects: Vec<Rect>) -> PasswordFields {
+        PasswordFields {
+            rects,
+            complete: true,
+        }
+    }
+
+    /// A chart next to a log-in form needed seconds to tell of itself. After a minute nobody
+    /// asked for the field in the form any more either, and it was in the pictures.
+    #[test]
+    fn a_password_field_next_to_something_slow_stays_masked() {
+        let memo: Mutex<Vec<PasswordRectMemo>> = Mutex::new(Vec::new());
+        let field = Rect::new(10, 10, 110, 40);
+        let other = Rect::new(10, 50, 110, 80);
+        let part = |rects: &[Rect]| PasswordFields {
+            rects: rects.to_vec(),
+            complete: false,
+        };
+        let masked = |query, late| password_rects_for_fast_visual(&memo, 500, query, late);
+        assert_eq!(masked(Ok(part(&[field])), None), [field]);
+        // One that was known is not gone because a part of the window does not tell of it, however
+        // long ago that was.
+        memo.lock()[0].seen_at = Instant::now() - PASSWORD_RECT_MEMO_TTL * 3;
+        assert_eq!(masked(Ok(part(&[other])), None), [other, field]);
+        assert_eq!(masked(Ok(part(&[])), None), [other, field]);
+        let late = PasswordFieldAnswer {
+            hwnd: 500,
+            fields: part(&[]),
+            finished_at: Instant::now(),
+            took: Duration::from_secs(3),
+        };
+        let unknown = || Err("has not finished".to_string());
+        assert_eq!(masked(unknown(), Some(late)), [other, field]);
+        // Another window has its own, and an answer about everything counts alone.
+        let elsewhere = password_rects_for_fast_visual(&memo, 501, Ok(part(&[])), None);
+        assert!(elsewhere.is_empty());
+        assert_eq!(masked(Ok(all(vec![other])), None), [other]);
+        assert_eq!(masked(unknown(), None), [other]);
+    }
+
     #[test]
     fn password_fields_stay_masked_when_one_live_query_fails() {
         let memo: Mutex<Vec<PasswordRectMemo>> = Mutex::new(Vec::new());
         let field = Rect::new(10, 10, 110, 40);
-        let timeout = || Err::<Vec<Rect>, String>("timed out".to_string());
+        let timeout = || Err::<PasswordFields, String>("timed out".to_string());
 
         // Nothing known and the query fails: nothing to mask (same as a full observation whose
         // UI Automation walk timed out).
@@ -994,7 +1050,7 @@ mod tests {
 
         // A successful query is used and remembered for that window.
         assert_eq!(
-            password_rects_for_fast_visual(&memo, 500, Ok(vec![field]), None),
+            password_rects_for_fast_visual(&memo, 500, Ok(all(vec![field])), None),
             vec![field]
         );
         // The next query of the same window times out: the field is still masked.
@@ -1005,7 +1061,7 @@ mod tests {
         // Another window does not inherit it.
         assert!(password_rects_for_fast_visual(&memo, 501, timeout(), None).is_empty());
         // A successful query that finds no field is authoritative and clears the memory.
-        assert!(password_rects_for_fast_visual(&memo, 500, Ok(Vec::new()), None).is_empty());
+        assert!(password_rects_for_fast_visual(&memo, 500, Ok(all(vec![])), None).is_empty());
         assert!(password_rects_for_fast_visual(&memo, 500, timeout(), None).is_empty());
 
         // Rectangles remembered from a full observation are used the same way, until they are
@@ -1032,7 +1088,7 @@ mod tests {
         let field = Rect::new(10, 10, 110, 40);
         let answer = |hwnd: isize, took: Duration, age: Duration| PasswordFieldAnswer {
             hwnd,
-            rects: vec![field],
+            fields: all(vec![field]),
             finished_at: Instant::now() - age,
             took,
         };
@@ -1061,7 +1117,7 @@ mod tests {
             FAST_VISUAL_PASSWORD_QUERY_MS
         );
 
-        let unknown = || Err::<Vec<Rect>, String>("has not finished".to_string());
+        let unknown = || Err::<PasswordFields, String>("has not finished".to_string());
         // The answer that arrived after an earlier screenshot stopped waiting is used.
         let memo: Mutex<Vec<PasswordRectMemo>> = Mutex::new(Vec::new());
         assert_eq!(
@@ -1081,19 +1137,19 @@ mod tests {
         remember_password_rects(&memo, 500, &[field]);
         memo.lock().last_mut().unwrap().seen_at = Instant::now() - Duration::from_secs(5);
         let mut none_found = answer(500, budget * 2, fresh);
-        none_found.rects.clear();
+        none_found.fields.rects.clear();
         assert!(password_rects_for_fast_visual(&memo, 500, unknown(), Some(none_found)).is_empty());
         // ... but not knowledge that is newer than itself.
         let memo: Mutex<Vec<PasswordRectMemo>> = Mutex::new(Vec::new());
         remember_password_rects(&memo, 500, &[field]);
         let mut older = answer(500, budget * 2, Duration::from_secs(5));
-        older.rects.clear();
+        older.fields.rects.clear();
         assert_eq!(
             password_rects_for_fast_visual(&memo, 500, unknown(), Some(older)),
             vec![field]
         );
         // A live answer always wins over a late one.
-        assert!(password_rects_for_fast_visual(&memo, 500, Ok(Vec::new()), Some(slow)).is_empty());
+        assert!(password_rects_for_fast_visual(&memo, 500, Ok(all(vec![])), Some(slow)).is_empty());
     }
 
     /// Read-only smoke test of the live query against whatever window is in the foreground:
@@ -1102,7 +1158,7 @@ mod tests {
     fn password_field_query_returns_within_its_budget() {
         // A thread of its own: a foreground window that does not answer holds up this test only.
         let query = crate::uia::IsolatedPasswordQuery::new();
-        assert_eq!(query.rects(0, Rect::new(0, 0, 10, 10), 50), Ok(Vec::new()));
+        assert_eq!(query.rects(0, Rect::new(0, 0, 10, 10), 50), Ok(all(vec![])));
         let Some(fg) = get_foreground_window_info() else {
             return;
         };
@@ -1118,7 +1174,7 @@ mod tests {
             );
             println!(
                 "password-field query on the foreground window, {label}: {:?} in {:.1} ms",
-                result.as_ref().map(Vec::len),
+                result.as_ref().map(|fields| fields.rects.len()),
                 elapsed.as_secs_f64() * 1000.0
             );
         }

@@ -36,10 +36,10 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{IsWindowEnabled, SendInput, INPUT, VK_MENU};
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetAncestor, GetClassNameW, GetForegroundWindow, GetLastActivePopup,
-    GetLayeredWindowAttributes, GetSystemMetrics, GetWindow, GetWindowLongW, GetWindowRect,
-    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic,
-    IsWindow, IsWindowVisible, IsZoomed, MoveWindow, PostMessageW, SendMessageTimeoutW,
+    EnumChildWindows, EnumWindows, GetAncestor, GetClassNameW, GetForegroundWindow,
+    GetLastActivePopup, GetLayeredWindowAttributes, GetSystemMetrics, GetWindow, GetWindowLongW,
+    GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow,
+    IsIconic, IsWindow, IsWindowVisible, IsZoomed, MoveWindow, PostMessageW, SendMessageTimeoutW,
     SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync, WindowFromPoint, GA_ROOT,
     GA_ROOTOWNER, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, HWND_TOP, LAYERED_WINDOW_ATTRIBUTES_FLAGS,
     LWA_ALPHA, LWA_COLORKEY, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
@@ -1477,6 +1477,54 @@ pub fn is_window_answering(hwnd: isize, limit: std::time::Duration) -> bool {
             || (GetLastError() != ERROR_TIMEOUT
                 && !IsHungAppWindow(HWND(hwnd as *mut std::ffi::c_void)).as_bool())
     }
+}
+
+/// The windows inside of a window that can be seen, at every depth.
+#[cfg(windows)]
+pub(crate) fn windows_inside(hwnd: isize) -> Vec<isize> {
+    /// More windows than any program has.
+    const MOST: usize = 5_000;
+    unsafe extern "system" fn note(child: HWND, list: LPARAM) -> BOOL {
+        let list = &mut *(list.0 as *mut Vec<isize>);
+        if IsWindowVisible(child).as_bool() {
+            list.push(child.0 as isize);
+        }
+        (list.len() < MOST).into()
+    }
+    let mut found: Vec<isize> = Vec::new();
+    // SAFETY: the callback gets the list back that is passed here, and runs only during the call.
+    unsafe {
+        let _ = EnumChildWindows(
+            HWND(hwnd as *mut std::ffi::c_void),
+            Some(note),
+            LPARAM(&raw mut found as *mut _ as isize),
+        );
+    }
+    found
+}
+
+/// The windows in window `hwnd` that belong to a thread of their own which does not answer. The
+/// one of `hwnd` itself is not asked: whoever wants to know something of it has done that.
+#[cfg(windows)]
+pub(crate) fn windows_of_silent_threads(hwnd: isize, windows: &[isize]) -> Vec<isize> {
+    /// A thread that needs longer for an empty message is busy.
+    const ANSWERS_WITHIN: std::time::Duration = std::time::Duration::from_millis(150);
+    // SAFETY: a plain call; a window that is gone has no thread.
+    let thread = |hwnd: isize| unsafe {
+        GetWindowThreadProcessId(HWND(hwnd as *mut std::ffi::c_void), None)
+    };
+    let mut known = vec![(thread(hwnd), true)];
+    let is_silent = |&&inside: &&isize| {
+        let thread = thread(inside);
+        let answers = known.iter().find(|(known, _)| *known == thread);
+        let answers = answers.map(|(_, answers)| *answers).unwrap_or_else(|| {
+            let answers = is_window_answering(inside, ANSWERS_WITHIN);
+            known.push((thread, answers));
+            answers
+        });
+        !answers
+    };
+    windows.iter().filter(is_silent).copied().collect()
 }
 
 #[cfg(not(windows))]
