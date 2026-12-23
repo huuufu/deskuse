@@ -163,6 +163,11 @@ impl Wanted {
 
     /// The controls that fit, the best first. `nth` counts in this list.
     pub fn fits(&self, controls: &[ElementNode]) -> Fits {
+        self.fits_with(controls, page_in(controls))
+    }
+
+    /// The same, when a browser shows its page at this place.
+    fn fits_with(&self, controls: &[ElementNode], page: Option<Rect>) -> Fits {
         let text = plain(&self.text);
         let anchors: Option<Vec<Rect>> = self.near.as_deref().map(|near| {
             let near = plain(near);
@@ -186,14 +191,22 @@ impl Wanted {
                     Some(anchors) => anchors.iter().map(|a| distance(*a, el.rect)).min()?,
                 };
                 let (likeness, by_words) = likeness_by(&text, self.exact, el)?;
+                let (x, y) = el.rect.center();
                 let rank = Rank {
-                    no_field: self.for_text && !takes_text(&el.control_type),
+                    field: match (self.for_text, takes_text(&el.control_type), likeness) {
+                        (false, ..) => 0,
+                        (true, true, PART_OF_A_WORD) => 2,
+                        (true, false, PART_OF_A_WORD) => 3,
+                        (true, true, _) => 0,
+                        (true, false, _) => 1,
+                    },
                     likeness,
                     // With the mouse the words themselves are the better place.
                     by_words: by_words && !self.behind,
                     // What can be used goes before a plain text next to it, what is enabled
                     // before what is not.
                     only_text: !el.is_interactive,
+                    in_the_frame: page.is_some_and(|page| !page.contains(x, y)),
                     disabled: !el.is_enabled,
                     far,
                     written_otherwise: likeness == 0 && el.label() != self.text,
@@ -201,6 +214,10 @@ impl Wanted {
                 Some((rank, el))
             })
             .collect();
+        let fits = match page {
+            Some(_) => without_the_page(fits, self.for_text),
+            None => fits,
+        };
         let mut fits = without_what_holds_it(fits);
         fits.sort_by_key(|(rank, _)| *rank);
         reading_order(&mut fits);
@@ -227,7 +244,7 @@ impl Wanted {
         let named = controls.iter().filter_map(|el| {
             let how = likeness(&text, self.exact, el)?;
             // Whole words of the name. That the same letters are somewhere says nothing.
-            (how <= 3).then_some((how, !el.is_enabled, el.control_type.as_str()))
+            (how < PART_OF_A_WORD).then_some((how, !el.is_enabled, el.control_type.as_str()))
         });
         let (_, _, kind) = named.min()?;
         Some(Missing::OtherKind(kind.to_string()))
@@ -304,13 +321,20 @@ impl Fits {
     }
 }
 
+/// The likeness of a name in which the text is only a part of a word.
+const PART_OF_A_WORD: u8 = 4;
+
 /// How well a control fits; smaller is better.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Rank {
-    no_field: bool,
+    /// When text is going to be typed: a field goes before everything else, unless its name only
+    /// has the same letters somewhere. "Ask" is no field with the name "Mask".
+    field: u8,
     likeness: u8,
     by_words: bool,
     only_text: bool,
+    /// The tab of a browser is called like its page, and often so is a button in it.
+    in_the_frame: bool,
     disabled: bool,
     far: i64,
     /// Two names can be the same but for a sign or the capitals. The one that is written like the
@@ -422,7 +446,7 @@ pub(super) fn likeness_of_text(wanted: &str, name: &str) -> Option<u8> {
         let how = match (at, joins(before) || joins(after)) {
             (0, false) => 2,
             (_, false) => 3,
-            (_, true) => 4,
+            (_, true) => PART_OF_A_WORD,
         };
         best = Some(best.map_or(how, |b: u8| b.min(how)));
     }
@@ -509,6 +533,26 @@ pub(super) fn rows(mut controls: Vec<&ElementNode>) -> Vec<Vec<&ElementNode>> {
         row.sort_by_key(|el| el.rect.left);
     }
     rows
+}
+
+/// Where the window of a browser, or of a program that is built on one, shows its page.
+fn page_in(controls: &[ElementNode]) -> Option<Rect> {
+    let documents = controls.iter().filter(|el| el.control_type == "Document");
+    let page = documents.max_by_key(|el| el.rect.area())?;
+    is_page(page.hwnd).then_some(page.rect)
+}
+
+/// Without the page itself. Its title often is the name of a button in it, and a click on the page
+/// hits what is in its middle. An editor can be a page of its own, but goes behind every field.
+fn without_the_page(fits: Vec<(Rank, &ElementNode)>, for_text: bool) -> Vec<(Rank, &ElementNode)> {
+    let is_the_page = |el: &ElementNode| el.control_type == "Document";
+    let another = fits
+        .iter()
+        .any(|(_, el)| !is_the_page(el) && takes_text(&el.control_type));
+    let keeps_it = for_text && !another;
+    let fits = fits.into_iter();
+    fits.filter(|(_, el)| keeps_it || !is_the_page(el))
+        .collect()
 }
 
 /// Without the entries and cells that hold a link, a button or a box that says the same. It is
@@ -1437,6 +1481,64 @@ mod tests {
             panic!("the field");
         };
         assert!(el.is_password);
+    }
+
+    /// The page "Sign in" was clicked in its middle, where the button "Forget this device" was.
+    #[test]
+    fn a_page_is_not_the_button_with_its_name() {
+        let page = Rect::new(0, 80, 800, 600);
+        let all = [
+            placed("Sign in - Browser", "TabItem", Rect::new(10, 5, 200, 30)),
+            placed("Sign in", "Document", page),
+            placed("Sign in", "Button", Rect::new(300, 400, 380, 424)),
+            placed("Sign in", "Edit", Rect::new(300, 300, 500, 324)),
+        ];
+        let kinds = |fits: Fits| -> Vec<String> {
+            let all = fits.all.into_iter().map(|el| el.control_type);
+            all.collect()
+        };
+        let click = wanted(json!({"find": "Sign in"}));
+        let fits = click.fits_with(&all[..3], Some(page));
+        assert_eq!(
+            (fits.equals, kinds(fits)),
+            (1, vec!["Button".into(), "TabItem".into()])
+        );
+        let typing = wanted(json!({"find": "Sign in"})).for_text();
+        assert_eq!(kinds(typing.fits_with(&all, Some(page)))[0], "Edit");
+        // An editor can be a page of its own.
+        assert_eq!(
+            kinds(typing.fits_with(&all[1..2], Some(page))),
+            ["Document"]
+        );
+        assert!(click.fits_with(&all[1..2], Some(page)).none());
+        // In a text editor the document is what is worked with.
+        assert_eq!(kinds(click.fits_with(&all[1..2], None)), ["Document"]);
+        // The tab is called just like its page.
+        let tab = placed("Sign in", "TabItem", Rect::new(10, 5, 200, 30));
+        let fits = click.fits_with(&[tab, all[2].clone()], Some(page));
+        assert_eq!((fits.equals, kinds(fits)[0].as_str()), (1, "Button"));
+    }
+
+    /// "zz" for "Ask" went into the field "Mask".
+    #[test]
+    fn a_field_is_not_meant_by_some_of_its_letters() {
+        let all = [control("Mask", "Edit", 100), control("Ask", "Button", 10)];
+        let typing = wanted(json!({"find": "ask"})).for_text();
+        assert_eq!(typing.fits(&all).all[0].name, "Ask");
+        assert_eq!(typing.fits(&all[..1]).all[0].name, "Mask", "nothing else");
+        let all = [
+            control("Phone number", "Edit", 100),
+            control("Phone", "Text", 10),
+        ];
+        let typing = wanted(json!({"find": "phone"})).for_text();
+        assert_eq!(typing.fits(&all).all[0].control_type, "Edit");
+        // There are no spaces between Chinese words.
+        let all = [
+            control("用户名称", "Edit", 100),
+            control("名称", "Text", 10),
+        ];
+        let typing = wanted(json!({"find": "名称"})).for_text();
+        assert_eq!(typing.fits(&all).all[0].control_type, "Edit");
     }
 
     #[test]
