@@ -547,8 +547,11 @@ pub(super) fn rows(mut controls: Vec<&ElementNode>) -> Vec<Vec<&ElementNode>> {
 /// Where the window of a browser, or of a program that is built on one, shows its page.
 fn page_in(controls: &[ElementNode]) -> Option<Rect> {
     let documents = controls.iter().filter(|el| el.control_type == "Document");
-    let page = documents.max_by_key(|el| el.rect.area())?;
-    is_page(page.hwnd).then_some(page.rect)
+    match documents.max_by_key(|el| el.rect.area()) {
+        Some(page) => is_page(page.hwnd).then_some(page.rect),
+        // Among those that were asked for by name the page itself mostly is missing.
+        None => place_of_page(controls.first()?.hwnd),
+    }
 }
 
 /// Without the page itself. Its title often is the name of a button in it, and a click on the page

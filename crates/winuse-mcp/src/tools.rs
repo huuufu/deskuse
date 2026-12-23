@@ -45,7 +45,7 @@ use winuse_win32::{
     is_window_same_app_foreground, is_windows_forms, is_wpf, keyboard_focus_in, let_it_take_keys,
     list_monitors, list_windows, monitor_index_for_hwnd, monitor_of_window, move_slider,
     observe_desktop, observe_place, observe_place_behind, page_at, place_in_menu_bar,
-    place_on_window, pointer_position, post_click, post_keys, post_text, post_wheel,
+    place_of_page, place_on_window, pointer_position, post_click, post_keys, post_text, post_wheel,
     program_that_opens, put_behind, read_behind, read_place, shift_between, show_behind,
     since_last_input, surface_at, take_turn, text_over, type_into, uia_bring_into_view,
     uia_control_under, uia_element_at_point_checked, uia_focused_element_checked, uia_for_text,

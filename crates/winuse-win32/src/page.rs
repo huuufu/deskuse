@@ -27,8 +27,8 @@ use windows::Win32::UI::Accessibility::{
 use windows::Win32::UI::WindowsAndMessaging::OBJID_CLIENT;
 use winuse_common::{ElementNode, Rect, WinUseError, WinUseResult};
 
-use crate::behind::{child_at, is_held_by_a_dialog, is_qt};
-use crate::dpi::{get_root_window_hwnd, read_window_class};
+use crate::behind::{child_at, children_of, is_held_by_a_dialog, is_qt};
+use crate::dpi::{get_root_window_hwnd, get_window_info, read_window_class};
 use crate::hidden::has_stopped_drawing;
 use crate::uia::{entries_around, uia_is_written_in};
 
@@ -58,6 +58,14 @@ pub fn is_page(hwnd: isize) -> bool {
 /// The window of the page at a point of window `surface`, when there is one.
 pub fn page_at(surface: isize, point: (i32, i32)) -> Option<isize> {
     Some(child_at(surface, point)).filter(|&there| is_page(there))
+}
+
+/// Where a window of a browser, or of a program that is built on one, shows its page.
+pub fn place_of_page(hwnd: isize) -> Option<Rect> {
+    // Each tab has a window of its own, and only that of the open one can be seen.
+    let inside = children_of(hwnd).filter_map(get_window_info);
+    let pages = inside.filter(|child| child.is_visible && is_page(child.hwnd));
+    pages.map(|page| page.rect).max_by_key(Rect::area)
 }
 
 /// What a page, or a window of Qt, has where a control should be.

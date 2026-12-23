@@ -188,7 +188,7 @@ pub fn child_at(hwnd: isize, point: (i32, i32)) -> isize {
 }
 
 /// The windows directly inside of a window, from the top to the bottom.
-fn children_of(hwnd: isize) -> impl Iterator<Item = isize> {
+pub(crate) fn children_of(hwnd: isize) -> impl Iterator<Item = isize> {
     /// They can change their order meanwhile, and one could come again and again.
     const MOST: usize = 4_096;
     let next = |hwnd: isize, which: GET_WINDOW_CMD| {
