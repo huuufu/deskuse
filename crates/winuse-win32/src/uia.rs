@@ -1350,18 +1350,31 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                     reply,
                 } => {
                     let started = Instant::now();
-                    limit(PASSWORD_QUERY_STUCK_AFTER);
-                    let fields = questions.as_ref().and_then(|questions| {
-                        password_fields_impl(uia, questions, hwnd, capture_rect)
-                    });
-                    let answer = fields.clone().map(|fields| PasswordFieldAnswer {
-                        hwnd,
-                        fields,
-                        finished_at: Instant::now(),
-                        took: started.elapsed(),
-                    });
-                    finish_password_query(state, id, answer);
-                    let _ = reply.send(fields);
+                    let look = |patience| {
+                        limit(PASSWORD_QUERY_STUCK_AFTER);
+                        let questions = questions.as_ref()?;
+                        password_fields_impl(uia, questions, hwnd, capture_rect, patience)
+                    };
+                    let answer = |fields: Option<PasswordFields>| {
+                        fields.map(|fields| PasswordFieldAnswer {
+                            hwnd,
+                            fields,
+                            finished_at: Instant::now(),
+                            took: started.elapsed(),
+                        })
+                    };
+                    let first = look(PATIENCE_AT_FIRST);
+                    let goes_on = first.as_ref().is_some_and(|(_, goes_on)| *goes_on);
+                    let fields = first.map(|(fields, _)| fields);
+                    if goes_on {
+                        // Whoever waits gets what is known by now, and the next picture the rest.
+                        let _ = reply.send(fields);
+                        let fields = look(PATIENCE).map(|(fields, _)| fields);
+                        finish_password_query(state, id, answer(fields));
+                    } else {
+                        finish_password_query(state, id, answer(fields.clone()));
+                        let _ = reply.send(fields);
+                    }
                 }
                 UiaCommand::FocusedElement { cancel, reply } => {
                     if cancel.load(Ordering::Acquire) {
@@ -2615,27 +2628,39 @@ fn focus_probe_answer(
 #[cfg(windows)]
 const MAX_PASSWORD_RECTS: usize = 64;
 
+/// So long the slow parts of a window are looked through for password fields while a picture
+/// waits for them. The fields of a form are among the first controls that a window tells of.
+#[cfg(windows)]
+const PATIENCE_AT_FIRST: Duration = Duration::from_millis(200);
+/// The same when nobody waits any more.
+#[cfg(windows)]
+const PATIENCE: Duration = Duration::from_secs(5);
+
 /// `None` when UI Automation could not answer (the window is gone, the provider failed):
-/// that is "unknown", never "no password fields". The search itself cannot be interrupted.
+/// that is "unknown", never "no password fields". The search itself cannot be interrupted, only
+/// that in the slow parts of the window ends after `patience`. True when it would have gone on.
 #[cfg(windows)]
 unsafe fn password_fields_impl(
     uia: &IUIAutomation,
     questions: &collect::Questions,
     hwnd: isize,
     capture_rect: Rect,
-) -> Option<PasswordFields> {
+    patience: Duration,
+) -> Option<(PasswordFields, bool)> {
     let condition = uia
         .CreatePropertyCondition(UIA_IsPasswordPropertyId, &VARIANT::from(true))
         .ok()?;
     // Without the rows of long lists: going through them would hold up the program, and there
     // are no fields in them. One that is open for editing is a window of its own.
-    let told = match password_fields_around_a_picker(uia, questions, hwnd) {
+    let mut told = match password_fields_around_a_picker(uia, questions, hwnd) {
         Some(controls) => parts::Told {
             controls,
             ..parts::Told::default()
         },
         None => parts::ask_all(uia, hwnd, &condition, &questions.details).ok()?,
     };
+    let (slow, is_all) = password_fields_step_by_step(uia, questions, &told.slow, patience);
+    told.controls.extend(slow);
     let found = told.controls.iter().take(MAX_PASSWORD_RECTS);
     let rects = found.filter_map(|el| {
         let hidden = el.CachedIsOffscreen().is_ok_and(|off| off.as_bool());
@@ -2643,10 +2668,58 @@ unsafe fn password_fields_impl(
         let rect = Rect::new(at.left, at.top, at.right, at.bottom);
         (!hidden && rect.is_valid() && rect.intersects(&capture_rect)).then_some(rect)
     });
-    Some(PasswordFields {
+    let fields = PasswordFields {
         rects: rects.collect(),
-        complete: told.slow.is_empty() && !told.has_silent,
-    })
+        complete: is_all && !told.has_silent,
+    };
+    Some((fields, !is_all))
+}
+
+/// The password fields in parts of a window that need too long for a question about everything.
+/// Each control is only asked for what is right below it, so the program goes on in between.
+/// False when not everything was told.
+#[cfg(windows)]
+unsafe fn password_fields_step_by_step(
+    uia: &IUIAutomation,
+    questions: &collect::Questions,
+    slow: &[IUIAutomationElement],
+    patience: Duration,
+) -> (Vec<IUIAutomationElement>, bool) {
+    if slow.is_empty() {
+        return (Vec::new(), true);
+    }
+    // Names are what takes such a program long, and nobody needs them here.
+    let details = || {
+        let details = uia.CreateCacheRequest()?;
+        for property in [
+            UIA_IsPasswordPropertyId,
+            UIA_IsOffscreenPropertyId,
+            UIA_BoundingRectanglePropertyId,
+        ] {
+            details.AddProperty(property)?;
+        }
+        details.SetTreeFilter(&uia.ControlViewCondition()?)?;
+        windows::core::Result::Ok(details)
+    };
+    let Ok(details) = details() else {
+        return (Vec::new(), false);
+    };
+    questions.limit(LONGEST_ACTION);
+    let started = Instant::now();
+    let is_too_late = || started.elapsed() >= patience;
+    let (mut fields, mut complete) = (Vec::new(), true);
+    for part in slow {
+        let told = circle::go_downwards(uia, part, &details, &is_too_late);
+        complete &= told.complete;
+        fields.extend(told.controls.into_iter().filter(|el| says_it_is_secret(el)));
+    }
+    (fields, complete)
+}
+
+/// Whether a control has told that it takes a password.
+#[cfg(windows)]
+unsafe fn says_it_is_secret(el: &IUIAutomationElement) -> bool {
+    el.CachedIsPassword().is_ok_and(|is| is.as_bool())
 }
 
 /// The password fields of a browser with an open picker: the usual question does not find those
@@ -2666,8 +2739,7 @@ unsafe fn password_fields_around_a_picker(
         .ok()?;
     let is_too_late = || started.elapsed() >= circle::LONGEST;
     let mut told = circle::go_downwards(uia, &root, &questions.with_controls, &is_too_late);
-    told.controls
-        .retain(|el| el.CachedIsPassword().is_ok_and(|is| is.as_bool()));
+    told.controls.retain(|el| says_it_is_secret(el));
     told.complete.then_some(told.controls)
 }
 
