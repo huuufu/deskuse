@@ -869,22 +869,23 @@ impl ToolRegistry {
                     RiskLevel::L0ReadOnly,
                 ))
             }
-            "desktop_observe" => self.observe(args).await,
-            "desktop_click" => self.click(args).await,
-            "desktop_move" => self.move_pointer(args).await,
-            "desktop_type" => self.type_text(args).await,
-            "desktop_hotkey" => self.hotkey(args).await,
-            "desktop_scroll" => self.scroll(args).await,
-            "desktop_drag" => self.drag(args).await,
-            "desktop_window_control" => self.window_control(args).await,
-            "desktop_launch_app" => self.launch_app(args).await,
+            // On the heap: each of them keeps some kilobytes, and all have a place here.
+            "desktop_observe" => Box::pin(self.observe(args)).await,
+            "desktop_click" => Box::pin(self.click(args)).await,
+            "desktop_move" => Box::pin(self.move_pointer(args)).await,
+            "desktop_type" => Box::pin(self.type_text(args)).await,
+            "desktop_hotkey" => Box::pin(self.hotkey(args)).await,
+            "desktop_scroll" => Box::pin(self.scroll(args)).await,
+            "desktop_drag" => Box::pin(self.drag(args)).await,
+            "desktop_window_control" => Box::pin(self.window_control(args)).await,
+            "desktop_launch_app" => Box::pin(self.launch_app(args)).await,
             "desktop_clipboard" => self.clipboard(args).await,
-            "desktop_wait" => self.wait(args).await,
-            "desktop_find" => self.find(args).await,
-            "desktop_read" => self.read(args).await,
+            "desktop_wait" => Box::pin(self.wait(args)).await,
+            "desktop_find" => Box::pin(self.find(args)).await,
+            "desktop_read" => Box::pin(self.read(args)).await,
             "desktop_zoom" => self.zoom(args).await,
             "desktop_notify" => self.notify(args),
-            "desktop_point" => self.point(args).await,
+            "desktop_point" => Box::pin(self.point(args)).await,
             "desktop_switch_mode" => {
                 let mode_str = args
                     .get("mode")

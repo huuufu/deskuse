@@ -11,3 +11,9 @@
 # checks the import table of the finished executables.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# A tool call goes through some twenty async functions. Without optimization each of them needs
+# about ten times the stack, and the thread of a test has only 2 MB. The released program gets
+# along with less than 256 KB.
+[env]
+RUST_MIN_STACK = "8388608"
