@@ -107,6 +107,7 @@ describe('resolve', needsBrowser, () => {
           seen.push(height);
         }
       })();
+      barSince = Date.now();
       await viewportAtRest(id);
       const atRest = [...seen];
       await moving;

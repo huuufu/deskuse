@@ -49,6 +49,34 @@ describe('screenshots', needsBrowser, () => {
   }, { tab_id: tab, expect_origin: browser.origin, max_width: 1600, ...params }, points);
   const click = (tab, x, y, frames = []) => browser.call('click', { tab_id: tab, expect_origin: browser.origin, x, y, expect_frames: { frames } });
 
+  // The first one: later on the debugger is attached already.
+  test('the page is measured when the bar about debugging has made it lower', async () => {
+    const tab = await browser.open('/', { front: true });
+    // In a window the bar slides in. A headless browser has it at once, so stand in for it.
+    await browser.inWorker(() => {
+      const [attach, send] = [chrome.debugger.attach, globalThis.cdp];
+      globalThis.restore = () => {
+        chrome.debugger.attach = attach;
+        globalThis.cdp = send;
+      };
+      chrome.debugger.attach = async (target, version) => {
+        await attach.call(chrome.debugger, target, version);
+        setTimeout(() => send(target.tabId, 'Emulation.setDeviceMetricsOverride', { width: 1000, height: 400, deviceScaleFactor: 2, mobile: false }), 70);
+      };
+      globalThis.cdp = async (tabId, method, params) => {
+        if (method === 'Page.captureScreenshot') await sleep(100);
+        return send(tabId, method, params);
+      };
+    });
+    try {
+      const shot = await shoot(tab, [[50, 50]]);
+      assert.deepEqual([shot.width, shot.height, shot.css, shot.cssHeight], [2000, 800, 1000, 400]);
+    } finally {
+      await browser.inWorker(() => globalThis.restore());
+      await browser.call('tab_close', { tab_id: tab });
+    }
+  });
+
   test('a tab nobody sees is captured at the size that is returned', async () => {
     const tab = await browser.open('/');
     const shot = await shoot(tab, [[50, 50], [600, 500]]);

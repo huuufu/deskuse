@@ -759,6 +759,7 @@ async function openSession(call, tabId) {
   for (let attempt = 1; ; attempt++) {
     try {
       await chrome.debugger.attach({ tabId }, CDP_VERSION);
+      if (!sessions.size) barSince = Date.now();
       break;
     } catch (e) {
       const why = String((e && e.message) || e);
@@ -2133,20 +2134,21 @@ function moveTo(call, x, y, modifiers) {
 }
 
 // While the debugger is attached, Chrome shows a bar at the top of its windows, and the page gets
-// that much lower. What a page keeps at the bottom or in the middle then moves up. Wait, not
-// long, until the bar has slid in. (There was no way to see that bar in a headless browser: that
-// it takes Chrome's usual 120 ms is from its source, the rest is this loop.)
+// that much lower. What a page keeps at the bottom or in the middle then moves up, and its picture
+// has another size than was measured before. Wait, not long, until the bar has slid in: Chrome
+// takes 120 ms for that.
 const BAR_MS = 150;
 const BAR_STEP_MS = 50;
 const BAR_LIMIT_MS = 500;
+let barSince = 0; // when the debugger was attached to a first tab, and the bar has begun to come
 
 async function viewportAtRest(tabId) {
-  const started = Date.now();
   let height = 0;
   for (;;) {
+    const passed = Date.now() - barSince;
+    if (passed >= BAR_LIMIT_MS) return;
     const { viewport } = await inPage(tabId, 'viewport');
-    const passed = Date.now() - started;
-    if (passed >= BAR_LIMIT_MS || (viewport.height === height && passed >= BAR_MS)) return;
+    if (viewport.height === height && passed >= BAR_MS) return;
     height = viewport.height;
     await sleep(BAR_STEP_MS);
   }
@@ -2511,6 +2513,7 @@ const HANDLERS = {
     const inFront = !!(tab.active && win.focused);
     const behind = !tab.active;
     const shoot = (hold) => withDebugger(call, tab.id, async () => {
+      if (!behind) await viewportAtRest(tab.id);
       let quick = await hold();
       // A tab that is not in front draws about once a second. For a capture Chrome draws the
       // page itself again, but not the frames that run in other processes: their part of the
@@ -2573,12 +2576,11 @@ const HANDLERS = {
       const at = { ref, x: params.x, y: params.y, max_width: params.max_width };
       if (use === 'click') {
         // The debugger first: its bar moves the page.
-        const barShows = sessions.size > 0;
         seen = await withDebugger(call, tab.id, async () => {
           // Attaching takes a while, and the tab can be at a page by then that nobody has judged.
           if (!showsJudgedPage(await ownTab(tab.id), params)) return null;
           // An element is found again right before the click, a point is not.
-          if (!barShows && tab.active && !ref) await viewportAtRest(tab.id);
+          if (tab.active && !ref) await viewportAtRest(tab.id);
           return aimAt(call, tab.id, at);
         }, { repeatable: true });
       } else {

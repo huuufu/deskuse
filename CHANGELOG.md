@@ -396,6 +396,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not been refreshed or revoked in turn and the old refresh token has not
   expired. A client without a secret keeps the 60 seconds. Explicit revocation
   still ends the whole chain.
+- The first screenshot of a Chrome tab in front was measured before Chrome's bar
+  about debugging had made the page lower. Password fields were blacked out a
+  little beside their place then, and a click at a point of the picture went
+  beside it, too.
 - A `config.json` with a byte order mark is read. Windows PowerShell 5.1 and some
   editors write one, and DeskUse ended with `expected value at line 1 column 1`.
 - The request log (`logs\mcp-http.log`) wrote an OAuth refusal as
