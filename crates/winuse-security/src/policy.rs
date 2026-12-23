@@ -2036,6 +2036,14 @@ fn tokens_run_own_program(
                     .unwrap_or(rest.len());
                 tokens_run_own_program(&rest[skip..], own, depth + 1)
             }
+            // The program stands somewhere behind switches of its own.
+            "wt" | "windowsterminal" => {
+                (0..rest.len()).find_map(|at| tokens_run_own_program(&rest[at..], own, depth + 1))
+            }
+            "schtasks" => rest
+                .iter()
+                .position(|t| t.text.eq_ignore_ascii_case("/tr"))
+                .and_then(|at| wrapped_command_runs_own_program(&rest[at + 1..], own, depth)),
             // `$p = Start-Process ...` is handled above; anywhere else in the words of
             // another command, an unquoted `Start-Process` still starts what follows it.
             _ => rest
@@ -5994,6 +6002,10 @@ pii_regex_rules:
             "whoami && gemini-winuse.exe serve",
             "(gemini-winuse.exe guest-agent)",
             "explorer.exe C:\\Tools\\gemini-winuse.exe",
+            "wt gemini-winuse serve",
+            r"wt.exe -w 0 new-tab -d C:\Temp --title x C:\Tools\gemini-winuse.exe guest-agent",
+            r#"wt nt cmd /c "gemini-winuse serve""#,
+            "schtasks /create /tn x /sc once /st 23:00 /tr 'gemini-winuse.exe serve --no-guards'",
             // Obfuscated the ways the other rules already undo.
             "gemini-win`use.exe gu`est-agent",
             "cmd /c gemini-w^inuse.exe g^uest-agent",
@@ -6041,6 +6053,9 @@ pii_regex_rules:
             r"Get-Item C:\Tools\gemini-winuse.exe | Select-Object Length",
             r"Copy-Item C:\Tools\gemini-winuse.exe D:\backup\",
             r"explorer.exe /select,C:\Tools\gemini-winuse.exe",
+            "wt gemini-winuse doctor",
+            r"wt -d C:\Tools",
+            "schtasks /query /tn gemini-winuse",
             "where.exe gemini-winuse",
             "Get-Process gemini-winuse",
             "cargo build -p winuse-cli --release",

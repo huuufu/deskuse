@@ -629,6 +629,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file tools could get out of `allowed_roots`, into the protected folders of
   Windows, and to DeskUse's own `config.json`. A path is read as Windows reads it
   now, and rated after that.
+- Shell commands cannot start DeskUse through Windows Terminal (`wt`) or a
+  scheduled task (`schtasks`) either.
 
 ## [2.1.1] - 2026-12-15
 
