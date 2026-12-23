@@ -29,6 +29,7 @@ use super::collect::{describe, name_by_words, Questions};
 use super::fields::said_by;
 use super::lists::{ask as send, List};
 use super::parts::find_all;
+use super::told_anew::tell_places;
 use super::{
     find_in_window, pattern, try_cancel_before_start, try_claim_uia_start, worker, ControlAt,
     ProbeError, UiaCommand, UIA_STATE_PENDING,
@@ -268,6 +269,17 @@ impl FieldList {
         self.look(text, &[]).map_err(does_not_answer)
     }
 
+    /// Whether the list can have more entries than a look has seen that has not seen all of them. One
+    /// of Windows finds every line that says a text by itself.
+    pub fn may_go_on(&self) -> bool {
+        let this = self.clone();
+        self.of_windows.is_none()
+            && ask(LOOK_LIMIT, move |uia| unsafe {
+                // SAFETY: this runs on the thread that made `uia`.
+                this.way(uia)
+            }) != Ok(Way::None)
+    }
+
     /// Look through the whole list for the entry that `is_it` accepts, and bring that into view.
     /// It ends early when more than one entry of a look fits.
     pub fn look_through(
@@ -335,6 +347,7 @@ impl FieldList {
             Moved::Refused => is_sure = false,
         }
         if way == Way::Asked && has_more.is_none() {
+            let view = self.view_now()?;
             let end = match self.go(runtime, way, &now, To::End)? {
                 Moved::Yes(end) if !end.shows_the_same(&now) => Some(end),
                 _ => None,
@@ -344,7 +357,7 @@ impl FieldList {
                     return Ok(done);
                 }
                 let tells_all = end.entries.iter().all(|entry| now.has(entry));
-                if tells_all && !self.gets_longer()? {
+                if tells_all && !self.gets_longer(view)? {
                     // It tells of all its entries, wherever it stands.
                     now.is_all = true;
                     return Ok(ListPassed::of(&now));
@@ -370,7 +383,7 @@ impl FieldList {
             let page = To::NextPage(now.shown().len());
             match self.go(runtime, way, &now, page)? {
                 Moved::Yes(next) => (now, has_moved) = (next, true),
-                Moved::WasThere if way == Way::Asked && self.gets_longer()? => {}
+                Moved::WasThere if way == Way::Asked && self.gets_longer(self.view_now()?)? => {}
                 Moved::WasThere => {
                     passed.is_all = is_sure && has_moved;
                     return Ok(passed);
@@ -380,29 +393,29 @@ impl FieldList {
         }
     }
 
-    /// Whether a list that has come to its end gets more entries, as those of some pages do.
-    fn gets_longer(&self) -> WinUseResult<bool> {
+    fn view_now(&self) -> WinUseResult<f64> {
+        let this = self.clone();
+        // SAFETY: as above.
+        let view = ask(LOOK_LIMIT, move |uia| unsafe { this.view(uia) });
+        view.map_err(does_not_answer)
+    }
+
+    /// Whether a list that has come to its end gets more entries, as those of some pages do. So much
+    /// of it could be seen `before` it was there.
+    fn gets_longer(&self, before: f64) -> WinUseResult<bool> {
         /// They can come from another computer.
-        const COMES_WITHIN: Duration = Duration::from_millis(500);
-        let part = || {
-            let this = self.clone();
-            let part = ask(LOOK_LIMIT, move |uia| unsafe {
-                // SAFETY: as above.
-                match this.scroller(uia) {
-                    Some(way) => way.CurrentVerticalViewSize(),
-                    None => Ok(100.0),
-                }
-            });
-            part.map_err(does_not_answer)
-        };
-        let (asked, before) = (Instant::now(), part()?);
-        while asked.elapsed() < COMES_WITHIN {
-            std::thread::sleep(PAUSE * 4);
-            if part()? < before * 0.999 {
+        const COMES_WITHIN: Duration = Duration::from_millis(900);
+        let asked = Instant::now();
+        loop {
+            self.tell_places();
+            if self.view_now()? < before * 0.999 {
                 return Ok(true);
             }
+            if asked.elapsed() >= COMES_WITHIN {
+                return Ok(false);
+            }
+            std::thread::sleep(PAUSE * 4);
         }
-        Ok(false)
     }
 
     /// Whether a list that makes only some of its entries has more than so many. `None` when it
@@ -510,8 +523,10 @@ impl FieldList {
             this.scroll(uia, to)
         });
         let target = target.map_err(does_not_answer)?;
-        tracing::debug!("a list is moved to its {to:?}: {target:?} percent");
-        let Some(target) = target else {
+        tracing::debug!(
+            "a list is moved to its {to:?}: {target:?} (percent, and what shows of it)"
+        );
+        let Some((target, view)) = target else {
             return Ok(Moved::WasThere);
         };
         // A page that is busy moves it later. What it has told until then is no longer true when the
@@ -529,10 +544,10 @@ impl FieldList {
             let this = self.clone();
             let is_there = ask(LOOK_LIMIT, move |uia| unsafe {
                 // SAFETY: as above.
-                this.stands_at(uia, target)
+                Ok(this.stands_at(uia, target)? || this.view(uia)? < view * 0.999)
             });
             if is_there.map_err(does_not_answer)? {
-                // It has moved by less than one entry.
+                // It has moved by less than one entry, and can have got longer at its end.
                 return Ok(Moved::Yes(self.look_again(None)?));
             }
             if asked.elapsed() >= within {
@@ -574,15 +589,23 @@ impl FieldList {
     /// The list once it shows something else than before, and has come to rest. `None` when it
     /// stays as it is.
     fn when_moved(&self, before: &ListLook, within: Duration) -> WinUseResult<Option<ListLook>> {
+        /// Then a browser is not going to tell it by itself. Before that it can tell where the list
+        /// is while the page has not filled it yet.
+        const SILENT_FOR: Duration = Duration::from_millis(120);
         let asked = Instant::now();
         let mut last: Option<ListLook> = None;
         loop {
             let looked = Instant::now();
+            if last.is_none() && asked.elapsed() >= SILENT_FOR {
+                self.tell_places();
+            }
             let now = self.look_again(None)?;
             // A program that takes its time to answer has drawn everything meanwhile.
             let is_slow = looked.elapsed() >= PAUSE * 4;
             if !now.entries.is_empty() && !now.shows_the_same(before) {
-                if is_slow || last.as_ref().is_some_and(|last| last.shows_the_same(&now)) {
+                let is_at_rest =
+                    is_slow || last.as_ref().is_some_and(|last| last.shows_the_same(&now));
+                if is_at_rest && !now.shown().is_empty() {
                     return Ok(Some(now));
                 }
                 last = Some(now);
@@ -591,6 +614,24 @@ impl FieldList {
                 return Ok(last);
             }
             std::thread::sleep(PAUSE);
+        }
+    }
+
+    /// Let a browser tell where the entries are now. It takes its time for that otherwise, and
+    /// after some have come it can say nothing at all.
+    fn tell_places(&self) {
+        let window = self.field.hwnd;
+        if !is_page(window) {
+            return;
+        }
+        let this = self.clone();
+        let is_asked = ask(LOOK_LIMIT, move |_| unsafe {
+            // SAFETY: as above.
+            let list = this.holder();
+            Ok(list.is_some_and(|list| tell_places(window, &list.control)))
+        });
+        if is_asked != Ok(true) {
+            tracing::debug!("the page is not asked where its entries are: {is_asked:?}");
         }
     }
 
@@ -1194,6 +1235,11 @@ impl FieldList {
                 }
             }
         }
+        // A list that comes up from the lower end of a page is told as out of sight long after it
+        // has come.
+        if look.entries.is_empty() && look.is_open == Some(true) && framework == "Chrome" {
+            tell_places(self.field.hwnd, &field);
+        }
         // The options of a page are told as parts of the field, and nothing says where they are
         // once their list has been scrolled.
         let is_field = self.holder().is_some_and(|list| list.is_field);
@@ -1389,10 +1435,9 @@ impl FieldList {
         uia: &IUIAutomation,
         meant: &ElementNode,
     ) -> windows::core::Result<Option<ElementNode>> {
-        let entry = self.control(&meant.runtime_id);
-        if !entry.is_some_and(|entry| bring(&entry)) {
+        let Some(entry) = self.control(&meant.runtime_id).filter(|entry| bring(entry)) else {
             return Ok(None);
-        }
+        };
         // It has come to rest when so many looks in a row see it at the same place. A page tells of
         // a list that glides there only now and then.
         let enough = if is_page(self.field.hwnd) { 4 } else { 2 };
@@ -1401,8 +1446,9 @@ impl FieldList {
         loop {
             let mut entries = self.told(uia, None, &[])?.entries;
             entries.retain(|entry| entry.in_view);
-            let by_id = |entry: &ListEntry| entry.node.runtime_id == meant.runtime_id;
-            // Scrolling can make it anew.
+            // Some pages keep their rows and write the next entries into them.
+            let by_id = |entry: &ListEntry| is_same(&entry.node, meant);
+            // Others make the entry anew.
             let by_text = |entry: &ListEntry| entry.node.label() == meant.label();
             let mut places = entries.iter();
             let n = places
@@ -1420,6 +1466,10 @@ impl FieldList {
             }
             last = place;
             std::thread::sleep(PAUSE);
+            if place.is_none() {
+                // A page tells of one that still slides in as out of sight, until it is asked again.
+                bring(&entry);
+            }
         }
     }
 
@@ -1490,21 +1540,35 @@ impl FieldList {
         })
     }
 
-    /// Ask for a place of the list. Returns it in percent, and `None` when the list is there.
-    unsafe fn scroll(&self, uia: &IUIAutomation, to: To) -> windows::core::Result<Option<f64>> {
+    /// How much of the list can be seen, in percent.
+    unsafe fn view(&self, uia: &IUIAutomation) -> windows::core::Result<f64> {
+        match self.scroller(uia) {
+            Some(way) => way.CurrentVerticalViewSize(),
+            None => Ok(100.0),
+        }
+    }
+
+    /// Ask for a place of the list. Returns it, and how much of the list can be seen, both in
+    /// percent. `None` when the list is there.
+    unsafe fn scroll(
+        &self,
+        uia: &IUIAutomation,
+        to: To,
+    ) -> windows::core::Result<Option<(f64, f64)>> {
         let way = self.scroller(uia).ok_or_else(windows::core::Error::empty)?;
         let at = way.CurrentVerticalScrollPercent()?;
+        let view = way.CurrentVerticalViewSize()?;
         let target = match to {
             To::Top => 0.0,
             To::End => 100.0,
-            To::NextPage(shown) => next_page(at, way.CurrentVerticalViewSize()?, shown),
+            To::NextPage(shown) => next_page(at, view, shown),
         };
         // What tells of the end is worth asking for twice, see `go_through`.
         if to != To::End && (target - at).abs() <= NEARLY_THERE {
             return Ok(None);
         }
         way.SetScrollPercent(UIA_ScrollPatternNoScroll, target)?;
-        Ok(Some(target))
+        Ok(Some((target, view)))
     }
 
     unsafe fn stands_at(&self, uia: &IUIAutomation, target: f64) -> windows::core::Result<bool> {

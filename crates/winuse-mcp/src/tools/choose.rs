@@ -4,11 +4,13 @@
 
 use super::aim::{changed_meanwhile, Aimed, At, Spot};
 use super::desktop::{arg_bool, arg_str, Allowances, Done};
-use super::find::plain;
+use super::find::plain_entry;
 use super::*;
+use std::ops::Range;
+use std::sync::LazyLock;
 use winuse_win32::{
-    uia_ask_for_text, uia_chosen_instead_of, uia_dialog_of, FieldList, ListEntry, ListLook,
-    ListPassed,
+    folded, uia_ask_for_text, uia_chosen_instead_of, uia_dialog_of, DayWords, FieldList, ListEntry,
+    ListLook, ListPassed,
 };
 
 /// How long a list may take to open, and to show its entries.
@@ -200,6 +202,7 @@ impl ToolRegistry {
             permitted: None,
             may_be_chosen: false,
             may_have_a_better_one: false,
+            seen: Vec::new(),
             has_opened_a_dialog: false,
         };
         let mut chosen = self.choose_in(&mut choice).await;
@@ -378,10 +381,11 @@ impl ToolRegistry {
     ) -> WinUseResult<ElementNode> {
         let seen = look.entries.iter().map(|entry| entry.node.clone());
         let seen = self.shown_names(seen.collect());
+        choice.seen = seen.iter().map(|entry| entry.label().into()).collect();
         let almost = with_other_capitals(&seen, choice.text);
         let meant = choose(&seen, choice.text, look.is_all).ok().or(almost);
-        let may_have_more = !look.is_all && look.entries.iter().all(|entry| entry.in_view);
-        choice.may_have_a_better_one = almost.is_some() && meant == almost && may_have_more;
+        let is_almost = almost.is_some() && meant == almost && !look.is_all;
+        choice.may_have_a_better_one = is_almost && self.may_go_on(choice).await;
         if let Some(ListEntry { node, in_view }) = meant.map(|n| &look.entries[n]) {
             if *in_view || look.is_taken {
                 return Ok(node.clone());
@@ -414,6 +418,7 @@ impl ToolRegistry {
                 return Ok(found);
             }
             let entries = self.shown_names(passed.entries.clone());
+            choice.seen = entries.iter().map(|entry| entry.label().into()).collect();
             match choose(&entries, choice.text, passed.is_all) {
                 Ok(n) => {
                     let meant = passed.entries[n].label().into_owned();
@@ -428,6 +433,13 @@ impl ToolRegistry {
                 Err(why) => return Err(why.with_screen_text(names_of(&entries))),
             }
         }
+    }
+
+    /// Whether the list can have more entries than those that it shows now.
+    async fn may_go_on(&self, choice: &Choice<'_>) -> bool {
+        let list = choice.list.clone();
+        let goes_on = tokio::task::spawn_blocking(move || list.may_go_on());
+        goes_on.await.unwrap_or(true)
     }
 
     /// An entry with the name that an observation would show.
@@ -658,7 +670,9 @@ impl ToolRegistry {
             let said = match self.said_now(choice).await {
                 // One that says nothing at all is not one that says something else.
                 Some(said) if said.is_empty() => return None,
-                Some(said) if shows_entry(before.as_deref(), &redact(&said), entry) => {
+                Some(said)
+                    if shows_entry(before.as_deref(), &redact(&said), entry, &choice.seen) =>
+                {
                     return None;
                 }
                 Some(said) => said,
@@ -721,6 +735,8 @@ struct Choice<'a> {
     may_be_chosen: bool,
     /// The entry has other capitals than the text, and not all of the list was seen.
     may_have_a_better_one: bool,
+    /// What the entries say that were seen, the chosen one among them.
+    seen: Vec<String>,
     /// The click on the entry has opened a dialog of the page.
     has_opened_a_dialog: bool,
 }
@@ -959,11 +975,11 @@ enum Says {
 
 fn how_it_says(text: &str, entry: &ElementNode) -> Option<Says> {
     let label = entry.label();
-    let wanted = plain(text);
+    let wanted = plain_entry(text);
     if wanted.is_empty() {
         return None;
     }
-    let is_text = |said: &str| plain(said) == wanted;
+    let is_text = |said: &str| plain_entry(said) == wanted;
     if label.trim() == text.trim() {
         Some(Says::Exactly)
     } else if is_text(&label) || is_text(&entry.name) {
@@ -971,13 +987,204 @@ fn how_it_says(text: &str, entry: &ElementNode) -> Option<Says> {
     } else if entry.words.iter().any(|word| is_text(word)) {
         Some(Says::InOneText)
     } else {
-        let label = plain(&label);
-        (has_words(&label, &wanted) || begins_at(&label, &wanted)).then_some(Says::Among)
+        let label = plain_entry(&label);
+        let mut places = places_of_words(&label, &wanted);
+        let is_among = places.any(|at| !is_end_of_range(&label, at));
+        (is_among || begins_at(&label, &wanted)).then_some(Says::Among)
     }
 }
 
-/// Whether an entry is the span of time that begins at the one that is asked for: 09:00 - 10:00.
-/// Any other number can be meant as either end.
+/// Whether what stands at this place of an entry is one end of a range, where a word or a unit is
+/// written beside its number: 5 GB - 10 GB, Dec 24 - Dec 31, 1 to 10. A span of time is called by
+/// the time at which it begins, and by no other end.
+fn is_end_of_range(entry: &str, at: Range<usize>) -> bool {
+    let words = &entry[at.clone()];
+    let has_number = |text: &str| text.contains(|c: char| c.is_ascii_digit());
+    let signs = signs_of_range(entry);
+    let sign_before = signs.iter().filter(|sign| sign.at.end <= at.start);
+    let sign_before = sign_before.max_by_key(|sign| sign.at.end);
+    let is_last = sign_before.is_some_and(|sign| {
+        let (other, rest) = (&entry[..sign.at.start], &entry[sign.at.end..at.start]);
+        if !has_number(words) {
+            return rest.trim().is_empty() && has_day_like(other, words);
+        }
+        let own = numbers_in(&entry[sign.at.end..]);
+        let leads_to = |own: &Number| {
+            let mut others = numbers_in(other).into_iter();
+            others.any(|it| are_ends(&it, own, sign.is_word))
+        };
+        !has_number(rest) && own.first().is_some_and(leads_to)
+    });
+    let sign_after = signs.iter().filter(|sign| sign.at.start >= at.end);
+    let sign_after = sign_after.min_by_key(|sign| sign.at.start);
+    let is_first = || {
+        sign_after.is_some_and(|sign| {
+            let (own, other) = (&entry[..sign.at.start], &entry[sign.at.end..]);
+            let (own, other) = (numbers_in(own), numbers_in(other));
+            // In "10 - 3rd floor" it is something else that follows.
+            let both = own.last().zip(other.first());
+            !has_number(&entry[at.end..sign.at.start])
+                && both.is_some_and(|(own, other)| own.is_like(other))
+        })
+    };
+    is_last || has_number(words) && !is_moment(words) && is_first()
+}
+
+/// What stands between the two ends of a range.
+struct ToSign {
+    at: Range<usize>,
+    /// It is a word, and no dash or arrow, which can stand between any two things.
+    is_word: bool,
+}
+
+/// Everything in a text that can mean "to".
+fn signs_of_range(text: &str) -> Vec<ToSign> {
+    const TO: [&str; 10] = [
+        " to ",
+        " until ",
+        " till ",
+        " through ",
+        " thru ",
+        " bis ",
+        " \u{e0} ",
+        " a ",
+        " hasta ",
+        " at\u{e9} ",
+    ];
+    /// The second word means "to" only after the first one.
+    const BETWEEN: [(&str, &str); 4] = [
+        ("between ", " and "),
+        ("zwischen ", " und "),
+        ("entre ", " et "),
+        ("entre ", " y "),
+    ];
+    let found = |sign: &'static str, from: usize, is_word| {
+        let places = text[from..].match_indices(sign);
+        places.map(move |(at, _)| ToSign {
+            at: from + at..from + at + sign.len(),
+            is_word,
+        })
+    };
+    let signs = text.char_indices().filter(|&(_, sign)| is_to(sign));
+    let signs = signs.map(|(at, sign)| ToSign {
+        at: at..at + sign.len_utf8(),
+        is_word: false,
+    });
+    let words = TO.into_iter().flat_map(|word| found(word, 0, true));
+    let between = BETWEEN.into_iter().filter_map(|(first, word)| {
+        let from = text.find(first)?;
+        Some(found(word, from, true))
+    });
+    let dots = found("..", 0, false);
+    signs
+        .chain(words)
+        .chain(between.flatten())
+        .chain(dots)
+        .collect()
+}
+
+/// Whether two numbers are the ends of one range.
+fn are_ends(first: &Number, last: &Number, by_word: bool) -> bool {
+    // In 13" - 256 GB the first one is no number of GB.
+    let has_unit = by_word || last.after.is_none() || first.after.is_some();
+    // "Dec 24" leads to "Dec 31" and to "Jan 2", and "US 10" not to "EU 44".
+    if first.before == last.before && has_unit {
+        return true;
+    }
+    // What stands before the first one can be about both: Small (1 to 10), Mon 9 AM - 12 PM.
+    let are_times = first.is_time() && (last.is_time() || last.after.is_none());
+    let is_unit_of_both = by_word && first.after.is_none() && first.is_clock == last.is_clock;
+    last.before.is_none() && (are_times || is_unit_of_both) || first.is_like(last)
+}
+
+/// Whether a month or a day of the week leads to another one: Jan - Mar, Monday to Friday.
+fn has_day_like(text: &str, day: &str) -> bool {
+    let is_month = |word: &str| DAY_WORDS.months.contains_key(&folded(word));
+    let is_weekday = |word: &str| DAY_WORDS.weekdays.contains(&folded(word));
+    let mut words = text.split(|c: char| !c.is_alphabetic() && c != '.');
+    words.any(|word| is_month(word) && is_month(day) || is_weekday(word) && is_weekday(day))
+}
+
+/// The words that stand right beside a number.
+#[derive(Debug, Default, PartialEq)]
+struct Number {
+    before: Option<String>,
+    after: Option<String>,
+    /// It is written like 9:00.
+    is_clock: bool,
+}
+
+impl Number {
+    fn is_time(&self) -> bool {
+        let is_half = |word: &String| word.len() > 1 && DAY_WORDS.halves.contains_key(word);
+        self.is_clock || self.after.as_ref().is_some_and(is_half)
+    }
+
+    /// Whether `next` counts the same. What stands before this one can be about both.
+    fn is_like(&self, next: &Self) -> bool {
+        let is_label = next.before.is_none() || next.before == self.before;
+        is_label && (&self.after, self.is_clock) == (&next.after, next.is_clock)
+    }
+}
+
+/// The numbers of a text, from its beginning. All months count as one word, and so do the days of
+/// the week.
+fn numbers_in(text: &str) -> Vec<Number> {
+    let mut found: Vec<Number> = Vec::new();
+    let mut word: Option<String> = None;
+    let is_in_number = |c: char| c.is_ascii_digit() || matches!(c, '.' | ',' | ':' | '/' | '\'');
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        let same = |c: char| match first {
+            _ if first.is_ascii_digit() => is_in_number(c),
+            // 9 a.m.
+            _ if first.is_alphabetic() => c.is_alphabetic() || c == '.',
+            _ => !c.is_ascii_digit() && !c.is_alphabetic(),
+        };
+        let (part, others) = rest.split_at(rest.find(|c| !same(c)).unwrap_or(rest.len()));
+        rest = others;
+        if first.is_ascii_digit() {
+            found.push(Number {
+                before: word.take(),
+                after: None,
+                is_clock: part.trim_end_matches(':').contains(':'),
+            });
+        } else if first.is_alphabetic() {
+            let part = match folded(part) {
+                it if DAY_WORDS.months.contains_key(&it) => "month".into(),
+                it if DAY_WORDS.weekdays.contains(&it) => "day".into(),
+                it => it,
+            };
+            if let Some(number) = found.last_mut().filter(|_| word.is_none()) {
+                number.after.get_or_insert_with(|| part.clone());
+            }
+            word = Some(part);
+        }
+    }
+    found
+}
+
+/// Whether a text with a number in it is a time or a date: 9:00, 9 AM, Dec 24.
+fn is_moment(text: &str) -> bool {
+    let has_clock = || {
+        let signs: Vec<char> = text.chars().collect();
+        let is_clock = |it: &[char]| it[0].is_ascii_digit() && it[1] == ':';
+        signs.windows(2).any(is_clock)
+    };
+    let mut words = text.split(|c: char| !c.is_alphabetic() && c != '.');
+    let is_told = |word: &str| {
+        let word = folded(word);
+        DAY_WORDS.months.contains_key(&word)
+            || DAY_WORDS.weekdays.contains(&word)
+            || word.chars().count() > 1 && DAY_WORDS.halves.contains_key(&word)
+    };
+    has_clock() || words.any(is_told)
+}
+
+static DAY_WORDS: LazyLock<DayWords> = LazyLock::new(DayWords::of_this_pc);
+
+/// Whether an entry is the span of time that begins at the one that is asked for: 09:00 - 10:00, or
+/// Mon 09:00 - 10:00. Any other number can be meant as either end.
 fn begins_at(entry: &str, time: &str) -> bool {
     let is_time = time.split_once(':').is_some_and(|(hour, minute)| {
         let is_number = |it: &str, long: std::ops::RangeInclusive<usize>| {
@@ -985,17 +1192,24 @@ fn begins_at(entry: &str, time: &str) -> bool {
         };
         is_number(hour, 1..=2) && is_number(minute, 2..=2)
     });
-    let rest = entry.strip_prefix(time).filter(|_| is_time);
-    rest.is_some_and(|rest| leads_to_a_number(time.chars().next_back(), rest.chars()))
+    let mut places = entry.match_indices(time).filter(|_| is_time);
+    places.any(|(at, _)| {
+        let (before, after) = (&entry[..at], &entry[at + time.len()..]);
+        !goes_on(time.chars().next(), before.chars().rev())
+            && leads_to_a_number(time.chars().next_back(), after.chars())
+    })
 }
 
 /// Whether a field shows the entry that was chosen, a part of it, or more than that. A field that
 /// says what it said `before` has to say just this entry: the program can have gone back from
-/// West Virginia to Virginia.
-fn shows_entry(before: Option<&str>, now: &str, entry: &str) -> bool {
+/// West Virginia to Virginia. So has one that says another entry of its list, one of `others`:
+/// that was chosen then.
+fn shows_entry(before: Option<&str>, now: &str, entry: &str, others: &[String]) -> bool {
     let is_as_before = before == Some(now);
-    let (now, entry) = (plain(now), plain(entry));
-    now == entry || (!is_as_before && (has_words(&now, &entry) || has_words(&entry, &now)))
+    let (now, entry) = (plain_entry(now), plain_entry(entry));
+    let is_another = || others.iter().any(|other| plain_entry(other) == now);
+    now == entry
+        || (!is_as_before && (has_words(&now, &entry) || has_words(&entry, &now)) && !is_another())
 }
 
 /// Hyphens and dashes of one digit's width, and the minus sign.
@@ -1003,19 +1217,44 @@ fn is_dash(sign: char) -> bool {
     matches!(sign, '-' | '\u{2010}'..='\u{2013}' | '\u{2212}')
 }
 
+/// Signs that stand between the two ends of a range.
+fn is_to(sign: char) -> bool {
+    is_dash(sign)
+        || matches!(
+            sign,
+            '~' | '\u{2014}' | '\u{2015}' | '\u{2026}' | '\u{2192}' | '\u{301c}' | '\u{ff5e}'
+        )
+}
+
 /// Whether some words are in a text, and not as a part of other words or of a longer number.
 fn has_words(text: &str, words: &str) -> bool {
-    !words.is_empty()
-        && text.match_indices(words).any(|(at, part)| {
-            let (before, after) = (&text[..at], &text[at + part.len()..]);
-            let (first, last) = (part.chars().next(), part.chars().next_back());
-            !goes_on(last, after.chars()) && !goes_on(first, before.chars().rev()) && {
-                // The sign belongs to its number.
-                let is_number = first.is_some_and(|c| c.is_ascii_digit());
-                let is_minus = before.ends_with(is_dash);
-                !(is_number && is_minus)
-            }
-        })
+    places_of_words(text, words).next().is_some()
+}
+
+/// Where these words stand in a text by themselves.
+fn places_of_words<'a>(text: &'a str, words: &'a str) -> impl Iterator<Item = Range<usize>> + 'a {
+    let places = text.match_indices(words).filter(|_| !words.is_empty());
+    let alone = places.filter(|&(at, part)| {
+        let (before, after) = (&text[..at], &text[at + part.len()..]);
+        let (first, last) = (part.chars().next(), part.chars().next_back());
+        !goes_on(last, after.chars()) && !goes_on(first, before.chars().rev()) && {
+            let is_digit = |c: char| c.is_ascii_digit();
+            // The sign belongs to its number, and so does what stands before a fraction: 1 1/2.
+            let is_number = first.is_some_and(is_digit);
+            let is_minus = before.ends_with(is_dash);
+            let has_whole = || is_fraction(part) && before.trim_end().ends_with(is_digit);
+            !(is_number && (is_minus || has_whole()))
+        }
+    });
+    alone.map(|(at, part)| at..at + part.len())
+}
+
+/// Whether a text is a part of one: 1/2, 3/4. It can be a date where it is larger.
+fn is_fraction(text: &str) -> bool {
+    let parts = text
+        .split_once('/')
+        .map(|(part, of)| (part.parse::<u32>(), of.parse::<u32>()));
+    matches!(parts, Some((Ok(part), Ok(of))) if part < of && matches!(of, 2..=6 | 8 | 16 | 32 | 64))
 }
 
 /// Whether what stands next to a word is a part of it. `next` goes away from the word.
@@ -1023,6 +1262,11 @@ fn goes_on(edge: Option<char>, next: impl Iterator<Item = char> + Clone) -> bool
     let is_digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
     let mut signs = next.clone();
     let [first, second, third, fourth] = std::array::from_fn(|_| signs.next());
+    // 1 1/2, 2 13/16
+    let is_before_fraction = || {
+        let next: String = next.clone().skip(1).take_while(|c| *c != ' ').collect();
+        is_digit(edge) && is_fraction(&next)
+    };
     let is_in_number = is_digit(edge) && is_digit(second);
     let is_there = match first {
         // An accent of its own belongs to the letter before it.
@@ -1030,7 +1274,7 @@ fn goes_on(edge: Option<char>, next: impl Iterator<Item = char> + Clone) -> bool
         // 1.5, 10:30, 12/2026
         Some('.' | ',' | ':' | '/' | '\'' | '\u{2019}') => is_in_number,
         // 1 000
-        Some(' ') => is_in_number && is_digit(third) && is_digit(fourth),
+        Some(' ') => is_in_number && is_digit(third) && is_digit(fourth) || is_before_fraction(),
         _ => false,
     };
     is_there || leads_to_a_number(edge, next)
@@ -1040,9 +1284,6 @@ fn goes_on(edge: Option<char>, next: impl Iterator<Item = char> + Clone) -> bool
 fn leads_to_a_number(edge: Option<char>, next: impl Iterator<Item = char>) -> bool {
     let is_unit = |c: char| matches!(c, '%' | '$' | '\u{a3}' | '\u{a5}' | '\u{20ac}' | '\u{ffe5}');
     let is_part = |c: char| c.is_ascii_digit() || is_unit(c);
-    let is_to = |c: char| {
-        is_dash(c) || matches!(c, '~' | '\u{2014}' | '\u{2015}' | '\u{301c}' | '\u{ff5e}')
-    };
     let mut next = next.skip_while(|&c| is_unit(c));
     if !edge.is_some_and(is_part) {
         return false;
@@ -1240,6 +1481,35 @@ mod tests {
             (["09:00\u{2013}10:00", "10:30\u{2013}11:30"], "11:30"),
             // A number and not a time.
             (["9 - 10", "10 - 12"], "10"),
+            // The same with a word or a unit beside the number.
+            (["09:00 AM - 10:00 AM", "11:00 AM - 12:00 PM"], "10:00 AM"),
+            (["09:00 AM - 10:00 AM", "11:00 AM - 12:00 PM"], "12:00 PM"),
+            (["9 AM - 10 AM", "11 AM - 12 PM"], "10 AM"),
+            (["9 AM - 10", "11 AM - 12"], "10"),
+            (["Dec 24 - Dec 31", "Jan 1 - Jan 7"], "Dec 31"),
+            (["Dec 24 - Dec 31", "Jan 1 - Jan 7"], "31"),
+            (["Dec 24-Dec 31", "Jan 1-Jan 7"], "Dec 31"),
+            (["Dec 28 - Jan 3, 2027", "Jan 4 - Jan 10, 2027"], "Jan 3"),
+            (["24 Dec - 31 Dec", "1 Jan - 7 Jan"], "31 Dec"),
+            (
+                ["Mon 9:00 - Tue 10:00", "Wed 9:00 - Thu 10:00"],
+                "Tue 10:00",
+            ),
+            (["5 GB \u{2013} 10 GB", "20 GB - 50 GB"], "10 GB"),
+            (["5 GB \u{2013} 10 GB", "20 GB - 50 GB"], "20 GB"),
+            (["500 MB - 1 GB", "2 GB - 4 GB"], "1 GB"),
+            (["1 to 10", "11 to 50"], "10"),
+            (["1 to 10", "11 to 50"], "11"),
+            (["1 to 10 people", "11 to 50 people"], "10 people"),
+            (["$10 to $20", "$30 to $40"], "$20"),
+            (["Q1 - Q2", "Q3 - Q4"], "Q4"),
+            // A part of a number with a fraction.
+            (["1 1/2", "2 3/4"], "1/2"),
+            (["1 1/2", "2 3/4"], "2"),
+            // Another letter or number in brackets is another entry.
+            (["Report (1)", "Report (10)"], "Report (2)"),
+            (["Terminal (A)", "Terminal (C)"], "Terminal (B)"),
+            (["Vitamin (C)", "Vitamin (K)"], "vitamin (d)"),
         ] {
             let why = chosen(&list, text);
             assert!(
@@ -1283,6 +1553,38 @@ mod tests {
             ),
             (["5 %", "15 %"], "5", "5 %"),
             (
+                ["09:00 AM - 10:00 AM", "10:00 AM - 11:00 AM"],
+                "10:00 AM",
+                "10:00 AM - 11:00 AM",
+            ),
+            (["9 AM - 10 AM", "10 AM - 11 AM"], "10 am", "10 AM - 11 AM"),
+            (
+                ["Dec 24 - Dec 31", "Dec 31 - Jan 7"],
+                "Dec 31",
+                "Dec 31 - Jan 7",
+            ),
+            // What stands on the other side is something else.
+            (["US 10 - EU 44", "US 11 - EU 45"], "EU 44", "US 10 - EU 44"),
+            (["2 - Room 12", "3 - Room 13"], "Room 12", "2 - Room 12"),
+            (
+                ["13\" - 256 GB", "14\" - 512 GB"],
+                "256 GB",
+                "13\" - 256 GB",
+            ),
+            (["5-6 (110 cm)", "7-8 (122 cm)"], "110 cm", "5-6 (110 cm)"),
+            (
+                ["Plan \u{2013} 2027", "Plan \u{2013} 2028"],
+                "Plan - 2027",
+                "Plan \u{2013} 2027",
+            ),
+            (["Room 1 1/2", "Room 2"], "room 2", "Room 2"),
+            (
+                ["Terminal (A)", "Terminal (B)"],
+                "terminal (b)",
+                "Terminal (B)",
+            ),
+            (["Terminal (A)", "Gate (B)"], "terminal", "Terminal (A)"),
+            (
                 ["\u{65e5}\u{672c} (JP)", "US"],
                 "\u{65e5}\u{672c}",
                 "\u{65e5}\u{672c} (JP)",
@@ -1293,13 +1595,123 @@ mod tests {
     }
 
     #[test]
+    fn the_end_of_a_range_is_not_its_name() {
+        let slots = ["Mon 9:00 AM - 10:00 AM", "Mon 11:00 AM - 12:00 PM"];
+        for (list, text) in [
+            // What stands before the first number is about both.
+            (slots, "10:00 AM"),
+            (slots, "12:00 PM"),
+            (["Mon 9:00 - 10:00", "Mon 11:00 - 12:00"], "10:00"),
+            (["Mon 9 AM - 10", "Mon 11 AM - 12"], "10"),
+            (
+                [
+                    "Thu 24 Dec 9:00 AM - 10:00 AM",
+                    "Fri 25 Dec 9:00 AM - 11:00 AM",
+                ],
+                "10:00 AM",
+            ),
+            (
+                ["Morning (9 a.m. - 12 p.m.)", "Evening (6 p.m. - 9 p.m.)"],
+                "12 p.m.",
+            ),
+            (["Early (9:00 - 10:00)", "Late (11:00 - 12:00)"], "10:00"),
+            (["Small: 5 GB - 10 GB", "Large: 20 GB - 50 GB"], "10 GB"),
+            (["Small: 5 GB - 10 GB", "Large: 20 GB - 50 GB"], "20 GB"),
+            (["Small team (1 to 10)", "Large team (11 to 50)"], "10"),
+            (["Budget $10 - $20", "Luxury $30 - $40"], "$20"),
+            (
+                ["Child from 2 to 12 years", "Teen from 13 to 17 years"],
+                "12 years",
+            ),
+            // Other signs and words that mean "to".
+            (["9:00 \u{2192} 10:00", "11:00 \u{2192} 12:00"], "10:00"),
+            (
+                ["9:00 AM until 10:00 AM", "11:00 AM until 12:00 PM"],
+                "10:00 AM",
+            ),
+            (["9:00 bis 10:00", "11:00 bis 12:00"], "10:00"),
+            (["5 GB bis 10 GB", "20 GB bis 50 GB"], "10 GB"),
+            (["5 GB \u{2014} 10 GB", "20 GB \u{2014} 50 GB"], "10 GB"),
+            (["5 Go \u{e0} 10 Go", "20 Go \u{e0} 50 Go"], "10 Go"),
+            (["between 1 and 10", "between 11 and 50"], "10"),
+            (["1 through 10", "11 through 50"], "10"),
+            (["1..10", "11..50"], "10"),
+            // Months and days without a number.
+            (["Jan - Mar", "Apr - Jun"], "Mar"),
+            (
+                ["January 2026 - March 2026", "April 2026 - June 2026"],
+                "June",
+            ),
+            (["Monday - Friday", "Saturday - Sunday"], "Friday"),
+            (["Monday to Friday", "Saturday to Sunday"], "Sunday"),
+            (["Mon-Fri", "Sat-Sun"], "Fri"),
+        ] {
+            let why = chosen(&list, text);
+            assert!(
+                matches!(why, Err(WinUseError::ElementNotFound(_))),
+                "{text} in {list:?}"
+            );
+        }
+        for (list, text, entry) in [
+            // The beginning of a span of time.
+            (
+                ["Mon 9:00 AM - 10:00 AM", "Mon 10:00 AM - 11:00 AM"],
+                "10:00 AM",
+                "Mon 10:00 AM - 11:00 AM",
+            ),
+            (
+                ["Mon 9:00 - 10:00", "Mon 10:00 - 11:00"],
+                "10:00",
+                "Mon 10:00 - 11:00",
+            ),
+            (["Jan - Mar", "Apr - Jun"], "apr", "Apr - Jun"),
+            (["Monday - Friday", "Weekend"], "Monday", "Monday - Friday"),
+            // No range: the other part is something else.
+            (["Mon, Wed, Fri", "Tue, Thu"], "Fri", "Mon, Wed, Fri"),
+            (["Sales - March", "Sales - April"], "March", "Sales - March"),
+            (
+                ["Thu 24 Dec - 5:00 PM", "Thu 24 Dec - 7:00 PM"],
+                "7:00 PM",
+                "Thu 24 Dec - 7:00 PM",
+            ),
+            (
+                ["Dr. Lee - 10:00 AM", "Dr. Kim - 11:00 AM"],
+                "11:00 AM",
+                "Dr. Kim - 11:00 AM",
+            ),
+            (
+                ["MacBook 13\" - 256 GB", "MacBook 14\" - 512 GB"],
+                "512 GB",
+                "MacBook 14\" - 512 GB",
+            ),
+            (
+                ["5 days - 10 USD", "2 days - 25 USD"],
+                "2 days",
+                "2 days - 25 USD",
+            ),
+            (
+                ["Seat 12 - Row 4", "Seat 13 - Row 5"],
+                "Seat 13",
+                "Seat 13 - Row 5",
+            ),
+            (
+                ["Bus 5 to Gate 10", "Bus 6 to Gate 20"],
+                "Gate 20",
+                "Bus 6 to Gate 20",
+            ),
+        ] {
+            assert_eq!(chosen(&list, text).unwrap(), entry, "{text}");
+        }
+    }
+
+    #[test]
     fn a_field_that_went_back_is_told() {
-        let shows = |before, now, entry| shows_entry(Some(before), now, entry);
+        let shows = |before, now, entry| shows_entry(Some(before), now, entry, &[]);
         // It shows the whole entry, a part of it, or it and others.
         assert!(shows("Ohio", "West Virginia", "West Virginia"));
         assert!(shows("Ohio", "+49", "Germany (+49)"));
         assert!(shows("Red", "Red, Blue", "Blue"));
-        assert!(shows_entry(None, "+49", "Germany (+49)"));
+        assert!(shows_entry(None, "+49", "Germany (+49)", &[]));
         // It was chosen already.
         assert!(shows("Virginia", "Virginia", " virginia"));
         // The program has gone back to what was there.
@@ -1307,6 +1719,12 @@ mod tests {
         assert!(!shows("West Virginia", "West Virginia", "Virginia"));
         assert!(!shows("Ohio", "Ohio", "West Virginia"));
         assert!(!shows("Ohio", "Utah", "West Virginia"));
+        // A part of the entry that is an entry of its own.
+        let others = ["Small", "Extra small"].map(String::from);
+        let shows = |now, entry| shows_entry(Some("Any"), now, entry, &others);
+        assert!(!shows("Small", "Extra small") && !shows("Extra small", "Small"));
+        assert!(shows("Extra small", "Extra small") && shows("Extra small, Large", "Extra small"));
+        assert!(!shows_entry(None, "Report (1)", "Report (2)", &[]));
     }
 
     #[test]

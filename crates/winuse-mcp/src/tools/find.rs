@@ -180,6 +180,9 @@ impl Wanted {
                     Some(anchors) => anchors.iter().map(|a| distance(*a, el.rect)).min()?,
                 };
                 let (likeness, by_words) = likeness_by(&text, self.exact, el)?;
+                if is_the_next_one(&self.text, &el.label()) {
+                    return None;
+                }
                 let (x, y) = el.rect.center();
                 let rank = Rank {
                     field: match (self.for_text, takes_text(&el.control_type), likeness) {
@@ -370,6 +373,16 @@ fn kinds(role: &str) -> Option<Vec<&'static str>> {
 
 /// A name without what only decorates it.
 pub(super) fn plain(name: &str) -> String {
+    undecorated(name, true)
+}
+
+/// The same for an entry of a drop-down list. A letter or a number in brackets at its end is no
+/// key to press with Alt there, but what tells it from the next one: "Report (1)", "Report (2)".
+pub(super) fn plain_entry(name: &str) -> String {
+    undecorated(name, false)
+}
+
+fn undecorated(name: &str, may_have_a_key: bool) -> String {
     // A shortcut behind a menu entry is separated by a tab.
     let name = name.split('\t').next().unwrap_or("");
     let mut out = String::with_capacity(name.len());
@@ -410,7 +423,7 @@ pub(super) fn plain(name: &str) -> String {
             .trim_end();
         // "(S)" at the end is the letter to press with Alt.
         if let [.., b'(', letter, b')'] = rest.as_bytes() {
-            if letter.is_ascii_alphanumeric() && rest.len() > 3 {
+            if may_have_a_key && letter.is_ascii_alphanumeric() && rest.len() > 3 {
                 rest = rest[..rest.len() - 3].trim_end();
             }
         }
@@ -418,6 +431,18 @@ pub(super) fn plain(name: &str) -> String {
             return rest.to_string();
         }
     }
+}
+
+/// Whether two names differ in the letter or the number in brackets at their end: "Report (1)" and
+/// "Report (2)". It is a key to press with Alt only where one of them has none.
+fn is_the_next_one(one: &str, other: &str) -> bool {
+    let in_brackets = |name: &str| {
+        let whole = plain_entry(name);
+        let rest = whole.strip_prefix(&plain(name))?.trim_start();
+        (!rest.is_empty()).then(|| rest.to_string())
+    };
+    let both = in_brackets(one).zip(in_brackets(other));
+    both.is_some_and(|(one, other)| one != other)
 }
 
 /// How much a name is like `wanted` (without decoration); smaller is better.
@@ -1381,6 +1406,30 @@ mod tests {
         ] {
             assert_eq!(plain(shown), meant, "{shown}");
         }
+        assert_eq!(plain_entry("Report (2)..."), "report (2)");
+        assert!(is_the_next_one("Report (2)", "report (1)"));
+        assert!(!is_the_next_one("Report (2)", "Report (2)") && !is_the_next_one("(1)", "(2)"));
+        // The key can be missing in one of them.
+        assert!(!is_the_next_one(
+            "\u{4fdd}\u{5b58}",
+            "\u{4fdd}\u{5b58}(&S)..."
+        ));
+        assert!(!is_the_next_one(
+            "\u{4fdd}\u{5b58}(S)",
+            "\u{4fdd}\u{5b58}(&S)"
+        ));
+        assert_eq!(plain_entry("  Two \u{3000} words: "), "two words");
+    }
+
+    #[test]
+    fn a_number_in_brackets_is_a_part_of_the_name() {
+        let first = control("Report (1)", "ListItem", 1);
+        let both = [first.clone(), control("Report (2)", "ListItem", 100)];
+        assert_eq!(found(json!({"find": "report (2)"}), &both), [100]);
+        assert_eq!(found(json!({"find": "Report"}), &both), [1, 100]);
+        assert_eq!(found(json!({"find": "Report (2)"}), &[first]), NOTHING);
+        let save = [control("\u{4fdd}\u{5b58}(&S)", "Button", 3)];
+        assert_eq!(found(json!({"find": "\u{4fdd}\u{5b58}"}), &save), [3]);
     }
 
     #[test]
