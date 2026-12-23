@@ -334,7 +334,7 @@ Set up the DeskUse extension for Chrome, Edge and Chromium of the current Window
 | `chrome-uninstall` | Sets `system_tools.enable_chrome_extension` to `false`, then removes the registration and the extension folder. A host of a browser that is still running keeps working until the extension is removed in `chrome://extensions` or the browser closes. |
 | `chrome-status` | Prints the discovery folder, the running hosts and what the extension answers: its version, whether it is stopped and the tabs it is debugging. |
 
-The manifest allows two extension IDs: the one of the extension loaded unpacked from `chrome-extension` and, from 2.1.1 on, the one of its Chrome Web Store copy. It names the `deskuse.exe` that ran `chrome-install`, and the bridge serves only DeskUse servers started from that same file: after moving or updating the program, run `chrome-install` again. DeskUse servers that are running keep their tool list until they are restarted.
+The manifest allows two extension IDs: the one of the extension loaded unpacked from `chrome-extension` and, from 2.1.1 on, the one of its Chrome Web Store copy. It names the `deskuse.exe` that ran `chrome-install`, and the bridge serves only DeskUse servers started from that same file, and those whose file was renamed in the same folder while they ran: after moving or updating the program, run `chrome-install` again. DeskUse servers that are running keep their tool list until they are restarted.
 
 These three commands, and the form in which Chrome starts the program as the host (`deskuse.exe chrome-extension://<id>/`), cannot be run through the shell or launch tools: the policy denies them with `own_chrome_bridge_command_blocked`.
 

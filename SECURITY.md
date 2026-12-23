@@ -624,10 +624,13 @@ the extension; that command sets `system_tools.enable_chrome_extension`, and
   `%LOCALAPPDATA%\DeskUse\chrome-bridge`. The host answers only a process that
   runs the same `deskuse.exe` file as itself, and a server sends its token only
   to the process the discovery file names, and only if that process runs the
-  same file. A bridge set up from one copy of the program therefore serves
-  that copy only: run `chrome-install` again after you move or update it. A
-  server also refuses to drive an extension older than itself, which would
-  lack the checks above.
+  same file. A server whose file was renamed while it ran, to make room for a new
+  one, goes on: the file lies beside `deskuse.exe`, its name begins with
+  `deskuse`, and it got that name after the process had started. A copy that is started
+  later is refused, because it could have been given settings of its own. A
+  bridge set up from one copy of the program therefore serves that copy only: run
+  `chrome-install` again after you move or update it. A server also refuses to
+  drive an extension older than itself, which would lack the checks above.
 - **The bridge's files.** `chrome-bridge` (the pipe tokens), `chrome-extension`
   (the code Chrome loads) and `chrome-host` (the manifest that names the
   program Chrome starts) in `%LOCALAPPDATA%\DeskUse` cannot be written with the

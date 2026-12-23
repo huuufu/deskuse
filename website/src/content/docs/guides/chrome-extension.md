@@ -34,7 +34,7 @@ The extension is not in the Chrome Web Store yet. From 2.1.1 on, `chrome-install
 
 If you move `deskuse.exe` or install a new version, run `chrome-install` again from the new place. When the extension is running, it reloads itself with the new files; otherwise click its reload button in `chrome://extensions`. Two checks make this step necessary:
 
-- The bridge serves only the copy of `deskuse.exe` that ran `chrome-install`. A DeskUse server started from another copy gets an error that names both files and tells you to run `chrome-install` from the copy that should serve.
+- The bridge serves only the copy of `deskuse.exe` that ran `chrome-install`. A DeskUse server started from another copy gets an error that names both files and tells you to run `chrome-install` from the copy that should serve. If you rename the running file to make room for a new one, the servers that still run from it go on using the bridge, as long as it stays in the folder under a name that begins with `deskuse`.
 - A server refuses an extension that is older than itself, because such an extension lacks checks the server relies on. The error asks for `chrome-install` to be run again.
 
 The AI cannot run `chrome-install`, `chrome-uninstall` or `chrome-status` through the shell or launch tools; setting up the extension is yours to do.

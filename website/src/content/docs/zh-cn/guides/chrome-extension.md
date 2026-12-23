@@ -34,7 +34,7 @@ sidebar:
 
 如果你移动了 `deskuse.exe` 或安装了新版本，请在新的位置再运行一次 `chrome-install`。扩展正在运行时会自己重新加载新文件；否则请在 `chrome://extensions` 里点它的重新加载按钮。有两项检查使这一步必不可少：
 
-- 桥接只为运行过 `chrome-install` 的那一份 `deskuse.exe` 服务。从另一份程序启动的 DeskUse 服务器会收到错误，错误里写明两个文件，并让你在应该提供服务的那一份上运行 `chrome-install`。
+- 桥接只为运行过 `chrome-install` 的那一份 `deskuse.exe` 服务。从另一份程序启动的 DeskUse 服务器会收到错误，错误里写明两个文件，并让你在应该提供服务的那一份上运行 `chrome-install`。如果你给正在运行的文件改名、再放入新文件，仍在用旧文件运行的服务器可以继续使用桥接，前提是旧文件还留在这个文件夹里，并且名称以 `deskuse` 开头。
 - 服务器拒绝使用比自己旧的扩展，因为那样的扩展缺少服务器依赖的检查。错误信息会让你再运行一次 `chrome-install`。
 
 AI 不能通过 Shell 或启动程序的工具运行 `chrome-install`、`chrome-uninstall` 或 `chrome-status`；设置扩展这件事只能由你来做。

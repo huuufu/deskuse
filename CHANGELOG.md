@@ -527,6 +527,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dialogs looked like those of an old Windows version.
 - Starting DeskUse a second time opens the console of the one that is running
   also when that one listens on another port.
+- When the `deskuse.exe` that is running is renamed to make room for a new one,
+  the AI apps that are open can go on using Chrome. Their servers were refused as
+  another copy of DeskUse until the apps were started again.
 - Ctrl+Alt+F12 stops every DeskUse on the desktop. Windows gives a hotkey to one
   program only, so with several AI apps it stopped the server that was started
   first, and the AI of the others went on. The tray menu and the console stop

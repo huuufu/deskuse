@@ -142,6 +142,40 @@ fn comparable_path(path: &Path) -> String {
     text.to_lowercase()
 }
 
+/// The process at the other end of a pipe.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Clone)]
+struct Peer {
+    image: PathBuf,
+    /// When it was started, in steps of 100 nanoseconds since 1601.
+    since: u64,
+}
+
+/// Whether a process runs this program: the same file, or the one that was in its place before.
+/// Windows does not replace a file that runs, but it can be given another name to make room for a
+/// new one, and the servers go on with the old one until their apps are closed. So such a file was
+/// `renamed` after the process had started from it. Any other copy may have been started with
+/// settings that nobody has allowed.
+/// `own_exe` is written as [`comparable_path`] gives it.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_this_program(peer: &Peer, own_exe: &str, renamed: impl FnOnce() -> Option<u64>) -> bool {
+    /// It lies beside it, and has its name from what it is for.
+    const TUNNEL_HELPER: &str = "deskuse-tsfunnel";
+    let image = comparable_path(&peer.image);
+    if image == own_exe {
+        return true;
+    }
+    let (Some((folder, name)), Some((own, _))) =
+        (image.rsplit_once('\\'), own_exe.rsplit_once('\\'))
+    else {
+        return false;
+    };
+    let is_beside_it = folder == own && name.starts_with("deskuse");
+    is_beside_it
+        && !name.starts_with(TUNNEL_HELPER)
+        && renamed().is_some_and(|renamed| peer.since < renamed)
+}
+
 // ------------------------------------------------------------------------------------------
 // Native messaging framing: a 32-bit length in native byte order (little-endian on Windows),
 // then that many bytes of UTF-8 JSON.
@@ -441,7 +475,7 @@ enum HostCallError {
 fn judge_pipe_server(
     rec: &HostRecord,
     server_pid: u32,
-    server_image: impl FnOnce() -> Result<PathBuf, String>,
+    server: impl FnOnce() -> Result<Peer, String>,
     own_exe: &Path,
 ) -> Result<(), HostCallError> {
     if server_pid != rec.pid {
@@ -450,15 +484,16 @@ fn judge_pipe_server(
             rec.pipe, rec.pid
         )));
     }
-    let image = server_image().map_err(|e| {
+    let server = server().map_err(|e| {
         HostCallError::Unreachable(format!(
             "the program of bridge host process {server_pid} cannot be checked: {e}"
         ))
     })?;
-    if comparable_path(&image) != comparable_path(own_exe) {
+    let renamed = || peer::renamed_at(&server.image);
+    if !is_this_program(&server, &comparable_path(own_exe), renamed) {
         return Err(HostCallError::OtherCopy(format!(
             "The Chrome extension bridge was set up from another copy of DeskUse: its host runs {}, but this program is {}, and only the same program may use the bridge. Run `deskuse.exe chrome-install` from the copy that should serve (for this one: \"{}\" chrome-install), then click the extension's reload button in chrome://extensions.",
-            image.display(),
+            server.image.display(),
             own_exe.display(),
             own_exe.display()
         )));
@@ -482,12 +517,7 @@ fn check_pipe_server(
             "cannot locate this program to check the Chrome extension bridge: {e}"
         )))
     })?;
-    judge_pipe_server(
-        rec,
-        server_pid,
-        || peer::running_image(server_pid),
-        &own_exe,
-    )
+    judge_pipe_server(rec, server_pid, || peer::look_at(server_pid), &own_exe)
 }
 
 #[cfg(not(windows))]
@@ -711,16 +741,17 @@ impl HostShared {
                 format!("the client process cannot be identified ({e})"),
             )
         })?;
-        let image = peer::running_image(pid)
+        let client = peer::look_at(pid)
             .map_err(|e| (Some(pid), format!("process {pid} cannot be checked ({e})")))?;
-        if comparable_path(&image) == self.own_exe_cmp {
+        let renamed = || peer::renamed_at(&client.image);
+        if is_this_program(&client, &self.own_exe_cmp, renamed) {
             Ok(pid)
         } else {
             Err((
                 Some(pid),
                 format!(
                     "process {pid} runs {}, not {}",
-                    image.display(),
+                    client.image.display(),
                     self.own_exe.display()
                 ),
             ))
@@ -947,15 +978,20 @@ mod peer {
     //! Which process is on the other end of a pipe, and which program it runs.
     use std::os::windows::ffi::OsStringExt;
     use std::os::windows::io::AsRawHandle;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use windows::core::PWSTR;
-    use windows::Win32::Foundation::{CloseHandle, HANDLE, STILL_ACTIVE};
+    use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, STILL_ACTIVE};
+    use windows::Win32::Storage::FileSystem::{
+        FileBasicInfo, GetFileInformationByHandleEx, FILE_BASIC_INFO,
+    };
     use windows::Win32::System::Pipes::{GetNamedPipeClientProcessId, GetNamedPipeServerProcessId};
     use windows::Win32::System::Threading::{
-        GetExitCodeProcess, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-        PROCESS_QUERY_LIMITED_INFORMATION,
+        GetExitCodeProcess, GetProcessTimes, OpenProcess, QueryFullProcessImageNameW,
+        PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     };
+
+    use super::Peer;
 
     /// The process that opened the client end of a pipe instance this process serves. The
     /// pipe records it when the client connects; handing the handle on does not change it.
@@ -980,16 +1016,16 @@ mod peer {
 
     impl Drop for ProcessHandle {
         fn drop(&mut self) {
-            // SAFETY: the handle was opened by `running_image` and is closed once, here.
+            // SAFETY: the handle was opened by `look_at` and is closed once, here.
             unsafe {
                 let _ = CloseHandle(self.0);
             }
         }
     }
 
-    /// The executable of a process that is still running. The process is held open while it
+    /// What a process that is still running was started from, and when. It is held open while it
     /// is looked at, so its id cannot pass to another process in the meantime.
-    pub fn running_image(pid: u32) -> Result<PathBuf, String> {
+    pub fn look_at(pid: u32) -> Result<Peer, String> {
         // SAFETY: plain Win32 calls on a handle this function owns, with buffers it owns and
         // sizes it passes along.
         unsafe {
@@ -1012,8 +1048,35 @@ mod peer {
             )
             .map_err(|e| e.to_string())?;
             let len = (len as usize).min(buf.len());
-            Ok(PathBuf::from(std::ffi::OsString::from_wide(&buf[..len])))
+            let mut since = FILETIME::default();
+            let mut others = [FILETIME::default(); 3];
+            let [ended, in_windows, in_itself] = &mut others;
+            GetProcessTimes(process.0, &mut since, ended, in_windows, in_itself)
+                .map_err(|e| e.to_string())?;
+            Ok(Peer {
+                image: PathBuf::from(std::ffi::OsString::from_wide(&buf[..len])),
+                since: u64::from(since.dwHighDateTime) << 32 | u64::from(since.dwLowDateTime),
+            })
         }
+    }
+
+    /// When a file got the name that it has, counted like [`Peer::since`]. That is the last time at
+    /// which anything about it was changed: nobody can write into a program that runs. A copy has
+    /// the time of its original.
+    pub fn renamed_at(file: &Path) -> Option<u64> {
+        let file = std::fs::File::open(file).ok()?;
+        let mut about = FILE_BASIC_INFO::default();
+        // SAFETY: the handle is open for the whole call, and the size is that of `about`.
+        unsafe {
+            GetFileInformationByHandleEx(
+                HANDLE(file.as_raw_handle()),
+                FileBasicInfo,
+                std::ptr::from_mut(&mut about).cast(),
+                size_of::<FILE_BASIC_INFO>() as u32,
+            )
+            .ok()?;
+        }
+        u64::try_from(about.ChangeTime).ok().filter(|&at| at > 0)
     }
 }
 
@@ -1106,6 +1169,60 @@ mod pipe_security {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The servers that ran from it were cut off from Chrome until their apps were started again.
+    #[test]
+    fn the_program_that_was_renamed_while_it_ran_is_still_this_one() {
+        const RENAMED: u64 = 1_000;
+        let own = r"c:\tools\deskuse\deskuse.exe";
+        let is_it = |image: &str, since: u64| {
+            let image = PathBuf::from(image);
+            is_this_program(&Peer { image, since }, own, || Some(RENAMED))
+        };
+        for renamed in [
+            r"C:\Tools\deskuse\deskuse-old.exe",
+            r"C:\Tools\deskuse\deskuse.exe.old",
+        ] {
+            assert!(is_it(renamed, RENAMED - 1), "{renamed}");
+            // Somebody has started it afterwards, with settings of their own perhaps.
+            assert!(!is_it(renamed, RENAMED), "{renamed}");
+        }
+        assert!(is_it(r"C:\Tools\DeskUse\deskuse.exe", RENAMED + 1));
+        for image in [
+            r"C:\Elsewhere\deskuse.exe",
+            r"C:\Tools\deskuse\sub\deskuse.exe",
+            r"C:\Tools\deskuse\other.exe",
+            r"C:\Tools\deskuse\deskuse-tsfunnel.exe",
+            "deskuse.exe",
+        ] {
+            assert!(!is_it(image, 0), "{image}");
+        }
+    }
+
+    /// The times by which such a program is told from a copy that was started later.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_tells_when_it_was_renamed_and_a_copy_does_not() {
+        let me = peer::look_at(std::process::id()).unwrap();
+        assert_eq!(
+            comparable_path(&me.image),
+            comparable_path(&std::env::current_exe().unwrap())
+        );
+        let folder = std::env::temp_dir();
+        let name = |what: &str| folder.join(format!("deskuse-{what}-{}.txt", random_hex(4)));
+        let (first, renamed, copy) = (name("first"), name("renamed"), name("copy"));
+        std::fs::write(&first, "1").unwrap();
+        let written = peer::renamed_at(&first).unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        std::fs::rename(&first, &renamed).unwrap();
+        let at = peer::renamed_at(&renamed).unwrap();
+        assert!(me.since < written && written < at, "{me:?} {written} {at}");
+        std::thread::sleep(Duration::from_millis(30));
+        std::fs::copy(&renamed, &copy).unwrap();
+        assert_eq!(peer::renamed_at(&copy), Some(at));
+        assert_eq!(peer::renamed_at(&first), None);
+        let _ = (std::fs::remove_file(&renamed), std::fs::remove_file(&copy));
+    }
 
     #[test]
     fn native_framing_round_trips_and_rejects_oversized_input() {
@@ -1244,6 +1361,10 @@ mod tests {
     #[test]
     fn the_client_trusts_only_the_recorded_host_running_this_program() {
         let own = std::env::current_exe().unwrap();
+        let running = |image: &Path| Peer {
+            image: image.to_path_buf(),
+            since: 0,
+        };
         let rec = HostRecord {
             pipe: r"\\.\pipe\deskuse-chrome-test".into(),
             pid: 4242,
@@ -1252,13 +1373,13 @@ mod tests {
             protocol: PIPE_PROTOCOL,
         };
         // Another process serves the pipe: a stale or taken-over record, skipped.
-        match judge_pipe_server(&rec, 4343, || Ok(own.clone()), &own) {
+        match judge_pipe_server(&rec, 4343, || Ok(running(&own)), &own) {
             Err(HostCallError::Unreachable(m)) => assert!(m.contains("4343"), "{m}"),
             other => panic!("{other:?}"),
         }
         // The recorded host runs another copy of DeskUse: both are named, nothing is trusted.
         let other = PathBuf::from(r"C:\Elsewhere\deskuse.exe");
-        match judge_pipe_server(&rec, 4242, || Ok(other.clone()), &own) {
+        match judge_pipe_server(&rec, 4242, || Ok(running(&other)), &own) {
             Err(HostCallError::OtherCopy(m)) => {
                 assert!(m.contains(r"C:\Elsewhere\deskuse.exe"), "{m}");
                 assert!(m.contains(&own.display().to_string()), "{m}");
@@ -1276,7 +1397,7 @@ mod tests {
         let verbatim = PathBuf::from(format!(r"\\?\{}", own.display()));
         for spelled in [own.clone(), upper, verbatim] {
             assert!(
-                judge_pipe_server(&rec, 4242, || Ok(spelled.clone()), &own).is_ok(),
+                judge_pipe_server(&rec, 4242, || Ok(running(&spelled)), &own).is_ok(),
                 "{}",
                 spelled.display()
             );
