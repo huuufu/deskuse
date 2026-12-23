@@ -1423,6 +1423,15 @@ impl ToolRegistry {
         Ok(Permit { risk, asked })
     }
 
+    /// What an action did can name the control that it was done with, and that is text from the
+    /// screen. It goes into the answer and into the log.
+    fn without_secrets(&self, out: ActionOutcome) -> ActionOutcome {
+        ActionOutcome {
+            detail: self.policy.redact_text(&out.detail),
+            ..out
+        }
+    }
+
     /// What an action did, in the words of the answer: how it was done, what was hit, and
     /// which window. The names of controls are text from the screen.
     pub(super) fn outcome(&self, out: &ActionOutcome, aimed: &Aimed) -> Value {
@@ -1530,6 +1539,7 @@ impl ToolRegistry {
             self.before_action().await;
             self.isolation.active().click(&input).await?
         };
+        let out = self.without_secrets(out);
         let content = self
             .finalize_gui_result(
                 args,
@@ -1681,6 +1691,7 @@ impl ToolRegistry {
             self.before_action().await;
             self.isolation.active().type_text(&input).await?
         };
+        let out = self.without_secrets(out);
         let mut outcome = self.outcome(&out, &aimed);
         if let Some(now) = self.what_it_shows(&aimed, &input).await {
             outcome["note"] = json!(match now.is_empty() {
