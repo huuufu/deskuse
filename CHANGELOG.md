@@ -265,6 +265,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A control that has moved since it was observed is looked up again in its
   window. When something lies over its middle, another place on it is used.
   Both used to end with `STALE_ELEMENT`.
+- The number of a control stands for the one that was seen, also in a list of
+  equal ones. After a new mail had come in at the top, the number of the box beside
+  one mail ticked the box of another. What stands beside it tells now which one
+  it is.
 - After an approval the target is looked at again, and nothing is done when it
   is not what the person approved.
 - `observe` finds all controls of a window with one question to UI Automation, also

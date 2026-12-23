@@ -146,6 +146,7 @@ An `element_id` is accepted only while its observation is at most 60 seconds old
 
 - When something lies over the middle of the control, another place on it is used.
 - When the control has moved, for example because the page was scrolled, it is looked up again in its window. It is used only when exactly one control has the same type, name and ID, and the answer then says so in `note`.
+- When the window has several with the same type and name, the box in each row of a list for example, what stands beside them tells them apart. The number still means the box in the same row after a new row has come in at the top. When none of them has the same things beside it any more, nothing is done.
 - Otherwise the call ends with `STALE_ELEMENT`, also when the control has become a password field.
 
 The server keeps the last 24 observations in memory. See the [error codes](../reference/error-codes.md).

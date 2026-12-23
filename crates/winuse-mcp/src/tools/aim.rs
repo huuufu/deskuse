@@ -220,6 +220,12 @@ impl ToolRegistry {
             known = Some(el);
             expected = expected.or(Some(window.hwnd).filter(|&h| h != 0));
         }
+        let mut moved = false;
+        if let (Some(obs), Some(el)) = (&observed, &mut known) {
+            let seen = el.rect;
+            *el = self.among_its_twins(el, &obs.elements).await?;
+            moved = !behind::stays(seen, el.rect);
+        }
         let point = match (&known, &spot.at) {
             (Some(el), _) => Some(el.rect.center()),
             (None, At::Picture(x, y)) => Some(match &picture {
@@ -236,6 +242,7 @@ impl ToolRegistry {
             known,
             asked,
             refocused,
+            moved,
             ..Aimed::default()
         };
         if !self.is_host_desktop() {
@@ -489,6 +496,47 @@ impl ToolRegistry {
         }
         let controls = self.controls_of(&window, None).await.all;
         self.only_match(el, controls)
+    }
+
+    /// A control of an observation as it is now, when others there have the same name. Any other
+    /// one is what it was: it is looked up where it is used.
+    async fn among_its_twins(
+        &self,
+        el: &ElementNode,
+        seen: &[ElementNode],
+    ) -> WinUseResult<ElementNode> {
+        let is_told = el.source == "uia" && !el.is_password && self.is_host_desktop();
+        let window = (is_told && twins::has_twins(el, seen))
+            .then(|| get_window_info(el.hwnd))
+            .flatten();
+        let Some(window) = window else {
+            return Ok(el.clone());
+        };
+        let window = self.window_to_search(Some(&window))?;
+        let effects = self.last_effects_until();
+        loop {
+            let looked = Instant::now();
+            let found = self.controls_of(&window, None).await;
+            let all = self.shown_names(found.all);
+            if let Some(now) = twins::find_again(el, seen, &all) {
+                return Ok(ElementNode {
+                    element_id: el.element_id,
+                    image_rect: el.image_rect,
+                    ..now.clone()
+                });
+            }
+            // What the last action has changed may not have come to rest.
+            if looked >= effects {
+                return match found.complete {
+                    false => Ok(el.clone()),
+                    true => Err(WinUseError::StaleElement(format!(
+                        "Several controls have the name of element #{}, and what stood beside it is not beside any of them now. Nothing was done. Call observe again.",
+                        el.element_id
+                    ))),
+                };
+            }
+            self.next_look_at(Some(&window), looked, effects).await?;
+        }
     }
 
     /// The one control among `candidates` that `el` can only be. Names are compared the way

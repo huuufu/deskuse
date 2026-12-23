@@ -194,9 +194,19 @@ impl ToolRegistry {
         match (observed, &spot.at) {
             (Some(el), _) => {
                 let only = (el.control_type == "MenuItem").then_some(Only::Entries);
-                let found = self.controls_of(&window, only).await;
-                let complete = found.complete;
-                let Some(now) = self.now_in(&el, found.all) else {
+                let seen = elements.as_deref().map_or(&[][..], |obs| &obs.elements);
+                let effects = self.last_effects_until();
+                let (now, complete) = loop {
+                    let looked = Instant::now();
+                    let found = self.controls_of(&window, only.clone()).await;
+                    let now = self.now_in(&el, seen, found.all);
+                    // What the last action has changed may not have come to rest.
+                    if now.is_some() || looked >= effects {
+                        break (now, found.complete);
+                    }
+                    self.next_look_at(Some(&window), looked, effects).await?;
+                };
+                let Some(now) = now else {
                     let what = match el.element_id {
                         0 => "The control that was found".to_string(),
                         id => format!("Element #{id}"),
@@ -246,8 +256,21 @@ impl ToolRegistry {
     }
 
     /// The control that an observation has seen, as it is now: at the same place, or the only one
-    /// that it can be.
-    fn now_in(&self, el: &ElementNode, all: Vec<ElementNode>) -> Option<ElementNode> {
+    /// that it can be. `seen` is what else the observation shows.
+    fn now_in(
+        &self,
+        el: &ElementNode,
+        seen: &[ElementNode],
+        all: Vec<ElementNode>,
+    ) -> Option<ElementNode> {
+        if el.source != "ocr" && twins::has_twins(el, seen) {
+            let all = self.shown_names(all);
+            let now = twins::find_again(el, seen, &all)?;
+            return Some(ElementNode {
+                element_id: el.element_id,
+                ..now.clone()
+            });
+        }
         let same = |c: &&ElementNode| {
             c.control_type == el.control_type
                 && c.is_password == el.is_password
