@@ -629,6 +629,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file tools could get out of `allowed_roots`, into the protected folders of
   Windows, and to DeskUse's own `config.json`. A path is read as Windows reads it
   now, and rated after that.
+- A tab with a site on `chrome_blocked_sites` is listed without its title and its
+  address, also when another address has led to it. The title of a bank can hold
+  a balance.
 - Shell commands cannot start DeskUse through Windows Terminal (`wt`) or a
   scheduled task (`schtasks`) either.
 

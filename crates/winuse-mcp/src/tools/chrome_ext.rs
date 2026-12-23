@@ -1243,6 +1243,16 @@ impl ToolRegistry {
 
     /// What the model gets to know about a tab (scrubbed; a sensitive title is not shown).
     fn chrome_tab_for_model(&self, tab: &Value) -> Value {
+        let url = tab["url"].as_str().unwrap_or("");
+        let blocked = &self.cfg.system_tools.chrome_blocked_sites;
+        if winuse_common::host_is_blocked_site(&url_host(url), blocked) {
+            // The title of a bank can hold a balance, and an address a key.
+            return json!({
+                "tab_id": tab["tab_id"],
+                "site": http_origin(url),
+                "note": "This tab shows a site on the person's list of blocked sites. It cannot be read or used.",
+            });
+        }
         let title = tab["title"].as_str().unwrap_or("");
         let title = if self.policy.is_sensitive_window_title(title) {
             "[REDACTED_SENSITIVE_WINDOW]".to_string()
@@ -1252,7 +1262,7 @@ impl ToolRegistry {
         let mut out = json!({
             "tab_id": tab["tab_id"],
             "title": title,
-            "url": self.policy.redact_text(tab["url"].as_str().unwrap_or("")),
+            "url": self.policy.redact_text(url),
         });
         if let Some(active) = tab.get("active").and_then(|v| v.as_bool()) {
             out["in_front_in_its_window"] = json!(active);
@@ -1266,6 +1276,23 @@ impl ToolRegistry {
             out["loaded"] = json!(false);
         }
         out
+    }
+
+    /// The dialog that a page shows, as the model gets to know it. That of a blocked site can say
+    /// what the site itself would.
+    fn chrome_dialog_for_model(&self, res: &Value) -> Value {
+        let dialog = &res["dialog"];
+        let blocked = &self.cfg.system_tools.chrome_blocked_sites;
+        let urls = [&dialog["url"], &res["url"], &res["tab_url"]];
+        let mut urls = urls.into_iter().filter_map(Value::as_str);
+        match urls.find(|url| winuse_common::host_is_blocked_site(&url_host(url), blocked)) {
+            None => dialog.clone(),
+            Some(url) => json!({
+                "type": dialog["type"],
+                "site": http_origin(url),
+                "note": "The dialog of a site on the person's list of blocked sites. Only the person can read and answer it.",
+            }),
+        }
     }
 
     /// The tabs of `list` as the model gets to know them. DeskUse's own pages are not named.
@@ -1460,7 +1487,7 @@ impl ToolRegistry {
         };
         let mut payload = json!({ "ok": true, "tab": tab_view });
         if !res["dialog"].is_null() {
-            payload["dialog_opened"] = res["dialog"].clone();
+            payload["dialog_opened"] = self.chrome_dialog_for_model(&res);
             payload["next"] = json!(DIALOG_NEXT);
         }
         let mut content = vec![self.chrome_wrapped(&payload)];
@@ -1634,7 +1661,7 @@ impl ToolRegistry {
         }
         let dialog_opened = !res["dialog"].is_null();
         if dialog_opened {
-            payload["dialog_opened"] = res["dialog"].clone();
+            payload["dialog_opened"] = self.chrome_dialog_for_model(res);
             payload["next"] = json!(DIALOG_NEXT);
         }
         let mut content = vec![self.chrome_wrapped(&payload)];
@@ -2146,7 +2173,7 @@ impl ToolRegistry {
         };
         let mut payload = json!({ "ok": true, "element": element_for_model(&res["element"]) });
         if !res["dialog"].is_null() {
-            payload["dialog_opened"] = res["dialog"].clone();
+            payload["dialog_opened"] = self.chrome_dialog_for_model(&res);
             payload["next"] = json!(DIALOG_NEXT);
         }
         let mut content = vec![self.chrome_wrapped(&payload)];
@@ -2334,7 +2361,7 @@ impl ToolRegistry {
         }
         let mut payload = json!({ "ok": true, "type": res["type"], "value": value });
         if !res["dialog"].is_null() {
-            payload["dialog_opened"] = res["dialog"].clone();
+            payload["dialog_opened"] = self.chrome_dialog_for_model(&res);
             payload["next"] = json!(DIALOG_NEXT);
         }
         let mut content = vec![self.chrome_wrapped(&payload)];
@@ -3694,6 +3721,56 @@ mod tests {
                 json!({ "tab_id": 1, "expect_origin": "https://example.com", "expect_title": "Example" }),
             );
             assert_eq!(asked[0].1, expected, "{tool}");
+        }
+    }
+
+    /// An address can lead on to a blocked site, whose title and address were told.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_tab_with_a_blocked_site_is_not_described() {
+        let (reg, _) = chrome_registry(|cfg| {
+            cfg.system_tools.chrome_blocked_sites = vec!["bank.example".into()];
+        });
+        let bank = json!({
+            "tab_id": 1,
+            "url": "https://www.bank.example/account?key=abc",
+            "title": "Balance: 1234",
+            "bridge_protocol": BRIDGE_PROTOCOL,
+        });
+        let _extension = FakeExtension::start(&reg, move |method, _| match method {
+            "hello" => Ok(json!({ "bridge_protocol": BRIDGE_PROTOCOL })),
+            "tabs_list" => Ok(json!({ "bridge_protocol": BRIDGE_PROTOCOL, "tabs": [bank] })),
+            "tab_info" => Ok(json!({
+                "tab_id": 1,
+                "url": "https://example.com/",
+                "title": "Example",
+                "bridge_protocol": BRIDGE_PROTOCOL,
+            })),
+            _ => {
+                let mut res = bank.clone();
+                res["dialog"] = json!({
+                    "type": "alert",
+                    "message": "Your balance is 1234",
+                    "url": bank["url"],
+                });
+                Ok(res)
+            }
+        })
+        .await;
+        for (tool, args) in [
+            ("chrome_open", json!({ "url": "https://example.com/" })),
+            ("chrome_tabs", json!({})),
+            (
+                "chrome_navigate",
+                json!({ "tab_id": 1, "url": "https://example.com/" }),
+            ),
+        ] {
+            let told = result_json(&reg.call(tool, args).await).to_string();
+            assert!(told.contains("https://www.bank.example"), "{tool}: {told}");
+            assert!(
+                !told.contains("1234") && !told.contains("abc"),
+                "{tool}: {told}"
+            );
         }
     }
 
