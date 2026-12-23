@@ -630,10 +630,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Windows, and to DeskUse's own `config.json`. A path is read as Windows reads it
   now, and rated after that.
 - A tab with a site on `chrome_blocked_sites` is listed without its title and its
-  address, also when another address has led to it. The title of a bank can hold
-  a balance.
-- Shell commands cannot start DeskUse through Windows Terminal (`wt`) or a
-  scheduled task (`schtasks`) either.
+  address, also when another address has led to it, and a dialog of such a page
+  without its message. They can hold the balance of an account.
+- The rule that keeps shell commands from starting another DeskUse looks into
+  commands for Windows Terminal (`wt`) and for scheduled tasks as well, and knows
+  other copies of the program that lie beside it.
 
 ## [2.1.1] - 2026-12-15
 

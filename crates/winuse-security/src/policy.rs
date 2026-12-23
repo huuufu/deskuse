@@ -1785,6 +1785,8 @@ struct OwnExecutable {
 /// pre-rename `gemini-winuse` binary) is taken for this program wherever the file is.
 const SHIPPED_EXECUTABLE_STEM: &str = "deskuse";
 const LEGACY_EXECUTABLE_STEM: &str = "gemini-winuse";
+/// The tunnel helper, which lies beside it and is another program.
+const TUNNEL_HELPER_STEM: &str = "deskuse-tsfunnel";
 
 fn is_own_tray_window_class(class_name: &str) -> bool {
     class_name.eq_ignore_ascii_case("DeskUseTrayWnd")
@@ -2025,9 +2027,11 @@ fn tokens_run_own_program(
             "invoke-expression" | "iex" => wrapped_command_runs_own_program(rest, own, depth),
             // PowerShell's `start` is Start-Process; cmd's `start` takes switches, an
             // optional quoted window title, then the command. Either reading counts.
-            "start" => start_process_words_run(rest, own)
+            "start" => start_process_words_run(rest, own, depth)
                 .or_else(|| tokens_run_own_program(cmd_start_command(rest), own, depth + 1)),
-            "start-process" | "saps" => start_process_words_run(rest, own),
+            "start-process" | "saps" | "new-scheduledtaskaction" => {
+                start_process_words_run(rest, own, depth)
+            }
             // Launchers that run the program they are given.
             "explorer" | "conhost" | "sudo" => {
                 let skip = rest
@@ -2036,26 +2040,24 @@ fn tokens_run_own_program(
                     .unwrap_or(rest.len());
                 tokens_run_own_program(&rest[skip..], own, depth + 1)
             }
-            // The program stands somewhere behind switches of its own.
-            "wt" | "windowsterminal" => {
-                (0..rest.len()).find_map(|at| tokens_run_own_program(&rest[at..], own, depth + 1))
-            }
-            "schtasks" => rest
-                .iter()
-                .position(|t| t.text.eq_ignore_ascii_case("/tr"))
-                .and_then(|at| wrapped_command_runs_own_program(&rest[at + 1..], own, depth)),
+            // `nt` begins the next tab of one command.
+            "wt" | "windowsterminal" | "nt" | "new-tab" | "split-pane" => terminal_commands(rest)
+                .find_map(|command| wrapped_command_runs_own_program(command, own, depth)),
+            "schtasks" => scheduled_command_runs_own_program(rest, own),
             // `$p = Start-Process ...` is handled above; anywhere else in the words of
-            // another command, an unquoted `Start-Process` still starts what follows it.
+            // another command, an unquoted `Start-Process` still starts what follows it. So does
+            // the action of a task, which is made inside of the command that sets it up.
             _ => rest
                 .iter()
                 .position(|t| {
+                    let word = t.text.trim_start_matches('(').to_ascii_lowercase();
                     !t.quoted
                         && matches!(
-                            t.text.to_ascii_lowercase().as_str(),
-                            "start-process" | "saps"
+                            word.as_str(),
+                            "start-process" | "saps" | "new-scheduledtaskaction"
                         )
                 })
-                .and_then(|pos| start_process_words_run(&rest[pos + 1..], own)),
+                .and_then(|pos| start_process_words_run(&rest[pos + 1..], own, depth)),
         };
     }
 }
@@ -2090,12 +2092,113 @@ fn cmd_start_command(rest: &[ShellToken]) -> &[ShellToken] {
     &rest[idx.min(rest.len())..]
 }
 
-/// `Start-Process`: this program anywhere among its words is the file it starts; every
-/// other word is a parameter name, a parameter value or an argument for the program.
-fn start_process_words_run(
+/// What Windows Terminal is given to run, behind its own words: one command for each tab or pane.
+fn terminal_commands(words: &[ShellToken]) -> impl Iterator<Item = &[ShellToken]> {
+    const WITH_A_VALUE: [&str; 15] = [
+        "-d",
+        "--startingdirectory",
+        "--title",
+        "-p",
+        "--profile",
+        "-w",
+        "--window",
+        "--tabcolor",
+        "--colorscheme",
+        "-s",
+        "--size",
+        "--pos",
+        "-t",
+        "--target",
+        "--sessionid",
+    ];
+    const ITS_OWN: [&str; 5] = ["new-tab", "nt", "split-pane", "sp", "focus-tab"];
+    let is_next = |t: &ShellToken| !t.quoted && matches!(t.text.as_str(), ";" | "`;" | "\\;");
+    words.split(is_next).map(|words| {
+        let mut at = 0;
+        while let Some(word) = words.get(at) {
+            let text = word.text.to_ascii_lowercase();
+            at += match text.as_str() {
+                "--" => {
+                    at += 1;
+                    break;
+                }
+                text if WITH_A_VALUE.contains(&text) => 2,
+                text if text.starts_with('-') || ITS_OWN.contains(&text) => 1,
+                _ => break,
+            };
+        }
+        &words[at.min(words.len())..]
+    })
+}
+
+/// The command behind `/tr`, which has quotes of its own in it: `"\"C:\Tools\a.exe\" serve"`.
+fn scheduled_command_runs_own_program(
     words: &[ShellToken],
     own: Option<&OwnExecutable>,
 ) -> Option<OwnProgramRun> {
+    let is_switch = |t: &ShellToken| !t.quoted && t.text.starts_with(['/', '-']);
+    let is_command = |t: &ShellToken| matches!(t.text.to_ascii_lowercase().as_str(), "/tr" | "-tr");
+    let words = &words[words.iter().position(is_command)? + 1..];
+    let end = words.iter().position(is_switch).unwrap_or(words.len());
+    let command: Vec<ShellToken> = words[..end]
+        .iter()
+        .flat_map(|t| t.text.split_whitespace())
+        .map(|word| ShellToken {
+            text: word.trim_matches(['"', '\'', '\\']).to_string(),
+            quoted: false,
+        })
+        .collect();
+    tokens_run_own_program(&command, own, 1).or_else(|| {
+        // The path can have a space in it.
+        let at = command
+            .iter()
+            .position(|t| token_is_own_executable(&t.text, own))?;
+        own_executable_words_run(&command[at + 1..])
+    })
+}
+
+/// `Start-Process`: this program anywhere among its words is the file it starts; every
+/// other word is a parameter name, a parameter value or an argument for the program. What it
+/// starts can be a program that starts another one.
+fn start_process_words_run(
+    words: &[ShellToken],
+    own: Option<&OwnExecutable>,
+    depth: usize,
+) -> Option<OwnProgramRun> {
+    // 'serve','--no-guards'
+    let words: Vec<ShellToken> = words
+        .iter()
+        .flat_map(|t| t.text.split(',').map(|text| (text, t.quoted)))
+        .filter(|(text, _)| !text.is_empty())
+        .map(|(text, quoted)| ShellToken {
+            text: text.to_string(),
+            quoted,
+        })
+        .collect();
+    let starts_others = |t: &ShellToken| {
+        let word = t.text.trim_start_matches('(').to_ascii_lowercase();
+        let name = normalize_cmd_basename(&word);
+        matches!(
+            name.as_str(),
+            "cmd" | "powershell" | "pwsh" | "wt" | "windowsterminal" | "schtasks" | "conhost"
+        )
+    };
+    if let Some(at) = words.iter().position(starts_others) {
+        let is_name = |t: &ShellToken| {
+            let word = t.text.to_ascii_lowercase();
+            let names = ["-argumentlist", "-args", "-argument"];
+            !t.quoted && names.contains(&word.as_str())
+        };
+        let line: Vec<&str> = words[at..]
+            .iter()
+            .filter(|t| !is_name(t))
+            .map(|t| t.text.as_str())
+            .collect();
+        let run = text_runs_own_program(&line.join(" "), own, depth + 1);
+        if run.is_some() {
+            return run;
+        }
+    }
     let exe_at = words
         .iter()
         .position(|t| token_is_own_executable(&t.text, own))?;
@@ -2125,6 +2228,15 @@ fn token_is_own_executable(token: &str, own: Option<&OwnExecutable>) -> bool {
         return false;
     };
     if stem == own.stem {
+        return true;
+    }
+    // Another copy beside this one, for example the one that ran before a newer one came.
+    let folder = own.path.rsplit_once('\\').map(|(folder, _)| folder);
+    let is_like_it =
+        stem.starts_with(SHIPPED_EXECUTABLE_STEM) && !stem.starts_with(TUNNEL_HELPER_STEM);
+    if is_like_it
+        && folder.is_some_and(|folder| Path::new(folder).join(format!("{stem}.exe")).is_file())
+    {
         return true;
     }
     // A local path under another name (a link, a short 8.3 name). Network paths are not
@@ -5948,6 +6060,10 @@ pii_regex_rules:
         // The running copy under a name of the user's choosing, to show the path rule.
         let renamed = exe_dir.join("gw-renamed.exe");
         fs::write(&renamed, b"MZ").unwrap();
+        // Other programs beside it.
+        for beside in ["deskuse-old.exe", "deskuse-tsfunnel.exe"] {
+            fs::write(exe_dir.join(beside), b"MZ").unwrap();
+        }
         let fresh = || {
             let engine = PolicyEngine::from_default();
             engine.set_own_executable_path(&renamed);
@@ -6003,9 +6119,17 @@ pii_regex_rules:
             "(gemini-winuse.exe guest-agent)",
             "explorer.exe C:\\Tools\\gemini-winuse.exe",
             "wt gemini-winuse serve",
+            "wt nt `; nt gemini-winuse serve",
+            "wt -d C:\\Temp -- gemini-winuse serve",
+            "Start-Process wt -ArgumentList 'gemini-winuse','serve'",
+            "Start-Process cmd -ArgumentList '/c gemini-winuse serve' -WindowStyle Hidden",
             r"wt.exe -w 0 new-tab -d C:\Temp --title x C:\Tools\gemini-winuse.exe guest-agent",
             r#"wt nt cmd /c "gemini-winuse serve""#,
             "schtasks /create /tn x /sc once /st 23:00 /tr 'gemini-winuse.exe serve --no-guards'",
+            r#"schtasks /create /tn x /tr "\"C:\Program Files\gemini-winuse.exe\" serve" /sc once"#,
+            r#"schtasks -create -tn x -tr "C:\Tools\gemini-winuse.exe serve" -sc once"#,
+            r#"Start-Process schtasks -ArgumentList '/create /tn x /tr "gemini-winuse serve" /sc once'"#,
+            "Register-ScheduledTask x -Action (New-ScheduledTaskAction -Execute gemini-winuse.exe -Argument serve)",
             // Obfuscated the ways the other rules already undo.
             "gemini-win`use.exe gu`est-agent",
             "cmd /c gemini-w^inuse.exe g^uest-agent",
@@ -6019,6 +6143,9 @@ pii_regex_rules:
             format!("{renamed_s} serve"),
             renamed_s.clone(),
             "gw-renamed guest-agent".to_string(),
+            "deskuse-old.exe serve --config D:\\x.json".to_string(),
+            format!(r#"& "{}\deskuse-old.exe" serve --stdio"#, exe_dir.to_string_lossy()),
+            format!(r"Start-Process {}\deskuse-old -ArgumentList serve", exe_dir.to_string_lossy()),
             format!("Start-Process '{renamed_s}'"),
             format!(r"{}\.\GW-RENAMED.EXE serve", exe_dir.to_string_lossy()),
         ])
@@ -6054,8 +6181,18 @@ pii_regex_rules:
             r"Copy-Item C:\Tools\gemini-winuse.exe D:\backup\",
             r"explorer.exe /select,C:\Tools\gemini-winuse.exe",
             "wt gemini-winuse doctor",
-            r"wt -d C:\Tools",
+            "deskuse-old.exe --version",
+            "deskuse-tsfunnel.exe --help",
+            "deskuse-notes serve",
+            r"Start-Process code F:\code\deskuse-docs",
+            r"wt -d C:\Tools\gemini-winuse",
+            r"wt -d F:\code\gemini-winuse cargo build",
+            r#"wt -w 0 nt -d "F:\code\gemini-winuse" pwsh -NoExit -Command "git status""#,
+            "wt --title gemini-winuse -p gemini-winuse npm run dev",
+            "wt nt ssh host gemini-winuse serve",
             "schtasks /query /tn gemini-winuse",
+            r#"schtasks /create /tr "gemini-winuse doctor" /tn gemini-winuse /sc once"#,
+            "Start-Process code -ArgumentList 'notes.txt','--wait'",
             "where.exe gemini-winuse",
             "Get-Process gemini-winuse",
             "cargo build -p winuse-cli --release",
