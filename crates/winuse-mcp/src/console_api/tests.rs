@@ -1,6 +1,7 @@
 //! The console's API over real connections: a server on a free port and an HTTP client.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -13,7 +14,6 @@ use serde_json::{json, Value};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
-use uuid::Uuid;
 use winuse_common::{
     ActionLogEntry, AppConfig, ApprovalDecisionKind, CaptureTimingMs, ControlGuardConfig,
     EngineState, IsolationMode, LiveAction, LiveCue, ObservationResult, PolicyAction, Rect,
@@ -60,7 +60,11 @@ impl Rig {
         flags: impl FnOnce(&mut AppConfig),
         settings: impl FnOnce(SettingsStore, &Arc<RuntimeState>) -> SettingsStore,
     ) -> Self {
-        let dir = std::env::temp_dir().join(format!("deskuse-console-{}", Uuid::new_v4()));
+        // A random number in the name can look like personal data, which no recipe may contain.
+        static STARTED: AtomicUsize = AtomicUsize::new(0);
+        let (process, n) = (std::process::id(), STARTED.fetch_add(1, Ordering::Relaxed));
+        let dir = std::env::temp_dir().join(format!("deskuse-console-{process}-{n}"));
+        let _ = std::fs::remove_dir_all(&dir);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let mut cfg = AppConfig {
