@@ -551,7 +551,7 @@ impl Typing {
         field: MomentField,
     ) -> WinUseResult<ActionOutcome> {
         let control = target.control.as_ref();
-        if let (MomentField::Page(_), Some(el)) = (field, control) {
+        if let Some(el) = control.filter(|_| field.can_be_covered()) {
             if find_in_page(window, el, places_on(el)) == InPage::SomethingElse {
                 return Err(covered_in_the_page());
             }

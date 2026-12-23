@@ -799,7 +799,14 @@ impl<'a, F: InLine> Filler<'a, F> {
                 before = now;
             }
             seen.push(before);
-            month = the_month(&seen, at, how);
+            month = the_month(&seen);
+            if month.is_none() && may_be_the_month(&seen, at, how) {
+                month = match self.is_a_month(places, at, how, &mut seen)? {
+                    true => Some(at),
+                    false => the_month(&seen),
+                };
+                before = seen.last().copied().unwrap_or(before);
+            }
             if month.is_some() {
                 break;
             }
@@ -833,6 +840,40 @@ impl<'a, F: InLine> Filler<'a, F> {
         self.numbers_at(places)
     }
 
+    /// Whether the number at a place, which [`may_be_the_month`], is one. The first step that has
+    /// led there can be the work of a program, which sets another date instead of one that it does
+    /// not take. Only a month goes on like this.
+    fn is_a_month(
+        &self,
+        places: [usize; 3],
+        at: usize,
+        how: Try,
+        seen: &mut Vec<[u32; 3]>,
+    ) -> WinUseResult<bool> {
+        let &[.., before, now] = &seen[..] else {
+            return Ok(false);
+        };
+        let mut then = |at: usize, how: Try| -> WinUseResult<[u32; 3]> {
+            let then = self.try_out(places, at, how)?;
+            seen.push(then);
+            Ok(then)
+        };
+        if how != Try::TwentyMore {
+            // Before January comes December. Before the first day comes the last one.
+            return Ok(then(at, Try::Press("down"))? == before);
+        }
+        // The other one is the day when the program puts it back each time. It would have more than
+        // twelve otherwise, and a month can always be another one.
+        for how in [Try::TwentyMore, Try::Press("down")] {
+            if then(3 - at, how)? != now {
+                return Ok(false);
+            }
+        }
+        let mut lower = now;
+        lower[at] = 11;
+        Ok(then(at, Try::Press("down"))? == lower)
+    }
+
     /// Whether the number at a place, which nothing has changed, is the only month within the
     /// limits. It can also be a day that the program puts back each time.
     fn is_the_only_month(
@@ -851,8 +892,11 @@ impl<'a, F: InLine> Filler<'a, F> {
                 let before = self.numbers_at(places)?;
                 let after = self.try_out(places, at, Try::Press("up"))?;
                 seen.push(after);
-                if after[at] != now || after[day] != before[day] {
-                    return Ok(after[at] == now && after[0] == before[0]);
+                if after[at] != now || after[0] != before[0] {
+                    return Ok(false);
+                }
+                if after[day] != before[day] {
+                    return self.is_a_limit(places, at, before, after, seen);
                 }
                 seen.push(self.try_out(places, day, Try::Press(away))?);
             }
@@ -876,6 +920,47 @@ impl<'a, F: InLine> Filler<'a, F> {
         let is_as_before = self.numbers_at(places)? == other;
         let selected = self.section(places[at])?;
         Ok(is_as_before && selected.0 == Some(selected.1))
+    }
+
+    /// Whether another month has led from one day to a limit, which is another day of the same
+    /// month. A program can do something like it with a day: one that starts everything on the
+    /// first of a month makes the first of the next one out of each other day.
+    fn is_a_limit(
+        &self,
+        places: [usize; 3],
+        month: usize,
+        before: [u32; 3],
+        limit: [u32; 3],
+        seen: &mut Vec<[u32; 3]>,
+    ) -> WinUseResult<bool> {
+        let day = 3 - month;
+        let mut then = |at: usize, how: Try| -> WinUseResult<[u32; 3]> {
+            let then = self.try_out(places, at, how)?;
+            seen.push(then);
+            Ok(then)
+        };
+        let (on, back) = match limit[day] > before[day] {
+            true => ("up", "down"),
+            false => ("down", "up"),
+        };
+        // Nothing leads beyond a limit, except round to the other one.
+        let beyond = then(day, Try::Press(on))?;
+        if beyond[month] != limit[month] || beyond[day].abs_diff(limit[day]) == 1 {
+            return Ok(false);
+        }
+        // From two days before it the month leads there once more, and the next month does not.
+        then(day, Try::Press(back))?;
+        let inside = then(day, Try::Press(back))?;
+        let is_far = inside[day].abs_diff(limit[day]) >= 2;
+        if inside[month] != limit[month] || is_far && then(month, Try::Press("up"))? != limit {
+            return Ok(false);
+        }
+        // The month before leads to the other limit, but not at the turn of the year.
+        if matches!(limit[month], 2..=11) {
+            let other = then(month, Try::Press("down"))?;
+            return Ok(other[month] == limit[month] && other[day] < limit[day]);
+        }
+        Ok(is_far)
     }
 
     /// Whether the hour, which is not above 12 now, can be. `None` when a limit is in the way of
@@ -1334,29 +1419,33 @@ enum Try {
     TwentyMore,
 }
 
-/// Which of two numbers is the month, as far as the last thing that was tried out tells it. The
-/// year comes first in each entry, and the last one was brought about at a place.
-fn the_month(seen: &[[u32; 3]], at: usize, how: Try) -> Option<usize> {
+/// Which of two numbers is the month, when the other one is too great for it. The year comes first
+/// in each entry.
+fn the_month(seen: &[[u32; 3]]) -> Option<usize> {
+    let now = seen.last()?;
+    let day = [1, 2].into_iter().find(|&at| now[at] > 12)?;
+    Some(3 - day)
+}
+
+/// Whether the last step has done with the number at a place what it does with a month. Limits
+/// alone cannot do the same with a day.
+fn may_be_the_month(seen: &[[u32; 3]], at: usize, how: Try) -> bool {
     let &[.., before, now] = seen else {
-        return None;
+        return false;
     };
-    if let Some(day) = [1, 2].into_iter().find(|&at| now[at] > 12) {
-        return Some(3 - day);
-    }
     let only_this_changed = (0..3).all(|it| it == at || now[it] == before[it]);
-    if at == 0 || !only_this_changed {
-        return None;
-    }
-    let is_month = match how {
-        // Behind the 12th day comes the 13th, or a limit that is not below the 12th. Only the
-        // month begins again.
-        Try::Press("up") => before[at] == 12 && now[at] < 12,
+    let is_so = match how {
+        // After December comes January.
+        Try::Press("up") => (before[at], now[at]) == (12, 1),
         // When the same day of the next year is allowed, there is room for all days of a month. So
         // 20 more that end at 12 are months.
-        Try::TwentyMore => now[at] == 12 && seen.contains(&[before[0] + 1, before[1], before[2]]),
+        Try::TwentyMore => {
+            let next_year = [before[0] + 1, before[1], before[2]];
+            now[at] == 12 && seen.contains(&next_year)
+        }
         Try::Press(_) | Try::Write(_) => false,
     };
-    is_month.then_some(at)
+    at > 0 && only_this_changed && is_so
 }
 
 /// The part that an arrow key has moved by one. Two others can change with it: noon follows the
@@ -1617,7 +1706,7 @@ mod tests {
 
     /// What programs make of a date, with one that they take and what the field says at first.
     type Program = (fn(Now) -> Now, [u32; 3], [[u32; 3]; 2]);
-    const PROGRAMS: [Program; 5] = [
+    const PROGRAMS: [Program; 9] = [
         // The first of the month, as for a bill.
         (
             |[year, month, _, hour, minute]| [year, month, 1, hour, minute],
@@ -1652,16 +1741,67 @@ mod tests {
             [2026, 3, 5],
             [[2026, 3, 5], [2026, 3, 5]],
         ),
+        // Within a week, and otherwise today.
+        (
+            |now| match ([2026, 6, 5, 0, 0]..[2026, 6, 13, 0, 0]).contains(&now) {
+                true => now,
+                false => [2026, 6, 5, 0, 0],
+            },
+            [2026, 6, 5],
+            [[2026, 6, 8], [2026, 6, 12]],
+        ),
+        // Up to the 12th of each month and on no weekend, and otherwise one that is free.
+        (
+            |now| match now[2] <= 12 && weekday(now) < 5 {
+                true => now,
+                false => [2026, 6, 3, 0, 0],
+            },
+            [2026, 6, 3],
+            [[2026, 6, 4], [2026, 7, 3]],
+        ),
+        (
+            |[year, month, _, hour, minute]| [year, month, 12, hour, minute],
+            [2026, 5, 12],
+            [[2026, 7, 12], [2026, 12, 12]],
+        ),
+        // The first of the next month, as something that one pays for each month begins.
+        (
+            |[year, month, day, hour, minute]| match (month, day) {
+                (_, 1) => [year, month, day, hour, minute],
+                (12, _) => [year + 1, 1, 1, hour, minute],
+                _ => [year, month + 1, 1, hour, minute],
+            },
+            [2026, 5, 1],
+            [[2026, 7, 1], [2026, 10, 1]],
+        ),
+    ];
+    /// Dates that are others with the day and the month exchanged.
+    const TWINS: [[u32; 3]; 12] = [
+        [2026, 1, 5],
+        [2026, 1, 6],
+        [2026, 1, 7],
+        [2026, 4, 6],
+        [2026, 5, 6],
+        [2026, 6, 1],
+        [2026, 6, 10],
+        [2026, 7, 6],
+        [2026, 8, 6],
+        [2026, 10, 6],
+        [2026, 12, 3],
+        [2026, 12, 6],
     ];
 
     /// Type dates into a field whose program corrects them. The first two of them it takes.
     fn try_a_program(n: usize, maker: Maker, picture: &str, limits: (Now, Now)) {
         let (program, [year, month, day], taken) = PROGRAMS[n];
+        if !(limits.0..=limits.1).contains(&[year, month, day, 0, 0]) {
+            return;
+        }
         // In Qt each digit goes to a Monday of its own. And a date that never changes does not tell
         // the month from the day.
         let can_be_taken = limits == ENDLESS && n < 4 && (maker == Maker::Windows || n != 2);
         for language in ["en-US", "en-GB"] {
-            for wanted in taken.into_iter().chain(DAYS) {
+            for wanted in taken.into_iter().chain(DAYS).chain(TWINS) {
                 let field = Played::new(maker, picture, [year, month, day, 0, 0])
                     .within(limits.0, limits.1)
                     .corrected_by(program);
@@ -1670,7 +1810,7 @@ mod tests {
                 let has_to_be = can_be_taken && taken.contains(&wanted);
                 assert!(is_taken || !has_to_be, "{what}");
                 let (keys, changes) = (field.keys(), field.changes());
-                assert!(keys < 90 && changes < 60, "{what}: {keys} {changes}");
+                assert!(keys < 130 && changes < 70, "{what}: {keys} {changes}");
             }
         }
     }
@@ -1686,6 +1826,7 @@ mod tests {
                     // The year cannot change.
                     try_a_program(n, maker, picture, (from(2026, 1), [2026, 12, 31, 0, 0]));
                     try_a_program(n, maker, picture, (from(2026, 3), [2026, 9, 30, 0, 0]));
+                    try_a_program(n, maker, picture, (from(2026, 2), [2026, 10, 31, 0, 0]));
                     try_a_program(n, maker, picture, (ENDLESS.0, [2026, 3, 31, 0, 0]));
                 }
             }

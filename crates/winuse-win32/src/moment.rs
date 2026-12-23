@@ -4,19 +4,23 @@
 
 use std::time::{Duration, Instant};
 
-use winuse_common::{ElementNode, WinUseError, WinUseResult};
+use winuse_common::{ElementNode, Rect, WinUseError, WinUseResult};
 
 use crate::behind::{class_of, has_stopped_drawing, is_qt};
 use crate::dpi::get_root_window_hwnd;
 use crate::page::{find_in_page, is_page, page_at, InPage};
-use crate::uia::{uia_field_around, uia_parts_of, uia_takes_a_number, ControlAt, NumberPart};
+use crate::uia::{
+    uia_field_around, uia_parts_of, uia_takes_a_number, ControlAt, NumberPart, PlaceOfPart,
+};
 
 mod line;
+mod picker;
 #[cfg(test)]
 mod played;
 mod reading;
 
 pub use line::Line;
+use picker::{place_to_click, Pickers, FIRST_OPENS_WITHIN};
 
 /// A date, a time or both, as a caller writes them: 2026-12-24, 18:05, 2026-12-24T18:05:30.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -252,6 +256,8 @@ pub trait Hands {
 pub enum MomentField {
     /// In a page. Its parts are controls of their own.
     Page(ControlAt),
+    /// One of these parts, by its place in the field. It takes a number, or the beginning of a name.
+    Part(ControlAt, Rect),
     /// In a line of text. Keys lead from one part to the next.
     Line(Line),
 }
@@ -281,10 +287,17 @@ impl MomentField {
             // The one for a time is a group, which has no name here.
             "Edit" | "Control" => at,
             // A part was hit. It takes one number, and more than that is for all of them.
-            "Spinner" if has_many_numbers(text) => uia_field_around(at)?,
+            "Spinner" => match (uia_field_around(at), has_many_numbers(text)) {
+                (Some(around), true) => around?,
+                (Some(around), false) => return Some(Self::Part(around?, field.rect)),
+                (None, _) => return Some(Self::Page(at)),
+            },
             _ => return None,
         };
-        (!uia_parts_of(field).is_empty()).then_some(Self::Page(field))
+        // When the page does not say what it is, it must not get the text as it is: the year
+        // would take the digits of the day. Whoever fills it in asks again.
+        let is_plain = uia_parts_of(field).is_some_and(|parts| parts.is_empty());
+        (!is_plain).then_some(Self::Page(field))
     }
 
     /// What it shows now. A field of a page tells only numbers: they are given as a date is typed.
@@ -292,10 +305,26 @@ impl MomentField {
     pub fn shown(&self) -> Option<String> {
         match *self {
             Self::Page(field) => {
-                let parts = uia_parts_of(field);
-                (!parts.is_empty()).then(|| said_by(&parts))
+                let parts = uia_parts_of(field).filter(|parts| !parts.is_empty());
+                parts.map(|parts| said_by(&parts))
+            }
+            Self::Part(field, place) => {
+                let parts = uia_parts_of(field)?;
+                let number = entered(&parts, part_at(&parts, place)?);
+                Some(number.map(|number| number.to_string()).unwrap_or_default())
             }
             Self::Line(line) => line.shown(),
+        }
+    }
+
+    /// Whether it has to be seen to before it is filled in that something else in the page lies
+    /// over the middle of it. While a calendar is open a page answers slowly, so that is closed
+    /// first then, with a click that is seen to.
+    pub fn can_be_covered(&self) -> bool {
+        match *self {
+            Self::Page(field) => picker::open_over(field.hwnd).is_empty(),
+            // The button of the field can lie over a part, which is no harm.
+            Self::Part(..) | Self::Line(_) => false,
         }
     }
 
@@ -304,6 +333,7 @@ impl MomentField {
     pub fn fill_in(&self, text: &str, hands: &impl Hands) -> WinUseResult<()> {
         match *self {
             Self::Page(field) => fill_in_page(&OnPage { field, hands }, text),
+            Self::Part(field, place) => fill_in_part(&OnPage { field, hands }, place, text),
             Self::Line(line) => line.fill_in(text, hands),
         }
     }
@@ -311,11 +341,16 @@ impl MomentField {
 
 /// A field that consists of controls for numbers, and the hands that fill it in.
 trait InParts: Hands {
-    fn parts(&self) -> Vec<NumberPart>;
+    /// `None` when the page does not tell them now.
+    fn parts(&self) -> Option<Vec<NumberPart>>;
     /// Whether it tells what is entered. A page that is covered does not.
     fn tells(&self) -> bool;
     /// Whether something else in the page gets the clicks at a point of it.
     fn is_covered(&self, at: (i32, i32)) -> bool;
+    /// The windows that the page has open above its own: the calendar of a field.
+    fn open_pickers(&self) -> Vec<isize>;
+    /// Leave the page alone for some time.
+    fn wait(&self, how_long: Duration);
 }
 
 struct OnPage<'a, H> {
@@ -324,8 +359,8 @@ struct OnPage<'a, H> {
 }
 
 impl<H: Hands> InParts for OnPage<'_, H> {
-    fn parts(&self) -> Vec<NumberPart> {
-        uia_parts_of(self.field)
+    fn parts(&self) -> Option<Vec<NumberPart>> {
+        uia_parts_of(self.field).filter(|parts| !parts.is_empty())
     }
 
     fn tells(&self) -> bool {
@@ -335,11 +370,26 @@ impl<H: Hands> InParts for OnPage<'_, H> {
     fn is_covered(&self, at: (i32, i32)) -> bool {
         let window = self.field.hwnd;
         let field = ElementNode {
+            // Its parts belong to it.
+            control_type: "Edit".into(),
             rect: self.field.rect,
             ..ElementNode::default()
         };
         let page = page_at(window, at).unwrap_or(window);
-        find_in_page(page, &field, vec![at]) == InPage::SomethingElse
+        match find_in_page(page, &field, vec![at]) {
+            // The rim of the field is tried as well.
+            InPage::There { at: found, .. } => found != at,
+            InPage::SomethingElse => true,
+            InPage::NotTold | InPage::NoAnswer => false,
+        }
+    }
+
+    fn open_pickers(&self) -> Vec<isize> {
+        picker::open_over(self.field.hwnd)
+    }
+
+    fn wait(&self, how_long: Duration) {
+        std::thread::sleep(how_long);
     }
 }
 
@@ -358,8 +408,87 @@ impl<H: Hands> Hands for OnPage<'_, H> {
 }
 
 fn fill_in_page(field: &impl InParts, text: &str) -> WinUseResult<()> {
-    let before = field.parts();
-    let kinds = kinds_of(&before).ok_or_else(|| {
+    let parts = field.parts().ok_or_else(not_told)?;
+    // It says no before anything is clicked.
+    numbers_for(&parts, text)?;
+    let pickers = Pickers::close_those_before(field, &parts)?;
+    let filled = fill_in_parts(field, &pickers, text);
+    // Whatever has come of it: a calendar that stays open gets the next keys, and hides the page.
+    let closed = pickers.close(field);
+    filled.and(closed.map(|_| ()))
+}
+
+fn part_at(parts: &[NumberPart], place: Rect) -> Option<usize> {
+    let (x, y) = place.center();
+    parts.iter().position(|part| part.rect.contains(x, y))
+}
+
+/// The number in one part of a field, when there is one.
+fn entered(parts: &[NumberPart], n: usize) -> Option<u32> {
+    let part = parts.get(n).filter(|part| !part.is_empty)?;
+    Some(part.now)
+}
+
+/// Enter a number into one part of a field, or the beginning of a name. An empty text empties it.
+fn fill_in_part(field: &impl InParts, place: Rect, text: &str) -> WinUseResult<()> {
+    let parts = field.parts().ok_or_else(not_told)?;
+    let n = part_at(&parts, place).ok_or_else(has_changed)?;
+    let (least, most) = (parts[n].least, parts[n].most);
+    let text = text.trim();
+    let is_word = !text.is_empty() && !text.contains(|c: char| c.is_ascii_digit());
+    let number = text.parse().ok();
+    let number = number.filter(|number| (least..=most).contains(number));
+    if number.is_none() && !is_word && !text.is_empty() {
+        return Err(WinUseError::InvalidParams(format!(
+            "This part of the field takes a number from {least} to {most}. Nothing was typed."
+        )));
+    }
+    if !parts[n].is_enabled {
+        return Err(WinUseError::NotSupported(
+            "This part of the field cannot be changed, so nothing was typed.".into(),
+        ));
+    }
+    let pickers = Pickers::close_those_before(field, &parts)?;
+    let place = match parts[n].place {
+        PlaceOfPart::Free(place) => Some(place),
+        PlaceOfPart::UnderTheButton(_) | PlaceOfPart::CutOff => {
+            place_to_click(&parts).map(|(place, _)| place)
+        }
+    };
+    if place.is_some_and(|place| field.is_covered(place)) {
+        return Err(covered());
+    }
+    let go_there = || -> WinUseResult<NumberPart> {
+        let parts = field.parts().ok_or_else(not_told)?;
+        let part = parts.get(n).ok_or_else(has_changed)?;
+        put_cursor(field, &pickers, &parts, n, |n| parts[n].is_word)?;
+        Ok(*part)
+    };
+    let write = |number: Option<u32>| -> WinUseResult<bool> {
+        let part = go_there()?;
+        write_number(field, &pickers, &part, part.is_word, number)?;
+        comes_true(field, &pickers, |parts| entered(parts, n) == number)
+    };
+    let written = match is_word {
+        // Only the page knows the names.
+        true => go_there().and_then(|_| field.write(text)),
+        false => {
+            let before = entered(&field.parts().ok_or_else(not_told)?, n);
+            // The first time a calendar can have opened that got the keys.
+            let is_there = write(number).and_then(|is_there| Ok(is_there || write(number)?));
+            is_there.and_then(|is_there| match is_there {
+                true => Ok(()),
+                false => Err(why_not(not_taken(), write(before))),
+            })
+        }
+    };
+    let closed = pickers.close(field);
+    written.and(closed.map(|_| ()))
+}
+
+/// What the parts of a field are, and the number that each of them gets.
+fn numbers_for(parts: &[NumberPart], text: &str) -> WinUseResult<(Vec<Part>, Vec<Option<u32>>)> {
+    let kinds = kinds_of(parts).ok_or_else(|| {
         WinUseError::NotSupported(
             "This field consists of several parts, so nothing was typed. Type into each of them; observe shows them."
                 .into(),
@@ -367,7 +496,7 @@ fn fill_in_page(field: &impl InParts, text: &str) -> WinUseResult<()> {
     })?;
     let moment = asked_for(text, &kinds)?.map(Moment::with_seconds);
     let mut numbers = Vec::new();
-    for (part, &kind) in before.iter().zip(&kinds) {
+    for (part, &kind) in parts.iter().zip(&kinds) {
         let number = moment.and_then(|moment| number_for(part, kind, &kinds, moment));
         let (least, most) = (part.least, part.most);
         if number.is_some_and(|number| !(least..=most).contains(&number)) {
@@ -382,19 +511,30 @@ fn fill_in_page(field: &impl InParts, text: &str) -> WinUseResult<()> {
         }
         numbers.push(number);
     }
+    Ok((kinds, numbers))
+}
+
+fn fill_in_parts(field: &impl InParts, pickers: &Pickers, text: &str) -> WinUseResult<()> {
+    // Once more: something may have been chosen in a calendar that was open.
+    let before = field.parts().ok_or_else(not_told)?;
+    let (kinds, numbers) = numbers_for(&before, text)?;
     // The page has told only that a click gets to the middle of the field.
-    let is_covered = |part: &NumberPart| part.is_enabled && field.is_covered(part.rect.center());
+    let is_covered = |part: &NumberPart| match part.place {
+        PlaceOfPart::Free(place) => part.is_enabled && field.is_covered(place),
+        // The page has told that the field itself is hit.
+        PlaceOfPart::UnderTheButton(_) | PlaceOfPart::CutOff => false,
+    };
     if field.tells() && before.iter().any(is_covered) {
         return Err(covered());
     }
     let put_in = || -> WinUseResult<()> {
-        if enter(field, &kinds, &numbers)? {
+        if enter(field, pickers, &numbers, &kinds)? {
             return Ok(());
         }
         // On the way from one date to another there can be one that the page refuses. An empty
         // field has no date until the last part is there.
-        write_parts(field, &kinds, &vec![None; kinds.len()])?;
-        enter(field, &kinds, &numbers)?
+        write_parts(field, pickers, &vec![None; kinds.len()], &kinds)?;
+        enter(field, pickers, &numbers, &kinds)?
             .then_some(())
             .ok_or_else(not_taken)
     };
@@ -405,7 +545,27 @@ fn fill_in_page(field: &impl InParts, text: &str) -> WinUseResult<()> {
         .iter()
         .map(|part| (!part.is_empty).then_some(part.now));
     let as_before: Vec<Option<u32>> = as_before.collect();
-    Err(why_not(why, enter(field, &kinds, &as_before)))
+    // It may never have changed: a read-only one, or one that something lies over.
+    let is_as_before =
+        || field.tells() && field.parts().is_some_and(|parts| say(&parts, &as_before));
+    let is_back = match is_as_before() {
+        true => Ok(true),
+        false => enter(field, pickers, &as_before, &kinds),
+    };
+    Err(match (why, is_back) {
+        (why, Err(_)) if is_as_before() => why,
+        (WinUseError::StaleElement(_), Ok(false) | Err(WinUseError::StaleElement(_))) => {
+            not_put_back()
+        }
+        (why, is_back) => why_not(why, is_back),
+    })
+}
+
+fn not_told() -> WinUseError {
+    WinUseError::Timeout(
+        "The page does not tell in time what this field consists of, and one for a date or a time takes no plain text, so nothing was typed. Wait a moment, close a calendar or a list that is open in the page, and try again."
+            .into(),
+    )
 }
 
 fn covered() -> WinUseError {
@@ -427,61 +587,247 @@ fn why_not(why: WinUseError, is_back: WinUseResult<bool>) -> WinUseError {
     }
 }
 
+fn has_changed() -> WinUseError {
+    WinUseError::StaleElement(
+        "This field has changed while the date or time was typed. Look at it (observe) before you go on."
+            .into(),
+    )
+}
+
+fn opens_its_calendar() -> WinUseError {
+    WinUseError::NotSupported(
+        "A click on this field opens its calendar and does not put the cursor into it, so the date or time was not typed. Click the field and choose in the calendar; observe shows it."
+            .into(),
+    )
+}
+
 /// Enter a number into each part, or nothing.
-fn write_parts(field: &impl InParts, kinds: &[Part], numbers: &[Option<u32>]) -> WinUseResult<()> {
-    let (parts, tells) = (field.parts(), field.tells());
+fn write_parts(
+    field: &impl InParts,
+    pickers: &Pickers,
+    numbers: &[Option<u32>],
+    kinds: &[Part],
+) -> WinUseResult<()> {
+    let parts = field.parts().ok_or_else(not_told)?;
     if parts.len() != kinds.len() {
-        return Err(WinUseError::StaleElement(
-            "This field has changed while the date or time was typed. Look at it (observe) before you go on."
-                .into(),
-        ));
+        return Err(has_changed());
     }
-    let is_name = |n: &usize| parts[*n].is_word || kinds[*n] == Part::Half;
+    let is_name = |n: usize| parts[n].is_word || kinds[n] == Part::Half;
     // From the last one to the first: the name of a month moves what is behind it.
     for (n, (part, number)) in parts.iter().zip(numbers).enumerate().rev() {
         // It takes no keys, and another one would get them.
         if !part.is_enabled {
             continue;
         }
-        // Without an answer nobody knows how long a name is now. Only its beginning is where it was.
-        match (0..=n).find(is_name).filter(|_| !tells) {
-            Some(name) => {
-                field.click(beginning_of(&parts, name))?;
-                // The arrows lead nowhere in Arabic.
-                (name..n).try_for_each(|_| field.press(&["tab"]))?;
-            }
-            None => field.click(part.rect.center())?,
-        }
-        if tells && !gets_the_keys(field, n) {
-            return Err(covered());
-        }
-        match number {
-            None => field.press(&["delete"])?,
-            // A browser takes digits for a name together with those that were typed a moment ago. So
-            // it is emptied, and from there up leads to the first name and down to the last.
-            Some(number) if is_name(&n) => {
-                field.press(&["delete"])?;
-                let up = number.saturating_sub(part.least) + 1;
-                let down = part.most.saturating_sub(*number) + 1;
-                let key = if up <= down { "up" } else { "down" };
-                (0..up.min(down)).try_for_each(|_| field.press(&[key]))?;
-            }
-            Some(number) => field.write(&number.to_string())?,
-        }
+        put_cursor(field, pickers, &parts, n, is_name)?;
+        write_number(field, pickers, part, is_name(n), *number)?;
     }
     Ok(())
 }
 
-/// Whether a part has the focus after a click.
-fn gets_the_keys(field: &impl InParts, n: usize) -> bool {
+/// Enter a number into the part that has the cursor, or nothing.
+fn write_number(
+    field: &impl InParts,
+    pickers: &Pickers,
+    part: &NumberPart,
+    is_name: bool,
+    number: Option<u32>,
+) -> WinUseResult<()> {
+    let press = |key: &str| {
+        field.press(&[key])?;
+        pickers.close_after_key(field)
+    };
+    match number {
+        None => press("delete"),
+        // A browser takes digits for a name together with those that were typed a moment ago. So
+        // it is emptied, and from there up leads to the first name and down to the last.
+        Some(number) if is_name => {
+            press("delete")?;
+            let up = number.saturating_sub(part.least) + 1;
+            let down = part.most.saturating_sub(number) + 1;
+            let key = if up <= down { "up" } else { "down" };
+            (0..up.min(down)).try_for_each(|_| press(key))
+        }
+        // With the first digit the field can say a date already.
+        Some(number) if pickers.opens_by_itself() => {
+            let digits = number.to_string();
+            digits
+                .split("")
+                .filter(|it| !it.is_empty())
+                .try_for_each(|digit| {
+                    field.write(digit)?;
+                    pickers.close_after_key(field)
+                })
+        }
+        Some(number) => field.write(&number.to_string()),
+    }
+}
+
+/// Put the cursor into part `n`.
+fn put_cursor(
+    field: &impl InParts,
+    pickers: &Pickers,
+    parts: &[NumberPart],
+    n: usize,
+    is_name: impl Fn(usize) -> bool,
+) -> WinUseResult<()> {
+    match field.tells() {
+        true => put_cursor_into(field, pickers, n),
+        false => put_cursor_blindly_into(field, pickers, parts, n, is_name),
+    }
+}
+
+/// Put the cursor into a part with a click, and see that it is there.
+fn put_cursor_into(field: &impl InParts, pickers: &Pickers, n: usize) -> WinUseResult<()> {
+    let mut clicked = None;
+    loop {
+        // A narrow field scrolls to the part that has the cursor, and the others move with it.
+        let parts = field.parts().ok_or_else(not_told)?;
+        let place = match parts.get(n).map(|part| part.place) {
+            Some(PlaceOfPart::Free(place)) => place,
+            _ if focused_part(field).is_some() => break,
+            _ => {
+                let (place, is_on_the_button) = place_to_click(&parts).ok_or_else(covered)?;
+                field.click(place)?;
+                if is_on_the_button {
+                    pickers.expect_one();
+                }
+                pickers.close_after_click(field)?;
+                break;
+            }
+        };
+        if clicked == Some(place) {
+            return Err(covered());
+        }
+        field.click(place)?;
+        let mut has_opened = pickers.close_after_click(field)?;
+        if gets_the_keys(field, pickers, n, &mut has_opened)? {
+            return Ok(());
+        }
+        if has_opened {
+            break;
+        }
+        clicked = Some(place);
+    }
+    // Another part has the cursor, or the button that opens the calendar. Keys lead from there on.
+    match go_with_keys_to(field, n)? {
+        true => Ok(()),
+        false => Err(opens_its_calendar()),
+    }
+}
+
+/// Go from part to part, or from the button behind them. False when that leads nowhere.
+fn go_with_keys_to(field: &impl InParts, n: usize) -> WinUseResult<bool> {
+    const MOVES_WITHIN: Duration = Duration::from_millis(400);
+    /// Each part is passed once, and the cursor can go on by itself after a number.
+    const MOST: usize = 10;
+    let mut at = focused_part(field);
+    for _ in 0..MOST {
+        if at == Some(n) {
+            return Ok(true);
+        }
+        match at.is_some_and(|at| at < n) {
+            true => field.press(&["tab"])?,
+            false => field.press(&["shift", "tab"])?,
+        }
+        let (pressed, before) = (Instant::now(), at);
+        while at == before {
+            if pressed.elapsed() >= MOVES_WITHIN {
+                return Ok(false);
+            }
+            at = focused_part(field);
+        }
+    }
+    Ok(false)
+}
+
+/// The part that has the cursor, when that does not change any more.
+fn focused_part(field: &impl InParts) -> Option<usize> {
+    const STAYS_FOR: Duration = Duration::from_millis(40);
+    const COMES_TO_REST_WITHIN: Duration = Duration::from_millis(400);
+    let focused = || {
+        let parts = field.parts().unwrap_or_default();
+        parts.iter().position(|part| part.has_focus)
+    };
+    let began = Instant::now();
+    let mut at = focused();
+    loop {
+        std::thread::sleep(STAYS_FOR);
+        let now = focused();
+        if now == at || began.elapsed() >= COMES_TO_REST_WITHIN {
+            return now;
+        }
+        at = now;
+    }
+}
+
+/// The same when the page does not tell what has the cursor.
+fn put_cursor_blindly_into(
+    field: &impl InParts,
+    pickers: &Pickers,
+    parts: &[NumberPart],
+    n: usize,
+    is_name: impl Fn(usize) -> bool,
+) -> WinUseResult<()> {
+    let is_free = |part: &NumberPart| matches!(part.place, PlaceOfPart::Free(_));
+    if !parts.iter().all(is_free) {
+        // The field scrolls, and nobody would know where its parts are then. Its button stays, has
+        // the cursor after a click, and is behind all parts.
+        let button = parts.iter().find_map(|part| match part.place {
+            PlaceOfPart::UnderTheButton(place) => Some(place),
+            _ => None,
+        });
+        field.click(button.ok_or_else(too_narrow)?)?;
+        pickers.let_an_unseen_one_go(field);
+        let mut back = parts[n..].iter().filter(|part| part.is_enabled);
+        return back.try_for_each(|_| field.press(&["shift", "tab"]));
+    }
+    // Nobody knows how long a name is now. Only its beginning is where it was.
+    let name = (0..=n).find(|&n| is_name(n) && parts[n].is_enabled);
+    let place = match (name, parts[n].place) {
+        (Some(name), _) => beginning_of(parts, name),
+        (None, PlaceOfPart::Free(place)) => place,
+        (None, _) => return Err(covered()),
+    };
+    field.click(place)?;
+    pickers.let_an_unseen_one_go(field);
+    // The arrows lead nowhere in Arabic.
+    let mut between = parts[name.unwrap_or(n)..n]
+        .iter()
+        .filter(|part| part.is_enabled);
+    between.try_for_each(|_| field.press(&["tab"]))
+}
+
+fn too_narrow() -> WinUseError {
+    WinUseError::NotSupported(
+        "This field is too narrow to show all of its parts, and another window covers it, so nothing was typed. Call it again with background=false."
+            .into(),
+    )
+}
+
+/// Whether a part has the focus after a click, when a calendar that the click has opened is closed
+/// again.
+fn gets_the_keys(
+    field: &impl InParts,
+    pickers: &Pickers,
+    n: usize,
+    has_opened: &mut bool,
+) -> WinUseResult<bool> {
     const COMES_WITHIN: Duration = Duration::from_millis(400);
     let clicked = Instant::now();
     loop {
-        if field.parts().get(n).is_some_and(|part| part.has_focus) {
-            return true;
+        *has_opened |= pickers.close(field)?;
+        let parts = field.parts().unwrap_or_default();
+        if parts.get(n).is_some_and(|part| part.has_focus) {
+            return Ok(true);
         }
-        if clicked.elapsed() >= COMES_WITHIN {
-            return false;
+        let limit = if *has_opened {
+            COMES_WITHIN
+        } else {
+            FIRST_OPENS_WITHIN
+        };
+        if clicked.elapsed() >= limit {
+            return Ok(false);
         }
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -499,30 +845,54 @@ fn beginning_of(parts: &[NumberPart], n: usize) -> (i32, i32) {
     (x, place.center().1)
 }
 
-/// The same, and wait for it. True when the field shows all of them then, and when it does not
+/// Enter them, and wait for it. True when the field shows all of them then, and when it does not
 /// tell.
-fn enter(field: &impl InParts, kinds: &[Part], numbers: &[Option<u32>]) -> WinUseResult<bool> {
+fn enter(
+    field: &impl InParts,
+    pickers: &Pickers,
+    numbers: &[Option<u32>],
+    kinds: &[Part],
+) -> WinUseResult<bool> {
+    write_parts(field, pickers, numbers, kinds)?;
+    comes_true(field, pickers, |parts| say(parts, numbers))
+}
+
+/// Wait until the parts of a field show what was typed. True also when it does not tell.
+fn comes_true(
+    field: &impl InParts,
+    pickers: &Pickers,
+    is_there: impl Fn(&[NumberPart]) -> bool,
+) -> WinUseResult<bool> {
     /// Far more than a page takes for it, because nothing of this is wanted twice.
     const TELLS_WITHIN: Duration = Duration::from_millis(600);
-    write_parts(field, kinds, numbers)?;
-    if !field.tells() {
-        return Ok(true);
-    }
-    let typed = Instant::now();
+    /// The same when a calendar has got some of the keys.
+    const TELLS_SOON: Duration = Duration::from_millis(150);
+    let (mut typed, mut within) = (Instant::now(), TELLS_WITHIN);
     loop {
-        let parts = field.parts();
-        let is_entered = |(part, number): (&NumberPart, &Option<u32>)| match number {
-            Some(number) => !part.is_empty && part.now == *number,
-            None => part.is_empty || !part.is_enabled,
-        };
-        if parts.len() == numbers.len() && parts.iter().zip(numbers).all(is_entered) {
+        // One that opens by itself may have opened with the last key, and then nothing is missing.
+        if pickers.close_after_keys(field)? {
+            if !field.tells() {
+                return Ok(false);
+            }
+            (typed, within) = (Instant::now(), TELLS_SOON);
+        }
+        if !field.tells() || is_there(&field.parts().unwrap_or_default()) {
             return Ok(true);
         }
-        if typed.elapsed() >= TELLS_WITHIN {
+        if typed.elapsed() >= within {
             return Ok(false);
         }
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// Whether the parts of a field show these numbers.
+fn say(parts: &[NumberPart], numbers: &[Option<u32>]) -> bool {
+    let is_entered = |(part, number): (&NumberPart, &Option<u32>)| match number {
+        Some(number) => !part.is_empty && part.now == *number,
+        None => part.is_empty || !part.is_enabled,
+    };
+    parts.len() == numbers.len() && parts.iter().zip(numbers).all(is_entered)
 }
 
 /// The number of a moment in the way in which a part counts. Hours go from 1 to 12 or from 0 to
@@ -683,8 +1053,6 @@ fn not_put_back() -> WinUseError {
 mod tests {
     use std::cell::{Cell, RefCell};
 
-    use winuse_common::Rect;
-
     use super::*;
     use Part::*;
 
@@ -814,6 +1182,7 @@ mod tests {
     fn part((least, most): (u32, u32)) -> NumberPart {
         NumberPart {
             rect: Rect::new(0, 0, 10, 10),
+            place: PlaceOfPart::Free((5, 5)),
             now: 0,
             least,
             most,
@@ -902,6 +1271,36 @@ mod tests {
         is_stuck: Option<usize>,
         /// The program goes back to the first of these when it gets the second one.
         refuses: Option<(&'static str, &'static str)>,
+        opens: Opens,
+        /// The calendar that is open. It gets all keys.
+        picker: Cell<Option<isize>>,
+        /// Those of another window of the browser.
+        of_others: Vec<isize>,
+        /// As many as were open until now.
+        pickers: Cell<isize>,
+        /// Keys that the page itself got, and nothing in it.
+        lost: Cell<usize>,
+        /// The digits that one part has got until now, as a number.
+        typed: Cell<u32>,
+        /// The page does not tell of its parts.
+        is_silent: bool,
+    }
+
+    /// What opens the calendar of a field.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Opens {
+        Nothing,
+        AnyClick,
+        /// The first click, which gives it the focus.
+        Focus,
+        /// Its button, which lies over all of it. That has the cursor then.
+        Button,
+        /// The same button, but over the last part only.
+        ButtonAtTheEnd,
+        /// The page opens it once, long after the click.
+        Late,
+        /// The page opens that of the next field, whenever this one says something else.
+        EachDate,
     }
 
     impl Played {
@@ -920,6 +1319,13 @@ mod tests {
                 when_covered: None,
                 is_stuck: None,
                 refuses: None,
+                opens: Opens::Nothing,
+                picker: Cell::new(None),
+                of_others: Vec::new(),
+                pickers: Cell::new(0),
+                lost: Cell::new(0),
+                typed: Cell::new(0),
+                is_silent: false,
             };
             field.lay_out();
             field
@@ -927,7 +1333,9 @@ mod tests {
 
         fn lay_out(&self) {
             let mut left = 0;
-            for part in self.parts.borrow_mut().iter_mut() {
+            let mut parts = self.parts.borrow_mut();
+            let last = parts.len() - 1;
+            for (n, part) in parts.iter_mut().enumerate() {
                 let long = if part.is_word {
                     part.now as i32 * 10
                 } else {
@@ -938,11 +1346,32 @@ mod tests {
                     true => Rect::new(-right, 0, -left, 10),
                     false => Rect::new(left, 0, right, 10),
                 };
+                let is_free = match self.opens {
+                    Opens::Button => false,
+                    Opens::ButtonAtTheEnd => n < last,
+                    _ => true,
+                };
+                part.place = match is_free {
+                    true => PlaceOfPart::Free(part.rect.center()),
+                    false => PlaceOfPart::UnderTheButton(part.rect.center()),
+                };
                 left = right + 5;
             }
         }
 
+        fn open(&self) {
+            self.pickers.set(self.pickers.get() + 1);
+            self.picker.set(Some(self.pickers.get()));
+        }
+
         fn change(&self, change: impl Fn(&mut NumberPart)) {
+            if self.picker.get().is_some() {
+                return;
+            }
+            if self.cursor.get() >= self.parts.borrow().len() {
+                self.lost.set(self.lost.get() + 1);
+                return;
+            }
             if self.is_stuck != Some(self.cursor.get()) {
                 change(&mut self.parts.borrow_mut()[self.cursor.get()]);
             }
@@ -955,6 +1384,10 @@ mod tests {
                 }
             }
             self.lay_out();
+            let is_a_date = self.parts.borrow().iter().all(|part| !part.is_empty);
+            if self.opens == Opens::EachDate && is_a_date {
+                self.open();
+            }
         }
 
         fn says(&self) -> String {
@@ -968,24 +1401,69 @@ mod tests {
             let hit = parts.iter().position(|part| part.rect.contains(x, y));
             let hit = hit.expect("the click hits a part");
             self.clicks.set(self.clicks.get() + 1);
-            if self.is_covered_at != Some(hit) {
-                self.cursor.set(hit);
+            self.typed.set(0);
+            self.picker.set(None);
+            if self.is_covered_at == Some(hit) {
+                return Ok(());
+            }
+            let (button, is_first) = (parts.len(), self.cursor.get() > parts.len());
+            let hits_the_button = matches!(parts[hit].place, PlaceOfPart::UnderTheButton(_));
+            self.cursor.set(if hits_the_button { button } else { hit });
+            let opens = match self.opens {
+                Opens::Nothing | Opens::Late | Opens::EachDate => false,
+                Opens::AnyClick => true,
+                Opens::Focus => is_first,
+                Opens::Button | Opens::ButtonAtTheEnd => hits_the_button,
+            };
+            // Only the first one is slow enough to take the keys when the page is covered.
+            if opens && (self.tells() || self.pickers.get() == 0) {
+                self.open();
             }
             Ok(())
         }
 
         fn write(&self, text: &str) -> WinUseResult<()> {
-            let number = text.parse().expect("a number");
-            assert!(!self.parts.borrow()[self.cursor.get()].is_word);
-            self.change(|part| (part.now, part.is_empty) = (number, false));
+            let is_word = |part: &NumberPart| part.is_word;
+            assert!(!self
+                .parts
+                .borrow()
+                .get(self.cursor.get())
+                .is_some_and(is_word));
+            if self.opens == Opens::Late && self.pickers.get() == 0 {
+                self.open();
+            }
+            // One digit after the other. A calendar that one of them opens gets the next ones.
+            for digit in text.chars() {
+                let digit = digit.to_digit(10).expect("a number");
+                if self.picker.get().is_none() {
+                    let typed = self.typed.get() * 10 + digit;
+                    self.typed.set(typed);
+                    self.change(|part| (part.now, part.is_empty) = (typed, false));
+                }
+            }
             Ok(())
         }
 
         fn press(&self, keys: &[&str]) -> WinUseResult<()> {
-            if keys == ["tab"] {
-                self.cursor.set(self.cursor.get() + 1);
-                return Ok(());
+            match (keys, self.picker.get()) {
+                (["escape"], None) => panic!("this would close the dialog around the field"),
+                // What was typed until then is not forgotten.
+                (["escape"], Some(_)) => {
+                    self.picker.set(None);
+                    return Ok(());
+                }
+                (_, Some(_)) => {}
+                (["tab"], None) => self.cursor.set(self.cursor.get() + 1),
+                (["shift", "tab"], None) => self.cursor.set(self.cursor.get().wrapping_sub(1)),
+                _ => self.press_in_a_part(keys),
             }
+            self.typed.set(0);
+            Ok(())
+        }
+    }
+
+    impl Played {
+        fn press_in_a_part(&self, keys: &[&str]) {
             self.change(|part| match (keys, part.is_empty) {
                 (["delete"], _) => (part.now, part.is_empty) = (0, true),
                 (["up"], true) => (part.now, part.is_empty) = (part.least, false),
@@ -994,20 +1472,22 @@ mod tests {
                 (["down"], false) => part.now -= 1,
                 _ => panic!("nobody needs {keys:?} here"),
             });
-            Ok(())
         }
     }
 
     impl InParts for Played {
-        fn parts(&self) -> Vec<NumberPart> {
+        fn parts(&self) -> Option<Vec<NumberPart>> {
+            if self.is_silent {
+                return None;
+            }
             if let Some(told) = &self.when_covered {
-                return told.clone();
+                return Some(told.clone());
             }
             let mut parts = self.parts.borrow().clone();
             for (n, part) in parts.iter_mut().enumerate() {
                 part.has_focus = n == self.cursor.get();
             }
-            parts
+            Some(parts)
         }
 
         fn tells(&self) -> bool {
@@ -1017,6 +1497,17 @@ mod tests {
         fn is_covered(&self, (x, y): (i32, i32)) -> bool {
             let covered = self.is_covered_at.filter(|_| self.tells_what_covers_it);
             covered.is_some_and(|n| self.parts.borrow()[n].rect.contains(x, y))
+        }
+
+        fn open_pickers(&self) -> Vec<isize> {
+            // One that is open over a covered page is not shown.
+            let open = self.picker.get().filter(|_| self.tells());
+            self.of_others.iter().copied().chain(open).collect()
+        }
+
+        fn wait(&self, _: Duration) {
+            assert!(!self.tells());
+            self.picker.set(None);
         }
     }
 
@@ -1103,12 +1594,141 @@ mod tests {
             field.is_mirrored = is_mirrored;
             field.lay_out();
             // It goes on telling this, with a name that is longer or shorter than the one it has.
-            field.when_covered = Some(field.parts());
+            field.when_covered = field.parts();
             for month in ["2027-11", "2028-01", "2026-05"] {
                 fill_in_page(&field, month).unwrap();
                 assert_eq!(field.says(), month);
             }
         }
+    }
+
+    #[test]
+    fn a_calendar_that_opens_by_itself_gets_no_keys_and_is_closed() {
+        use Opens::*;
+        for opens in [AnyClick, Focus, Button, ButtonAtTheEnd, Late] {
+            for is_covered in [false, true] {
+                // Nobody can know of a late one then.
+                if is_covered && opens == Late {
+                    continue;
+                }
+                let mut field = Played::new(&[(1, 12), (1, 31), YEARS], &[5, 6, 2026]);
+                field.opens = opens;
+                field.lay_out();
+                field.when_covered = field.parts().filter(|_| is_covered);
+                let filled = fill_in_page(&field, "2027-04-03");
+                assert!(filled.is_ok(), "{opens:?} {is_covered} {filled:?}");
+                assert_eq!(field.says(), "2027-04-03", "{opens:?} {is_covered}");
+                assert_eq!(field.picker.get(), None, "{opens:?} {is_covered}");
+                assert_eq!(field.lost.get(), 0, "{opens:?} {is_covered}");
+            }
+        }
+    }
+
+    /// A date for a journey opened the calendar for the way back: the date was there, and it was
+    /// taken for one that has got only some of its digits, and wiped out.
+    #[test]
+    fn a_calendar_that_opens_with_the_last_digit_takes_nothing_away() {
+        for text in ["2026-04-03", "2026-12-24", "2027-10-10", ""] {
+            for is_word in [false, true] {
+                let mut field = Played::new(&[(1, 12), (1, 31), YEARS], &[5, 6, 2026]);
+                field.opens = Opens::EachDate;
+                field.parts.borrow_mut()[0].is_word = is_word;
+                field.lay_out();
+                let filled = fill_in_page(&field, text);
+                assert!(filled.is_ok(), "{text} {is_word}: {filled:?}");
+                assert_eq!(field.says(), text, "{is_word}");
+                assert_eq!((field.picker.get(), field.lost.get()), (None, 0), "{text}");
+            }
+        }
+        // One part of it.
+        let mut field = Played::new(&[(0, 23), (0, 59)], &[8, 30]);
+        field.opens = Opens::EachDate;
+        for (n, number) in [(1, "5"), (0, "18"), (1, "45")] {
+            let part = field.parts.borrow()[n].rect;
+            fill_in_part(&field, part, number).unwrap();
+        }
+        assert_eq!((field.says().as_str(), field.picker.get()), ("18:45", None));
+    }
+
+    #[test]
+    fn a_calendar_that_was_open_before_is_closed_with_a_click() {
+        // Escape would take back what was chosen in it.
+        let mut field = Played::new(&[(1, 12), (1, 31), YEARS], &[5, 6, 2026]);
+        field.open();
+        fill_in_page(&field, "2027-04-03").unwrap();
+        assert_eq!(
+            (field.says().as_str(), field.picker.get()),
+            ("2027-04-03", None)
+        );
+        assert_eq!(field.clicks.get(), 4);
+        // One of another window stays, and gets no Escape.
+        field.of_others = vec![-1];
+        fill_in_page(&field, "2027-04-05").unwrap();
+        assert_eq!(field.says(), "2027-04-05");
+        (field.of_others, field.clicks) = (Vec::new(), Cell::new(4));
+        // A text that it does not take closes nothing, and neither does one that is covered.
+        field.open();
+        assert!(fill_in_page(&field, "tomorrow").is_err());
+        (field.is_covered_at, field.tells_what_covers_it) = (Some(0), true);
+        assert!(fill_in_page(&field, "2027-04-05").is_err());
+        assert!(field.picker.get().is_some() && field.clicks.get() == 4);
+    }
+
+    #[test]
+    fn one_part_of_a_field_takes_one_number() {
+        use Opens::*;
+        for opens in [Nothing, AnyClick, Button, ButtonAtTheEnd, Late] {
+            // A week, which is no date that could be typed as a whole.
+            let mut field = Played::new(&[(1, 53), YEARS], &[10, 2026]);
+            field.opens = opens;
+            field.lay_out();
+            let part = |n: usize| field.parts.borrow()[n].rect;
+            fill_in_part(&field, part(0), " 12 ").unwrap();
+            fill_in_part(&field, part(1), "2027").unwrap();
+            let now = field
+                .parts()
+                .unwrap()
+                .iter()
+                .map(|part| part.now)
+                .collect::<Vec<_>>();
+            assert_eq!(now, [12, 2027], "{opens:?}");
+            assert_eq!(
+                (field.picker.get(), field.lost.get()),
+                (None, 0),
+                "{opens:?}"
+            );
+            for wrong in ["54", "0", "-3", "2.5"] {
+                let why = fill_in_part(&field, part(0), wrong).unwrap_err();
+                assert!(why.to_string().contains("from 1 to 53"), "{why}");
+            }
+        }
+        // The name of a month, no number, and a part that the program keeps as it is.
+        let mut field = Played::new(&[(1, 12), YEARS], &[3, 2026]);
+        field.parts.borrow_mut()[0].is_word = true;
+        field.lay_out();
+        let month = field.parts.borrow()[0].rect;
+        fill_in_part(&field, month, "11").unwrap();
+        assert_eq!(field.says(), "2026-11");
+        let year = field.parts.borrow()[1].rect;
+        fill_in_part(&field, year, "").unwrap();
+        assert_eq!(field.says(), "____-11");
+        fill_in_part(&field, year, "2026").unwrap();
+        field.is_stuck = Some(1);
+        let why = fill_in_part(&field, year, "2027").unwrap_err();
+        assert!(why.to_string().contains("says again"), "{why}");
+        assert_eq!(field.says(), "2026-11");
+    }
+
+    #[test]
+    fn nothing_is_typed_when_the_page_does_not_tell_its_parts() {
+        let mut field = Played::new(&[(1, 12), (1, 31), YEARS], &[5, 6, 2026]);
+        field.is_silent = true;
+        let why = fill_in_page(&field, "2027-04-03").unwrap_err();
+        assert_eq!(why.code(), "TIMEOUT", "{why}");
+        assert_eq!(
+            (field.says().as_str(), field.clicks.get()),
+            ("2026-05-06", 0)
+        );
     }
 
     #[test]

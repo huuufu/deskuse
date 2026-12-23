@@ -1,33 +1,36 @@
 //! Questions about one control: what it does with text, what it stands on and consists of, and how
 //! to give it the focus.
 
+use std::cell::RefCell;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use windows::core::VARIANT;
+use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{
     ExpandCollapseState_Expanded, IUIAutomation, IUIAutomationElement,
     IUIAutomationExpandCollapsePattern, IUIAutomationLegacyIAccessiblePattern,
     IUIAutomationRangeValuePattern, IUIAutomationTextPattern, IUIAutomationTextRange,
     IUIAutomationValuePattern, TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start,
     TreeScope_Children, TreeScope_Descendants, UIA_BoundingRectanglePropertyId,
-    UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
-    UIA_EditControlTypeId, UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId,
-    UIA_HeaderItemControlTypeId, UIA_IsKeyboardFocusablePropertyId,
+    UIA_ButtonControlTypeId, UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId,
+    UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_ExpandCollapsePatternId,
+    UIA_GroupControlTypeId, UIA_HeaderItemControlTypeId, UIA_IsKeyboardFocusablePropertyId,
     UIA_IsTextPatternAvailablePropertyId, UIA_IsTogglePatternAvailablePropertyId,
     UIA_IsValuePatternAvailablePropertyId, UIA_LegacyIAccessiblePatternId,
     UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId,
     UIA_RangeValuePatternId, UIA_SliderControlTypeId, UIA_SpinnerControlTypeId,
     UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ValuePatternId, UIA_WindowControlTypeId,
-    UIA_WindowIsModalPropertyId,
+    UIA_WindowIsModalPropertyId, UIA_CONTROLTYPE_ID,
 };
 use winuse_common::{ElementNode, Rect};
 
+use super::by_place::distance;
 use super::collect::{describe, describe_live, is_interactive_control_type, Questions};
 use super::open_list::{is_drop_down_list, tells_a_list};
 use super::{
-    find_control, find_in_window, is_secret, parts, pattern, worker, ControlAt, UiaCommand,
-    PROBE_LIMIT, UIA_E_TIMEOUT,
+    circle, find_control, find_in_window, is_secret, parts, pattern, worker, ControlAt,
+    UiaActionError, UiaCommand, PROBE_LIMIT, UIA_E_TIMEOUT,
 };
 use crate::behind::Slider;
 
@@ -121,6 +124,7 @@ pub fn uia_selected_in(control: ControlAt) -> Option<(usize, usize)> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NumberPart {
     pub rect: Rect,
+    pub place: PlaceOfPart,
     /// What it is, and between which two numbers it can be.
     pub now: u32,
     pub least: u32,
@@ -134,63 +138,199 @@ pub struct NumberPart {
     pub has_focus: bool,
 }
 
+/// Where a part of a field can be clicked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaceOfPart {
+    /// A click here puts the cursor into it.
+    Free((i32, i32)),
+    /// The button that opens the calendar of the field lies over all of it, and gets a click here.
+    /// Some pages draw it over the whole field.
+    UnderTheButton((i32, i32)),
+    /// The field is too narrow, and shows other parts.
+    CutOff,
+}
+
+/// How long a page may take to tell what a field consists of. Nothing is typed before that is
+/// known, and one with ten thousand things in it needs its time.
+const PARTS_WITHIN: Duration = Duration::from_secs(5);
+
+thread_local! {
+    /// The field whose parts were asked for last, and whether it has any. They are asked for many
+    /// times while it is filled in, and to look for it takes long in a large page.
+    static LAST_FIELD: RefCell<Option<(ControlAt, IUIAutomationElement, bool)>> =
+        const { RefCell::new(None) };
+}
+
 /// The parts that a field of a page consists of, as they are shown. Only those for dates and
-/// times have any.
-pub fn uia_parts_of(control: ControlAt) -> Vec<NumberPart> {
-    let answer = ask(move |uia, _| unsafe {
+/// times have any. `None` when the page does not tell it now.
+pub fn uia_parts_of(control: ControlAt) -> Option<Vec<NumberPart>> {
+    let answer = ask_for(PARTS_WITHIN, move |uia, questions| unsafe {
         // SAFETY: as above.
-        let field = find_control(uia, control).ok()?;
-        let is_part = VARIANT::from(UIA_SpinnerControlTypeId.0);
-        let is_part = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &is_part);
-        let found = field.FindAll(TreeScope_Children, &is_part.ok()?).ok()?;
-        let parts = (0..found.Length().ok()?).map(|n| {
-            let part = found.GetElement(n).ok()?;
-            let limits = pattern::<IUIAutomationRangeValuePattern>(&part, UIA_RangeValuePatternId)?;
-            let place = part.CurrentBoundingRectangle().ok()?;
-            // A zero that was entered fills the part: 00.
-            let text = pattern::<IUIAutomationValuePattern>(&part, UIA_ValuePatternId)?;
-            let text = text.CurrentValue().ok()?.to_string();
-            // One outside of the limits is told as the nearest one inside, but it says the right one.
-            let told = limits.CurrentValue().ok()? as u32;
-            let most = limits.CurrentMaximum().ok()? as u32;
-            // Without a name it has as many dashes as the longest one has letters.
-            let dashes = part.CurrentHelpText().ok()?.to_string();
-            let has_name = most < 100 && dashes.len() > 2 && !dashes.contains(|it| it != '-');
-            Some(NumberPart {
-                is_empty: text == "0",
-                is_word: has_name || text.contains(char::is_alphabetic),
-                rect: Rect::new(place.left, place.top, place.right, place.bottom),
-                now: text.parse().unwrap_or(told),
-                least: limits.CurrentMinimum().ok()? as u32,
-                most,
-                is_enabled: part.CurrentIsEnabled().ok()?.as_bool(),
-                has_focus: part.CurrentHasKeyboardFocus().ok()?.as_bool(),
-            })
+        let last = LAST_FIELD.with_borrow(|last| last.clone());
+        let last = last.filter(|(at, field, _)| *at == control && is_still_at(field, control.rect));
+        let parts = last.and_then(|(_, field, has_any)| {
+            // A field that has lost its parts is on its way out of the page.
+            parts_in(uia, &field).filter(|parts| parts.is_empty() != has_any)
         });
-        parts.collect::<Option<Vec<_>>>()
+        if parts.is_some() {
+            return parts;
+        }
+        let Some(field) = find_in_page_of(uia, questions, control)? else {
+            return Some(Vec::new());
+        };
+        let parts = parts_in(uia, &field)?;
+        LAST_FIELD.set(Some((control, field, !parts.is_empty())));
+        Some(parts)
     });
-    answer.flatten().unwrap_or_default()
+    answer.flatten()
+}
+
+unsafe fn is_still_at(field: &IUIAutomationElement, place: Rect) -> bool {
+    /// As for looking it up.
+    const NEAR: i32 = 4;
+    let now = field.CurrentBoundingRectangle();
+    now.is_ok_and(|now| {
+        let now = Rect::new(now.left, now.top, now.right, now.bottom);
+        distance(now, place) <= NEAR
+    })
+}
+
+/// Look a control of a page up, also while the picker of a date is open, which hides what stands
+/// behind it from the usual question (see `circle`). `Some(None)` when it is not there, and
+/// `None` when the page does not say.
+unsafe fn find_in_page_of(
+    uia: &IUIAutomation,
+    questions: &Questions,
+    control: ControlAt,
+) -> Option<Option<IUIAutomationElement>> {
+    if !circle::has_open_picker(uia, questions, control.hwnd) {
+        questions.limit(PARTS_WITHIN);
+        let found = find_control(uia, control);
+        // Whatever is asked next must not go round for so long when a picker is open then.
+        questions.limit(PROBE_LIMIT);
+        return match found {
+            Ok(found) => Some(Some(found)),
+            Err(UiaActionError::NoAnswer(_)) => None,
+            Err(_) => Some(None),
+        };
+    }
+    let began = Instant::now();
+    let is_too_late = || began.elapsed() >= PARTS_WITHIN;
+    let window = HWND(control.hwnd as *mut std::ffi::c_void);
+    let root = uia.ElementFromHandle(window).ok()?;
+    let told = circle::go_downwards(uia, &root, &questions.with_controls, &is_too_late);
+    let mut told = told.controls.into_iter();
+    // Where it cannot be found nobody knows what it is: a picker can lie over it.
+    let found = told.find(|el| {
+        let kind = el.CachedControlType().map_or(0, |kind| kind.0);
+        (control.kind == 0 || kind == control.kind) && is_still_at(el, control.rect)
+    });
+    found.map(Some)
+}
+
+/// `None` when they cannot be read.
+unsafe fn parts_in(uia: &IUIAutomation, field: &IUIAutomationElement) -> Option<Vec<NumberPart>> {
+    let place_of = |el: &IUIAutomationElement| {
+        let at = el.CurrentBoundingRectangle().ok()?;
+        Some(Rect::new(at.left, at.top, at.right, at.bottom))
+    };
+    let all_in = |kind: UIA_CONTROLTYPE_ID| {
+        let kind = VARIANT::from(kind.0);
+        let kind = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &kind);
+        let found = field.FindAll(TreeScope_Children, &kind.ok()?).ok()?;
+        let all = (0..found.Length().ok()?).map(|n| found.GetElement(n).ok());
+        all.collect::<Option<Vec<_>>>()
+    };
+    let parts = all_in(UIA_SpinnerControlTypeId)?;
+    if parts.is_empty() {
+        return Some(Vec::new());
+    }
+    let shown = place_of(field)?;
+    let button = all_in(UIA_ButtonControlTypeId)?.first().and_then(place_of);
+    let parts = parts.into_iter().map(|part| {
+        let limits = pattern::<IUIAutomationRangeValuePattern>(&part, UIA_RangeValuePatternId)?;
+        let rect = place_of(&part)?;
+        // A zero that was entered fills the part: 00.
+        let text = pattern::<IUIAutomationValuePattern>(&part, UIA_ValuePatternId)?;
+        let text = text.CurrentValue().ok()?.to_string();
+        // One outside of the limits is told as the nearest one inside, but it says the right one.
+        let told = limits.CurrentValue().ok()? as u32;
+        let most = limits.CurrentMaximum().ok()? as u32;
+        // Without a name it has as many dashes as the longest one has letters.
+        let dashes = part.CurrentHelpText().ok()?.to_string();
+        let has_name = most < 100 && dashes.len() > 2 && !dashes.contains(|it| it != '-');
+        Some(NumberPart {
+            is_empty: text == "0",
+            is_word: has_name || text.contains(char::is_alphabetic),
+            rect,
+            place: place_in(shown, rect, button),
+            now: text.parse().unwrap_or(told),
+            least: limits.CurrentMinimum().ok()? as u32,
+            most,
+            is_enabled: part.CurrentIsEnabled().ok()?.as_bool(),
+            has_focus: part.CurrentHasKeyboardFocus().ok()?.as_bool(),
+        })
+    });
+    parts.collect()
+}
+
+/// Where a part can be clicked in a field that has a `button`. In a narrow one that lies over the
+/// last part.
+fn place_in(field: Rect, part: Rect, button: Option<Rect>) -> PlaceOfPart {
+    /// Less than this is missed too easily.
+    const WIDE_ENOUGH: i32 = 4;
+    let part = part.intersection(field);
+    let Some(part) = part.filter(|part| part.width() >= WIDE_ENOUGH) else {
+        return PlaceOfPart::CutOff;
+    };
+    let (x, y) = part.center();
+    let Some(over) = button.filter(|button| button.contains(x, y)) else {
+        return PlaceOfPart::Free((x, y));
+    };
+    let left = Rect::new(part.left, part.top, over.left, part.bottom);
+    let right = Rect::new(over.right, part.top, part.right, part.bottom);
+    let free = if left.width() >= right.width() {
+        left
+    } else {
+        right
+    };
+    match free.width() >= WIDE_ENOUGH {
+        true => PlaceOfPart::Free(free.center()),
+        false => PlaceOfPart::UnderTheButton((x, y)),
+    }
 }
 
 /// The field of a page that a control is a part of, for example the one for a date around the
-/// number of its month. `None` for a number that is a field of its own.
-pub fn uia_field_around(part: ControlAt) -> Option<ControlAt> {
-    let answer = ask(move |uia, _| unsafe {
+/// number of its month. `Some(None)` for a number that is a field of its own, or that the page has
+/// made itself, and `None` when the page does not tell it now.
+pub fn uia_field_around(part: ControlAt) -> Option<Option<ControlAt>> {
+    let answer = ask_for(PARTS_WITHIN, move |uia, questions| unsafe {
         // SAFETY: as above.
-        let el = find_control(uia, part).ok()?;
+        let Some(el) = find_in_page_of(uia, questions, part)? else {
+            return Some(None);
+        };
         // Text can be entered into a field of its own, but not into a part.
         let is_field = el.GetCurrentPropertyValue(UIA_IsTextPatternAvailablePropertyId);
         if bool::try_from(&is_field.ok()?).ok()? {
-            return None;
+            return Some(None);
         }
         let field = uia.ControlViewWalker().ok()?.GetParentElement(&el).ok()?;
-        // The one for a time is a group.
+        // The browser's own for a time is a group that takes the cursor and has a value. What a page
+        // puts around a number and the buttons beside it has neither.
+        let has = |property| {
+            let told = field.GetCurrentPropertyValue(property).ok()?;
+            bool::try_from(&told).ok()
+        };
         let kind = field.CurrentControlType().ok()?;
-        if kind != UIA_EditControlTypeId && kind != UIA_GroupControlTypeId {
-            return None;
+        let is_time = kind == UIA_GroupControlTypeId
+            && has(UIA_IsKeyboardFocusablePropertyId)?
+            && (has(UIA_IsTextPatternAvailablePropertyId)?
+                || has(UIA_IsValuePatternAvailablePropertyId)?);
+        if kind != UIA_EditControlTypeId && !is_time {
+            return Some(None);
         }
         let node = describe_live(&field, Some(part.hwnd))?;
-        Some(ControlAt::behind(&node))
+        Some(Some(ControlAt::behind(&node)))
     });
     answer.flatten()
 }
@@ -575,6 +715,27 @@ unsafe fn field_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_part_is_clicked_beside_the_button_of_its_field() {
+        use PlaceOfPart::*;
+        let (field, part) = (Rect::new(40, 5, 200, 35), Rect::new(100, 10, 130, 30));
+        let place = |button: Rect| place_in(field, part, Some(button));
+        assert_eq!(place_in(field, part, None), Free((115, 20)));
+        // Beside it, and over its edge.
+        assert_eq!(place(Rect::new(140, 10, 160, 30)), Free((115, 20)));
+        assert_eq!(place(Rect::new(125, 10, 145, 30)), Free((115, 20)));
+        // Over its middle: what is left at one side.
+        assert_eq!(place(Rect::new(106, 8, 145, 32)), Free((103, 20)));
+        assert_eq!(place(Rect::new(90, 8, 120, 32)), Free((125, 20)));
+        assert_eq!(place(Rect::new(102, 8, 129, 32)), UnderTheButton((115, 20)));
+        assert_eq!(place(Rect::new(0, 0, 300, 40)), UnderTheButton((115, 20)));
+        // A narrow field shows only the beginning of it, or nothing.
+        let narrow = |right: i32| place_in(Rect::new(40, 5, right, 35), part, None);
+        assert_eq!(narrow(110), Free((105, 20)));
+        assert_eq!(narrow(102), CutOff);
+        assert_eq!(narrow(90), CutOff);
+    }
 
     #[test]
     fn a_number_is_written_as_short_as_it_is_meant() {
