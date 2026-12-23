@@ -130,6 +130,8 @@ struct Kept {
     waits: u32,
     /// Keys come for the window that is worked with, and it needs the front for them.
     keys_come: bool,
+    /// They have come, and the front was taken for them.
+    owes_the_front: bool,
     /// How often the front was given back.
     times: u32,
     next: Instant,
@@ -230,11 +232,15 @@ impl Kept {
             self.with
                 .retain(|with| with.until.is_none_or(|until| now < until));
         }
-        if self.with.is_empty() || !desk.goes_on() {
+        if self.with.is_empty() {
             return false;
         }
         if self.keys_come {
             return true;
+        }
+        // What DeskUse has taken itself goes back, also after a stop.
+        if !std::mem::take(&mut self.owes_the_front) && !desk.goes_on() {
+            return false;
         }
         self.settle();
         let Some(front) = desk.front() else {
@@ -303,6 +309,7 @@ impl State {
             with: Vec::new(),
             waits: 0,
             keys_come: false,
+            owes_the_front: false,
             times: 0,
             next: now,
         });
@@ -361,7 +368,8 @@ impl State {
     /// They have come.
     fn keys_end(&mut self, desk: &impl Desk, now: Instant) {
         if let Some(kept) = &mut self.kept {
-            (kept.keys_come, kept.next) = (false, now);
+            kept.owes_the_front = std::mem::take(&mut kept.keys_come);
+            kept.next = now;
             self.look(desk, now);
         }
     }
@@ -1397,6 +1405,26 @@ mod tests {
         let mut state = State::default();
         assert!(!state.wait_begins());
         state.wait_ends(table.time());
+    }
+
+    /// The person had stopped the AI while its text was on the way into another window of their
+    /// browser. That window stayed in front, and the next keys of the person went there.
+    #[test]
+    fn what_was_taken_for_keys_goes_back_also_after_a_stop() {
+        let table = Table::new();
+        table.front.set(LETTER);
+        let mut state = State::default();
+        let action = state.begin(&table, Some(SECOND_LETTER), table.time());
+        assert!(state.keys_begin(&table, action));
+        table.front.set(SECOND_LETTER);
+        table.may_act.set(false);
+        assert!(state.look(&table, table.passes(30).time()), "keys come");
+        state.keys_end(&table, table.passes(100).time());
+        assert_eq!(table.back_to(LETTER), 1);
+        // After that everything is over.
+        table.front.set(SECOND_LETTER);
+        assert!(!state.look(&table, table.passes(30).time()));
+        assert_eq!(table.back_to(LETTER), 1);
     }
 
     #[test]
