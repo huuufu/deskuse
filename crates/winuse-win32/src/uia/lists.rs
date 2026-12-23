@@ -33,30 +33,38 @@ use windows::Win32::UI::Controls::{
 };
 use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, GetWindowDpiAwarenessContext, LogicalToPhysicalPointForPerMonitorDPI,
-    SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT,
+    PhysicalToLogicalPointForPerMonitorDPI, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetClientRect, GetWindowLongW, SendMessageTimeoutW, GA_PARENT, GWL_EXSTYLE,
     GWL_STYLE, LB_GETCOUNT, LB_GETTOPINDEX, LB_SETTOPINDEX, OBJID_CLIENT, SBM_GETSCROLLINFO,
-    SCROLLINFO, SIF_RANGE, SMTO_ABORTIFHUNG, WS_EX_LAYOUTRTL,
+    SCROLLINFO, SCROLLINFO_MASK, SIF_ALL, SMTO_ABORTIFHUNG, WS_EX_LAYOUTRTL,
 };
 use winuse_common::{Checked, ControlState, ElementNode, Rect, RowCell};
 
-use super::collect::{describe, Questions, HEAD, IS_CLOSED, IS_OPEN, SMALLEST};
+use super::collect::{HEAD, IS_CLOSED, IS_OPEN, SMALLEST};
 use super::columns::{cut_short, Columns};
 use crate::dpi::{get_root_window_hwnd, is_window_answering, read_window_class, windows_inside};
+
+mod tables;
+
+pub(super) use tables::{bring_back_for, cell_far_away_with_the_focus};
 
 /// How long a list may take to answer one message.
 pub(super) const ANSWER_LIMIT_MS: u32 = 300;
 /// A plain list is quick for UI Automation. It takes this many lines until that can be felt.
 const MANY_LINES: usize = 200;
 /// The same for the rows of a table. For fewer of them one question for everything takes less
-/// time than one for each row that shows.
+/// time than some for each row that shows.
 const MANY_ROWS: i32 = 150;
 /// More rows than any screen shows.
 const MOST_SHOWN: usize = 2_000;
 /// Of so many rows that do not lie in the order of their numbers, each one is asked where it is.
 const FEW_ROWS: isize = 500;
+/// So many rows that say a text are looked at.
+const MOST_FOUND: usize = 50;
+/// How long it may take to move a table to one of its cells.
+const SHOWS_WITHIN: Duration = Duration::from_millis(1_500);
 /// The longest name of a row that the older interface tells, in the units of Windows.
 const NAME_MAX: usize = 255;
 
@@ -83,6 +91,8 @@ pub(super) struct List {
 pub struct Row {
     list: List,
     at: isize,
+    /// Which cell of it in a table, and 0 in every other list.
+    cell: i32,
 }
 
 pub(super) fn window(hwnd: isize) -> HWND {
@@ -147,40 +157,46 @@ fn view_of(hwnd: isize) -> u32 {
     }
 }
 
-/// Whether a window of Windows Forms has a scroll bar in it that is long enough for so many
-/// rows. The scroll bar of a table is a window, and counts pixels.
-fn scrolls_far(hwnd: isize, all: &[isize]) -> bool {
+/// Whether a window of Windows Forms is a table that must not be asked as a whole: it has many
+/// rows, or it is scrolled. The .NET Framework tells wrong places then for the rows and columns
+/// that stay at the edges. The scroll bars of a table are windows, and count pixels.
+fn is_long_or_scrolled(hwnd: isize, all: &[isize]) -> bool {
     const SHORTEST_ROW: i32 = 12;
-    all.iter().any(|&bar| {
-        let class = class_of(bar).to_ascii_lowercase();
-        class.starts_with("windowsforms10.scrollbar.")
-            && is_right_inside(bar, hwnd)
-            && length_of(bar) > MANY_ROWS * SHORTEST_ROW
-    })
+    let bars = all.iter().copied();
+    let bars = bars.filter(|&bar| is_scroll_bar(bar) && is_right_inside(bar, hwnd));
+    let bars: Vec<_> = bars.map(|bar| about_bar(bar, SIF_ALL)).collect();
+    let is_scrolled = bars.iter().any(|bar| bar.nPos > 0);
+    let is_long = bars.iter().any(|bar| bar.nMax > MANY_ROWS * SHORTEST_ROW);
+    (is_scrolled || is_long)
+        && rows_in_table(hwnd).is_some_and(|rows| is_scrolled || rows > MANY_ROWS)
 }
 
-/// How far the scroll bar in window `bar` goes.
-fn length_of(bar: isize) -> i32 {
+fn is_scroll_bar(hwnd: isize) -> bool {
+    let class = class_of(hwnd).to_ascii_lowercase();
+    class.starts_with("windowsforms10.scrollbar.")
+}
+
+/// What a scroll bar tells of itself. Those of a table begin at 0.
+fn about_bar(bar: isize, what: SCROLLINFO_MASK) -> SCROLLINFO {
     let mut about = SCROLLINFO {
         cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
-        fMask: SIF_RANGE,
+        fMask: what,
         ..Default::default()
     };
     // Windows itself carries what stands behind the address from one program to the other.
     ask(bar, SBM_GETSCROLLINFO, 0, &raw mut about as isize);
-    about.nMax.saturating_sub(about.nMin)
+    about
 }
 
-/// Whether a window of Windows Forms is a table with more rows than are asked for at once.
-fn has_many_rows(hwnd: isize) -> bool {
+/// How many rows a window of Windows Forms has when it is a table. The one from before .NET 2 has
+/// something else at its beginning, and UI Automation can ask for all of it.
+fn rows_in_table(hwnd: isize) -> Option<i32> {
     const LIMIT: Duration = Duration::from_millis(300);
-    let many = on_its_own_thread(LIMIT, move || {
+    on_its_own_thread(LIMIT, move || {
         let object = Told::of(object_of(hwnd, Kind::Table)?);
-        // SAFETY: a call to a program that may be gone, which is an error.
-        let rows = unsafe { object.object.accChildCount() }.ok()?;
-        Some(object.role() == ROLE_TABLE && rows > MANY_ROWS)
-    });
-    many.unwrap_or(false)
+        let is_table = object.role() == ROLE_TABLE && object.part(1).role() == ROLE_ROW;
+        is_table.then(|| object.count())
+    })
 }
 
 /// A list as the older interface knows it. For most of them that is what Windows itself says about
@@ -236,7 +252,7 @@ impl List {
             Kind::Tree => count(TVM_GETCOUNT)? > 0,
             Kind::Lines => count(LB_GETCOUNT)? > MANY_LINES,
             // Every other surface of Windows Forms is a window of this class, too.
-            Kind::Table => scrolls_far(hwnd, all) && has_many_rows(hwnd),
+            Kind::Table => is_long_or_scrolled(hwnd, all),
         };
         Ok(takes_long.then_some(Self { hwnd, kind }))
     }
@@ -256,6 +272,25 @@ impl List {
             }
         }
         (lists, silent)
+    }
+
+    /// The same, and the tables that are short enough to be asked as a whole: their rows do not
+    /// know how to come into view, either.
+    pub fn all_that_hide_rows(hwnd: isize) -> Vec<Self> {
+        let windows = windows_inside(hwnd);
+        let mut lists = Self::all_of(hwnd, &windows).0;
+        for &bar in windows.iter().filter(|&&bar| is_scroll_bar(bar)) {
+            // SAFETY: a plain call; a window that is gone has no parent.
+            let around = unsafe { GetAncestor(window(bar), GA_PARENT) }.0 as isize;
+            let is_known = lists.iter().any(|list| list.hwnd == around);
+            if !is_known && rows_in_table(around).is_some() {
+                lists.push(Self {
+                    hwnd: around,
+                    kind: Kind::Table,
+                });
+            }
+        }
+        lists
     }
 
     /// The list that a combo box of Windows opens. It is a window of its own, which is there all
@@ -305,14 +340,19 @@ impl List {
             let line = list.row(at)?;
             let is_shown = |place: Rect| place.intersection(list.shows) == Some(place);
             if !line.place().is_some_and(is_shown) {
-                Row { list: self, at }.show();
+                let which = Row {
+                    list: self,
+                    at,
+                    cell: 0,
+                };
+                which.show();
             }
             let place = line.place()?.intersection(list.shows)?;
             Some(list.describe(at, &line, place))
         })
     }
 
-    /// What fits `question` in the row of a table at this height of the screen. `None` for every
+    /// What fits `question` in the row of a table at this point of the screen. `None` for every
     /// other list: nothing in its rows is asked for by its place.
     ///
     /// # Safety
@@ -320,7 +360,7 @@ impl List {
     pub unsafe fn cells_at(
         self,
         uia: &IUIAutomation,
-        y: i32,
+        point: (i32, i32),
         question: &IUIAutomationCondition,
         details: &IUIAutomationCacheRequest,
     ) -> Option<IUIAutomationElementArray> {
@@ -329,8 +369,10 @@ impl List {
         if self.kind != Kind::Table || !is_window_answering(self.hwnd, answers) {
             return None;
         }
-        let (row, _) = Open::of(self)?.row_of_table_at(y)?;
-        let row = uia.ElementFromIAccessible(&row, 0).ok()?;
+        bring_back_for(self.hwnd, point);
+        let (_, y) = in_its_pixels(self.hwnd, point);
+        let row = Open::of(self)?.row_of_table_at(y)?;
+        let row = uia.ElementFromIAccessible(&row.object, 0).ok()?;
         row.FindAllBuildCache(TreeScope_Children, question, details)
             .ok()
     }
@@ -350,15 +392,18 @@ impl List {
         rows.unwrap_or(Rows::NotTold)
     }
 
-    /// The rows that contain `text`, in capitals or not, wherever they are. The rows of a table
-    /// cannot be brought into view, so they are not among them.
-    pub fn rows_that_say(self, text: &str, limit: Duration) -> Vec<(Row, ElementNode)> {
-        if self.kind == Kind::Table {
-            return Vec::new();
-        }
+    /// The rows that contain `text`, in capitals or not, wherever they are. Of a table it is the
+    /// cells.
+    pub fn rows_that_say(self, text: &str, limit: Duration) -> Said {
         let until = Instant::now() + limit;
         let text = text.to_lowercase();
-        let search = move || Some(Open::of(self)?.search(&text, until));
+        let search = move || {
+            let list = Open::of(self)?;
+            Some(match self.kind {
+                Kind::Table => list.search_table(&text, until),
+                _ => list.search(&text, until),
+            })
+        };
         on_its_own_thread(limit, search).unwrap_or_default()
     }
 }
@@ -366,6 +411,14 @@ impl List {
 /// A window that does not answer.
 #[derive(Debug)]
 struct Silent;
+
+/// The rows of a list that say a text.
+#[derive(Debug, Default)]
+pub(super) struct Said {
+    pub rows: Vec<(Row, ElementNode)>,
+    /// Every row was asked.
+    pub all: bool,
+}
 
 /// What a list has told.
 #[derive(Debug)]
@@ -393,7 +446,10 @@ impl Row {
                 at.saturating_sub(2).max(0) as usize,
                 0,
             ),
-            Kind::Table => None,
+            Kind::Table => {
+                let show = move || Open::of(self.list)?.show_cell(at as i32, self.cell);
+                return on_its_own_thread(SHOWS_WITHIN, show).is_some();
+            }
         };
         done.is_some()
     }
@@ -464,6 +520,16 @@ fn on_the_screen(hwnd: isize, place: Rect) -> Rect {
         corner(place.right, place.bottom),
     );
     Rect::new(from.x, from.y, to.x, to.y)
+}
+
+/// The opposite: a point of the screen in the pixels of the program of `hwnd`.
+fn in_its_pixels(hwnd: isize, (x, y): (i32, i32)) -> (i32, i32) {
+    let mut at = POINT { x, y };
+    // SAFETY: changes the two numbers, or leaves them.
+    unsafe {
+        let _ = PhysicalToLogicalPointForPerMonitorDPI(window(hwnd), &mut at);
+    }
+    (at.x, at.y)
 }
 
 /// The part of a window that the windows around it do not cut off, in its own pixels.
@@ -820,10 +886,10 @@ impl Open {
 
     /// The rows that contain `text`. First only their names are looked at, which is quick, and
     /// only when none fits, the other columns.
-    fn search(&self, text: &str, until: Instant) -> Vec<(Row, ElementNode)> {
+    fn search(&self, text: &str, until: Instant) -> Said {
         let _pixels = ItsPixels::of(self.list.hwnd);
         let by_name = self.rows_where(text, until, |at| Some(vec![self.by_number(at)?.name()]));
-        if !by_name.is_empty() || self.columns.is_none() {
+        if !by_name.rows.is_empty() || self.columns.is_none() {
             return by_name;
         }
         self.rows_where(text, until, |at| {
@@ -859,12 +925,14 @@ impl Open {
         text: &str,
         until: Instant,
         says: impl Fn(isize) -> Option<Vec<String>>,
-    ) -> Vec<(Row, ElementNode)> {
-        const MOST_FOUND: usize = 50;
+    ) -> Said {
         let mut found = Vec::new();
         for at in self.all() {
             if found.len() >= MOST_FOUND || Instant::now() >= until {
-                break;
+                return Said {
+                    rows: found,
+                    all: false,
+                };
             }
             let told = says(at).unwrap_or_default();
             let told: Vec<_> = told.iter().map(|told| told.trim().to_lowercase()).collect();
@@ -878,13 +946,17 @@ impl Open {
             let which = Row {
                 list: self.list,
                 at,
+                cell: 0,
             };
             found.push((which, self.describe(at, &row, place)));
             if told.iter().any(|told| told == text) {
                 break;
             }
         }
-        found
+        Said {
+            rows: found,
+            all: true,
+        }
     }
 
     /// What stands in the other columns of a row, of which `told` is what is known.
@@ -949,53 +1021,15 @@ impl Open {
         }
     }
 
-    /// The rows of a table that can be seen, and the heads of its columns. What is in a row is
-    /// asked with one question for each.
-    fn rows_of_table(&self, until: Instant) -> Option<Rows> {
-        // SAFETY: calls to a program that may be gone, which are errors. The objects are used on
-        // this thread only.
-        unsafe {
-            let uia: IUIAutomation =
-                CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).ok()?;
-            let questions = Questions::new(&uia).ok()?;
-            let window = Some(get_root_window_hwnd(self.list.hwnd));
-            let mut rows: Vec<Vec<ElementNode>> = Vec::new();
-            let mut all = true;
-            let mut y = self.shows.top + 1;
-            while y < self.shows.bottom {
-                let Some((row, below)) = self.row_of_table_at(y) else {
-                    break;
-                };
-                y = below;
-                questions.limit(until.saturating_duration_since(Instant::now()));
-                let (wanted, details) = (questions.wanted(), &questions.details);
-                let cells = uia
-                    .ElementFromIAccessible(&row, 0)
-                    .and_then(|row| row.FindAllBuildCache(TreeScope_Children, wanted, details));
-                let (Ok(cells), true) = (cells, Instant::now() < until) else {
-                    all = false;
-                    break;
-                };
-                let cells = (0..cells.Length().unwrap_or(0)).map(|n| cells.GetElement(n));
-                let cells = cells.filter_map(|cell| describe(&cell.ok()?, window));
-                rows.push(cells.collect());
-            }
-            // It has more rows than fit into it, so some of them have to be there.
-            all &= rows.iter().any(|row| !is_heads(row));
-            let rows = without_heads_of_rows(rows);
-            Some(Rows::These { rows, all })
-        }
-    }
-
-    /// The row of a table at this height, and where the next one begins.
-    fn row_of_table_at(&self, y: i32) -> Option<(IAccessible, i32)> {
+    /// The row of a table at this height.
+    fn row_of_table_at(&self, y: i32) -> Option<Told> {
         let _pixels = ItsPixels::of(self.list.hwnd);
         // The scroll bar stands on the left when the program is written from the right.
         let edges = [self.shows.left + 3, self.shows.right - 3];
         edges.into_iter().find_map(|x| self.row_of_table_near(x, y))
     }
 
-    fn row_of_table_near(&self, x: i32, y: i32) -> Option<(IAccessible, i32)> {
+    fn row_of_table_near(&self, x: i32, y: i32) -> Option<Told> {
         // SAFETY: calls to a program that may be gone, which are errors.
         let cell = unsafe { self.object.accHitTest(x, y) };
         let mut row = Told::of(object_in(&cell.ok()?)?);
@@ -1003,13 +1037,13 @@ impl Open {
             // SAFETY: as above.
             row = Told::of(unsafe { row.object.accParent() }.ok()?.cast().ok()?);
         }
-        let place = row.place().filter(|_| row.role() == ROLE_ROW)?;
-        Some((row.object, place.bottom.max(y + 1)))
+        (row.role() == ROLE_ROW).then_some(row)
     }
 }
 
 const ROLE_TABLE: u32 = 24;
 const ROLE_ROW: u32 = 28;
+const ROLE_CELL: u32 = 29;
 const ROLE_CHECK_BOX: u32 = 44;
 const STATE_DISABLED: u32 = 0x1;
 const STATE_SELECTED: u32 = 0x2;
@@ -1034,6 +1068,11 @@ impl Told {
         Self { object, number }
     }
 
+    /// One of the objects in it as a number, which is enough for a question about it.
+    fn part(&self, number: i32) -> Self {
+        Self::numbered(&self.object, number)
+    }
+
     fn which(&self) -> VARIANT {
         VARIANT::from(self.number)
     }
@@ -1052,6 +1091,12 @@ impl Told {
     fn role(&self) -> u32 {
         // SAFETY: as above.
         number_in(unsafe { self.object.get_accRole(&self.which()) })
+    }
+
+    /// How many objects are in it.
+    fn count(&self) -> i32 {
+        // SAFETY: as above.
+        unsafe { self.object.accChildCount() }.unwrap_or(0)
     }
 
     fn state(&self) -> u32 {
@@ -1095,29 +1140,6 @@ fn object_in(answer: &VARIANT) -> Option<IAccessible> {
     }
 }
 
-/// Whether these are the heads of the columns, and not a row with cells.
-fn is_heads(row: &[ElementNode]) -> bool {
-    row.iter().all(|cell| cell.control_type == HEAD)
-}
-
-/// The cells of a table, and the heads of its columns. The head of a row only counts the rows, and
-/// stands in the corner of the table above the first one as well.
-fn without_heads_of_rows(rows: Vec<Vec<ElementNode>>) -> Vec<ElementNode> {
-    let is_head = |cell: &ElementNode| cell.control_type == HEAD;
-    let rows_have_heads = rows
-        .iter()
-        .any(|row| !is_heads(row) && row.iter().any(is_head));
-    let kept = rows.into_iter().flat_map(|mut row| {
-        if !is_heads(&row) {
-            row.retain(|cell| !is_head(cell));
-        } else if rows_have_heads && !row.is_empty() {
-            row.remove(0);
-        }
-        row
-    });
-    kept.collect()
-}
-
 /// Where a name is that has so many letters, with the picture before it: from where to where in
 /// its column. It is not known how wide it is, so this is no more than it can be, and a click in
 /// the middle hits it for certain.
@@ -1147,33 +1169,6 @@ fn about_the_name(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// In a table that is written from the right, nothing but their order tells which heads are
-    /// those of rows: Windows Forms says that they stand on the other side.
-    #[test]
-    fn of_the_heads_of_a_table_only_those_of_columns_are_told() {
-        let row = |cells: &[&str]| -> Vec<ElementNode> {
-            let cell = |cell: &&str| ElementNode {
-                name: cell.trim_start_matches('#').into(),
-                control_type: if cell.starts_with('#') { HEAD } else { "Edit" }.into(),
-                ..ElementNode::default()
-            };
-            cells.iter().map(cell).collect()
-        };
-        let names = |rows: Vec<Vec<ElementNode>>| -> Vec<String> {
-            let rows = without_heads_of_rows(rows);
-            rows.into_iter().map(|cell| cell.name).collect()
-        };
-        let heads = row(&["#corner", "#Person", "#City"]);
-        let first = row(&["#0", "Miller", "Bonn"]);
-        assert_eq!(
-            names(vec![heads.clone(), first, row(&["#1", "Smith", "Ulm"])]),
-            ["Person", "City", "Miller", "Bonn", "Smith", "Ulm"]
-        );
-        let without = vec![heads[1..].to_vec(), row(&["Miller", "Bonn"])];
-        assert_eq!(names(without), ["Person", "City", "Miller", "Bonn"]);
-        assert_eq!(names(vec![vec![]]), Vec::<String>::new());
-    }
 
     /// The middle of the column lay behind a short name, and the click chose nothing.
     #[test]

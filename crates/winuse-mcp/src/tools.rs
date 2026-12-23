@@ -53,11 +53,11 @@ use winuse_win32::{
     uia_open_element, uia_page_stands_at, uia_read_text, uia_read_window, uia_scroll_element,
     uia_scroll_into_view, uia_set_value, uia_value_of, virtual_screen_rect, wait_for_change,
     wait_for_looks, wait_until_at_rest, wait_until_read, wait_until_settled, watch_from_now,
-    window_from_point, ChordActivation, Clicked, Clipboard, ControlAt, FieldKind, FieldText, Fill,
-    ForText, Hands, InPage, Into, KeepsFront, Look, MenuEntry, MenuWay, Moment, MomentField,
-    ObserveParams, Only, Passage, Patience, PointProbe, ProbeError, Quest, Row, Seek, Settled,
-    Step, TextLine, TextOf, Turn, UiaActionError, UiaCollectRequest, WorksBehind, IS_CLOSED,
-    IS_OPEN, WINDOW_PLACES,
+    window_from_point, Brought, ChordActivation, Clicked, Clipboard, ControlAt, FieldKind,
+    FieldText, Fill, ForText, Hands, InPage, Into, KeepsFront, Look, MenuEntry, MenuWay, Moment,
+    MomentField, ObserveParams, Only, Passage, Patience, PointProbe, ProbeError, Quest, Row, Seek,
+    Settled, Step, TextLine, TextOf, Turn, UiaActionError, UiaCollectRequest, WorksBehind,
+    IS_CLOSED, IS_OPEN, OF_A_TABLE, WINDOW_PLACES,
 };
 
 mod aim;

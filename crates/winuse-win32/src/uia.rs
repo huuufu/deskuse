@@ -27,7 +27,7 @@ mod parts;
 pub(crate) mod uncover;
 #[cfg(windows)]
 mod views;
-pub use collect::{IS_CLOSED, IS_OPEN};
+pub use collect::{IS_CLOSED, IS_OPEN, OF_A_TABLE};
 #[cfg(windows)]
 pub(crate) use fields::entries_around;
 pub use fields::{
@@ -714,24 +714,37 @@ pub fn uia_set_value(
 /// Longest wait for a control to be scrolled into view.
 const REVEAL_LIMIT: Duration = Duration::from_millis(1_500);
 
+/// What looking for a control that is out of sight has brought.
+#[derive(Debug, Clone, Default)]
+pub struct Brought {
+    /// The control as it was before it came into view. `None` when there is none, or its program
+    /// cannot scroll to it.
+    pub control: Option<ElementNode>,
+    /// The places of the lists of which every row was asked.
+    pub looked_through: Vec<Rect>,
+}
+
 /// Bring a control of window `hwnd` into view that is scrolled out of sight. `pick` chooses
-/// one of those whose name contains `text`. Returns the control as it was before, `None`
-/// when there is none or its program cannot scroll to it. The rows of lists are looked through
-/// for no longer than `search`.
+/// one of those whose name contains `text`. The rows of lists are looked through for no longer
+/// than `search`.
 pub fn uia_scroll_into_view(
     hwnd: isize,
     text: &str,
     search: Duration,
     pick: impl Fn(&[ElementNode]) -> Option<usize> + Send + Sync + 'static,
-) -> Result<Option<ElementNode>, String> {
+) -> Result<Brought, String> {
     use collect::Revealed;
     let pick: Pick = Arc::new(pick);
     // The lists of Windows are asked in their own way, and scroll by themselves.
     let until = Instant::now() + search;
-    let (which, rows): (Vec<_>, Vec<_>) = lists::List::all_in(hwnd)
-        .into_iter()
-        .flat_map(|list| list.rows_that_say(text, until.saturating_duration_since(Instant::now())))
-        .unzip();
+    let (mut found, mut looked_through) = (Vec::new(), Vec::new());
+    for list in lists::List::all_that_hide_rows(hwnd) {
+        let said = list.rows_that_say(text, until.saturating_duration_since(Instant::now()));
+        found.extend(said.rows);
+        let place = crate::dpi::get_window_info(list.hwnd).filter(|_| said.all);
+        looked_through.extend(place.map(|list| list.rect));
+    }
+    let (which, rows): (Vec<_>, Vec<_>) = found.into_iter().unzip();
     let cancel = Arc::new(AtomicBool::new(false));
     let (reply_tx, reply_rx) = mpsc::channel();
     worker()
@@ -750,13 +763,21 @@ pub fn uia_scroll_into_view(
         Err("the program did not answer in time".to_string())
     });
     let row = match revealed {
-        Ok(Revealed::This(control)) => return Ok(Some(*control)),
-        Ok(Revealed::Nothing) => return Ok(None),
-        Ok(Revealed::Row(row)) => row,
-        Err(why) => pick(&rows).ok_or(why)?,
+        Ok(Revealed::This(control)) => {
+            return Ok(Brought {
+                control: Some(*control),
+                looked_through,
+            })
+        }
+        Ok(Revealed::Nothing) => None,
+        Ok(Revealed::Row(row)) => Some(row),
+        Err(why) => Some(pick(&rows).ok_or(why)?),
     };
-    let shown = which.get(row).is_some_and(|which| which.show());
-    Ok(rows.into_iter().nth(row).filter(|_| shown))
+    let shown = row.filter(|&row| which.get(row).is_some_and(|which| which.show()));
+    Ok(Brought {
+        control: shown.and_then(|row| rows.into_iter().nth(row)),
+        looked_through,
+    })
 }
 
 /// The text of a control: `Ok(None)` when it has none that UI Automation knows of.
@@ -1528,6 +1549,7 @@ unsafe fn control_at(
     uia: &IUIAutomation,
     (x, y): (i32, i32),
 ) -> windows::core::Result<IUIAutomationElement> {
+    lists::bring_back_for(crate::behind::window_at((x, y)), (x, y));
     let whole = uia.ElementFromPoint(POINT { x, y })?;
     if let Some(option) = option_at(uia, &whole, (x, y)) {
         return Ok(option);
@@ -1636,14 +1658,13 @@ unsafe fn find_in_window(
     };
     // Most controls of Windows are a window, or in a small one. Beside it can be a list, and UI
     // Automation would go through all of its rows.
-    let (_, y) = rect.center();
     let inside = crate::behind::child_at(hwnd, rect.center());
     if inside != hwnd {
         let list = lists::List::all_in(inside)
             .into_iter()
             .find(|list| list.hwnd == inside);
         let found = match list {
-            Some(table) => table.cells_at(uia, y, &question, &places),
+            Some(table) => table.cells_at(uia, rect.center(), &question, &places),
             None => uia
                 .ElementFromHandle(HWND(inside as *mut std::ffi::c_void))?
                 .FindAllBuildCache(TreeScope_Subtree, &question, &places)
@@ -2154,6 +2175,7 @@ unsafe fn element_at_point_impl(
     let Some(questions) = questions else {
         return Err(ProbeError::Failed("UI Automation is not ready".into()));
     };
+    lists::bring_back_for(crate::behind::window_at((x, y)), (x, y));
     let (point, details) = (POINT { x, y }, &questions.details);
     let window = crate::dpi::top_level_window_at((x, y));
     let page = page_at(window, (x, y));
@@ -2575,6 +2597,9 @@ unsafe fn focused_element_impl(
     let Some(questions) = questions else {
         return Err("UI Automation is not ready".to_string());
     };
+    if let Some(cell) = lists::cell_far_away_with_the_focus(PROBE_LIMIT) {
+        return Ok(Some(cell));
+    }
     let el = match uia.GetFocusedElementBuildCache(&questions.details) {
         Ok(el) => el,
         Err(e) => return focus_lookup_failure(e.code().0),

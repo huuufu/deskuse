@@ -469,9 +469,13 @@ fn likeness_of_name(wanted: &str, exact: bool, el: &ElementNode) -> Option<u8> {
     if !el.automation_id.is_empty() && el.automation_id.to_lowercase() == wanted {
         return Some(1);
     }
-    let cells = el.cells.iter();
-    let cell = cells.filter_map(|cell| likeness_of_text(wanted, &cell.text));
-    let cell = cell.min();
+    // A cell in a table of Windows Forms is called after its column and its row. A person calls it
+    // by what stands in it.
+    let in_it = el.value.as_deref().filter(|_| el.class_name == OF_A_TABLE);
+    let cells = el.cells.iter().map(|cell| cell.text.as_str()).chain(in_it);
+    let cell = cells
+        .filter_map(|text| likeness_of_text(wanted, text))
+        .min();
     if cell == Some(0) {
         return Some(1);
     }
@@ -1080,14 +1084,25 @@ impl ToolRegistry {
         wanted: &Wanted,
         search: Duration,
     ) -> WinUseResult<bool> {
+        let brought = self.look_out_of_sight(window, wanted, search).await?;
+        Ok(brought.control.is_some())
+    }
+
+    /// The same, with the lists that have told all of their rows.
+    pub(super) async fn look_out_of_sight(
+        &self,
+        window: &WindowInfo,
+        wanted: &Wanted,
+        search: Duration,
+    ) -> WinUseResult<Brought> {
         if !self.is_host_desktop() || self.runtime.ensure_may_touch().is_err() {
-            return Ok(false);
+            return Ok(Brought::default());
         }
         self.runtime.ensure_can_act()?;
         self.before_action().await;
         let (hwnd, text, wanted) = (window.hwnd, wanted.text.clone(), wanted.clone());
         let floating = self.floating_above(window);
-        let revealed = tokio::task::spawn_blocking(move || {
+        let brought = tokio::task::spawn_blocking(move || {
             uia_scroll_into_view(hwnd, &text, search, move |hidden| {
                 let mut fits = wanted.fits(hidden).all.into_iter();
                 let best = fits.find(|el| !floating.hides(el))?;
@@ -1096,11 +1111,11 @@ impl ToolRegistry {
         })
         .await
         .map_err(|e| WinUseError::Internal(e.to_string()))?;
-        if !matches!(revealed, Ok(Some(_))) {
-            return Ok(false);
+        let brought = brought.unwrap_or_default();
+        if brought.control.is_some() {
+            self.settle(Some(hwnd), Patience::AfterInput).await;
         }
-        self.settle(Some(hwnd), Patience::AfterInput).await;
-        Ok(true)
+        Ok(brought)
     }
 
     /// Controls as a list for the model: `1. Button 'Delete' [10, 20, 90, 44]; ...`.
@@ -1663,6 +1678,36 @@ mod tests {
         assert_eq!(first(json!({"find": "9 kb", "exact": true})), "ListItem");
         // Each word is compared, not all of them together.
         assert_eq!(found(json!({"find": "3, 9"}), &[row.clone()]), NOTHING);
+    }
+
+    /// "No 1" was in the cell of a table and in nine others, and none of them was called so.
+    #[test]
+    fn a_cell_of_a_table_is_called_by_what_stands_in_it() {
+        let cell = |row: i32, text: &str| ElementNode {
+            value: Some(text.into()),
+            class_name: OF_A_TABLE.into(),
+            ..placed(
+                &format!("Number Row {row}, Not sorted."),
+                "Edit",
+                Rect::new(0, row * 20, 90, row * 20 + 18),
+            )
+        };
+        let all = [cell(10, "No 10"), cell(1, "No 1"), cell(11, "no 11")];
+        for args in [
+            json!({"find": "No 1"}),
+            json!({"find": "no 1", "exact": true}),
+        ] {
+            let fits = wanted(args).fits(&all);
+            assert_eq!((fits.equals, fits.all[0].rect.top), (1, 20));
+        }
+        // What is in a field of its own is no name.
+        let field = ElementNode {
+            class_name: "Edit".into(),
+            ..cell(1, "No 1")
+        };
+        assert!(wanted(json!({"find": "No 1", "exact": true}))
+            .fits(&[field])
+            .none());
     }
 
     /// The box itself was hidden behind its label, and "nothing says" it led to other names

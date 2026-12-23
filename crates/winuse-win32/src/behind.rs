@@ -799,7 +799,7 @@ pub fn is_deaf_when_covered(surface: isize, point: (i32, i32), clicks: u32) -> b
     is_windows_forms(there) && !hears_it && window_at(point) != there
 }
 
-fn window_at((x, y): (i32, i32)) -> isize {
+pub(crate) fn window_at((x, y): (i32, i32)) -> isize {
     // SAFETY: a plain call.
     unsafe { WindowFromPoint(POINT { x, y }) }.0 as isize
 }

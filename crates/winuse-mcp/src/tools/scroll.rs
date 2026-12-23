@@ -13,6 +13,9 @@ use super::*;
 const LABEL: &str = "desktop_scroll";
 /// Longest search.
 const LONGEST: Duration = Duration::from_secs(20);
+/// So much of it is spent on asking the rows of lists before the wheel is turned. That goes
+/// through ten times as many of them in the same time.
+const IN_ROWS: Duration = Duration::from_secs(10);
 /// Notches of the wheel that are sent at once.
 const AT_ONCE: i32 = 20;
 /// How long a program may take to show the effect of the wheel.
@@ -49,6 +52,8 @@ struct Way {
     /// Most notches at a time, when the call says so.
     most: Option<i32>,
     behind: bool,
+    /// The places of lists that have told all of their rows. The wheel would bring nothing new.
+    looked_through: Vec<Rect>,
     until: Instant,
 }
 
@@ -363,6 +368,7 @@ impl ToolRegistry {
                 .and_then(Value::as_i64)
                 .map(|n| n.clamp(1, i64::from(AT_ONCE)) as i32),
             behind: aimed.behind,
+            looked_through: Vec::new(),
             until: Instant::now() + LONGEST,
         };
         let (el, how) = self.look_everywhere(&window, wanted, &way).await?;
@@ -401,6 +407,7 @@ impl ToolRegistry {
     ) -> WinUseResult<(ElementNode, String)> {
         let effects = self.last_effects_until();
         let mut has_scrolled = false;
+        let mut way = way.clone();
         loop {
             let looked = Instant::now();
             let first = |fits: find::Fits| fits.all.into_iter().next();
@@ -412,14 +419,13 @@ impl ToolRegistry {
             if missing == Missing::Busy {
                 return Err(self.nothing_fits(window, wanted, &missing));
             }
-            if self
-                .bring_into_view(window, wanted, find::IN_ALL_ROWS)
-                .await?
-            {
+            let brought = self.look_out_of_sight(window, wanted, IN_ROWS).await?;
+            if brought.control.is_some() {
                 if let Some(el) = first(self.look_for(window, wanted).await?) {
                     return Ok((el, "scrolled right to it".into()));
                 }
             }
+            way.looked_through = brought.looked_through;
             let is_blind = way.behind && {
                 let hwnd = window.hwnd;
                 tokio::task::spawn_blocking(move || has_stopped_drawing(hwnd))
@@ -430,7 +436,7 @@ impl ToolRegistry {
                 return Err(self.brings_nothing_new(window, wanted));
             }
             let ended = self
-                .look_through(window, wanted, way, &mut has_scrolled)
+                .look_through(window, wanted, &way, &mut has_scrolled)
                 .await?;
             match ended {
                 Passage::Found(_) => {
@@ -449,14 +455,14 @@ impl ToolRegistry {
                 }
                 Passage::End => has_scrolled = true,
                 Passage::NotYet | Passage::NoAnswer => {
-                    return Err(self.not_in_view(window, wanted, way, &ended, &missing))
+                    return Err(self.not_in_view(window, wanted, &way, &ended, &missing))
                 }
                 Passage::NoView => {}
             }
             // The view that the last action opens may not be there yet.
             if Instant::now() >= effects {
                 let ended = if has_scrolled { Passage::End } else { ended };
-                return Err(self.not_in_view(window, wanted, way, &ended, &missing));
+                return Err(self.not_in_view(window, wanted, &way, &ended, &missing));
             }
             self.next_look_at(Some(window), looked, effects).await?;
         }
@@ -522,6 +528,9 @@ impl ToolRegistry {
             Passage::NotYet => format!(
                 "{what} has not come up in window '{title}' ({program}) after {} s of scrolling {to}, and there is more to come. The same call goes on from here.",
                 LONGEST.as_secs()
+            ),
+            Passage::NoView if !way.looked_through.is_empty() => format!(
+                "Nothing in window '{title}' ({program}) says {what}, and none of the rows in its lists does, also of those that cannot be seen.{advice} Call observe to see what is there."
             ),
             Passage::NoView => {
                 let real = match way.behind {
@@ -654,7 +663,11 @@ impl ToolRegistry {
         shows: &mut Shows,
     ) -> WinUseResult<Passage> {
         let place = self.place_of_the_list(window, way, list, shows)?;
-        if place.is_none() && self.is_host_desktop() {
+        let is_known = |(x, y): (i32, i32)| {
+            let mut lists = way.looked_through.iter();
+            lists.any(|list| list.contains(x, y))
+        };
+        if place.map_or(self.is_host_desktop(), is_known) {
             return Ok(Passage::NoView);
         }
         let page = match round {
@@ -1042,6 +1055,7 @@ mod tests {
             either: true,
             most: None,
             behind: true,
+            looked_through: Vec::new(),
             until: Instant::now(),
         };
         let list = Rect::new(0, 0, 300, 260);
@@ -1090,6 +1104,7 @@ mod tests {
             either: true,
             most: None,
             behind: true,
+            looked_through: Vec::new(),
             until: Instant::now(),
         };
         let why = |way: &Way, ended, missing| {

@@ -255,7 +255,7 @@ Run them again for another month:
 | `role` | string | any | Only this kind of control; see [Roles](#roles). |
 | `near` | string | | Text next to the wanted control. Of the controls that fit equally well, the one closest to this text is taken. A control in the same row counts as closer than one above or below. If nothing in the window says this text, nothing fits. |
 | `nth` | integer, 1 or more | | Which one of several, in the order in which `find` and `AMBIGUOUS` list them. |
-| `exact` | boolean | `false` | The whole name or automation ID, or all of a column in the row of a list, not a part of it. |
+| `exact` | boolean | `false` | The whole name or automation ID, or all of a column in the row of a list or of a cell in a table, not a part of it. |
 
 **Order.** A call can say where it acts in three ways. If it gives more than one, the first of these is used: `element_id`, then `find`, then `x` and `y`. For an entry of a menu, `click` has a fourth way, [`menu`](#entries-of-menus), which goes with none of them. `drag` has the same parameters for each end; see [`desktop_drag`](#desktop_drag).
 
@@ -266,7 +266,7 @@ Run them again for another month:
 **Which one is taken.** The best fit, in this order:
 
 1. the exact name;
-2. the exact automation ID, or a column in the row of a list that says exactly this;
+2. the exact automation ID, or a column in the row of a list, or a cell of a table, that says exactly this;
 3. whole words at the beginning of the name;
 4. whole words elsewhere in the name;
 5. a part of a word;
@@ -814,6 +814,7 @@ Scrolls by an amount, or, with `find`, until something is in view.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
 - **By an amount:** an element is scrolled with the UI Automation ScrollPattern when possible, otherwise with the mouse wheel on it; with `x`, `y` the wheel is turned at that point. With neither, it is turned under the pointer if that is over the window (the target, or the one in front), else in the middle of it.
 - **With `find`:** if the control is in view already, nothing is scrolled. If the program can scroll it into view itself, it is asked to. Otherwise the list is looked through in `direction`, until the control shows, the end is reached, or 20 seconds have passed. `modifiers` are not used.
+  - **The rows of a list, a tree or a table** of Windows or Windows Forms are asked what they say, for up to 10 seconds, also those that cannot be seen. The list goes right to the one that fits. When each of them was asked and none fits, the answer says so, and the wheel is not turned there.
   - **How it moves:** the program is asked to move its view. Where that does nothing, the wheel is turned, but not over tabs, sliders and fields with a list, which it would change. One turn goes less far than the view is long, so no entry goes by unseen.
   - **A list in order** (by name or by number, up or down) is not gone through: it is moved to where the entry has to be, which takes a few looks also with 10,000 entries. Without `direction` that can be further up as well.
   - **Where:** the view at `x`, `y` if given: a list in a page, or the page itself when no list is there. Else the one in the middle of the window, then the others. The wheel turns over what looks like a list, the largest one first.

@@ -544,10 +544,11 @@ async fn quietly_something_out_of_sight_is_scrolled_into_view() {
     let revealed = uia_scroll_into_view(hwnd, "Entry 90", Duration::from_secs(1), |hidden| {
         hidden.iter().position(|el| el.name == "Entry 90")
     });
-    assert_eq!(revealed.unwrap().unwrap().name, "Entry 90");
+    assert_eq!(revealed.unwrap().control.unwrap().name, "Entry 90");
     assert_eq!(tools.ok(find).await["found"], 1);
     let missing = uia_scroll_into_view(hwnd, "Entry 900", Duration::from_secs(1), |_| Some(0));
-    assert_eq!(missing.unwrap(), None);
+    let missing = missing.unwrap();
+    assert_eq!((missing.control, missing.looked_through.len()), (None, 1));
 }
 
 #[tokio::test(flavor = "multi_thread")]

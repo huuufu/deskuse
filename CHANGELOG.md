@@ -390,8 +390,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   20,000 rows as well. UI Automation goes through every row, and until it was
   through, the program did not answer the person, and its buttons were "not
   there". Now only the rows that can be seen are asked about, as details, icons
-  or in groups. A row that is out of sight is found by its name among all of
-  them, and the list scrolls to it.
+  or in groups. A row that is out of sight is found among all of them by its
+  name, in a table by what stands in its cells, and the list goes right there.
+  When no row says it, `scroll` tells so and does not go through the list.
 - A click on a row of a list with columns, or on a tile, hits its name. The
   middle of it was clicked, and nothing was chosen when the name was shorter.
 - Of a text field with more than 200 characters `observe` tells the beginning. It

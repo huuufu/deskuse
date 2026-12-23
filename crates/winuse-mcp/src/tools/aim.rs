@@ -357,8 +357,9 @@ impl ToolRegistry {
                         .await
                         .unwrap_or_else(|e| Err(format!("UIA focus probe task failed: {e}")));
                     aimed.live = focused_control_for_untargeted_typing(probe)?;
-                    let place = aimed.live.as_ref().map(|e| e.rect.center());
-                    shown.aim(place, aimed.live.as_ref());
+                    // A cell that is far away from what can be seen of its table has no place.
+                    let place = aimed.live.as_ref().filter(|e| e.rect.width() > 0);
+                    shown.aim(place.map(|e| e.rect.center()), aimed.live.as_ref());
                 }
             }
         }

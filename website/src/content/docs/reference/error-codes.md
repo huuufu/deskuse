@@ -224,7 +224,7 @@ A server that an app started over stdio asks with the Windows dialog. With `--no
 - **An entry of a closed menu:** the message for a name goes on with `The menus of the window have it, or something like it: click with 'menu' and one of the ways below, which works without opening the menu.` The second `text` item has the ways, for example `File > Export as PDF`. This is said only for menus that Windows draws.
 - **`type` at a drop-down list:** none of its entries says the text, or the list did not open or shows none. The second `text` item lists the entries. `None of those that were seen says that, but its list could not be looked through to the end` means that the entry can still be there.
 - **`click` with `menu`:** a name on the way is not there, or fits several entries. The second `text` item lists the entries of the menu where the way ended. Where nothing of that menu can be read, the message ends with `Nothing of it can be read; call observe to see what is there.` Or the entry is there and cannot be used now: `The program does not offer '<way>' now: the entry is gray. Nothing was chosen.`
-- **`scroll` with `find`:** the message says whether the view was scrolled as far as it goes, or there is more to come. In the second case the same call goes on from there.
+- **`scroll` with `find`:** the message says whether the view was scrolled as far as it goes, there is more to come, or none of the rows in the lists of the window says it, also of those that cannot be seen. When there is more to come, the same call goes on from there.
 
 The action `find` does not end with this code. It answers with `"found": 0`, and with `in_menus` when a menu has it.
 

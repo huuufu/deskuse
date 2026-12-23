@@ -81,8 +81,10 @@ const INTERACTIVE: [(UIA_CONTROLTYPE_ID, &str); 17] = [
 
 /// The head of a column. Some programs use the kind that is meant for all of them together.
 pub(super) const HEAD: &str = "Header";
-/// The class that a head in a table of Windows Forms gets here. It has none of its own.
-const HEAD_OF_A_TABLE: &str = "DataGridView";
+/// The class that a head or a cell in a table of Windows Forms gets here. It has none of its own.
+pub const OF_A_TABLE: &str = "DataGridView";
+/// What a cell in such a table says when there is nothing in it.
+pub(super) const NOTHING: &str = "(null)";
 /// The class that a field of a page gets here which UI Automation calls a group: an editor whose
 /// page gives it no role, and a field for a time.
 const FIELD_OF_A_PAGE: &str = "field of a page";
@@ -114,7 +116,7 @@ pub(super) fn type_to_ask(control: &ElementNode) -> i32 {
         return control_type_id(&control.control_type);
     }
     match control.class_name.as_str() {
-        HEAD_OF_A_TABLE => UIA_HeaderControlTypeId.0,
+        OF_A_TABLE => UIA_HeaderControlTypeId.0,
         // The heads of a list of Windows, and those of Qt, say that they can act and do not.
         "" => NONE,
         _ => UIA_HeaderItemControlTypeId.0,
@@ -1129,8 +1131,53 @@ pub(super) unsafe fn reveal(
     Ok(Revealed::Nothing)
 }
 
+/// What a control is and what can be done with it, without its name, its place and what it says.
+pub(super) unsafe fn what_it_is(
+    uia: &IUIAutomation,
+    el: &IUIAutomationElement,
+) -> Option<ElementNode> {
+    let details = uia.CreateCacheRequest().ok()?;
+    for property in [
+        UIA_ControlTypePropertyId,
+        UIA_IsEnabledPropertyId,
+        UIA_ExpandCollapseExpandCollapseStatePropertyId,
+    ]
+    .into_iter()
+    .chain(PATTERNS.map(|(id, _)| id))
+    {
+        details.AddProperty(property).ok()?;
+    }
+    let el = el.BuildUpdatedCache(&details).ok()?;
+    let kind = el.CachedControlType().ok()?.0;
+    let has = |id| {
+        let told = el.GetCachedPropertyValue(id).ok();
+        told.is_some_and(|told| bool::try_from(&told) == Ok(true))
+    };
+    let told = state_of(kind, "", |property| {
+        el.GetCachedPropertyValueEx(property, true).ok()
+    });
+    let open = told.open.map(|open| if open { IS_OPEN } else { IS_CLOSED });
+    let patterns = PATTERNS.iter().filter(|(id, _)| has(*id));
+    Some(ElementNode {
+        control_type: control_type_name(kind).to_string(),
+        patterns: patterns
+            .map(|(_, name)| *name)
+            .chain(open)
+            .map(str::to_string)
+            .collect(),
+        state: ControlState {
+            open: told.open,
+            ..ControlState::default()
+        },
+        is_interactive: is_interactive_control_type(kind),
+        is_enabled: el.CachedIsEnabled().is_ok_and(|yes| yes.as_bool()),
+        source: "uia".to_string(),
+        ..ElementNode::default()
+    })
+}
+
 /// A text as it is passed on, `None` when there is none.
-fn kept(text: &str) -> Option<String> {
+pub(super) fn kept(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.chars().take(TEXT_MAX).collect())
 }
 
@@ -1272,14 +1319,17 @@ pub(super) unsafe fn describe(
             _ if is_field_of_a_page => FIELD_OF_A_PAGE.to_string(),
             class
                 if class.is_empty()
-                    && kind == UIA_HeaderControlTypeId.0
+                    && (kind == UIA_HeaderControlTypeId.0 || is_interactive)
                     && text(el.CachedFrameworkId()).is_empty() =>
             {
-                HEAD_OF_A_TABLE.to_string()
+                OF_A_TABLE.to_string()
             }
             class => class,
         },
-        value: value.filter(|value| !repeats_the_state(value, state)),
+        value: value.filter(|value| {
+            let framework = || text(el.CachedFrameworkId());
+            !repeats_the_state(value, state) && !says_nothing(value, &framework(), native_hwnd)
+        }),
         rect,
         image_rect: rect,
         is_enabled: el.CachedIsEnabled().map(|b| b.as_bool()).unwrap_or(true),
@@ -1301,6 +1351,12 @@ pub(super) unsafe fn value_in(el: &IUIAutomationElement) -> Option<String> {
     let value = el.GetCachedPropertyValue(UIA_ValueValuePropertyId).ok()?;
     let kind = el.CachedControlType().ok()?.0;
     value_of(kind, &BSTR::try_from(&value).ok()?.to_string())
+}
+
+/// Whether a control says no more than that there is nothing in it. A field that is a window of its
+/// own can have just this text.
+fn says_nothing(value: &str, framework: &str, native_hwnd: isize) -> bool {
+    value == NOTHING && native_hwnd == 0 && matches!(framework, "" | "WinForm")
 }
 
 /// The top-level window a control belongs to: by its own handle, by what the caller knows, or
@@ -1443,7 +1499,10 @@ pub(super) unsafe fn describe_live(
         control_type: control_type_name(kind).to_string(),
         automation_id: id,
         class_name: text(el.CurrentClassName()),
-        value: value.filter(|value| !repeats_the_state(value, state)),
+        value: value.filter(|value| {
+            let framework = || text(el.CurrentFrameworkId());
+            !repeats_the_state(value, state) && !says_nothing(value, &framework(), native_hwnd)
+        }),
         rect,
         image_rect: rect,
         is_enabled: el.CurrentIsEnabled().map(|b| b.as_bool()).unwrap_or(true),
@@ -1510,6 +1569,15 @@ mod tests {
 
     /// A window of Tk tells eight buttons, none of which says anything, and nobody read the words
     /// that it shows.
+    #[test]
+    fn an_empty_cell_of_windows_forms_says_nothing() {
+        assert!(says_nothing("(null)", "WinForm", 0) && says_nothing("(null)", "", 0));
+        // A field with just this text, and a page.
+        assert!(!says_nothing("(null)", "WinForm", 7));
+        assert!(!says_nothing("(null)", "Chrome", 0));
+        assert!(!says_nothing("null", "WinForm", 0));
+    }
+
     #[test]
     fn only_controls_that_say_something_tell_what_is_in_a_window() {
         let control = |kind: &str, name: &str, id: &str, value: Option<&str>| ElementNode {
@@ -1833,7 +1901,7 @@ mod tests {
             })
         };
         assert_eq!(head("DataGridColumnHeader"), UIA_HeaderItemControlTypeId.0);
-        assert_eq!(head(HEAD_OF_A_TABLE), UIA_HeaderControlTypeId.0);
+        assert_eq!(head(OF_A_TABLE), UIA_HeaderControlTypeId.0);
         assert_eq!(head(""), -1);
         let button = node("Sum", "Button", Rect::default());
         assert_eq!(type_to_ask(&button), UIA_ButtonControlTypeId.0);
