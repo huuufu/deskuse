@@ -412,6 +412,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nothing otherwise. The text used to go to whatever had the keyboard focus: into
   the field before it when the call named a label, a disabled field or one that
   cannot be changed, and in a page to its keyboard shortcuts.
+- Clicks that follow each other at once at the same place, for example in a batch,
+  stay single clicks. Together they were a double click, which opened the entry
+  of a list, or selected a word that the next text replaced. Buttons still take
+  one click after the other without a pause.
 - A click with the mouse on a control of a page no longer goes to what the page
   itself has put over it: a header that stays at the top, a banner, a dialog. The
   page is scrolled until the control is free. When that does not help, as behind a

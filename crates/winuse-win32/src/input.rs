@@ -647,6 +647,7 @@ pub fn send_mouse_click(
             held.and(released)
         })?;
     }
+    note_click((x, y));
     if style.give_back {
         give_back_pointer();
     }
@@ -700,6 +701,38 @@ pub fn send_key_up(runtime: &Arc<RuntimeState>) -> WinUseResult<()> {
 pub fn double_click_time() -> Duration {
     // SAFETY: a plain call.
     Duration::from_millis(u64::from(unsafe { GetDoubleClickTime() }))
+}
+
+/// When and where DeskUse has clicked last.
+#[cfg(windows)]
+type Clicked = (Instant, (i32, i32));
+
+#[cfg(windows)]
+static LAST_CLICK: Mutex<Option<Clicked>> = Mutex::new(None);
+
+#[cfg(windows)]
+pub(crate) fn note_click(at: (i32, i32)) {
+    *LAST_CLICK.lock() = Some((Instant::now(), at));
+}
+
+/// How long to wait until a click at this place is not taken for the second half of a double
+/// click.
+#[cfg(windows)]
+pub fn rest_of_a_double_click(at: (i32, i32)) -> Duration {
+    rest_of(*LAST_CLICK.lock(), at, Instant::now(), double_click_time())
+}
+
+#[cfg(windows)]
+fn rest_of(last: Option<Clicked>, at: (i32, i32), now: Instant, within: Duration) -> Duration {
+    /// For Windows and for browsers it is another click when it is further away.
+    const NEAR: u32 = 4;
+    /// Programs look at the time in which they get the click.
+    const MORE: Duration = Duration::from_millis(30);
+    let is_near = |(x, y): (i32, i32)| at.0.abs_diff(x).max(at.1.abs_diff(y)) <= NEAR;
+    let last = last.filter(|&(_, place)| is_near(place));
+    last.map_or(Duration::ZERO, |(when, _)| {
+        (within + MORE).saturating_sub(now.saturating_duration_since(when))
+    })
 }
 
 /// Type text as Unicode characters, independent of the keyboard layout and of input methods.
@@ -1622,6 +1655,21 @@ mod tests {
     use super::*;
 
     #[cfg(windows)]
+    /// A row that was clicked twice, one by one, was opened, and a second click into a text
+    /// selected a word that the next text replaced.
+    #[test]
+    fn two_clicks_that_were_asked_for_one_by_one_are_no_double_click() {
+        const WITHIN: Duration = Duration::from_millis(500);
+        let ms = Duration::from_millis;
+        let began = Instant::now();
+        let rest = |at, after| rest_of(Some((began, (100, 100))), at, began + ms(after), WITHIN);
+        assert_eq!(rest((100, 100), 0), ms(530));
+        assert_eq!(rest((104, 96), 200), ms(330));
+        assert_eq!(rest((100, 100), 600), Duration::ZERO);
+        assert_eq!(rest((105, 100), 0), Duration::ZERO);
+        assert_eq!(rest_of(None, (100, 100), began, WITHIN), Duration::ZERO);
+    }
+
     #[test]
     fn a_click_presses_what_it_should_also_for_the_left_hand() {
         use PointerButton::{Left, Middle, Right};

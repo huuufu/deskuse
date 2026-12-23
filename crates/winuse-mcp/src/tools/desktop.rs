@@ -1552,6 +1552,7 @@ impl ToolRegistry {
         input.element = aimed.element();
         input.screen_xy = aimed.point;
         self.wait_for_the_list(&aimed).await;
+        self.keep_apart_from_the_last_click(&aimed).await;
         let out = if aimed.behind {
             self.click_behind(&input, &aimed).await?
         } else {
@@ -1585,6 +1586,39 @@ impl ToolRegistry {
         let opens = acted.map(|at| at + double_click_time() + Duration::from_millis(30));
         if let Some(left) = opens.and_then(|at| at.checked_duration_since(Instant::now())) {
             tokio::time::sleep(left).await;
+        }
+    }
+
+    /// A click that was asked for by itself is not the second half of a double click: that opens the
+    /// entry of a list, and selects a word that the next text replaces. A button takes each click.
+    async fn keep_apart_from_the_last_click(&self, aimed: &Aimed) {
+        const TAKES_EACH: [&str; 8] = [
+            "Button",
+            "CheckBox",
+            "Link",
+            "MenuItem",
+            "RadioButton",
+            "ScrollBar",
+            "Slider",
+            "SplitButton",
+        ];
+        /// The arrows at the side of a field for a number are not wider than this.
+        const ARROWS: i32 = 24;
+        let mut there = aimed.known.iter().chain(&aimed.live).chain(&aimed.under);
+        let Some(point) = aimed.point.filter(|_| self.is_host_desktop()) else {
+            return;
+        };
+        // A click that is sent there is one half of a double click only when it says so.
+        let counts = |window: isize| is_page(window) || is_qt(window);
+        if aimed.behind && !aimed.window.as_ref().is_some_and(|w| counts(w.hwnd)) {
+            return;
+        }
+        let is_on_arrows =
+            |el: &ElementNode| el.control_type == "Spinner" && el.rect.right - point.0 < ARROWS;
+        let takes_each =
+            |el: &ElementNode| TAKES_EACH.contains(&el.control_type.as_str()) || is_on_arrows(el);
+        if !there.any(takes_each) {
+            tokio::time::sleep(rest_of_a_double_click(point)).await;
         }
     }
 
@@ -1712,6 +1746,10 @@ impl ToolRegistry {
             press_enter,
             prefer_cursorless: arg_bool(args, "prefer_cursorless").unwrap_or(true),
         };
+        // The text goes to where the cursor is then.
+        if aimed.known.is_none() && !input.clear_first {
+            self.keep_apart_from_the_last_click(&aimed).await;
+        }
         let out = if aimed.behind {
             self.type_behind(&input, &aimed).await?
         } else {

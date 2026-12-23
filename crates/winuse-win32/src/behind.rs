@@ -42,7 +42,7 @@ use crate::dpi::{
     is_window_answering, read_window_class, read_window_rect,
 };
 pub use crate::hidden::has_stopped_drawing;
-use crate::input::parse_virtual_key;
+use crate::input::{note_click, parse_virtual_key};
 use crate::page::is_page;
 use crate::settle::{is_opening_a_dialog, Judge, Patience, Settled, Verdict};
 
@@ -363,6 +363,7 @@ pub fn post_click(
         std::thread::sleep(BETWEEN_CLICKS);
         taken = taken && post(WM_LBUTTONDBLCLK, DOWN) && post(WM_LBUTTONUP, 0);
     }
+    note_click(point);
     Ok(taken)
 }
 
