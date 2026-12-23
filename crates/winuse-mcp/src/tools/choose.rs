@@ -55,15 +55,17 @@ impl ToolRegistry {
         match answer.unwrap_or(ForText::Takes) {
             ForText::Takes => Ok(Wants::Text),
             ForText::Choose => Ok(Wants::Entry(Box::new(el))),
-            ForText::Number { least, most } => {
-                let number = text.trim().parse::<f64>().ok();
-                match number.filter(|number| (least..=most).contains(number)) {
-                    Some(_) => Ok(Wants::Text),
-                    None => Err(WinUseError::InvalidParams(format!(
-                        "This slider takes a number from {least} to {most}. Nothing was changed."
-                    ))),
-                }
-            }
+            ForText::Number {
+                least,
+                most,
+                is_whole,
+            } => match fits_a_slider(text, least, most, is_whole) {
+                true => Ok(Wants::Text),
+                false => Err(WinUseError::InvalidParams(format!(
+                    "This slider takes a {}number from {least} to {most}. Nothing was changed.",
+                    if is_whole { "whole " } else { "" }
+                ))),
+            },
             ForText::ReadOnly => Err(WinUseError::NotSupported(
                 "This field is read-only, so nothing was typed.".into(),
             )),
@@ -247,6 +249,13 @@ impl ToolRegistry {
 fn is_a_colour(control: &ElementNode) -> bool {
     let says = control.value.as_deref().unwrap_or_default();
     control.control_type == "Button" && says.matches('%').count() == 3
+}
+
+fn fits_a_slider(text: &str, least: f64, most: f64, is_whole: bool) -> bool {
+    let text = text.trim();
+    let number = text.parse::<f64>().ok();
+    let is_whole_one = text.parse::<i32>().is_ok();
+    number.is_some_and(|number| (least..=most).contains(&number)) && (is_whole_one || !is_whole)
 }
 
 /// Whether the line breaks in a text have sent it line by line, as Enter does in a field of one
@@ -477,6 +486,17 @@ mod tests {
         // Two with the same name.
         let twice = entries(&["Berlin", "Berlin"]);
         assert!(choose(&twice, "Berlin").is_err());
+    }
+
+    #[test]
+    fn a_slider_takes_a_number_between_its_limits() {
+        let fits = |text: &str, is_whole| fits_a_slider(text, -20.0, 300.0, is_whole);
+        assert!(fits("250", true) && fits(" -20 ", true) && fits("7.5", false));
+        for text in ["301", "-21", "abc", "", "nan", "inf"] {
+            assert!(!fits(text, true) && !fits(text, false), "{text}");
+        }
+        // One of Windows counts in whole numbers.
+        assert!(!fits("7.5", true));
     }
 
     #[test]

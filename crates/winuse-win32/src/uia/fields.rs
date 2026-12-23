@@ -28,6 +28,7 @@ use super::{
     find_control, find_in_window, is_secret, parts, pattern, worker, ControlAt, UiaCommand,
     PROBE_LIMIT, UIA_E_TIMEOUT,
 };
+use crate::behind::Slider;
 
 /// What a control does with text that is typed into it.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,7 +42,12 @@ pub enum ForText {
     /// It is a list, and takes only one of its entries.
     Choose,
     /// It is a slider, and takes a number between these two.
-    Number { least: f64, most: f64 },
+    Number {
+        least: f64,
+        most: f64,
+        /// Only one without a fraction.
+        is_whole: bool,
+    },
 }
 
 /// Ask what a control does with text.
@@ -53,13 +59,16 @@ pub fn uia_for_text(control: ControlAt) -> ForText {
     answer.flatten().unwrap_or(ForText::Takes)
 }
 
-/// What a field says now. `None` for a password, and when it does not tell.
+/// What a field says now, a slider as a number. `None` for a password, and when it does not tell.
 pub fn uia_value_of(control: ControlAt) -> Option<String> {
     let answer = ask(move |uia, _| unsafe {
         // SAFETY: as above.
         let field = find_control(uia, control).ok()?;
         if is_secret(&field) {
             return None;
+        }
+        if field.CurrentControlType() == Ok(UIA_SliderControlTypeId) {
+            return position_of(&field).map(written);
         }
         let value = pattern::<IUIAutomationValuePattern>(&field, UIA_ValuePatternId)?;
         Some(value.CurrentValue().ok()?.to_string())
@@ -425,10 +434,18 @@ unsafe fn for_text(
     }
     let kind = el.CurrentControlType().ok()?;
     if kind == UIA_SliderControlTypeId {
+        if let Some(slider) = slider_of_windows(&el) {
+            return Some(ForText::Number {
+                least: f64::from(slider.least),
+                most: f64::from(slider.most),
+                is_whole: true,
+            });
+        }
         let limits = pattern::<IUIAutomationRangeValuePattern>(&el, UIA_RangeValuePatternId)?;
         return Some(ForText::Number {
             least: limits.CurrentMinimum().ok()?,
             most: limits.CurrentMaximum().ok()?,
+            is_whole: false,
         });
     }
     if kind == UIA_ComboBoxControlTypeId {
@@ -449,6 +466,63 @@ unsafe fn for_text(
     })
 }
 
+/// The window of a control, 0 when it has none of its own.
+unsafe fn window_of(el: &IUIAutomationElement) -> isize {
+    el.CurrentNativeWindowHandle()
+        .map_or(0, |hwnd| hwnd.0 as isize)
+}
+
+/// A slider of Windows. What UI Automation tells of it is percent, or nothing.
+unsafe fn slider_of_windows(el: &IUIAutomationElement) -> Option<Slider> {
+    Slider::at(window_of(el))
+}
+
+/// A number as a person writes it. Some programs count with less than what is told here, and 0.3
+/// comes as 0.30000001192092896.
+fn written(number: f64) -> String {
+    let short = number as f32;
+    match f64::from(short) == number {
+        true => short.to_string(),
+        false => number.to_string(),
+    }
+}
+
+/// Where a slider stands.
+unsafe fn position_of(slider: &IUIAutomationElement) -> Option<f64> {
+    if let Some(slider) = slider_of_windows(slider) {
+        return slider.position().map(f64::from);
+    }
+    let value = pattern::<IUIAutomationRangeValuePattern>(slider, UIA_RangeValuePatternId)?;
+    value.CurrentValue().ok()
+}
+
+/// Set a slider to a number. `Ok(false)` when it takes none, or does not move. A slider of WPF has
+/// no other value, and one of Qt ignores the other one.
+pub(super) unsafe fn set_slider(
+    slider: &IUIAutomationElement,
+    to: f64,
+) -> windows::core::Result<bool> {
+    /// Some take it a moment later.
+    const MOVES_WITHIN: Duration = Duration::from_millis(150);
+    let way = pattern::<IUIAutomationRangeValuePattern>(slider, UIA_RangeValuePatternId);
+    // One of Windows would take it for percent, see `move_slider`.
+    let Some(way) = way.filter(|_| slider_of_windows(slider).is_none()) else {
+        return Ok(false);
+    };
+    let before = way.CurrentValue()?;
+    way.SetValue(to)?;
+    let asked = Instant::now();
+    while to != before && way.CurrentValue().is_ok_and(|now| now == before) {
+        if asked.elapsed() >= MOVES_WITHIN {
+            // It may go only in steps, and this is the nearest one.
+            let step = way.CurrentSmallChange().unwrap_or(0.0);
+            return Ok((to - before).abs() < step);
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    Ok(true)
+}
+
 /// The field inside of a control that is more than that: a combo box, a number with arrows.
 unsafe fn field_in(
     uia: &IUIAutomation,
@@ -459,4 +533,17 @@ unsafe fn field_in(
     let is_field = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &is_field);
     let found = el.FindFirstBuildCache(TreeScope_Descendants, &is_field.ok()?, &questions.details);
     found.ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_is_written_as_short_as_it_is_meant() {
+        assert_eq!(written(f64::from(0.3f32)), "0.3");
+        assert_eq!(written(0.1), "0.1");
+        assert_eq!(written(250.0), "250");
+        assert_eq!(written(-20.5), "-20.5");
+    }
 }

@@ -151,10 +151,10 @@ use windows::Win32::UI::Accessibility::{
     UIA_IsTextPatternAvailablePropertyId, UIA_LegacyIAccessiblePatternId,
     UIA_ListItemControlTypeId, UIA_MenuBarControlTypeId, UIA_MenuControlTypeId,
     UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId, UIA_ScrollPatternId,
-    UIA_ScrollPatternNoScroll, UIA_SelectionItemPatternId, UIA_TabItemControlTypeId,
-    UIA_TextPatternId, UIA_TogglePatternId, UIA_ToolBarControlTypeId, UIA_TreeItemControlTypeId,
-    UIA_ValuePatternId, UIA_ValueValuePropertyId, UIA_CONTROLTYPE_ID, UIA_E_NOTSUPPORTED,
-    UIA_E_TIMEOUT, UIA_PATTERN_ID,
+    UIA_ScrollPatternNoScroll, UIA_SelectionItemPatternId, UIA_SliderControlTypeId,
+    UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_TogglePatternId, UIA_ToolBarControlTypeId,
+    UIA_TreeItemControlTypeId, UIA_ValuePatternId, UIA_ValueValuePropertyId, UIA_CONTROLTYPE_ID,
+    UIA_E_NOTSUPPORTED, UIA_E_TIMEOUT, UIA_PATTERN_ID,
 };
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
@@ -1952,6 +1952,9 @@ unsafe fn set_value_impl(
             "UIA set_value cancelled after lookup".into(),
         ));
     }
+    if el.CurrentControlType() == Ok(UIA_SliderControlTypeId) {
+        return set_slider_impl(&el, text, exec_state);
+    }
     let unk = el.GetCurrentPattern(UIA_ValuePatternId).map_err(|_| {
         UiaActionError::FallbackAllowed("element does not expose ValuePattern".to_string())
     })?;
@@ -1981,6 +1984,31 @@ unsafe fn set_value_impl(
         ));
     }
     Ok("uia_value")
+}
+
+/// A slider has no text that could be added to: whatever is typed is its new value.
+#[cfg(windows)]
+unsafe fn set_slider_impl(
+    slider: &IUIAutomationElement,
+    text: &str,
+    exec_state: &AtomicU8,
+) -> Result<&'static str, UiaActionError> {
+    let refused = |why: &str| Err(UiaActionError::FallbackAllowed(why.into()));
+    let Ok(to) = text.trim().parse::<f64>() else {
+        return refused("this is no number for a slider");
+    };
+    if !try_claim_uia_start(exec_state) {
+        return refused("UIA set_value cancelled before COM SetValue()");
+    }
+    match fields::set_slider(slider, to) {
+        Ok(true) => Ok("uia_value"),
+        Ok(false) => refused("the slider did not take the number"),
+        Err(e) => Err(classify_uia_com_error(
+            "RangeValuePattern::SetValue",
+            e.code().0,
+            e,
+        )),
+    }
 }
 
 /// Whether a value is still what it was. Many controls answer that all is well when they are

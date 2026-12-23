@@ -49,6 +49,7 @@ use crate::settle::{is_opening_a_dialog, Judge, Patience, Settled, Verdict};
 mod fields;
 mod front;
 
+pub use fields::Slider;
 pub use fields::{
     ensure_takes, field_in, field_kind, has_lines, is_empty, is_opened_at, move_slider,
     place_cursor, put_text_in, text_over, type_into, wait_for_cursor, FieldKind, Into,

@@ -4,6 +4,8 @@
 //! field was left and this one was entered, and then one character after the other, so that it
 //! can refuse some and fill in others.
 
+use windows::Win32::UI::WindowsAndMessaging::{WS_EX_LAYOUTRTL, WS_EX_RTLREADING};
+
 use super::*;
 use crate::window_text::text_of_control;
 
@@ -287,17 +289,82 @@ pub fn put_text_in(runtime: &RuntimeState, field: isize, text: &str) -> WinUseRe
     }
 }
 
+/// A slider of Windows, and one of Windows Forms, which is made from it. UI Automation tells of
+/// it only in percent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Slider {
+    hwnd: isize,
+    pub least: i32,
+    pub most: i32,
+    /// Its program counts from the other end.
+    is_turned: bool,
+}
+
+impl Slider {
+    /// The slider that a window is. `None` for any other window, and for one that does not answer.
+    pub fn at(hwnd: isize) -> Option<Self> {
+        const TBM_GETRANGEMIN: u32 = 0x0401;
+        const TBM_GETRANGEMAX: u32 = 0x0402;
+        let class = class_of(hwnd).to_ascii_lowercase();
+        if !class.contains("msctls_trackbar32") {
+            return None;
+        }
+        // SAFETY: a plain call; a window that is gone has no style.
+        let more = unsafe { GetWindowLongW(window(hwnd), GWL_EXSTYLE) } as u32;
+        let limit = |message: u32| ask(hwnd, message, 0, 0).map(|limit| limit as i32);
+        Some(Self {
+            hwnd,
+            least: limit(TBM_GETRANGEMIN)?,
+            most: limit(TBM_GETRANGEMAX)?,
+            is_turned: class.starts_with("windowsforms10.")
+                && counts_from_the_other_end(style_of(hwnd), more),
+        })
+    }
+
+    /// Where it stands.
+    pub fn position(self) -> Option<i32> {
+        const TBM_GETPOS: u32 = 0x0400;
+        let position = ask(self.hwnd, TBM_GETPOS, 0, 0)?;
+        Some(self.turned(position as i32))
+    }
+
+    /// A position as its program counts it, or the other way round.
+    fn turned(self, position: i32) -> i32 {
+        match self.is_turned {
+            true => self.least.wrapping_add(self.most).wrapping_sub(position),
+            false => position,
+        }
+    }
+}
+
+const TBS_VERT: u32 = 2;
+
+/// Whether Windows Forms counts a slider from the other end than Windows does: one that stands
+/// upright grows to the top there, and one for a language that is written from the right grows
+/// to the left.
+fn counts_from_the_other_end(style: u32, more: u32) -> bool {
+    let is_mirrored = more & WS_EX_LAYOUTRTL.0 != 0;
+    match style & TBS_VERT {
+        0 => more & WS_EX_RTLREADING.0 != 0 && !is_mirrored,
+        _ => true,
+    }
+}
+
 /// Move a slider of Windows to a position, and tell its program as the slider itself does. False
-/// when the window is none, or does not go there.
+/// when the window is none, or is disabled. Beyond its limits nothing is moved.
 pub fn move_slider(runtime: &RuntimeState, slider: isize, to: i32) -> WinUseResult<bool> {
-    const TBM_GETPOS: u32 = 0x0400;
     const TBM_SETPOS: u32 = 0x0405;
-    const TBS_VERT: u32 = 2;
     const TB_THUMBPOSITION: usize = 4;
     const TB_ENDTRACK: usize = 8;
-    let class = class_of(slider).to_ascii_lowercase();
-    if !class.contains("msctls_trackbar32") || !is_enabled(slider) {
+    let Some(it) = Slider::at(slider).filter(|_| is_enabled(slider)) else {
         return Ok(false);
+    };
+    let Slider { least, most, .. } = it;
+    if !(least..=most).contains(&to) {
+        // Windows would take it to its end.
+        return Err(WinUseError::InvalidParams(format!(
+            "This slider takes a number from {least} to {most}. Nothing was changed."
+        )));
     }
     runtime.ensure_may_go_on()?;
     // SAFETY: a plain call; a window that is gone has no parent.
@@ -306,11 +373,17 @@ pub fn move_slider(runtime: &RuntimeState, slider: isize, to: i32) -> WinUseResu
         0 => WM_HSCROLL,
         _ => WM_VSCROLL,
     };
-    ask(slider, TBM_SETPOS, 1, to as isize);
+    let to = it.turned(to);
+    if ask(slider, TBM_SETPOS, 1, to as isize).is_none() {
+        return Err(WinUseError::Timeout(
+            "The program does not answer, so the slider may not have moved. Look at it before you set it again."
+                .into(),
+        ));
+    }
     let position = (to as u16 as usize) << 16;
     ask(parent, scrolled, TB_THUMBPOSITION | position, slider);
     ask(parent, scrolled, TB_ENDTRACK, slider);
-    Ok(ask(slider, TBM_GETPOS, 0, 0) == Some(to as usize))
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -324,5 +397,25 @@ mod tests {
         for text in ["", "--", "(555) ___-____", "snake_case", "你_"] {
             assert!(!is_empty_mask(text), "{text}");
         }
+    }
+
+    #[test]
+    fn some_sliders_are_counted_from_the_other_end() {
+        const FROM_THE_RIGHT: u32 = WS_EX_RTLREADING.0;
+        const MIRRORED: u32 = WS_EX_LAYOUTRTL.0;
+        assert!(!counts_from_the_other_end(0, 0));
+        assert!(counts_from_the_other_end(TBS_VERT, 0));
+        assert!(counts_from_the_other_end(0, FROM_THE_RIGHT));
+        // Windows turns the whole window round then.
+        assert!(!counts_from_the_other_end(0, FROM_THE_RIGHT | MIRRORED));
+        let slider = |is_turned| Slider {
+            hwnd: 0,
+            least: -20,
+            most: 300,
+            is_turned,
+        };
+        assert_eq!(slider(false).turned(250), 250);
+        assert_eq!(slider(true).turned(250), 30);
+        assert_eq!(slider(true).turned(slider(true).turned(-20)), -20);
     }
 }
