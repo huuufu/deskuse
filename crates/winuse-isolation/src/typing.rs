@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use winuse_common::{ElementNode, Rect, RuntimeState, WinUseError, WinUseResult};
 use winuse_win32::{
     child_at, cursor_of, ensure_cursor_in_a_field, ensure_takes, field_kind, focus_window,
-    has_lines, is_empty, is_hwnd_owned_by_or_same, is_windows_forms, is_wpf, move_slider, page_at,
-    place_cursor, post_text, put_text_in, send_hotkey, send_key_up, send_mouse_click,
+    has_lines, is_empty, is_hwnd_owned_by_or_same, is_qt, is_windows_forms, is_wpf, move_slider,
+    page_at, place_cursor, post_text, put_text_in, send_hotkey, send_key_up, send_mouse_click,
     send_unicode_text, uia_element_at_point_checked, uia_focused_element_checked, uia_for_text,
     uia_set_value, wait_for_cursor, window_from_point, ClickStyle, Clicked, ControlAt, FieldKind,
     Fill, FocusProbe, ForText, Hands, Into, Moment, MomentField, UiaActionError,
@@ -166,6 +166,7 @@ struct Field<'a> {
     own: Option<isize>,
     in_windows_forms: bool,
     in_wpf: bool,
+    in_qt: bool,
 }
 
 impl<'a> Field<'a> {
@@ -185,6 +186,7 @@ impl<'a> Field<'a> {
             own: field_of_windows(own),
             in_windows_forms: is_windows_forms(own),
             in_wpf: is_wpf(window) || is_wpf(own),
+            in_qt: is_qt(window) || is_qt(own),
         }
     }
 
@@ -429,7 +431,13 @@ impl<'a> Field<'a> {
             (None, false) if cursor == Cursor::InCell => press(rt, &["end"])?,
             (_, false) if place_was_chosen => {}
             (Some(own), false) => place_cursor(own, Into::TheEnd),
-            (None, false) => press(rt, &["ctrl", "end"])?,
+            (None, false) => {
+                press(rt, &["ctrl", "end"])?;
+                // A field of Qt with one line does not know that.
+                if self.in_qt {
+                    press(rt, &["end"])?;
+                }
+            }
         }
         if input.clear_first && input.text.is_empty() && !own.is_some_and(is_empty) {
             press(rt, &["delete"])?;
@@ -517,6 +525,7 @@ mod tests {
             own: None,
             in_windows_forms: false,
             in_wpf: false,
+            in_qt: false,
         }
     }
 

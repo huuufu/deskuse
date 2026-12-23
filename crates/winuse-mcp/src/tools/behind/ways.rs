@@ -613,7 +613,10 @@ impl Typing {
             (true, _) => press(&["ctrl", "a"])?,
             // Its field does not know Ctrl+End, and passes it on to the table.
             (false, _) if is_new_cell => press(&["end"])?,
-            (false, Some(target)) if target.by == By::Control => press(&["ctrl", "end"])?,
+            (false, Some(target)) if target.by == By::Control => {
+                // A field of Qt with one line does not know Ctrl+End.
+                press(&["ctrl", "end"])? && (!is_qt(window) || press(&["end"])?)
+            }
             // The text goes to where the cursor is.
             (false, _) => true,
         };
