@@ -26,6 +26,7 @@ use winuse_common::{ElementNode, Rect, RuntimeState, WinUseError, WinUseResult};
 
 use super::by_place::{self, distance};
 use super::collect::{describe, name_by_words, Questions};
+use super::fields::said_by;
 use super::lists::{ask as send, List};
 use super::parts::find_all;
 use super::{
@@ -37,7 +38,7 @@ use crate::behind::{
     style_of, surface_at, wait_until_read,
 };
 use crate::dpi::floating_popups;
-use crate::page::place_of_page;
+use crate::page::{is_page, place_of_page};
 
 /// How long one look at a list may take. One of WPF with some hundred entries needs its time.
 pub(super) const LOOK_LIMIT: Duration = Duration::from_millis(1_500);
@@ -46,6 +47,8 @@ const READ_LIMIT: Duration = Duration::from_secs(8);
 /// How long a program may take to tell of the entries that its list shows after it was asked to
 /// scroll. A page does it when it has nothing else to do.
 pub(super) const TELLS_WITHIN: Duration = Duration::from_millis(900);
+/// The same for a page on a PC that has something else to do.
+const BUSY_FOR: Duration = Duration::from_millis(2_700);
 /// How long a list may take to move with the wheel, or to close.
 const MOVES_WITHIN: Duration = Duration::from_millis(350);
 /// The same for a list of Qt, which has moved when it has heard the wheel.
@@ -208,6 +211,23 @@ impl FieldList {
             }
         }
         Ok(())
+    }
+
+    /// What the field says now, wherever it is: one that is as wide as its text has another place
+    /// when it says something else. `None` when it does not tell.
+    pub fn said(&self) -> Option<String> {
+        let this = self.clone();
+        let said = ask(LOOK_LIMIT, move |uia| unsafe {
+            // SAFETY: this runs on the thread that made `uia`.
+            let field = this.itself(uia)?;
+            let is_there = field.CurrentBoundingRectangle().is_ok();
+            let now = match said_by(&field) {
+                None if !is_there => this.made_anew(uia)?.and_then(|field| said_by(&field)),
+                said => said,
+            };
+            Ok(now)
+        });
+        said.ok().flatten()
     }
 
     /// Look at the list before it is opened.
@@ -494,20 +514,31 @@ impl FieldList {
         let Some(target) = target else {
             return Ok(Moved::WasThere);
         };
-        if let Some(next) = self.when_moved(now, TELLS_WITHIN)? {
-            return Ok(Moved::Yes(next));
+        // A page that is busy moves it later. What it has told until then is no longer true when the
+        // click comes, and another entry would be at that place.
+        let within = match is_page(self.field.hwnd) {
+            true => BUSY_FOR,
+            false => TELLS_WITHIN,
+        };
+        let asked = Instant::now();
+        loop {
+            if let Some(next) = self.when_moved(now, TELLS_WITHIN)? {
+                return Ok(Moved::Yes(next));
+            }
+            // Where it stands counts only now: a page tells of it as late as of its entries.
+            let this = self.clone();
+            let is_there = ask(LOOK_LIMIT, move |uia| unsafe {
+                // SAFETY: as above.
+                this.stands_at(uia, target)
+            });
+            if is_there.map_err(does_not_answer)? {
+                // It has moved by less than one entry.
+                return Ok(Moved::Yes(self.look_again(None)?));
+            }
+            if asked.elapsed() >= within {
+                return Ok(Moved::Refused);
+            }
         }
-        // Where it stands counts only now: a page tells of it as late as of its entries.
-        let this = self.clone();
-        let is_there = ask(LOOK_LIMIT, move |uia| unsafe {
-            // SAFETY: as above.
-            this.stands_at(uia, target)
-        });
-        Ok(match is_there.map_err(does_not_answer)? {
-            // It has moved by less than one entry.
-            true => Moved::Yes(self.look_again(None)?),
-            false => Moved::Refused,
-        })
     }
 
     /// Send the wheel to the place where the list shows its entries.
@@ -1362,8 +1393,11 @@ impl FieldList {
         if !entry.is_some_and(|entry| bring(&entry)) {
             return Ok(None);
         }
+        // It has come to rest when so many looks in a row see it at the same place. A page tells of
+        // a list that glides there only now and then.
+        let enough = if is_page(self.field.hwnd) { 4 } else { 2 };
         let asked = Instant::now();
-        let mut last: Option<Rect> = None;
+        let (mut last, mut same): (Option<Rect>, usize) = (None, 0);
         loop {
             let mut entries = self.told(uia, None, &[])?.entries;
             entries.retain(|entry| entry.in_view);
@@ -1375,12 +1409,16 @@ impl FieldList {
                 .position(by_id)
                 .or_else(|| entries.iter().position(by_text));
             let now = n.map(|n| entries.swap_remove(n));
-            // It has come to rest when two looks see it at the same place.
-            let is_at_rest = now.as_ref().is_some_and(|now| last == Some(now.node.rect));
-            if is_at_rest || asked.elapsed() >= TELLS_WITHIN {
+            let place = now.as_ref().map(|now| now.node.rect);
+            same = if place.is_some() && place == last {
+                same + 1
+            } else {
+                1
+            };
+            if same >= enough || asked.elapsed() >= TELLS_WITHIN {
                 return Ok(now.map(|now| now.node));
             }
-            last = now.map(|now| now.node.rect);
+            last = place;
             std::thread::sleep(PAUSE);
         }
     }

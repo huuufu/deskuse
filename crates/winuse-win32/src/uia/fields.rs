@@ -13,17 +13,18 @@ use windows::Win32::UI::Accessibility::{
     IUIAutomationSelectionPattern, IUIAutomationTextPattern, IUIAutomationTextRange,
     IUIAutomationValuePattern, TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start,
     TreeScope_Children, TreeScope_Descendants, UIA_AriaPropertiesPropertyId,
-    UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId, UIA_ComboBoxControlTypeId,
-    UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
-    UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId, UIA_HeaderItemControlTypeId,
-    UIA_IsDataValidForFormPropertyId, UIA_IsKeyboardFocusablePropertyId,
-    UIA_IsRangeValuePatternAvailablePropertyId, UIA_IsTextPatternAvailablePropertyId,
-    UIA_IsTogglePatternAvailablePropertyId, UIA_IsValuePatternAvailablePropertyId,
-    UIA_LegacyIAccessiblePatternId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
-    UIA_NamePropertyId, UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId,
-    UIA_RangeValueValuePropertyId, UIA_SelectionPatternId, UIA_SliderControlTypeId,
-    UIA_SpinnerControlTypeId, UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ValuePatternId,
-    UIA_WindowControlTypeId, UIA_WindowIsModalPropertyId, UIA_CONTROLTYPE_ID, UIA_PROPERTY_ID,
+    UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId, UIA_ClassNamePropertyId,
+    UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
+    UIA_EditControlTypeId, UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId,
+    UIA_HeaderItemControlTypeId, UIA_IsDataValidForFormPropertyId, UIA_IsDialogPropertyId,
+    UIA_IsKeyboardFocusablePropertyId, UIA_IsRangeValuePatternAvailablePropertyId,
+    UIA_IsTextPatternAvailablePropertyId, UIA_IsTogglePatternAvailablePropertyId,
+    UIA_IsValuePatternAvailablePropertyId, UIA_LegacyIAccessiblePatternId,
+    UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId, UIA_NamePropertyId,
+    UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId, UIA_RangeValueValuePropertyId,
+    UIA_SelectionPatternId, UIA_SliderControlTypeId, UIA_SpinnerControlTypeId,
+    UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ValuePatternId, UIA_WindowControlTypeId,
+    UIA_WindowIsModalPropertyId, UIA_CONTROLTYPE_ID, UIA_PROPERTY_ID,
 };
 use winuse_common::{ElementNode, Rect};
 
@@ -89,22 +90,25 @@ pub fn uia_for_text(control: ControlAt) -> ForText {
 pub fn uia_value_of(control: ControlAt) -> Option<String> {
     let answer = ask(move |uia, _| unsafe {
         // SAFETY: as above.
-        let field = find_control(uia, control).ok()?;
-        if is_secret(&field) {
-            return None;
-        }
-        if field.CurrentControlType() == Ok(UIA_SliderControlTypeId) {
-            return position_of(&field).map(|at| meant(at).to_string());
-        }
-        let value = pattern::<IUIAutomationValuePattern>(&field, UIA_ValuePatternId)?;
-        let value = value.CurrentValue().ok()?.to_string();
-        match value.is_empty() {
-            true => (!is_drawn_by_a_page(&field)).then_some(value),
-            false if is_no_number(&field) => Some(String::new()),
-            false => Some(value),
-        }
+        said_by(&find_control(uia, control).ok()?)
     });
     answer.flatten()
+}
+
+pub(super) unsafe fn said_by(field: &IUIAutomationElement) -> Option<String> {
+    if is_secret(field) {
+        return None;
+    }
+    if field.CurrentControlType() == Ok(UIA_SliderControlTypeId) {
+        return position_of(field).map(|at| meant(at).to_string());
+    }
+    let value = pattern::<IUIAutomationValuePattern>(field, UIA_ValuePatternId)?;
+    let value = value.CurrentValue().ok()?.to_string();
+    match value.is_empty() {
+        true => (!is_drawn_by_a_page(field)).then_some(value),
+        false if is_no_number(field) => Some(String::new()),
+        false => Some(value),
+    }
 }
 
 /// What UI Automation tells of a control, or nothing. It has a default for what is not told.
@@ -513,21 +517,47 @@ pub fn uia_is_written_in(window: isize, place: Rect) -> bool {
     answer.flatten().unwrap_or(false)
 }
 
+/// The class of a view that Chromium makes itself.
+const VIEW_OF_THE_BROWSER: &str = "RootView";
+
 /// Whether a dialog of the page in window `hwnd` is open that takes every click beside it. What is
 /// drawn there can still be read.
 pub fn uia_is_shut_off(hwnd: isize, (x, y): (i32, i32)) -> bool {
+    uia_dialog_of(hwnd).is_some_and(|dialog| !dialog.at.contains(x, y))
+}
+
+/// A dialog that has to be answered before anything else in its page can be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageDialog {
+    pub at: Rect,
+    /// The browser shows it, for a page that has asked with `alert` or `confirm`. Such a page stands
+    /// still.
+    pub is_of_the_browser: bool,
+}
+
+/// The dialog of the page in a window that is open now.
+pub fn uia_dialog_of(hwnd: isize) -> Option<PageDialog> {
     let answer = ask(move |uia, _| unsafe {
         // SAFETY: as above.
-        let is_modal = VARIANT::from(true);
-        let is_modal = uia.CreatePropertyCondition(UIA_WindowIsModalPropertyId, &is_modal);
+        let is = |property| uia.CreatePropertyCondition(property, &VARIANT::from(true));
+        // The browser shows what a page asks with `alert` in a view of its own.
+        let own = VARIANT::from(VIEW_OF_THE_BROWSER);
+        let own = uia.CreatePropertyCondition(UIA_ClassNamePropertyId, &own);
+        let own = uia.CreateAndCondition(&is(UIA_IsDialogPropertyId).ok()?, &own.ok()?);
+        let which = uia.CreateOrCondition(&is(UIA_WindowIsModalPropertyId).ok()?, &own.ok()?);
         let places = uia.CreateCacheRequest().ok()?;
         places.AddProperty(UIA_BoundingRectanglePropertyId).ok()?;
-        let dialogs = parts::find_all(uia, hwnd, &is_modal.ok()?, &places).ok()?;
+        places.AddProperty(UIA_ClassNamePropertyId).ok()?;
+        let dialogs = parts::find_all(uia, hwnd, &which.ok()?, &places).ok()?;
         // The last one is on top.
-        let at = dialogs.last()?.CachedBoundingRectangle().ok()?;
-        Some(!Rect::new(at.left, at.top, at.right, at.bottom).contains(x, y))
+        let dialog = dialogs.last()?;
+        let at = dialog.CachedBoundingRectangle().ok()?;
+        Some(PageDialog {
+            at: Rect::new(at.left, at.top, at.right, at.bottom),
+            is_of_the_browser: dialog.CachedClassName().ok()? == *VIEW_OF_THE_BROWSER,
+        })
     });
-    answer.flatten().unwrap_or(false)
+    answer.flatten()
 }
 
 /// Look for the entries of lists and menus, the tabs and the boxes of a page that share a place

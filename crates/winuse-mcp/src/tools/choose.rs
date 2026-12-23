@@ -7,7 +7,8 @@ use super::desktop::{arg_bool, arg_str, Allowances, Done};
 use super::find::plain;
 use super::*;
 use winuse_win32::{
-    uia_ask_for_text, uia_chosen_instead_of, FieldList, ListEntry, ListLook, ListPassed,
+    uia_ask_for_text, uia_chosen_instead_of, uia_dialog_of, FieldList, ListEntry, ListLook,
+    ListPassed,
 };
 
 /// How long a list may take to open, and to show its entries.
@@ -20,6 +21,8 @@ const CLOSES_WITHIN: Duration = Duration::from_millis(300);
 /// The same for a list of a page. It can be busy with the choice, and the browser tells what was
 /// there before for as long.
 const PAGE_TAKES_IT_WITHIN: Duration = Duration::from_millis(2_500);
+/// How long a dialog may take to open after the choice, where a key would answer it.
+const DIALOG_COMES_WITHIN: Duration = Duration::from_millis(120);
 /// How long a list is looked through. Some have thousands of entries and show ten of them.
 const LOOKS_THROUGH: Duration = Duration::from_secs(10);
 /// Most entries that an error lists.
@@ -196,6 +199,8 @@ impl ToolRegistry {
             allowed,
             permitted: None,
             may_be_chosen: false,
+            may_have_a_better_one: false,
+            has_opened_a_dialog: false,
         };
         let mut chosen = self.choose_in(&mut choice).await;
         // To ask the person takes the front away from the program, and its list closes. They are
@@ -212,14 +217,36 @@ impl ToolRegistry {
             risk,
             entry,
         } = chosen?;
-        if let Some(shows) = self.what_was_made_of(&choice, &entry).await {
+        let press_enter = arg_bool(args, "press_enter").unwrap_or(false);
+        if !choice.has_opened_a_dialog {
+            if press_enter {
+                tokio::time::sleep(DIALOG_COMES_WITHIN).await;
+            }
+            choice.has_opened_a_dialog = has_opened_a_dialog(&choice).await;
+        }
+        let mut goes_on = true;
+        if choice.has_opened_a_dialog {
+            goes_on = false;
+            answer["note"] = json!(
+                "The choice has opened a dialog, which has to be answered first. observe shows it."
+            );
+        } else if let Some(shows) = self.what_was_made_of(&choice, &entry).await {
+            goes_on = false;
             answer["shows"] = json!(shows);
             answer["note"] = json!(
                 "The field shows something else than the entry that was chosen, see 'shows'."
             );
+        } else if choice.may_have_a_better_one {
+            answer["note"] = json!(format!(
+                "'{}' was chosen, which is not written quite like the text. The list may have more entries than those that were seen.",
+                self.shown_text(&entry)
+            ));
         }
-        let press_enter = arg_bool(args, "press_enter").unwrap_or(false);
-        if press_enter {
+        // It would answer the dialog, or send a form with another entry in it.
+        if press_enter && !goes_on {
+            let note = answer["note"].as_str().unwrap_or_default();
+            answer["note"] = json!(format!("{note} Enter was not pressed."));
+        } else if press_enter {
             let mut enter = choice.quiet.clone();
             enter["keys"] = json!(["enter"]);
             enter["return_screenshot"] = args.get("return_screenshot").cloned().into();
@@ -337,33 +364,49 @@ impl ToolRegistry {
 
     /// The entry that is meant, where it can be seen, as its program tells it. The whole list is
     /// looked through for one that says just the text before one is taken that only contains it.
-    async fn entry_in(&self, choice: &Choice<'_>, look: &ListLook) -> WinUseResult<ElementNode> {
+    ///
+    /// Capitals that are missing in the text are no reason for that: people often leave them out.
+    /// But whoever writes "MB" does not mean "mb".
+    async fn entry_in(
+        &self,
+        choice: &mut Choice<'_>,
+        look: &ListLook,
+    ) -> WinUseResult<ElementNode> {
         let seen = look.entries.iter().map(|entry| entry.node.clone());
         let seen = self.shown_names(seen.collect());
-        let meant = choose(&seen, choice.text, look.is_all).ok();
+        let almost = with_other_capitals(&seen, choice.text);
+        let meant = choose(&seen, choice.text, look.is_all).ok().or(almost);
+        let may_have_more = !look.is_all && look.entries.iter().all(|entry| entry.in_view);
+        choice.may_have_a_better_one = almost.is_some() && meant == almost && may_have_more;
         if let Some(ListEntry { node, in_view }) = meant.map(|n| &look.entries[n]) {
             if *in_view || look.is_taken {
                 return Ok(node.clone());
             }
+            let label = node.label().into_owned();
+            let is_it = move |entry: &ElementNode| entry.label() == label;
+            if let Some(found) = self.look_through_list(choice, is_it).await?.found {
+                return Ok(found);
+            }
         }
-        // One that says it with other capitals is not taken as long as one further down can say
-        // it sign by sign: "mb" is not "MB".
-        let (policy, text) = (Arc::clone(&self.policy), choice.text.to_string());
-        let says_it = move |entry: &ElementNode| {
-            let shown = find::shown_names(&policy, vec![entry.clone()]);
-            shown
-                .iter()
-                .any(|entry| how_it_says(&text, entry) == Some(Says::Exactly))
+        let how = {
+            let (policy, text) = (Arc::clone(&self.policy), choice.text.to_string());
+            move |entry: &ElementNode| {
+                let shown = find::shown_names(&policy, vec![entry.clone()]);
+                shown.first().and_then(|entry| how_it_says(&text, entry))
+            }
         };
-        let says_it = Arc::new(says_it);
         let is_known = choice.list.is_of_windows();
         let until = Instant::now() + OPENS_WITHIN;
         loop {
-            let meant = Arc::clone(&says_it);
-            let passed = self
-                .look_through_list(choice, move |entry| meant(entry))
-                .await?;
+            let how_it_says = how.clone();
+            let text = choice.text.to_string();
+            let says_it = move |entry: &ElementNode| match how_it_says(entry) {
+                Some(Says::Whole) => leaves_out_capitals(&text, &entry.label()),
+                how => how == Some(Says::Exactly),
+            };
+            let passed = self.look_through_list(choice, says_it).await?;
             if let Some(found) = passed.found {
+                choice.may_have_a_better_one = how(&found) != Some(Says::Exactly);
                 return Ok(found);
             }
             let entries = self.shown_names(passed.entries.clone());
@@ -478,7 +521,7 @@ impl ToolRegistry {
 
     /// Whether something came of a click on an entry: the list has closed, or the field or the
     /// entry says something else now. Some lists stay open for more than one entry.
-    async fn has_taken(&self, choice: &Choice<'_>, entry: &ElementNode) -> bool {
+    async fn has_taken(&self, choice: &mut Choice<'_>, entry: &ElementNode) -> bool {
         // An entry of Qt changes its state as soon as the mouse is over it.
         let tells_by_state = !is_qt(choice.window.hwnd);
         let within = match is_page(choice.window.hwnd) {
@@ -507,6 +550,11 @@ impl ToolRegistry {
                 if said.is_some() && said != choice.said {
                     return true;
                 }
+                // The page asks something about the choice, and stands still until then.
+                if has_opened_a_dialog(choice).await {
+                    choice.has_opened_a_dialog = true;
+                    return true;
+                }
             }
             if clicked.elapsed() >= within {
                 return false;
@@ -516,8 +564,8 @@ impl ToolRegistry {
     }
 
     async fn said_now(&self, choice: &Choice<'_>) -> Option<String> {
-        let control = ControlAt::behind(&choice.field);
-        let said = tokio::task::spawn_blocking(move || uia_value_of(control));
+        let list = choice.list.clone();
+        let said = tokio::task::spawn_blocking(move || list.said());
         said.await.ok().flatten()
     }
 
@@ -667,6 +715,10 @@ struct Choice<'a> {
     permitted: Option<(String, RiskLevel)>,
     /// An entry was clicked, and it is not known what came of it.
     may_be_chosen: bool,
+    /// The entry has other capitals than the text, and not all of the list was seen.
+    may_have_a_better_one: bool,
+    /// The click on the entry has opened a dialog of the page.
+    has_opened_a_dialog: bool,
 }
 
 /// An entry that was chosen.
@@ -676,6 +728,17 @@ struct Chosen {
     risk: RiskLevel,
     /// What the entry says.
     entry: String,
+}
+
+/// Whether a dialog came with the choice. The field itself can be in one, and that was open before.
+async fn has_opened_a_dialog(choice: &Choice<'_>) -> bool {
+    let (window, field) = (choice.window.hwnd, choice.field.rect.center());
+    if !is_page(window) {
+        return is_held_by_a_dialog(window);
+    }
+    let asked = tokio::task::spawn_blocking(move || uia_dialog_of(window));
+    let dialog = asked.await.ok().flatten();
+    dialog.is_some_and(|it| it.is_of_the_browser || !it.at.contains(field.0, field.1))
 }
 
 fn does_not_answer() -> WinUseError {
@@ -904,8 +967,22 @@ fn how_it_says(text: &str, entry: &ElementNode) -> Option<Says> {
     } else if entry.words.iter().any(|word| is_text(word)) {
         Some(Says::InOneText)
     } else {
-        has_words(&plain(&label), &wanted).then_some(Says::Among)
+        let label = plain(&label);
+        (has_words(&label, &wanted) || begins_at(&label, &wanted)).then_some(Says::Among)
     }
+}
+
+/// Whether an entry is the span of time that begins at the one that is asked for: 09:00 - 10:00.
+/// Any other number can be meant as either end.
+fn begins_at(entry: &str, time: &str) -> bool {
+    let is_time = time.split_once(':').is_some_and(|(hour, minute)| {
+        let is_number = |it: &str, long: std::ops::RangeInclusive<usize>| {
+            long.contains(&it.len()) && it.bytes().all(|c| c.is_ascii_digit())
+        };
+        is_number(hour, 1..=2) && is_number(minute, 2..=2)
+    });
+    let rest = entry.strip_prefix(time).filter(|_| is_time);
+    rest.is_some_and(|rest| leads_to_a_number(time.chars().next_back(), rest.chars()))
 }
 
 /// Whether a field shows the entry that was chosen, a part of it, or more than that. A field that
@@ -938,25 +1015,41 @@ fn has_words(text: &str, words: &str) -> bool {
 }
 
 /// Whether what stands next to a word is a part of it. `next` goes away from the word.
-fn goes_on(edge: Option<char>, next: impl Iterator<Item = char>) -> bool {
-    let next: Vec<char> = next.take(4).collect();
-    let is_digit = |c: Option<&char>| c.is_some_and(char::is_ascii_digit);
-    let is_in_number = is_digit(edge.as_ref()) && is_digit(next.get(1));
-    // From one number to another.
-    let is_to = |c: char| is_dash(c) || matches!(c, '~' | '\u{301c}');
-    match next.first() {
+fn goes_on(edge: Option<char>, next: impl Iterator<Item = char> + Clone) -> bool {
+    let is_digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    let mut signs = next.clone();
+    let [first, second, third, fourth] = std::array::from_fn(|_| signs.next());
+    let is_in_number = is_digit(edge) && is_digit(second);
+    let is_there = match first {
         // An accent of its own belongs to the letter before it.
-        Some(&c) if c.is_alphanumeric() || ('\u{300}'..='\u{36f}').contains(&c) => true,
+        Some(c) if c.is_alphanumeric() || ('\u{300}'..='\u{36f}').contains(&c) => true,
         // 1.5, 10:30, 12/2026
         Some('.' | ',' | ':' | '/' | '\'' | '\u{2019}') => is_in_number,
-        // 1-10
-        Some(&c) if is_to(c) => is_in_number,
-        // 1 - 10
-        Some(' ') if next.get(1).is_some_and(|&c| is_to(c)) => {
-            is_digit(edge.as_ref()) && next.get(2) == Some(&' ') && is_digit(next.get(3))
-        }
         // 1 000
-        Some(' ') => is_in_number && is_digit(next.get(2)) && is_digit(next.get(3)),
+        Some(' ') => is_in_number && is_digit(third) && is_digit(fourth),
+        _ => false,
+    };
+    is_there || leads_to_a_number(edge, next)
+}
+
+/// Whether a number is one end of a range: 1-10, 1 - 10, $0-$10. In "10 - 3rd floor" it is not.
+fn leads_to_a_number(edge: Option<char>, next: impl Iterator<Item = char>) -> bool {
+    let is_unit = |c: char| matches!(c, '%' | '$' | '\u{a3}' | '\u{a5}' | '\u{20ac}' | '\u{ffe5}');
+    let is_part = |c: char| c.is_ascii_digit() || is_unit(c);
+    let is_to = |c: char| {
+        is_dash(c) || matches!(c, '~' | '\u{2014}' | '\u{2015}' | '\u{301c}' | '\u{ff5e}')
+    };
+    let mut next = next.skip_while(|&c| is_unit(c));
+    if !edge.is_some_and(is_part) {
+        return false;
+    }
+    match next.next() {
+        Some(c) if is_to(c) => next.next().is_some_and(is_part),
+        Some(' ') if next.next().is_some_and(is_to) && next.next() == Some(' ') => {
+            let other: String = next.take_while(|c| *c != ' ').collect();
+            let is_number = |c: char| is_part(c) || ".,:/'\u{2019}".contains(c);
+            other.contains(|c: char| c.is_ascii_digit()) && other.chars().all(is_number)
+        }
         _ => false,
     }
 }
@@ -992,6 +1085,29 @@ fn choose(entries: &[ElementNode], text: &str, is_all: bool) -> WinUseResult<usi
         ),
     };
     Err(why)
+}
+
+/// Whether a text has no capital where the entry has a small letter.
+fn leaves_out_capitals(text: &str, entry: &str) -> bool {
+    let letters =
+        |text: &str| -> Vec<char> { text.chars().filter(|c| c.is_alphabetic()).collect() };
+    let (text, entry) = (letters(text), letters(entry));
+    let is_fewer = |(text, entry): (&char, &char)| !text.is_uppercase() || entry.is_uppercase();
+    text.len() == entry.len() && text.iter().zip(&entry).all(is_fewer)
+}
+
+/// The only entry that says the whole text, apart from the capitals that the text leaves out and
+/// what decorates the entry.
+fn with_other_capitals(entries: &[ElementNode], text: &str) -> Option<usize> {
+    let says = |entry| how_it_says(text, entry);
+    let mut whole = (0..entries.len()).filter(|&n| {
+        says(&entries[n]) == Some(Says::Whole) && leaves_out_capitals(text, &entries[n].label())
+    });
+    let is_there = entries
+        .iter()
+        .any(|entry| says(entry) == Some(Says::Exactly));
+    let (first, second) = (whole.next(), whole.next());
+    first.filter(|_| second.is_none() && !is_there)
 }
 
 fn names_of(entries: &[ElementNode]) -> String {
@@ -1110,6 +1226,16 @@ mod tests {
             (["1 \u{2013} 10", "11 - 100"], "11"),
             (["1~10", "11\u{ff5e}100"], "10"),
             (["1~10", "11\u{ff5e}100"], "11"),
+            (["1\u{2014}10", "11\u{2014}100"], "100"),
+            (["$0\u{2013}$10", "$11\u{2013}$50"], "10"),
+            (["$0\u{2013}$10", "$11\u{2013}$50"], "$10"),
+            (["0%-10%", "10% - 20%"], "10%"),
+            (["12/24 - 12/31", "01/02 - 01/09"], "12/31"),
+            // Its end, and nothing begins then.
+            (["09:00 - 10:00", "10:30 - 11:30"], "10:00"),
+            (["09:00\u{2013}10:00", "10:30\u{2013}11:30"], "11:30"),
+            // A number and not a time.
+            (["9 - 10", "10 - 12"], "10"),
         ] {
             let why = chosen(&list, text);
             assert!(
@@ -1142,6 +1268,15 @@ mod tests {
                 "10",
                 "10 \u{2013} Oslo",
             ),
+            (["10 - 3rd floor", "20 - 1st floor"], "10", "10 - 3rd floor"),
+            (["10 - 3rd floor", "20 - 1st floor"], "20", "20 - 1st floor"),
+            // The time at which it begins.
+            (["09:00 - 10:00", "10:00 - 11:00"], "10:00", "10:00 - 11:00"),
+            (
+                ["9:00\u{2013}10:00", "10:00\u{2013}11:00"],
+                "9:00",
+                "9:00\u{2013}10:00",
+            ),
             (["5 %", "15 %"], "5", "5 %"),
             (
                 ["\u{65e5}\u{672c} (JP)", "US"],
@@ -1168,6 +1303,28 @@ mod tests {
         assert!(!shows("West Virginia", "West Virginia", "Virginia"));
         assert!(!shows("Ohio", "Ohio", "West Virginia"));
         assert!(!shows("Ohio", "Utah", "West Virginia"));
+    }
+
+    #[test]
+    fn one_entry_with_other_capitals_is_as_good_as_found() {
+        let almost = |list: &[&str], text: &str| with_other_capitals(&entries(list), text);
+        assert_eq!(almost(&["Utah", "Ohio", "New York"], "ohio"), Some(1));
+        assert_eq!(
+            almost(&["Utah", "Ohio", "New York"], " new  york "),
+            Some(2)
+        );
+        assert_eq!(
+            almost(&["USA", "\u{d6}sterreich"], "\u{f6}sterreich"),
+            Some(1)
+        );
+        // It is there as it was given, or it is not clear which one is meant.
+        assert_eq!(almost(&["mb", "MB"], "MB"), None);
+        assert_eq!(almost(&["Mb", "mB"], "mb"), None);
+        // "MB" can still come.
+        assert_eq!(almost(&["kb", "mb"], "MB"), None);
+        assert_eq!(almost(&["Ohio"], "OHIO"), None);
+        // This one says more than that.
+        assert_eq!(almost(&["West Virginia", "Ohio"], "virginia"), None);
     }
 
     #[test]
