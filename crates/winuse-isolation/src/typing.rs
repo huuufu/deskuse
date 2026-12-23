@@ -52,11 +52,11 @@ pub(crate) fn type_text(
     let control = input.element.as_ref().or(there.as_ref());
     let by_hand = field.by_hand(rt, give_back);
     let fill_in = |moment: MomentField| {
-        moment.fill_in(&input.text, &by_hand)?;
-        if input.press_enter {
-            press(rt, &["enter"])?;
-        }
-        Ok(done("send_input_unicode"))
+        let note = moment.fill_in(&input.text, input.press_enter, &by_hand)?;
+        Ok(ActionOutcome {
+            note,
+            ..done("send_input_unicode")
+        })
     };
     if let Some(moment) = MomentField::of(control, field.window, &input.text) {
         by_hand.go_to(control);

@@ -35,6 +35,7 @@ pub(super) fn open_over(inside: isize) -> Vec<isize> {
 pub(super) struct Pickers {
     /// These have nothing to do with the field.
     others: Vec<isize>,
+    has_closed_one: bool,
     /// How long a click may take to open one. Only one that may do it is waited for.
     opens_within: Cell<Duration>,
     /// The first one of a covered page has had its time.
@@ -51,6 +52,7 @@ impl Pickers {
         let open = field.open_pickers();
         let all = Self {
             others: open.clone(),
+            has_closed_one: false,
             opens_within: Cell::new(Duration::ZERO),
             has_waited: Cell::new(false),
             opens_by_itself: Cell::new(false),
@@ -73,8 +75,14 @@ impl Pickers {
         all.close_after_click(field)?;
         Ok(Self {
             others: field.open_pickers(),
+            has_closed_one: true,
             ..all
         })
+    }
+
+    /// Whether one was open before.
+    pub fn has_closed_one(&self) -> bool {
+        self.has_closed_one
     }
 
     /// The next click is one on the button that opens it.
@@ -145,7 +153,7 @@ impl Pickers {
         ))
     }
 
-    fn is_open(&self, field: &impl InParts) -> bool {
+    pub fn is_open(&self, field: &impl InParts) -> bool {
         let open = field.open_pickers();
         open.iter().any(|picker| !self.others.contains(picker))
     }

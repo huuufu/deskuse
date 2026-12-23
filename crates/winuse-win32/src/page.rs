@@ -86,8 +86,38 @@ pub enum InPage {
 /// `places` are tried one after the other, and then the rim of the control.
 pub fn find_in_page(page: isize, control: &ElementNode, places: Vec<(i32, i32)>) -> InPage {
     let meant = Meant::of(control);
-    let found = ask(page, move |page| Some(page.find(&meant, &places)));
+    let found = ask(page, move |page| {
+        let mut entries = None;
+        Some(page.find(&meant, &places, &mut entries))
+    });
     found.map_or(InPage::NoAnswer, |found| found.unwrap_or(InPage::NotTold))
+}
+
+/// Which of these places on a control get a click that is not for it.
+pub(crate) fn places_under_something(
+    page: isize,
+    control: &ElementNode,
+    places: Vec<(i32, i32)>,
+) -> Vec<(i32, i32)> {
+    let meant = Meant::of(control);
+    let within = ANSWERS_WITHIN * (1 + places.len() as u32);
+    let found = ask_for(page, within, move |page| {
+        let mut entries = None;
+        let mut covered = places;
+        covered.retain(|&place| match page.find(&meant, &[place], &mut entries) {
+            // The rim of the control is tried as well.
+            InPage::There { at, .. } => at != place,
+            InPage::SomethingElse => true,
+            InPage::NotTold | InPage::NoAnswer => false,
+        });
+        // The click that comes next can open a calendar, and a question about all of the page that
+        // is not answered by then goes round in circles for many seconds, see `circle`.
+        if let Some(Entries::AskedFor(entries)) = entries {
+            let _ = entries.recv_timeout(ANSWERS_WITHIN / 2);
+        }
+        Some(covered)
+    });
+    found.flatten().unwrap_or_default()
 }
 
 /// The same, but a control that nothing can hit where it is gets scrolled to where it can be hit:
@@ -134,8 +164,28 @@ struct AskedEarly {
     entries: Entries,
 }
 
-/// The entries that share a place with a control, as soon as UI Automation has told them.
-type Entries = mpsc::Receiver<Vec<Rect>>;
+/// The entries that share a place with a control.
+enum Entries {
+    /// They come as soon as UI Automation has told them.
+    AskedFor(mpsc::Receiver<Vec<Rect>>),
+    Known(Vec<Rect>),
+}
+
+impl Entries {
+    /// None when they do not come `within` this time.
+    fn wait(&mut self, within: Duration) -> &[Rect] {
+        if let Self::AskedFor(coming) = self {
+            match coming.recv_timeout(within) {
+                Err(mpsc::RecvTimeoutError::Timeout) => return &[],
+                told => *self = Self::Known(told.unwrap_or_default()),
+            }
+        }
+        match self {
+            Self::Known(entries) => entries,
+            Self::AskedFor(_) => &[],
+        }
+    }
+}
 
 static ASKED_EARLY: Mutex<Option<AskedEarly>> = Mutex::new(None);
 
@@ -150,6 +200,7 @@ pub fn ask_early(page: isize, control: &ElementNode, point: (i32, i32)) {
             let at = Instant::now();
             let guess = page_there.glimpse(point);
             let entries = entries_around(get_root_window_hwnd(page), control);
+            let entries = Entries::AskedFor(entries);
             *ASKED_EARLY.lock() = Some(AskedEarly {
                 page,
                 point,
@@ -264,6 +315,13 @@ pub struct CursorWas(Option<Told>);
 /// Where the cursor of a page, or of a window of Qt, is now.
 pub fn cursor_of(window: isize) -> CursorWas {
     CursorWas(ask(window, |page| page.focus(None)).flatten())
+}
+
+/// Where the thing in a page is that has the cursor. `None` when only the page as a whole has it.
+pub(crate) fn place_of_the_cursor(page: isize) -> Option<Rect> {
+    let told = cursor_of(page).0?;
+    let part = told.around.first()?;
+    (part.kind != Kind::Page).then_some(part.at)
 }
 
 /// What has the cursor in a page, when that can be a field for a date or a time.
@@ -453,6 +511,14 @@ fn ask<T: Send + 'static>(
     page: isize,
     question: impl FnOnce(&Page) -> Option<T> + Send + 'static,
 ) -> Option<Option<T>> {
+    ask_for(page, ANSWERS_WITHIN, question)
+}
+
+fn ask_for<T: Send + 'static>(
+    page: isize,
+    within: Duration,
+    question: impl FnOnce(&Page) -> Option<T> + Send + 'static,
+) -> Option<Option<T>> {
     let (tell, told) = mpsc::channel();
     let asks = std::thread::Builder::new().name("deskuse-page".into());
     asks.spawn(move || {
@@ -460,7 +526,7 @@ fn ask<T: Send + 'static>(
         let _ = tell.send(answer);
     })
     .ok()?;
-    told.recv_timeout(ANSWERS_WITHIN).ok()
+    told.recv_timeout(within).ok()
 }
 
 fn with_com<T>(ask: impl FnOnce() -> Option<T>) -> Option<T> {
@@ -723,7 +789,8 @@ impl Page {
         })
     }
 
-    fn find(&self, meant: &Meant, places: &[(i32, i32)]) -> InPage {
+    /// What is told of the `entries` around the control is kept there for the next question.
+    fn find(&self, meant: &Meant, places: &[(i32, i32)], entries: &mut Option<Entries>) -> InPage {
         const TWO_LINES: i32 = 28;
         let mut places = places.to_vec();
         if meant.is_link && meant.at.height() >= TWO_LINES {
@@ -740,11 +807,15 @@ impl Page {
             is_fresh && early.page == self.hwnd && places.first() == Some(&early.point)
         });
         let began = Instant::now();
-        let mut entries = match (&mut early, self.guesses) {
-            (Some(early), _) => Ok(std::mem::replace(&mut early.entries, mpsc::channel().1)),
-            (None, true) => Ok(entries_around(get_root_window_hwnd(self.hwnd), meant.at)),
-            (None, false) => Err(Vec::new()),
-        };
+        let none = || Entries::Known(Vec::new());
+        let entries = entries.get_or_insert_with(|| match (&mut early, self.guesses) {
+            (Some(early), _) => std::mem::replace(&mut early.entries, none()),
+            (None, true) => {
+                let window = get_root_window_hwnd(self.hwnd);
+                Entries::AskedFor(entries_around(window, meant.at))
+            }
+            (None, false) => none(),
+        });
         let mut is_silent = false;
         // What has been found over the control. Where it is, no other place has to be tried.
         let mut covers: Vec<Rect> = Vec::new();
@@ -758,19 +829,9 @@ impl Page {
             let (there, stays) = self.look(place, meant.at, early.take());
             let reaches = there.as_ref().map(|told| told.reaches(meant, place));
             if let (Some(told), Some(Reaches::It)) = (&there, reaches) {
-                if stays {
-                    let told = match entries {
-                        Ok(entries) => {
-                            let left = ENTRIES_WITHIN.saturating_sub(began.elapsed());
-                            entries.recv_timeout(left).unwrap_or_default()
-                        }
-                        Err(told) => told,
-                    };
-                    let is_under = self.is_under_one_of(&told, place, meant);
-                    entries = Err(told);
-                    if is_under {
-                        continue;
-                    }
+                let left = ENTRIES_WITHIN.saturating_sub(began.elapsed());
+                if stays && self.is_under_one_of(entries.wait(left), place, meant) {
+                    continue;
                 }
                 return InPage::There {
                     at: place,
@@ -1117,6 +1178,21 @@ mod tests {
 
     fn middle(meant: &Meant) -> (i32, i32) {
         meant.at.center()
+    }
+
+    #[test]
+    fn entries_that_come_late_are_there_for_the_next_place() {
+        const AT_ONCE: Duration = Duration::ZERO;
+        let (tell, told) = mpsc::channel();
+        let mut entries = Entries::AskedFor(told);
+        assert!(entries.wait(AT_ONCE).is_empty());
+        tell.send(vec![PAGE]).unwrap();
+        assert_eq!(entries.wait(AT_ONCE), [PAGE]);
+        assert_eq!(entries.wait(AT_ONCE), [PAGE]);
+        // Nobody answers.
+        let mut entries = Entries::AskedFor(mpsc::channel().1);
+        assert!(entries.wait(AT_ONCE).is_empty());
+        assert!(matches!(entries, Entries::Known(_)));
     }
 
     #[test]

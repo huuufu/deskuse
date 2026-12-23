@@ -2,29 +2,33 @@
 //! to give it the focus.
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use windows::core::{BSTR, VARIANT};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{
-    IUIAutomation, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
-    IUIAutomationLegacyIAccessiblePattern, IUIAutomationRangeValuePattern,
-    IUIAutomationSelectionPattern, IUIAutomationTextPattern, IUIAutomationTextRange,
-    IUIAutomationValuePattern, TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start,
-    TreeScope_Children, TreeScope_Descendants, UIA_AriaPropertiesPropertyId,
-    UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId, UIA_ClassNamePropertyId,
-    UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
-    UIA_EditControlTypeId, UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId,
-    UIA_HeaderItemControlTypeId, UIA_IsDataValidForFormPropertyId, UIA_IsDialogPropertyId,
-    UIA_IsKeyboardFocusablePropertyId, UIA_IsRangeValuePatternAvailablePropertyId,
-    UIA_IsTextPatternAvailablePropertyId, UIA_IsTogglePatternAvailablePropertyId,
-    UIA_IsValuePatternAvailablePropertyId, UIA_LegacyIAccessiblePatternId,
-    UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId, UIA_NamePropertyId,
-    UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId, UIA_RangeValueValuePropertyId,
+    IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement,
+    IUIAutomationExpandCollapsePattern, IUIAutomationLegacyIAccessiblePattern,
+    IUIAutomationRangeValuePattern, IUIAutomationSelectionPattern, IUIAutomationTextPattern,
+    IUIAutomationTextRange, IUIAutomationValuePattern, TextPatternRangeEndpoint_End,
+    TextPatternRangeEndpoint_Start, TreeScope_Children, TreeScope_Descendants,
+    UIA_AriaPropertiesPropertyId, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId,
+    UIA_ButtonControlTypeId, UIA_ClassNamePropertyId, UIA_ComboBoxControlTypeId,
+    UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
+    UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId, UIA_HasKeyboardFocusPropertyId,
+    UIA_HeaderItemControlTypeId, UIA_HelpTextPropertyId, UIA_IsDataValidForFormPropertyId,
+    UIA_IsDialogPropertyId, UIA_IsEnabledPropertyId, UIA_IsKeyboardFocusablePropertyId,
+    UIA_IsRangeValuePatternAvailablePropertyId, UIA_IsTextPatternAvailablePropertyId,
+    UIA_IsTogglePatternAvailablePropertyId, UIA_IsValuePatternAvailablePropertyId,
+    UIA_LegacyIAccessiblePatternId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
+    UIA_NamePropertyId, UIA_RadioButtonControlTypeId, UIA_RangeValueMaximumPropertyId,
+    UIA_RangeValueMinimumPropertyId, UIA_RangeValuePatternId, UIA_RangeValueValuePropertyId,
     UIA_SelectionPatternId, UIA_SliderControlTypeId, UIA_SpinnerControlTypeId,
-    UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ValuePatternId, UIA_WindowControlTypeId,
-    UIA_WindowIsModalPropertyId, UIA_CONTROLTYPE_ID, UIA_PROPERTY_ID,
+    UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ValuePatternId, UIA_ValueValuePropertyId,
+    UIA_WindowControlTypeId, UIA_WindowIsModalPropertyId, UIA_CONTROLTYPE_ID,
+    UIA_E_ELEMENTNOTAVAILABLE, UIA_PROPERTY_ID,
 };
 use winuse_common::{ElementNode, Rect};
 
@@ -214,45 +218,443 @@ pub enum PlaceOfPart {
 /// known, and one with ten thousand things in it needs its time.
 const PARTS_WITHIN: Duration = Duration::from_secs(5);
 
+/// A field that was found in a page. Its parts are asked for many times while it is filled in, and
+/// to look for it takes long in a large page.
+#[derive(Clone)]
+struct FoundField {
+    at: ControlAt,
+    field: IUIAutomationElement,
+    /// What it said when it was asked last, and where it was.
+    parts: Vec<NumberPart>,
+    place: Rect,
+    called: Called,
+}
+
+/// What a page calls a field, its id there, and its kind. The one that the page draws in place of
+/// it is called the same.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Called {
+    name: String,
+    id: String,
+    kind: i32,
+}
+
 thread_local! {
-    /// The field whose parts were asked for last, and whether it has any. They are asked for many
-    /// times while it is filled in, and to look for it takes long in a large page.
-    static LAST_FIELD: RefCell<Option<(ControlAt, IUIAutomationElement, bool)>> =
-        const { RefCell::new(None) };
+    /// The one that was asked about last.
+    static LAST_FIELD: RefCell<Option<FoundField>> = const { RefCell::new(None) };
+    /// The one that was filled in last, wherever it is now.
+    static FILLED_IN: RefCell<Option<FoundField>> = const { RefCell::new(None) };
+}
+
+/// Whether a question has got no answer in time. What was asked is still there then, and says it
+/// when the program goes on.
+fn is_late(why: &windows::core::Error) -> bool {
+    why.code().0 as u32 == UIA_E_TIMEOUT
+}
+
+impl FoundField {
+    /// The field at the place of a control. `Some(None)` when there is none, and `None` when the
+    /// page does not say.
+    unsafe fn at_its_place(
+        uia: &IUIAutomation,
+        questions: &Questions,
+        control: ControlAt,
+    ) -> Option<Option<Self>> {
+        let last = LAST_FIELD.with_borrow(|last| last.clone());
+        let last = last.filter(|last| last.at == control && is_still_at(&last.field, control.rect));
+        let again = last.and_then(|last| {
+            let now = Self::of(uia, control, last.field).ok()?;
+            (now.parts.len() == last.parts.len()).then_some(now)
+        });
+        if again.is_some() {
+            return Some(again);
+        }
+        let Some(field) = find_in_page_of(uia, questions, control)? else {
+            return Some(None);
+        };
+        let found = Self::of(uia, control, field).ok()?;
+        LAST_FIELD.set(Some(found.clone()));
+        Some(Some(found))
+    }
+
+    /// The same one, asked again. An answer that comes late is waited for, but no longer than
+    /// `within`. `Some(None)` when it is not there any more or has lost some of its parts: then it
+    /// is on its way out of the page.
+    unsafe fn asked_again(
+        &self,
+        uia: &IUIAutomation,
+        questions: &Questions,
+        within: Duration,
+    ) -> Option<Option<Self>> {
+        let asked = Instant::now();
+        let now = loop {
+            let left = within.saturating_sub(asked.elapsed());
+            questions.limit(left.max(PROBE_LIMIT));
+            match Self::of(uia, self.at, self.field.clone()) {
+                Err(why) if is_late(&why) && asked.elapsed() < within => {}
+                Err(why) if is_late(&why) => break None,
+                now => break Some(now.ok()),
+            }
+        };
+        questions.limit(PROBE_LIMIT);
+        let is_whole = |now: &Self| now.parts.len() == self.parts.len();
+        now.map(|now| now.filter(is_whole))
+    }
+
+    /// What has become of it since then, and whether that is another part of the page. `Some(None)`
+    /// when it is gone, and `None` when the page does not say.
+    unsafe fn now(
+        &self,
+        uia: &IUIAutomation,
+        questions: &Questions,
+        typed: &[Typed],
+        within: Duration,
+    ) -> Option<Option<(Self, bool)>> {
+        let is_it = |now: &Self| {
+            self.called == now.called && is_followed_by(&self.parts, &now.parts, typed)
+        };
+        let Some(now) = self.asked_again(uia, questions, within)? else {
+            let anew = self.drawn_anew(uia, questions, is_it)?;
+            return Some(anew.map(|anew| (anew, true)));
+        };
+        let has_its_name = self.called == now.called;
+        if has_its_name && is_left_alone(&self.parts, &now.parts, typed) {
+            return Some(Some((now, false)));
+        }
+        // Some pages keep the fields of a list, and give them the names and dates of other rows
+        // when it is sorted. What is typed next would go into one of those.
+        let others = self.all_called_so(uia, questions)?;
+        if has_its_name {
+            // Or the page has put the date right, which is no other row.
+            let is_another = others.len() > 1 || self.is_said_elsewhere(uia, questions, typed)?;
+            return Some((!is_another).then_some((now, false)));
+        }
+        Some(match <[_; 1]>::try_from(others) {
+            Ok([it]) => {
+                let there = Self::of(uia, self.at, it).ok().filter(is_it);
+                there.map(|there| (there, true))
+            }
+            // Its name can tell its date, too.
+            Err(others) if others.is_empty() && now.called.id == self.called.id => {
+                let is_it = is_followed_by(&self.parts, &now.parts, typed);
+                is_it.then_some((now, false))
+            }
+            Err(_) => None,
+        })
+    }
+
+    /// The one that the page has drawn in place of this one: at the same place, or anywhere when
+    /// nothing else is called the same. `Some(None)` when there is none, and `None` when the page
+    /// does not say. At its old place there can be the next row of a list, and that can be called
+    /// the same. But it says another date.
+    unsafe fn drawn_anew(
+        &self,
+        uia: &IUIAutomation,
+        questions: &Questions,
+        is_it: impl Fn(&Self) -> bool,
+    ) -> Option<Option<Self>> {
+        // Everything is asked once more, because a page that is loaded again names it only later.
+        let of = |field| Self::of(uia, self.at, field).ok();
+        let there = find_in_page_of(uia, questions, self.at)?;
+        let there = there.and_then(of).filter(&is_it);
+        if there.is_some() {
+            return Some(there);
+        }
+        let all = <[_; 1]>::try_from(self.all_called_so(uia, questions)?);
+        Some(all.ok().and_then(|[it]| of(it)).filter(is_it))
+    }
+
+    /// All controls of the page that are called as it was, or none when it had neither a name nor
+    /// an id. `None` when the page does not say.
+    unsafe fn all_called_so(
+        &self,
+        uia: &IUIAutomation,
+        questions: &Questions,
+    ) -> Option<Vec<IUIAutomationElement>> {
+        let Called { name, id, kind } = &self.called;
+        if name.is_empty() && id.is_empty() {
+            return Some(Vec::new());
+        }
+        let window = self.at.hwnd;
+        // The usual question goes round and round then, and finds each of them many times.
+        let found = if circle::has_open_picker(uia, questions, window) {
+            behind_a_picker(uia, questions, window)?
+        } else {
+            let is = |property, value: VARIANT| uia.CreatePropertyCondition(property, &value);
+            let is_called_so = match id.is_empty() {
+                true => is(UIA_NamePropertyId, VARIANT::from(name.as_str())),
+                false => is(UIA_AutomationIdPropertyId, VARIANT::from(id.as_str())),
+            };
+            let kind = is(UIA_ControlTypePropertyId, VARIANT::from(*kind));
+            let is_it = uia.CreateAndCondition(&is_called_so.ok()?, &kind.ok()?);
+            let details = details_of_parts(uia).ok()?;
+            questions.limit(ANSWERS_SLOWLY_WITHIN);
+            let found = parts::find_all(uia, window, &is_it.ok()?, &details);
+            questions.limit(PROBE_LIMIT);
+            found.ok()?
+        };
+        let mut known = HashSet::new();
+        let found = found.into_iter().filter(|el| {
+            let called = called(el);
+            called == self.called && circle::id_of(uia, el).is_none_or(|id| known.insert(id))
+        });
+        Some(found.collect())
+    }
+
+    /// Whether another field of the page says now what was typed into this one.
+    unsafe fn is_said_elsewhere(
+        &self,
+        uia: &IUIAutomation,
+        questions: &Questions,
+        typed: &[Typed],
+    ) -> Option<bool> {
+        if circle::has_open_picker(uia, questions, self.at.hwnd) {
+            return Some(false);
+        }
+        let is_part = VARIANT::from(UIA_SpinnerControlTypeId.0);
+        let is_part = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &is_part);
+        let details = details_of_parts(uia).ok()?;
+        let all = parts::find_all(uia, self.at.hwnd, &is_part.ok()?, &details).ok()?;
+        let says = |part| said_in(part).ok().flatten();
+        let all: Vec<Option<u32>> = all.iter().map(says).collect();
+        let before: Vec<Option<u32>> = self.parts.iter().map(entered).collect();
+        let mut fields = all.windows(before.len().max(1));
+        Some(fields.any(|field| has_number_of(field, typed) && follows(&before, field, typed)))
+    }
+
+    /// `at` is where it was found. An error when it is not there any more, and when it does not
+    /// answer in time ([`is_late`]). All of it is asked at once: a field is looked at after each
+    /// key.
+    unsafe fn of(
+        uia: &IUIAutomation,
+        at: ControlAt,
+        field: IUIAutomationElement,
+    ) -> windows::core::Result<Self> {
+        let is = |kind: UIA_CONTROLTYPE_ID| {
+            let kind = VARIANT::from(kind.0);
+            uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &kind)
+        };
+        let which = uia.CreateOrCondition(
+            &is(UIA_SpinnerControlTypeId)?,
+            &is(UIA_ButtonControlTypeId)?,
+        )?;
+        let details = details_of_parts(uia)?;
+        let found = field.FindAllBuildCache(TreeScope_Children, &which, &details)?;
+        let all = (0..found.Length()?).map(|n| found.GetElement(n));
+        let all = all.collect::<windows::core::Result<Vec<_>>>()?;
+        let is_part = |el: &IUIAutomationElement| {
+            let kind = el.CachedControlType();
+            kind == Ok(UIA_SpinnerControlTypeId)
+        };
+        let (parts, buttons): (Vec<_>, Vec<_>) = all.into_iter().partition(is_part);
+        let mut found = Self {
+            at,
+            field,
+            parts: Vec::new(),
+            place: at.rect,
+            called: Called::default(),
+        };
+        if parts.is_empty() {
+            return Ok(found);
+        }
+        let itself = found.field.BuildUpdatedCache(&details)?;
+        found.called = called(&itself);
+        found.place = place_of(&itself)?;
+        if !found.place.is_valid() {
+            // The page is about to be loaded again.
+            return Err(windows::core::HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32).into());
+        }
+        let button = buttons.first().and_then(|button| place_of(button).ok());
+        for part in parts {
+            found.parts.push(part_of(&part, found.place, button)?);
+        }
+        Ok(found)
+    }
+}
+
+/// What is told of a field and of its parts.
+unsafe fn details_of_parts(
+    uia: &IUIAutomation,
+) -> windows::core::Result<IUIAutomationCacheRequest> {
+    let details = uia.CreateCacheRequest()?;
+    for property in [
+        UIA_ControlTypePropertyId,
+        UIA_NamePropertyId,
+        UIA_AutomationIdPropertyId,
+        UIA_BoundingRectanglePropertyId,
+        UIA_RangeValueValuePropertyId,
+        UIA_RangeValueMinimumPropertyId,
+        UIA_RangeValueMaximumPropertyId,
+        UIA_ValueValuePropertyId,
+        UIA_HelpTextPropertyId,
+        UIA_IsEnabledPropertyId,
+        UIA_HasKeyboardFocusPropertyId,
+    ] {
+        details.AddProperty(property)?;
+    }
+    Ok(details)
+}
+
+unsafe fn called(field: &IUIAutomationElement) -> Called {
+    let said = |text: windows::core::Result<BSTR>| text.unwrap_or_default().to_string();
+    Called {
+        name: said(field.CachedName()),
+        id: said(field.CachedAutomationId()),
+        kind: field.CachedControlType().map_or(0, |kind| kind.0),
+    }
+}
+
+unsafe fn place_of(el: &IUIAutomationElement) -> windows::core::Result<Rect> {
+    let at = el.CachedBoundingRectangle()?;
+    Ok(Rect::new(at.left, at.top, at.right, at.bottom))
+}
+
+/// The number that a part says, `None` when nothing was entered.
+unsafe fn said_in(part: &IUIAutomationElement) -> windows::core::Result<Option<u32>> {
+    let text = part.GetCachedPropertyValue(UIA_ValueValuePropertyId)?;
+    let text = BSTR::try_from(&text)?.to_string();
+    // A zero that was entered fills the part: 00.
+    if text == "0" {
+        return Ok(None);
+    }
+    // One outside of the limits is told as the nearest one inside, but it says the right one.
+    let told = part.GetCachedPropertyValue(UIA_RangeValueValuePropertyId)?;
+    Ok(Some(text.parse().unwrap_or(f64::try_from(&told)? as u32)))
+}
+
+/// One part of a field that is shown at `field` and has a `button`.
+unsafe fn part_of(
+    part: &IUIAutomationElement,
+    field: Rect,
+    button: Option<Rect>,
+) -> windows::core::Result<NumberPart> {
+    let limit = |property| {
+        let limit = part.GetCachedPropertyValue(property)?;
+        windows::core::Result::Ok(f64::try_from(&limit)? as u32)
+    };
+    let text = part.GetCachedPropertyValue(UIA_ValueValuePropertyId)?;
+    let text = BSTR::try_from(&text)?.to_string();
+    let (rect, now) = (place_of(part)?, said_in(part)?);
+    let most = limit(UIA_RangeValueMaximumPropertyId)?;
+    // Without a name it has as many dashes as the longest one has letters.
+    let dashes = part.CachedHelpText()?.to_string();
+    let has_name = most < 100 && dashes.len() > 2 && !dashes.contains(|it| it != '-');
+    Ok(NumberPart {
+        is_empty: now.is_none(),
+        is_word: has_name || text.contains(char::is_alphabetic),
+        rect,
+        place: place_in(field, rect, button),
+        now: now.unwrap_or(0),
+        least: limit(UIA_RangeValueMinimumPropertyId)?,
+        most,
+        is_enabled: part.CachedIsEnabled()?.as_bool(),
+        has_focus: part.CachedHasKeyboardFocus()?.as_bool(),
+    })
+}
+
+/// A key that was sent to a field: the part that got it, and what that says then.
+pub type Typed = (usize, Option<u32>);
+
+fn entered(part: &NumberPart) -> Option<u32> {
+    (!part.is_empty).then_some(part.now)
+}
+
+/// Whether a field that said `before` can say `now`, after these keys. A part that was typed into
+/// says what one of them has made of it, and no longer what it said before all of them.
+fn is_followed_by(before: &[NumberPart], now: &[NumberPart], typed: &[Typed]) -> bool {
+    let [before, now] = [before, now].map(|parts| parts.iter().map(entered).collect::<Vec<_>>());
+    follows(&before, &now, typed)
+}
+
+fn follows(before: &[Option<u32>], now: &[Option<u32>], typed: &[Typed]) -> bool {
+    let mut both = before.iter().zip(now).enumerate();
+    before.len() == now.len()
+        && both.all(|(n, (before, now))| {
+            let typed = typed.iter().filter(|(part, _)| *part == n);
+            let typed: Vec<Option<u32>> = typed.map(|(_, says)| *says).collect();
+            let known = typed.iter().rposition(|says| says == before);
+            match typed.is_empty() {
+                true => now == before,
+                false => typed[known.unwrap_or(0)..].contains(now),
+            }
+        })
+}
+
+/// Whether a field says a number that was typed. An empty one says nothing of that.
+fn has_number_of(field: &[Option<u32>], typed: &[Typed]) -> bool {
+    let mut typed = typed.iter().filter(|(_, says)| says.is_some());
+    typed.any(|(part, says)| field.get(*part) == Some(says))
+}
+
+/// Whether nothing but the keys has changed a field. Unlike a field that was drawn anew, this one
+/// may still say what it said before them.
+fn is_left_alone(before: &[NumberPart], now: &[NumberPart], typed: &[Typed]) -> bool {
+    let mut both = before.iter().zip(now).enumerate();
+    both.all(|(n, (before, now))| {
+        entered(now) == entered(before) || typed.contains(&(n, entered(now)))
+    })
 }
 
 /// The parts that a field of a page consists of, as they are shown. Only those for dates and
 /// times have any. `None` when the page does not tell it now.
 pub fn uia_parts_of(control: ControlAt) -> Option<Vec<NumberPart>> {
-    parts_of(control, false)
-}
-
-/// The same for the field that was asked about last, wherever it is now: a hint that comes or goes
-/// moves it, and some get wider when they say something.
-pub fn uia_parts_now(control: ControlAt) -> Option<Vec<NumberPart>> {
-    parts_of(control, true)
-}
-
-fn parts_of(control: ControlAt, may_have_moved: bool) -> Option<Vec<NumberPart>> {
     let answer = ask_for(PARTS_WITHIN, move |uia, questions| unsafe {
         // SAFETY: as above.
-        let last = LAST_FIELD.with_borrow(|last| last.clone());
-        let last = last.filter(|(at, field, _)| {
-            *at == control && (may_have_moved || is_still_at(field, control.rect))
-        });
-        let parts = last.and_then(|(_, field, has_any)| {
-            // A field that has lost its parts is on its way out of the page.
-            parts_in(uia, &field).filter(|parts| parts.is_empty() != has_any)
-        });
-        if parts.is_some() {
-            return parts;
-        }
-        let Some(field) = find_in_page_of(uia, questions, control)? else {
-            return Some(Vec::new());
+        let found = FoundField::at_its_place(uia, questions, control)?;
+        Some(found.map(|field| field.parts).unwrap_or_default())
+    });
+    answer.flatten()
+}
+
+/// The same for a field that is filled in now. It is followed from then on, see [`uia_parts_now`].
+pub fn uia_parts_to_fill_in(control: ControlAt) -> Option<Vec<NumberPart>> {
+    let answer = ask_for(PARTS_WITHIN, move |uia, questions| unsafe {
+        // SAFETY: as above.
+        let found = FoundField::at_its_place(uia, questions, control)?;
+        FILLED_IN.set(found.clone());
+        Some(found.map(|field| field.parts).unwrap_or_default())
+    });
+    answer.flatten()
+}
+
+/// What has become of a field while it is filled in.
+#[derive(Debug, Clone, Default)]
+pub struct FieldNow {
+    /// None when it is gone.
+    pub parts: Vec<NumberPart>,
+    pub place: Rect,
+    /// It is another part of the page than before.
+    pub is_anew: bool,
+}
+
+/// The field that was filled in last, wherever it is now: a hint that comes or goes moves it, and
+/// so does a list that is sorted by date. Many pages draw such a list anew after each change, or
+/// put the rows into other fields: it is known by its name, and by the keys that were `typed` into
+/// it. Any other field is asked about at its place. `None` when the page does not answer `within`
+/// this time: it can stand still, for example while it opens its first calendar.
+pub fn uia_parts_now(control: ControlAt, typed: Vec<Typed>, within: Duration) -> Option<FieldNow> {
+    let answer = ask_for(PARTS_WITHIN, move |uia, questions| unsafe {
+        // SAFETY: as above.
+        let filled_in = FILLED_IN.with_borrow(|field| field.clone());
+        let now = match filled_in.filter(|field| field.at == control) {
+            Some(field) => {
+                let now = field.now(uia, questions, &typed, within)?;
+                if let Some((now, _)) = &now {
+                    FILLED_IN.set(Some(now.clone()));
+                }
+                now
+            }
+            None => {
+                let found = FoundField::at_its_place(uia, questions, control)?;
+                found.map(|field| (field, false))
+            }
         };
-        let parts = parts_in(uia, &field)?;
-        LAST_FIELD.set(Some((control, field, !parts.is_empty())));
-        Some(parts)
+        let now = now.map(|(field, is_anew)| FieldNow {
+            parts: field.parts,
+            place: field.place,
+            is_anew,
+        });
+        Some(now.unwrap_or_default())
     });
     answer.flatten()
 }
@@ -286,12 +688,7 @@ unsafe fn find_in_page_of(
             Err(_) => Some(None),
         };
     }
-    let began = Instant::now();
-    let is_too_late = || began.elapsed() >= PARTS_WITHIN;
-    let window = HWND(control.hwnd as *mut std::ffi::c_void);
-    let root = uia.ElementFromHandle(window).ok()?;
-    let told = circle::go_downwards(uia, &root, &questions.with_controls, &is_too_late);
-    let mut told = told.controls.into_iter();
+    let mut told = behind_a_picker(uia, questions, control.hwnd)?.into_iter();
     // Where it cannot be found nobody knows what it is: a picker can lie over it.
     let found = told.find(|el| {
         let kind = el.CachedControlType().map_or(0, |kind| kind.0);
@@ -300,50 +697,18 @@ unsafe fn find_in_page_of(
     found.map(Some)
 }
 
-/// `None` when they cannot be read.
-unsafe fn parts_in(uia: &IUIAutomation, field: &IUIAutomationElement) -> Option<Vec<NumberPart>> {
-    let place_of = |el: &IUIAutomationElement| {
-        let at = el.CurrentBoundingRectangle().ok()?;
-        Some(Rect::new(at.left, at.top, at.right, at.bottom))
-    };
-    let all_in = |kind: UIA_CONTROLTYPE_ID| {
-        let kind = VARIANT::from(kind.0);
-        let kind = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &kind);
-        let found = field.FindAll(TreeScope_Children, &kind.ok()?).ok()?;
-        let all = (0..found.Length().ok()?).map(|n| found.GetElement(n).ok());
-        all.collect::<Option<Vec<_>>>()
-    };
-    let parts = all_in(UIA_SpinnerControlTypeId)?;
-    if parts.is_empty() {
-        return Some(Vec::new());
-    }
-    let shown = place_of(field)?;
-    let button = all_in(UIA_ButtonControlTypeId)?.first().and_then(place_of);
-    let parts = parts.into_iter().map(|part| {
-        let limits = pattern::<IUIAutomationRangeValuePattern>(&part, UIA_RangeValuePatternId)?;
-        let rect = place_of(&part)?;
-        // A zero that was entered fills the part: 00.
-        let text = pattern::<IUIAutomationValuePattern>(&part, UIA_ValuePatternId)?;
-        let text = text.CurrentValue().ok()?.to_string();
-        // One outside of the limits is told as the nearest one inside, but it says the right one.
-        let told = limits.CurrentValue().ok()? as u32;
-        let most = limits.CurrentMaximum().ok()? as u32;
-        // Without a name it has as many dashes as the longest one has letters.
-        let dashes = part.CurrentHelpText().ok()?.to_string();
-        let has_name = most < 100 && dashes.len() > 2 && !dashes.contains(|it| it != '-');
-        Some(NumberPart {
-            is_empty: text == "0",
-            is_word: has_name || text.contains(char::is_alphabetic),
-            rect,
-            place: place_in(shown, rect, button),
-            now: text.parse().unwrap_or(told),
-            least: limits.CurrentMinimum().ok()? as u32,
-            most,
-            is_enabled: part.CurrentIsEnabled().ok()?.as_bool(),
-            has_focus: part.CurrentHasKeyboardFocus().ok()?.as_bool(),
-        })
-    });
-    parts.collect()
+/// What there is in a page while a picker is open in front of it.
+unsafe fn behind_a_picker(
+    uia: &IUIAutomation,
+    questions: &Questions,
+    hwnd: isize,
+) -> Option<Vec<IUIAutomationElement>> {
+    let began = Instant::now();
+    let is_too_late = || began.elapsed() >= PARTS_WITHIN;
+    let window = HWND(hwnd as *mut std::ffi::c_void);
+    let root = uia.ElementFromHandle(window).ok()?;
+    let told = circle::go_downwards(uia, &root, &questions.with_controls, &is_too_late);
+    Some(told.controls)
 }
 
 /// Where a part can be clicked in a field that has a `button`. In a narrow one that lies over the
@@ -535,10 +900,21 @@ pub struct PageDialog {
     pub is_of_the_browser: bool,
 }
 
-/// The dialog of the page in a window that is open now.
+/// The dialog of the page in a window that is open now. The last one is on top.
 pub fn uia_dialog_of(hwnd: isize) -> Option<PageDialog> {
-    let answer = ask(move |uia, _| unsafe {
+    uia_dialogs_of(hwnd).pop()
+}
+
+/// All of them. A page calls also something a dialog that is open all the time and leaves the rest
+/// of it alone: a banner that asks about cookies, a chat.
+pub fn uia_dialogs_of(hwnd: isize) -> Vec<PageDialog> {
+    let answer = ask(move |uia, questions| unsafe {
         // SAFETY: as above.
+        // A dialog closes the picker of a date, and with an open one the question would go round
+        // and round.
+        if circle::has_open_picker(uia, questions, hwnd) {
+            return None;
+        }
         let is = |property| uia.CreatePropertyCondition(property, &VARIANT::from(true));
         // The browser shows what a page asks with `alert` in a view of its own.
         let own = VARIANT::from(VIEW_OF_THE_BROWSER);
@@ -549,15 +925,15 @@ pub fn uia_dialog_of(hwnd: isize) -> Option<PageDialog> {
         places.AddProperty(UIA_BoundingRectanglePropertyId).ok()?;
         places.AddProperty(UIA_ClassNamePropertyId).ok()?;
         let dialogs = parts::find_all(uia, hwnd, &which.ok()?, &places).ok()?;
-        // The last one is on top.
-        let dialog = dialogs.last()?;
-        let at = dialog.CachedBoundingRectangle().ok()?;
-        Some(PageDialog {
-            at: Rect::new(at.left, at.top, at.right, at.bottom),
-            is_of_the_browser: dialog.CachedClassName().ok()? == *VIEW_OF_THE_BROWSER,
-        })
+        let dialogs = dialogs.iter().filter_map(|dialog| {
+            Some(PageDialog {
+                at: place_of(dialog).ok()?,
+                is_of_the_browser: dialog.CachedClassName().ok()? == *VIEW_OF_THE_BROWSER,
+            })
+        });
+        Some(dialogs.collect())
     });
-    answer.flatten()
+    answer.flatten().unwrap_or_default()
 }
 
 /// Look for the entries of lists and menus, the tabs and the boxes of a page that share a place
@@ -824,6 +1200,49 @@ mod tests {
         assert_eq!(narrow(110), Free((105, 20)));
         assert_eq!(narrow(102), CutOff);
         assert_eq!(narrow(90), CutOff);
+    }
+
+    #[test]
+    fn a_field_that_was_drawn_anew_says_what_it_said() {
+        let date = |numbers: [u32; 3]| {
+            let part = |now| NumberPart {
+                rect: Rect::new(0, 0, 10, 10),
+                place: PlaceOfPart::CutOff,
+                now,
+                least: 1,
+                most: 9_999,
+                is_empty: now == 0,
+                is_word: false,
+                is_enabled: true,
+                has_focus: false,
+            };
+            numbers.map(part)
+        };
+        let follows =
+            |before, now, typed: &[Typed]| is_followed_by(&date(before), &date(now), typed);
+        let before = [12, 1, 2026];
+        assert!(follows(before, before, &[]));
+        // The day got two digits, and then the month was emptied.
+        let day = [(1, Some(2)), (1, Some(28))];
+        assert!(follows(before, [12, 2, 2026], &day) && follows(before, [12, 28, 2026], &day));
+        assert!(follows([12, 2, 2026], [12, 28, 2026], &day));
+        let both = [day[0], day[1], (0, None)];
+        assert!(follows([12, 28, 2026], [0, 28, 2026], &both));
+        // The next row of the list is at its place now, and can have the same date.
+        assert!(!follows(before, [12, 10, 2026], &day) && !follows(before, before, &day));
+        assert!(!follows([12, 28, 2026], [12, 2, 2026], &day));
+        assert!(!follows(before, [11, 28, 2026], &day) && !follows(before, [12, 2, 2026], &[]));
+        assert!(!is_followed_by(&date(before), &[], &day));
+        // The same field may not have heard of the keys yet.
+        let is_left_alone = |now| is_left_alone(&date(before), &date(now), &day);
+        assert!(is_left_alone(before) && is_left_alone([12, 2, 2026]));
+        assert!(is_left_alone([12, 28, 2026]));
+        // Its page has put another date in it, or another row of the list.
+        assert!(!is_left_alone([12, 3, 2026]) && !is_left_alone([11, 28, 2026]));
+        // Where the date has gone it can be read, but not in a field that is empty.
+        let emptied = [day[0], (1, None)];
+        assert!(has_number_of(&[Some(12), Some(2), Some(2026)], &emptied));
+        assert!(!has_number_of(&[None; 3], &emptied) && !has_number_of(&[Some(12)], &emptied));
     }
 
     #[test]

@@ -582,11 +582,9 @@ impl Typing {
             surface,
             window,
         };
-        field.fill_in(&self.text, &by_message)?;
-        if self.press_enter {
-            by_message.press(&["enter"])?;
-        }
-        self.done("bg_wm_char")
+        let note = field.fill_in(&self.text, self.press_enter, &by_message)?;
+        let done = self.done("bg_wm_char")?;
+        Ok(ActionOutcome { note, ..done })
     }
 
     /// The page tells where the field is, and whether it has the cursor then.

@@ -241,6 +241,7 @@ The action `find` does not end with this code. It answers with `"found": 0`, and
 - another window covers the target point (`is occluded by window …`), or all places where the control could be hit;
 - something else in the same window lies over the control: a banner, a dialog or an open list in a page, when scrolling does not free the control (`Something else in the page lies over this control, …`, or `… over a part of this field, …` for a date), or another control of the program (`Another control of the window lies over this one, …`);
 - the control has moved, and looking for it in its window did not lead to exactly one control of the same kind, name and automation ID;
+- a page answered while a date or a time was typed: it opened a dialog, moved the cursor on to another field, or drew the field anew (`The page has opened a dialog …`, `The page has moved the cursor on …`, `This field has changed while the date or time was typed, …`). A part of the date can be in the field, so look at it first;
 - several controls have this name, and what stood beside the one with the number is beside none of them now (`Several controls have the name of element #<n>, …`);
 - no window is at the target point;
 - the element's name changed (`SoM element #<n> no longer matches the control at its position; call observe again.`; the message quotes neither name), or it became a password field (`SoM element #<n> is now a password input; refusing stale action.`);

@@ -118,7 +118,10 @@ unsafe fn is_scrolled_away(control: &IUIAutomationElement) -> bool {
 }
 
 /// The number of a control, which no other one has at the same time.
-unsafe fn id_of(uia: &IUIAutomation, control: &IUIAutomationElement) -> Option<Vec<i32>> {
+pub(super) unsafe fn id_of(
+    uia: &IUIAutomation,
+    control: &IUIAutomationElement,
+) -> Option<Vec<i32>> {
     let told = control.GetRuntimeId().ok()?;
     let mut numbers: *mut i32 = std::ptr::null_mut();
     let count = uia.IntSafeArrayToNativeArray(told, &mut numbers);
