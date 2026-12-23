@@ -193,7 +193,8 @@ impl Wanted {
                     // What can be used goes before a plain text next to it, what is enabled
                     // before what is not.
                     only_text: !el.is_interactive,
-                    in_the_frame: page.is_some_and(|page| !page.contains(x, y)),
+                    in_the_frame: page.is_some_and(|page| !page.contains(x, y))
+                        && el.source != OUT_OF_SIGHT,
                     disabled: !el.is_enabled,
                     far,
                     written_otherwise: likeness == 0 && el.label() != self.text,
@@ -699,6 +700,7 @@ impl ToolRegistry {
             fits.sure = true;
             return Ok(fits);
         }
+        let options = self.options_out_of_sight(window, wanted).await;
         let mut is_busy = false;
         // What is asked for by its neighbour needs all of them.
         if wanted.near.is_none() {
@@ -707,7 +709,8 @@ impl ToolRegistry {
                 true => Only::Around(wanted.text.clone()),
                 false => Only::Named(wanted.text.clone()),
             };
-            let some = self.controls_now(window, Some(named)).await;
+            let mut some = self.controls_now(window, Some(named)).await;
+            some.all.extend(options.iter().cloned());
             let fits = wanted.fits(&self.shown_names(some.all));
             let says_it = |el: &ElementNode| likeness_of_text(&plain(&wanted.text), &el.label());
             let is_it = fits.all.first().and_then(says_it) == Some(0);
@@ -721,7 +724,7 @@ impl ToolRegistry {
             true => Controls::default(),
             false => self.controls_now(window, None).await,
         };
-        let all = self.shown_names(found.all);
+        let all = self.shown_names([found.all, options].concat());
         let mut fits = wanted.fits(&all);
         fits.sure = found.complete;
         if !fits.none() {
@@ -749,6 +752,19 @@ impl ToolRegistry {
         fits.sure = sure;
         fits.missing = reason;
         Ok(fits)
+    }
+
+    /// The options of a drop-down list of a page that is open, as far as the browser tells them as
+    /// out of sight. A person can see them, and in the background they are chosen without a place.
+    async fn options_out_of_sight(&self, window: &WindowInfo, wanted: &Wanted) -> Vec<ElementNode> {
+        let hwnd = window.hwnd;
+        let is_open = || floating_popups(hwnd).iter().any(|(list, _)| is_page(*list));
+        if !wanted.behind || !is_page(hwnd) || !is_open() {
+            return Vec::new();
+        }
+        tokio::task::spawn_blocking(move || uia_options_out_of_sight(hwnd))
+            .await
+            .unwrap_or_default()
     }
 
     /// The same, but a program that does not answer is waited for a little.
@@ -1530,6 +1546,26 @@ mod tests {
         let tab = placed("Sign in", "TabItem", Rect::new(10, 5, 200, 30));
         let fits = click.fits_with(&[tab, all[2].clone()], Some(page));
         assert_eq!((fits.equals, kinds(fits)[0].as_str()), (1, "Button"));
+    }
+
+    /// The browser tells the places of the options in an open list as if it had not been scrolled.
+    #[test]
+    fn an_option_that_is_told_as_out_of_sight_counts_like_the_others() {
+        let page = Rect::new(0, 80, 800, 600);
+        let option = |name: &str, top: i32| {
+            let option = placed(name, "ListItem", Rect::new(10, top, 200, top + 20));
+            let source = if top < 600 { "uia" } else { OUT_OF_SIGHT };
+            ElementNode {
+                source: source.into(),
+                ..option
+            }
+        };
+        let all = [option("Dark green", 100), option("Light green", 4000)];
+        let click = wanted(json!({"find": "green"}));
+        assert_eq!(click.fits_with(&all, Some(page)).equals, 2, "either");
+        let all = [option("Dark green", 100), option("Green", 4000)];
+        let fits = click.fits_with(&all, Some(page));
+        assert_eq!((fits.equals, fits.all[0].name.as_str()), (1, "Green"));
     }
 
     /// "zz" for "Ask" went into the field "Mask".

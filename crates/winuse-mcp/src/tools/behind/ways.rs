@@ -85,7 +85,7 @@ impl By {
 }
 
 /// Said when nothing can be sent to a control where it is.
-fn cannot_be_hit(what: &str) -> WinUseError {
+pub(in super::super) fn cannot_be_hit(what: &str) -> WinUseError {
     WinUseError::StaleElement(format!(
         "Another control of the window lies over this one, or it is scrolled out of sight, so nothing was {what}. observe shows what is there; scroll with 'find' brings it into view."
     ))
@@ -113,7 +113,7 @@ impl Target {
         places.retain(|&place| can_be_hit(self.surface, el, place));
         let first = *places.first()?;
         let window = child_at(self.surface, first);
-        if !is_qt(window) {
+        if !is_qt(window) || self.is_in_open_list(el) {
             return Some(first);
         }
         // Qt draws all of its controls into one window, and tells which one is at a place.
@@ -122,6 +122,15 @@ impl Target {
             InPage::NotTold | InPage::NoAnswer => Some(first),
             InPage::SomethingElse => None,
         }
+    }
+
+    /// Whether it is an entry of a list of Qt that floats above its window. Nothing lies over that,
+    /// and Qt 5 names what the window under it has at the same place.
+    fn is_in_open_list(&self, el: &ElementNode) -> bool {
+        self.surface != self.hwnd
+            && el.control_type == "ListItem"
+            && get_window_info(self.surface)
+                .is_some_and(|it| it.class_name.contains("QWindowPopup"))
     }
 
     /// Where the page has the control, and the control as it is then: it may have to be scrolled
@@ -309,18 +318,19 @@ fn click_in_page(
         point,
         ..
     } = *target;
+    // Its place is not where it is told to be.
+    let option = target.named().filter(|el| can_be_an_option(hwnd, el));
+    if let Some(el) = option {
+        runtime.ensure_may_go_on()?;
+        if uia_choose_option(ControlAt::behind(el))? {
+            let what = format!("Chose '{}' in the background", el.name);
+            return Ok(ActionOutcome::new("uia_select", what));
+        }
+    }
     // Nothing lies over what floats above the page, a calendar for example.
     let Some(el) = target.named().filter(|_| surface == hwnd) else {
         return send_click(runtime, target, point, clicks);
     };
-    let over = surface_at(hwnd, point);
-    if over != surface && is_page(over) && uia_is_in_open_list(ControlAt::behind(el)) {
-        let list = Target {
-            surface: over,
-            ..target.clone()
-        };
-        return send_click(runtime, &list, point, clicks);
-    }
     match target.in_page(el).0 {
         InPage::There { at, .. } => return send_click(runtime, target, at, clicks),
         InPage::NoAnswer => return Err(does_not_answer()),
@@ -334,6 +344,13 @@ fn click_in_page(
         false => None,
     };
     asked.ok_or_else(covered_in_the_page)
+}
+
+/// Whether a control may be an option of a drop-down list that the browser itself has opened. Such
+/// a list is a window of its own, and its options are told by the page.
+fn can_be_an_option(hwnd: isize, el: &ElementNode) -> bool {
+    let mut above = floating_popups(hwnd).into_iter();
+    el.control_type == "ListItem" && el.told_by == hwnd && above.any(|(window, _)| is_page(window))
 }
 
 /// Text for a control, or for where the cursor is.

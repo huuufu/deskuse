@@ -588,6 +588,10 @@ impl ToolRegistry {
             {
                 return Ok(());
             }
+            if !may_be_the_same(target_el, live) && som_obs.is_none() {
+                // It was found just now, so it has not gone away.
+                return Err(behind::ways::cannot_be_hit("done"));
+            }
             if !may_be_the_same(target_el, live) {
                 // No names here: the live control's name is text from the screen that the
                 // model has not been shown through an observation.
@@ -1443,14 +1447,19 @@ impl ToolRegistry {
     /// which window. The names of controls are text from the screen.
     pub(super) fn outcome(&self, out: &ActionOutcome, aimed: &Aimed) -> Value {
         let mut payload = json!({ "ok": true, "method": out.method, "detail": out.detail });
-        let hit = aimed.under.as_ref().or(aimed.live.as_ref());
-        if let Some(hit) = hit.or(aimed.known.as_ref()) {
+        let (known, live) = (aimed.known.as_ref(), aimed.live.as_ref());
+        // What is asked for at a point does not tell the words in it. A row of WPF has only the
+        // name of a class without them.
+        let is_it =
+            |known: &&ElementNode| live.is_none_or(|live| is_same_control(Some(known), Some(live)));
+        let hit = aimed.under.as_ref().or(known.filter(is_it)).or(live);
+        if let Some(hit) = hit {
             let mut target = json!({ "type": hit.control_type });
             let name = hit.label();
             if !name.is_empty() && !hit.is_password {
                 target["name"] = json!(truncate(&self.policy.redact_text(&name), 80));
             }
-            if !hit.is_enabled {
+            if !live.unwrap_or(hit).is_enabled {
                 target["enabled"] = json!(false);
             }
             payload["hit"] = target;

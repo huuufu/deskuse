@@ -8,14 +8,14 @@ use std::time::{Duration, Instant};
 use windows::core::VARIANT;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{
-    ExpandCollapseState_Expanded, IUIAutomation, IUIAutomationElement,
-    IUIAutomationExpandCollapsePattern, IUIAutomationLegacyIAccessiblePattern,
-    IUIAutomationRangeValuePattern, IUIAutomationTextPattern, IUIAutomationTextRange,
-    IUIAutomationValuePattern, TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start,
-    TreeScope_Children, TreeScope_Descendants, UIA_BoundingRectanglePropertyId,
-    UIA_ButtonControlTypeId, UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId,
-    UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_ExpandCollapsePatternId,
-    UIA_GroupControlTypeId, UIA_HeaderItemControlTypeId, UIA_IsKeyboardFocusablePropertyId,
+    IUIAutomation, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
+    IUIAutomationLegacyIAccessiblePattern, IUIAutomationRangeValuePattern,
+    IUIAutomationTextPattern, IUIAutomationTextRange, IUIAutomationValuePattern,
+    TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, TreeScope_Children,
+    TreeScope_Descendants, UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId,
+    UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
+    UIA_EditControlTypeId, UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId,
+    UIA_HeaderItemControlTypeId, UIA_IsKeyboardFocusablePropertyId,
     UIA_IsTextPatternAvailablePropertyId, UIA_IsTogglePatternAvailablePropertyId,
     UIA_IsValuePatternAvailablePropertyId, UIA_LegacyIAccessiblePatternId,
     UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId,
@@ -398,24 +398,6 @@ pub fn uia_cell_around(control: ControlAt) -> Option<ElementNode> {
 
 /// The class of a cell in a table of WPF. It has the focus until its field is opened.
 pub const CELL_OF_WPF: &str = "DataGridCell";
-
-/// Whether a control is an entry of a list that a field has opened. Such a list is a window of
-/// its own, also where the entry is told by the window that the field is in.
-pub fn uia_is_in_open_list(control: ControlAt) -> bool {
-    let answer = ask(move |uia, _| unsafe {
-        // SAFETY: as above.
-        let entry = find_control(uia, control).ok()?;
-        let around = uia
-            .ControlViewWalker()
-            .ok()?
-            .GetParentElement(&entry)
-            .ok()?;
-        let list =
-            pattern::<IUIAutomationExpandCollapsePattern>(&around, UIA_ExpandCollapsePatternId);
-        Some(list?.CurrentExpandCollapseState() == Ok(ExpandCollapseState_Expanded))
-    });
-    answer.flatten().unwrap_or(false)
-}
 
 /// Whether letters go into something of a page that is told as a group or as a drop-down list,
 /// and has the cursor: an editor whose page gives it no role, a field for a time, a list that is
