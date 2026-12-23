@@ -219,7 +219,11 @@ impl IsolationDriver for HostDriver {
                         Err(UiaActionError::Stale(msg)) => {
                             return Err(WinUseError::StaleElement(msg));
                         }
-                        Err(UiaActionError::FallbackAllowed(_) | UiaActionError::HasText) => {}
+                        Err(
+                            UiaActionError::FallbackAllowed(_)
+                            | UiaActionError::NoAnswer(_)
+                            | UiaActionError::HasText,
+                        ) => {}
                     }
                 }
             }

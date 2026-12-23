@@ -231,7 +231,11 @@ impl<'a> Field<'a> {
                 "This slider takes no value, so nothing was done. Click it and use the arrow keys (hotkey)."
                     .into(),
             )),
-            Err(UiaActionError::FallbackAllowed(_) | UiaActionError::HasText) => Ok(false),
+            Err(
+                UiaActionError::FallbackAllowed(_)
+                | UiaActionError::NoAnswer(_)
+                | UiaActionError::HasText,
+            ) => Ok(false),
         }
     }
 

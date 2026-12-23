@@ -38,6 +38,8 @@ pub enum UiaActionError {
     /// Safe to fall back to physical SendInput (pattern unsupported, element lookup failed without
     /// side effects, or timeout occurred strictly BEFORE invoking the COM pattern method).
     FallbackAllowed(String),
+    /// The same, because the program has not answered in time. It may well be able to do it.
+    NoAnswer(String),
     /// The COM pattern call (`Invoke`/`Toggle`/`Select`/`SetValue`) ALREADY STARTED and may have
     /// opened a modal dialog or committed a side effect. Caller MUST NOT fall back to physical
     /// SendInput to prevent double-triggering.
@@ -47,6 +49,18 @@ pub enum UiaActionError {
     /// The text was to be added, and there is text in the field already. Setting the value
     /// would replace it; the text has to be typed.
     HasText,
+}
+
+impl UiaActionError {
+    fn why(self) -> String {
+        match self {
+            Self::FallbackAllowed(why)
+            | Self::NoAnswer(why)
+            | Self::InFlightOrCommitted(why)
+            | Self::Stale(why) => why,
+            Self::HasText => "there is text in the field already".into(),
+        }
+    }
 }
 
 /// Returns true ONLY for COM HRESULTs guaranteed to fail BEFORE a UIA pattern invocation could
@@ -611,7 +625,7 @@ fn ask_to_act(
             Ok(method)
         }
         Some(res) => res,
-        None if try_cancel_before_start(&exec_state) => Err(UiaActionError::FallbackAllowed(
+        None if try_cancel_before_start(&exec_state) => Err(UiaActionError::NoAnswer(
             "UIA invoke timed out before COM pattern started".to_string(),
         )),
         None => Err(still_busy()),
@@ -643,7 +657,7 @@ pub fn uia_set_value(
         Some(res) => res,
         None => {
             if try_cancel_before_start(&exec_state) {
-                Err(UiaActionError::FallbackAllowed(
+                Err(UiaActionError::NoAnswer(
                     "UIA set_value timed out before COM pattern started".to_string(),
                 ))
             } else {
@@ -1349,7 +1363,7 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
 unsafe fn find_control(
     uia: &IUIAutomation,
     control: ControlAt,
-) -> Result<IUIAutomationElement, String> {
+) -> Result<IUIAutomationElement, UiaActionError> {
     if let Some(point) = control.at {
         // What a page tells of a point can lie under the control.
         let is_in_a_page = control.kind != 0 && page_at(control.hwnd, point).is_some();
@@ -1364,9 +1378,16 @@ unsafe fn find_control(
             return Ok(el);
         }
     }
-    find_in_window(uia, control)
-        .map_err(|e| format!("UI Automation failed (0x{:08X})", e.code().0))?
-        .ok_or_else(|| "UIA element could not be re-located".into())
+    let found = find_in_window(uia, control).map_err(|e| {
+        let code = e.code().0 as u32;
+        let why = format!("UI Automation failed (0x{code:08X})");
+        match code {
+            UIA_E_TIMEOUT => UiaActionError::NoAnswer(why),
+            _ => UiaActionError::FallbackAllowed(why),
+        }
+    })?;
+    let gone = || UiaActionError::FallbackAllowed("UIA element could not be re-located".into());
+    found.ok_or_else(gone)
 }
 
 /// What an open list shows at a point where it floats above its window. Chromium asks the page
@@ -1570,7 +1591,7 @@ unsafe fn invoke_impl(
             "UIA invoke cancelled before lookup".into(),
         ));
     }
-    let el = find_control(uia, control).map_err(UiaActionError::FallbackAllowed)?;
+    let el = find_control(uia, control)?;
     if exec_state.load(Ordering::Acquire) == UIA_STATE_CANCELLED {
         return Err(UiaActionError::FallbackAllowed(
             "UIA invoke cancelled after lookup".into(),
@@ -1861,7 +1882,7 @@ unsafe fn set_value_impl(
             "UIA set_value cancelled before lookup".into(),
         ));
     }
-    let el = find_control(uia, control).map_err(UiaActionError::FallbackAllowed)?;
+    let el = find_control(uia, control)?;
     if exec_state.load(Ordering::Acquire) == UIA_STATE_CANCELLED {
         return Err(UiaActionError::FallbackAllowed(
             "UIA set_value cancelled after lookup".into(),
@@ -1963,7 +1984,10 @@ unsafe fn scroll_impl(
     // In front the mouse wheel finds the view around a control by itself. Behind other windows
     // it has to be looked for.
     let (el, rect) = match control.at {
-        Some(_) => (find_control(uia, control)?, control.rect),
+        Some(_) => (
+            find_control(uia, control).map_err(|e| e.why())?,
+            control.rect,
+        ),
         None => view_around(uia, control, across)
             .map_err(failed)?
             .ok_or("nothing there scrolls in this direction")?,
@@ -2102,7 +2126,10 @@ unsafe fn read_text_impl(uia: &IUIAutomation, source: TextOf, max_chars: usize) 
     let el = match source {
         TextOf::Point(x, y) => control_at(uia, (x, y)),
         TextOf::Selection(_) => uia.GetFocusedElement(),
-        TextOf::Control(control) => return text_in(uia, &find_control(uia, control)?, max_chars),
+        TextOf::Control(control) => {
+            let control = find_control(uia, control).map_err(|e| e.why())?;
+            return text_in(uia, &control, max_chars);
+        }
     }
     .map_err(failed)?;
     if is_secret(&el) {

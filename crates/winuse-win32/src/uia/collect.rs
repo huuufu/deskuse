@@ -294,11 +294,14 @@ impl Questions {
     /// The next answers may take this long. A program that hangs would hold the thread for
     /// 20 seconds otherwise.
     pub fn limit(&self, time: Duration) {
+        /// What decides about an action waits longer for a program that is slow to begin.
+        const PATIENT: Duration = Duration::from_secs(2);
         if let Some(limits) = &self.limits {
             let ms = time.as_millis() as u32;
+            let begins = if time >= PATIENT { 1_500 } else { 500 };
             // SAFETY: sets two numbers of an object of this thread.
             unsafe {
-                let _ = limits.SetConnectionTimeout(ms.min(500));
+                let _ = limits.SetConnectionTimeout(ms.min(begins));
                 let _ = limits.SetTransactionTimeout(ms);
             }
         }

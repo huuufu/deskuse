@@ -95,6 +95,13 @@ impl Target {
     }
 }
 
+fn does_not_answer() -> WinUseError {
+    WinUseError::Timeout(
+        "The program does not answer in time, so nothing was done. Wait a moment and try again."
+            .into(),
+    )
+}
+
 /// Whether a box to tick is a whole group with the box in its title.
 fn is_high(target: &Target) -> bool {
     let rect = target.control.as_ref().map(|el| el.rect);
@@ -163,7 +170,7 @@ fn click_in_wpf(
     if clicks > 1 && kind != "TreeItem" {
         return Err(needs_the_front("A double click there"));
     }
-    let has_focus = kind != "MenuItem" && uia_give_focus(at);
+    let has_focus = kind != "MenuItem" && uia_give_focus(at).ok_or_else(does_not_answer)?;
     if has_focus && matches!(kind, "Edit" | "Document") {
         // The mouse would do nothing else there.
         let what = format!("Put the cursor into '{}' in the background", el.label());
@@ -236,6 +243,7 @@ fn ask(
         }
         Err(UiaActionError::InFlightOrCommitted(why)) => Err(WinUseError::Timeout(why)),
         Err(UiaActionError::Stale(why)) => Err(WinUseError::StaleElement(why)),
+        Err(UiaActionError::NoAnswer(_)) => Err(does_not_answer()),
         Err(UiaActionError::FallbackAllowed(_) | UiaActionError::HasText) => Ok(None),
     }
 }
@@ -371,7 +379,10 @@ impl Typing {
     /// WPF takes keys once the field has the focus.
     fn for_wpf(&self, runtime: &RuntimeState, target: &Target) -> WinUseResult<ActionOutcome> {
         self.ensure_can_change(target)?;
-        let has_focus = target.asked().is_some_and(|(_, at)| uia_give_focus(at));
+        let has_focus = match target.asked() {
+            Some((_, at)) => uia_give_focus(at).ok_or_else(does_not_answer)?,
+            None => false,
+        };
         match keyboard_focus_in(self.hwnd).filter(|_| has_focus) {
             Some(window) => self.with_keys(runtime, window, None),
             None => self.as_a_whole(runtime, target),
@@ -557,6 +568,7 @@ impl Typing {
                 return Err(WinUseError::Timeout(why));
             }
             Err(UiaActionError::Stale(why)) => return Err(WinUseError::StaleElement(why)),
+            Err(UiaActionError::NoAnswer(_)) => return Err(does_not_answer()),
             Err(UiaActionError::FallbackAllowed(_) | UiaActionError::HasText) => {}
         }
         // An editor with a window of its own, for example in an office program.

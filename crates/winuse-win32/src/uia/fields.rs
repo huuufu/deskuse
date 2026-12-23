@@ -18,7 +18,10 @@ use windows::Win32::UI::Accessibility::{
 use winuse_common::{ElementNode, Rect};
 
 use super::collect::{describe, describe_live, is_interactive_control_type, Questions};
-use super::{find_control, is_secret, pattern, worker, ControlAt, UiaCommand, PROBE_LIMIT};
+use super::{
+    find_control, find_in_window, is_secret, pattern, worker, ControlAt, UiaCommand, PROBE_LIMIT,
+    UIA_E_TIMEOUT,
+};
 
 /// What a control does with text that is typed into it.
 #[derive(Debug, Clone, PartialEq)]
@@ -158,35 +161,56 @@ pub fn uia_is_in_open_list(control: ControlAt) -> bool {
 }
 
 /// Give a control the focus of its window, which stays where it is. UI Automation has a way of
-/// its own for this, and that brings the window to the front every time. True when the control
-/// has the focus then.
-pub fn uia_give_focus(control: ControlAt) -> bool {
+/// its own for this, and that brings the window to the front every time. Returns whether the
+/// control has the focus then, and `None` when its program does not answer in time.
+pub fn uia_give_focus(control: ControlAt) -> Option<bool> {
     const TAKE_FOCUS: i32 = 1;
     const COMES_WITHIN: Duration = Duration::from_millis(120);
     /// The first time a program can have more to do with it than to pass the focus on.
     const TIMES: usize = 2;
-    let answer = ask(move |uia, _| unsafe {
+    let give = move |uia: &IUIAutomation| unsafe {
         // SAFETY: as above.
-        let el = find_control(uia, control).ok()?;
+        let Some(el) = find_in_window(uia, control)? else {
+            return windows::core::Result::Ok(false);
+        };
         let older = UIA_LegacyIAccessiblePatternId;
-        let older = pattern::<IUIAutomationLegacyIAccessiblePattern>(&el, older)?;
+        let Some(older) = pattern::<IUIAutomationLegacyIAccessiblePattern>(&el, older) else {
+            return Ok(false);
+        };
         for _ in 0..TIMES {
-            older.Select(TAKE_FOCUS).ok()?;
+            older.Select(TAKE_FOCUS)?;
             let asked = Instant::now();
             while asked.elapsed() < COMES_WITHIN {
-                if el.CurrentHasKeyboardFocus().ok()?.as_bool() {
-                    return Some(true);
+                if el.CurrentHasKeyboardFocus()?.as_bool() {
+                    return Ok(true);
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
-        Some(false)
+        Ok(false)
+    };
+    let answer = ask_for(ANSWERS_SLOWLY_WITHIN, move |uia, questions| {
+        questions.limit(ANSWERS_SLOWLY_WITHIN);
+        match give(uia) {
+            Err(e) if e.code().0 as u32 == UIA_E_TIMEOUT => None,
+            answer => Some(answer.unwrap_or(false)),
+        }
     });
-    answer.flatten().unwrap_or(false)
+    answer.flatten()
 }
+
+/// How long a question may take that decides about an action. Large windows need their time.
+const ANSWERS_SLOWLY_WITHIN: Duration = Duration::from_secs(2);
 
 /// Ask a question on the thread of UI Automation. `None` when there is no answer in time.
 fn ask<T: Send + 'static>(
+    question: impl FnOnce(&IUIAutomation, &Questions) -> T + Send + 'static,
+) -> Option<T> {
+    ask_for(PROBE_LIMIT + Duration::from_millis(100), question)
+}
+
+fn ask_for<T: Send + 'static>(
+    limit: Duration,
     question: impl FnOnce(&IUIAutomation, &Questions) -> T + Send + 'static,
 ) -> Option<T> {
     let (tell, told) = mpsc::channel();
@@ -194,8 +218,7 @@ fn ask<T: Send + 'static>(
         let _ = tell.send(question(uia, questions));
     });
     worker().tx.send(UiaCommand::Ask(question)).ok()?;
-    told.recv_timeout(PROBE_LIMIT + Duration::from_millis(100))
-        .ok()
+    told.recv_timeout(limit).ok()
 }
 
 unsafe fn for_text(
