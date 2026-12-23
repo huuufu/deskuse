@@ -634,7 +634,7 @@ Returns the text of a window (a page, a document, the output of a terminal), of 
 | `next_offset` | Where the next part begins; only when there is more. |
 | `note` | Says so when nothing is selected, or when the page of a browser tells no text. |
 
-DeskUse tries these ways in order. The first one that gives a text is used. For a whole window, `window_text` counts only with at least 40 characters. With fewer from `controls`, the pixels are read too, and are used when they say much more:
+DeskUse tries these ways in order. The first one that gives a text is used. For a whole window, `window_text` counts only with at least 40 characters. With fewer from `controls`, or from fewer than `capture.ocr_min_uia_elements` controls, the pixels are read too, and are used when they say much more:
 
 | `method` | Where the text comes from |
 | --- | --- |

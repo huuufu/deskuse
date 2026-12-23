@@ -189,16 +189,28 @@ pub fn should_run_ocr(include_ocr: Option<bool>, cfg: &CaptureConfig, told: usiz
     }
 }
 
-/// Whether a control belongs to the frame of a window: its title bar and its menus. Windows tells
-/// those of every program, also of one that says nothing about what is in the window.
+/// Whether a control belongs to the frame of a window: its title bar, its menus and its scroll
+/// bars. Windows tells those of every program, also of one that says nothing about what is in
+/// the window.
 pub fn is_of_the_frame(control: &ElementNode) -> bool {
-    control.control_type == "MenuItem" || is_in_the_title_bar(control)
+    control.control_type == "MenuItem"
+        || is_in_the_title_bar(control)
+        || is_of_a_scroll_bar(control)
 }
 
 /// The buttons that Windows draws into a title bar.
 pub fn is_in_the_title_bar(control: &ElementNode) -> bool {
     const IDS: [&str; 3] = ["Minimize-Restore", "Maximize-Restore", "Close"];
     control.control_type == "Button" && IDS.contains(&control.automation_id.as_str())
+}
+
+/// The parts of a scroll bar of Windows. They have names, "Line up" and "Page down", and no
+/// class, which a button of the program has.
+pub fn is_of_a_scroll_bar(control: &ElementNode) -> bool {
+    const IDS: [&str; 4] = ["UpButton", "DownButton", "UpPageButton", "DownPageButton"];
+    control.control_type == "Button"
+        && control.class_name.is_empty()
+        && IDS.contains(&control.automation_id.as_str())
 }
 
 /// Programs whose windows told UI Automation next to nothing the last time, so that text

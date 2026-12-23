@@ -460,7 +460,7 @@ pub(super) unsafe fn collect(
         }
     }
     UiaCollectResponse {
-        told: found.told(),
+        told: found.told,
         elements: choose(found.elements, req.max_elements),
         password_rects: found.password_rects,
         complete,
@@ -491,22 +491,12 @@ struct Found {
     /// So many of the elements were told by the windows before this one.
     before: usize,
     /// So many times something is said about what is in the windows, also by controls that are
-    /// left out later.
-    said: usize,
-    /// The same for the frames of the windows.
-    said_by_frames: usize,
+    /// left out later. Their frames do not count: Windows tells those of every program, also of
+    /// one that is silent about the rest.
+    told: usize,
 }
 
 impl Found {
-    /// How much the windows have told: nothing when only their frames say something. Windows
-    /// tells those of every program, also of one that is silent about the rest.
-    fn told(&self) -> usize {
-        match self.said {
-            0 => 0,
-            said => said + self.said_by_frames,
-        }
-    }
-
     fn add_all(&mut self, nodes: impl IntoIterator<Item = ElementNode>, capture: Rect) {
         for node in nodes {
             self.add(node, capture);
@@ -576,10 +566,8 @@ impl Found {
             let is_entry = node.control_type == "MenuItem";
             // The row of a list tells its other columns as well. A control with neither a name
             // nor a value is just a place.
-            let says = usize::from(said) + usize::from(node.value.is_some());
-            match is_of_the_frame(&node) {
-                true => self.said_by_frames += says,
-                false => self.said += says,
+            if !is_of_the_frame(&node) {
+                self.told += usize::from(said) + usize::from(node.value.is_some());
             }
             let menu = self.silent.iter().find(|(_, menu)| {
                 is_entry && menu.contains(x, y) && r.width() * 4 >= menu.width() * 3
@@ -1502,25 +1490,33 @@ mod tests {
             control("Button", "Minimize", "Minimize-Restore", None),
             control("Button", "Close", "Close", None),
             control("MenuItem", "File", "", None),
+            control("Button", "Line up", "UpButton", None),
+            control("Button", "Page down", "DownPageButton", None),
         ];
         let nameless = vec![control("Button", " ", "send", None); 20];
         let told = |nodes: &[ElementNode]| {
             let mut found = Found::default();
             found.add_all(nodes.to_vec(), Rect::new(0, 0, 800, 600));
-            found.told()
+            found.told
         };
         assert_eq!(told(&[]), 0);
         assert_eq!(told(&frame), 0);
         assert_eq!(told(&nameless), 0);
         let all = |more: &[ElementNode]| [&frame[..], &nameless, more].concat();
         assert_eq!(told(&all(&[])), 0);
-        // One that says what it does is enough for the frame to count as well.
+        // One button of the program says nothing about the rest, and the frame does not either.
         let save = control("Button", "Save", "", None);
-        assert_eq!(told(&all(&[save])), 5);
+        assert_eq!(told(&all(std::slice::from_ref(&save))), 1);
         let filled = control("Edit", "", "city", Some("Bonn"));
-        assert_eq!(told(&all(&[filled])), 5);
+        assert_eq!(told(&all(&[save, filled])), 2);
         let empty = control("Edit", "", "city", None);
         assert_eq!(told(&all(&[empty])), 0);
+        // A program can have a button of its own with such an id.
+        let its_own = ElementNode {
+            class_name: "Button".into(),
+            ..control("Button", "Up", "UpButton", None)
+        };
+        assert_eq!(told(&all(&[its_own])), 1);
     }
 
     #[test]

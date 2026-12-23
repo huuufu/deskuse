@@ -123,9 +123,10 @@ fn what_controls_say(controls: &[ElementNode]) -> String {
         });
         is_in_the_title_bar(el) || (el.control_type == "MenuItem" && next_to_it)
     };
+    let says_nothing = |el: &ElementNode| in_title_bar(el) || is_of_a_scroll_bar(el);
     let telling: Vec<ElementNode> = controls
         .iter()
-        .filter(|el| !el.is_password && !says(el).is_empty() && !in_title_bar(el))
+        .filter(|el| !el.is_password && !says(el).is_empty() && !says_nothing(el))
         .map(|el| {
             let mut el = el.clone();
             if matches!(el.control_type.as_str(), "Edit" | "Document") {
@@ -432,13 +433,15 @@ impl ToolRegistry {
         found.note = told.silent_page.then_some(SILENT_PAGE);
         let length = |text: &str| text.trim().chars().count();
         // Nothing else says what is in a page that only draws. Other pixels say the same as the
-        // controls of a small form, only less exactly, and the title of the window as well.
+        // controls of a small form, only less exactly, and the title of the window as well. When
+        // they say much more, the controls are only a part of what is in the window.
         let draws = told.silent_page && !has_stopped_drawing(hwnd);
         let enough = match tells && !draws {
             true => 2 * length(&found.text) + length(&window.title),
             false => 0,
         };
-        if draws || !tells || length(&found.text) < ENOUGH {
+        let few = all.told < self.cfg.capture.ocr_min_uia_elements;
+        if draws || few || length(&found.text) < ENOUGH {
             let read = self.pixels_as_text(window, None).await;
             if length(&read) > enough {
                 found = Reading::new(read, "ocr");
@@ -716,6 +719,24 @@ mod tests {
             "Name\u{A0}\nold\nSearch\nBorn\n/\nAB\n\nend"
         );
         assert_eq!(without_objects("a\rb"), "a\nb");
+    }
+
+    /// "Line up" and "Page down" stood between the words of a window.
+    #[test]
+    fn the_parts_of_a_scroll_bar_are_no_text() {
+        let button = |name: &str, id: &str, top: i32| ElementNode {
+            control_type: "Button".into(),
+            name: name.into(),
+            automation_id: id.into(),
+            rect: Rect::new(580, top, 600, top + 20),
+            ..ElementNode::default()
+        };
+        let controls = [
+            button("Line up", "UpButton", 40),
+            button("Page down", "DownPageButton", 60),
+            button("Print", "", 400),
+        ];
+        assert_eq!(what_controls_say(&controls), "Print");
     }
 
     /// The window of a program in which a person is written down, with an open question.
