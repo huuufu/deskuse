@@ -402,14 +402,15 @@ async function documentIn(tabId, { parsed = false } = {}) {
 // Follow a tab's loading by Chrome's own events. Made before the navigation starts, so that none
 // is missed. `wait`: 'complete' (the page and what it embeds have loaded) or 'interactive' (the
 // page is parsed: it can be read and used, while pictures, frames and late scripts still load).
-// `until` answers the state the page has reached: 'interactive', 'complete', or 'loading' when
-// the time is up.
-async function watchLoad(tabId, wait) {
+// `isNew`: the tab was opened for this page. `until` answers the state the page has reached:
+// 'interactive', 'complete', or 'loading' when the time is up.
+async function watchLoad(tabId, wait, { isNew = false } = {}) {
   const early = wait === 'interactive';
   // What the tab shows now. It stays there until the new page's first bytes arrive, and must not
-  // be taken for the new page. (A page behind a dialog does not answer.)
+  // be taken for the new page. (A page behind a dialog does not answer.) In a new tab there is
+  // none, and whatever is found there by now is the new page.
   const session = sessions.get(tabId);
-  const old = early && !(session && session.dialog) ? await documentIn(tabId) : undefined;
+  const old = early && !isNew && !(session && session.dialog) ? await documentIn(tabId) : undefined;
   let reported = false;
   let parsed = false;
   let asking = false;
@@ -470,12 +471,14 @@ chrome.tabs.query({ active: true }).then((tabs) => {
 });
 
 // Tabs that DeskUse is opening itself (tab_create): no page opened those, and when the person
-// brings one to the front it stays there.
+// brings one to the front it stays there. Chrome reports such a tab before it answers the call
+// that has made it, or after that.
 let creating = 0;
+const madeHere = new Set(); // tab ids
 
 chrome.tabs.onCreated.addListener((tab) => {
   noteOpenedIn(tab.windowId);
-  if (creating) return;
+  if (creating || madeHere.has(tab.id)) return;
   // The new tab's onActivated can arrive before or after this event: take the tab that was
   // in front before the new one either way. Read it now, before any await.
   const entry = frontTabs.get(tab.windowId);
@@ -485,7 +488,10 @@ chrome.tabs.onCreated.addListener((tab) => {
   sendBehind(tab.id, previous, joined);
 });
 
-chrome.tabs.onRemoved.addListener((tabId) => openedTabs.delete(tabId));
+chrome.tabs.onRemoved.addListener((tabId) => {
+  openedTabs.delete(tabId);
+  madeHere.delete(tabId);
+});
 
 const debugLog = [];
 function note(text) {
@@ -2427,10 +2433,11 @@ const HANDLERS = {
       } else {
         tab = await chrome.tabs.create({ windowId, url, active: false });
       }
+      madeHere.add(tab.id);
     } finally {
       creating--;
     }
-    const load = await watchLoad(tab.id, params.wait);
+    const load = await watchLoad(tab.id, params.wait, { isNew: true });
     try {
       await addToGroup(tab);
       const state = params.url ? await load.until(LOAD_TIMEOUT_MS) : 'complete';
@@ -2457,18 +2464,21 @@ const HANDLERS = {
     const load = await watchLoad(tab.id, params.wait);
     try {
       call.ensureLive();
-      try {
-        if (params.url) await chrome.tabs.update(tab.id, { url: params.url });
-        else if (params.history === 'back') await chrome.tabs.goBack(tab.id);
-        else if (params.history === 'forward') await chrome.tabs.goForward(tab.id);
-        else if (params.history === 'reload') await chrome.tabs.reload(tab.id);
-        else throw new BridgeError('BAD_PARAMS', 'Give url, or history: back, forward or reload.');
-      } catch (e) {
-        if (e instanceof BridgeError) throw e;
-        throw new BridgeError('NAVIGATION_FAILED', String((e && e.message) || e));
-      }
-      // The old page may ask "leave page?" first; a new one may open a dialog while it loads.
-      const { value: state, dialog } = await untilDialog(tab.id, load.until(LOAD_TIMEOUT_MS));
+      // The old page may ask "leave page?" first, even before Chrome has answered; a new one may
+      // open a dialog while it loads.
+      const { value: state, dialog } = await untilDialog(tab.id, (async () => {
+        try {
+          if (params.url) await chrome.tabs.update(tab.id, { url: params.url });
+          else if (params.history === 'back') await chrome.tabs.goBack(tab.id);
+          else if (params.history === 'forward') await chrome.tabs.goForward(tab.id);
+          else if (params.history === 'reload') await chrome.tabs.reload(tab.id);
+          else throw new BridgeError('BAD_PARAMS', 'Give url, or history: back, forward or reload.');
+        } catch (e) {
+          if (e instanceof BridgeError) throw e;
+          throw new BridgeError('NAVIGATION_FAILED', String((e && e.message) || e));
+        }
+        return load.until(LOAD_TIMEOUT_MS);
+      })());
       return {
         ...summary(await chrome.tabs.get(tab.id)),
         loaded: state === 'complete',

@@ -132,4 +132,46 @@ describe('navigation', needsBrowser, () => {
     await browser.call('dialog', { tab_id: tab, expect_origin: browser.origin, accept: true });
     await until(async () => (await browser.call('tab_info', { tab_id: tab })).title === 'Second', 'the next page');
   });
+
+  // On a busy PC the page is quicker than Chrome's answer to the extension, now and then.
+  describe('when Chrome answers late', () => {
+    const answersAfter = (method, what) => browser.inWorker(`() => {
+      const real = chrome.tabs.${method};
+      globalThis.restore = () => { chrome.tabs.${method} = real; };
+      chrome.tabs.${method} = async (...args) => {
+        const tab = await real.apply(chrome.tabs, args);
+        const there = ${what};
+        for (let i = 0; i < 200 && !(await there(tab.id)); i++) await sleep(20);
+        return tab;
+      };
+    }`);
+    const restore = () => browser.inWorker(() => globalThis.restore());
+
+    test('a new page that is there by then is not taken for an old one', async () => {
+      await answersAfter('create', "async (id) => (await chrome.tabs.get(id)).title === 'Picture'");
+      try {
+        const started = performance.now();
+        const early = await browser.call('tab_create', { url: `${browser.origin}/picture?4`, wait: 'interactive' });
+        assert.deepEqual([early.title, early.load_state], ['Picture', 'interactive']);
+        assert.ok(performance.now() - started < 5000);
+      } finally {
+        await restore();
+        answerLate();
+      }
+    });
+
+    test('a "leave page?" dialog that is open by then ends the wait', async () => {
+      await to('/leave');
+      await use();
+      await answersAfter('update', 'async (id) => sessions.get(id).dialog');
+      try {
+        const asked = await to('/second');
+        assert.equal(asked.dialog?.type, 'beforeunload');
+        assert.ok(asked.ms < 5000, `${asked.ms} ms`);
+      } finally {
+        await restore();
+      }
+      await browser.call('dialog', { tab_id: tab, expect_origin: browser.origin, accept: true });
+    });
+  });
 });
