@@ -364,7 +364,7 @@ A control that the last picture does not show is listed without a place. In a ba
 - **`type` of a date or a time:** `This field did not follow the keys in time, so not all of it was filled in. …` or `The program does not tell what this field shows, so nothing more was typed. …` The program was too busy. Look at the field before you type it again.
 - **UI Automation:** an action (Invoke or SetValue) started but did not confirm in time. The server then sends no mouse or keyboard input as a fallback, because the first action may already have taken effect (for example a dialog opened).
 - **`menu`:** `The program did not answer when it was asked for its menu. Nothing was chosen.`
-- **A picture in the background:** `the program does not answer, so there is no picture of its window`.
+- **A picture of a window that others cover:** `the program does not answer, so there is no picture of its window`. When only a window inside of it hangs, the message says `a part of the window does not answer`, and the other controls can still be used by name.
 - **Chrome DevTools:** a command took more than 10 seconds.
 - **Shell:** writing to a shell session's stdin timed out because the process does not read it.
 

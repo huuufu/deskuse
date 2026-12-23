@@ -24,6 +24,8 @@ use crate::dpi::{
     get_window_info, init_dpi_awareness, is_window_occluded, list_monitors,
     union_process_visible_rect, virtual_screen_rect,
 };
+#[cfg(windows)]
+use crate::dpi::{is_window_answering, windows_inside, windows_of_silent_threads};
 
 pub struct RawCapture {
     /// Four bytes per pixel (blue, green, red, unused), lines without padding.
@@ -169,12 +171,6 @@ pub fn capture_behind(hwnd: isize, popups: &[(isize, Rect)]) -> WinUseResult<Raw
     init_dpi_awareness();
     let started = Instant::now();
     let window = get_window_info(hwnd).ok_or(WinUseError::WindowNotFound(hwnd))?;
-    // Windows asks the program to draw. One that hangs would keep this thread for ever.
-    if !crate::dpi::is_window_answering(hwnd, std::time::Duration::from_millis(400)) {
-        return Err(WinUseError::Timeout(
-            "the program does not answer, so there is no picture of its window".into(),
-        ));
-    }
     let main = capture_hwnd_print_window(hwnd, window.rect, started)?;
     if popups.is_empty() {
         return Ok(main);
@@ -243,6 +239,19 @@ fn capture_hwnd_print_window(
     let dst_w = dwm_rect.width().max(1) as u32;
     let dst_h = dwm_rect.height().max(1) as u32;
     let hwnd = HWND(hwnd_val as *mut std::ffi::c_void);
+    // Windows asks the program to draw. One that hangs would keep this thread for ever, and so
+    // would a window inside of it that has a thread of its own.
+    if !is_window_answering(hwnd_val, std::time::Duration::from_millis(400)) {
+        return Err(WinUseError::Timeout(
+            "the program does not answer, so there is no picture of its window".into(),
+        ));
+    }
+    if !windows_of_silent_threads(hwnd_val, &windows_inside(hwnd_val)).is_empty() {
+        return Err(WinUseError::Timeout(
+            "a part of the window does not answer, so there is no picture of it. Its other controls can be used by name, with 'find'"
+                .into(),
+        ));
+    }
 
     unsafe {
         // PrintWindow renders from GetWindowRect(0, 0) which on Windows 10/11 includes invisible ~7-8px

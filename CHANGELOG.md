@@ -400,6 +400,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   listed once, and what stands behind the field is listed as well.
 - The first looks at a page with thousands of rows wait for the page. They had
   only the buttons of the browser.
+- Looking at a window that others cover does not wait for ever when its program,
+  or a part of the window, hangs.
 - A command that had ended was looked after until DeskUse itself ended when its
   console took a moment longer: the handle was kept, and an emergency stop
   counted it as one more command that it had stopped.
