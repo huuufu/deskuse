@@ -14,10 +14,10 @@ use winuse_common::{
 use winuse_security::{is_loopback_http_url, PolicyEngine};
 use winuse_win32::{
     clipboard_read_text, clipboard_write_text, control_window, is_valid_child_of_root,
-    launch_app_with_options, list_windows, observe_desktop, observe_fast_visual,
+    launch_app_with_options, list_windows, may_be_an_option, observe_desktop, observe_fast_visual,
     post_background_click, release_held_input, send_hotkey, send_mouse_click, send_mouse_drag,
-    send_mouse_move, send_mouse_scroll, uia_invoke_element, uia_scroll_element, ClickStyle,
-    ControlAt, ObserveParams, UiaActionError,
+    send_mouse_move, send_mouse_scroll, uia_choose_option, uia_invoke_element, uia_scroll_element,
+    ClickStyle, ControlAt, ObserveParams, UiaActionError, OUT_OF_SIGHT,
 };
 
 mod input;
@@ -202,6 +202,22 @@ impl IsolationDriver for HostDriver {
         let give_back = self.policy.restore_cursor_after_fallback();
         blocking(session, move || {
             let may_go_on = || rt.ensure_may_go_on().is_ok();
+            // An option of an open list of a page. The browser tells places for them that are not
+            // right, and the mouse would choose another one.
+            let option = input.element.as_ref();
+            if let Some(el) = option.filter(|el| may_be_an_option(el.hwnd, el)) {
+                if input.is_plain() && uia_choose_option(ControlAt::behind(el))? {
+                    let what = format!("Chose '{}'", el.name);
+                    return Ok(ActionOutcome::new("uia_select", what));
+                }
+                if el.source == OUT_OF_SIGHT {
+                    return Err(WinUseError::NotSupported(
+                        "An option of this list can only be clicked once, with the left button and without other keys."
+                            .into(),
+                    ));
+                }
+            }
+
             // 1. Cursorless UIA Invoke/Toggle/Select for single left-click. Text that was read
             //    from the pixels is no control: at its place there is only the whole window.
             if input.prefer_cursorless && input.is_plain() {

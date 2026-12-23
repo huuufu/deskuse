@@ -455,6 +455,9 @@ impl ToolRegistry {
         expected: Option<isize>,
         label: &str,
     ) -> WinUseResult<Checked> {
+        if el.source == OUT_OF_SIGHT {
+            return self.check_option(el, expected, label);
+        }
         if let Some(checked) = self.check_in_page(obs, el, expected, label).await {
             return checked;
         }
@@ -489,6 +492,34 @@ impl ToolRegistry {
             }
         }
         Err(first_error.unwrap_or_else(|| WinUseError::StaleElement(label.to_string())))
+    }
+
+    /// The same for an option of an open list, see [`OUT_OF_SIGHT`]. It is chosen by itself, and the
+    /// person is shown the middle of the list.
+    fn check_option(
+        &self,
+        el: &ElementNode,
+        expected: Option<isize>,
+        label: &str,
+    ) -> WinUseResult<Checked> {
+        let mut lists = floating_popups(el.hwnd).into_iter();
+        let list = lists.find(|(list, _)| is_page(*list));
+        let (_, list) = list.ok_or_else(|| {
+            WinUseError::StaleElement("The list has closed. Open it again, then choose.".into())
+        })?;
+        let point = list.center();
+        let window = window_from_point(point.0, point.1);
+        self.validate_host_screen_point(point, label)?;
+        self.verify_point_matches_target_window(point, window.as_ref(), expected, label)?;
+        let seen = Seen {
+            window,
+            control: Ok(Some(el.clone())),
+        };
+        Ok(Checked {
+            point,
+            seen,
+            moved: None,
+        })
     }
 
     /// The same for a control of a page: the page itself tells where it can be hit, and scrolls

@@ -700,7 +700,7 @@ impl ToolRegistry {
             fits.sure = true;
             return Ok(fits);
         }
-        let options = self.options_out_of_sight(window, wanted).await;
+        let options = self.options_out_of_sight(window).await;
         let mut is_busy = false;
         // What is asked for by its neighbour needs all of them.
         if wanted.near.is_none() {
@@ -755,11 +755,11 @@ impl ToolRegistry {
     }
 
     /// The options of a drop-down list of a page that is open, as far as the browser tells them as
-    /// out of sight. A person can see them, and in the background they are chosen without a place.
-    async fn options_out_of_sight(&self, window: &WindowInfo, wanted: &Wanted) -> Vec<ElementNode> {
+    /// out of sight. A person can see some of them, and they are chosen without a place.
+    async fn options_out_of_sight(&self, window: &WindowInfo) -> Vec<ElementNode> {
         let hwnd = window.hwnd;
         let is_open = || floating_popups(hwnd).iter().any(|(list, _)| is_page(*list));
-        if !wanted.behind || !is_page(hwnd) || !is_open() {
+        if !is_page(hwnd) || !is_open() {
             return Vec::new();
         }
         tokio::task::spawn_blocking(move || uia_options_out_of_sight(hwnd))
@@ -1221,7 +1221,9 @@ impl ToolRegistry {
                     "type": el.control_type,
                     "name": truncate(&el.label(), 200)
                 });
-                match self.in_picture(el.rect) {
+                // An option of an open list is seen at another place than the one that is told.
+                let place = self.in_picture(el.rect);
+                match place.filter(|_| el.source != OUT_OF_SIGHT) {
                     Some(place) => out["bbox"] = json!(place),
                     None => elsewhere = true,
                 }
@@ -1260,7 +1262,7 @@ impl ToolRegistry {
             payload["note"] = json!(format!("Nothing on the screen fits.{}", missing.advice("")));
         } else if elsewhere {
             payload["note"] = json!(
-                "What has no 'bbox' is not in the last picture. Use it with 'find' and 'nth'."
+                "What has no 'bbox' has no known place in the last picture. Use it with 'find' and 'nth'."
             );
         }
         let summary = format!("found {} for {}", all.len(), wanted.describe());

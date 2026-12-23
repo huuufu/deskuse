@@ -319,7 +319,7 @@ fn click_in_page(
         ..
     } = *target;
     // Its place is not where it is told to be.
-    let option = target.named().filter(|el| can_be_an_option(hwnd, el));
+    let option = target.named().filter(|el| may_be_an_option(hwnd, el));
     if let Some(el) = option {
         runtime.ensure_may_go_on()?;
         if uia_choose_option(ControlAt::behind(el))? {
@@ -344,13 +344,6 @@ fn click_in_page(
         false => None,
     };
     asked.ok_or_else(covered_in_the_page)
-}
-
-/// Whether a control may be an option of a drop-down list that the browser itself has opened. Such
-/// a list is a window of its own, and its options are told by the page.
-fn can_be_an_option(hwnd: isize, el: &ElementNode) -> bool {
-    let mut above = floating_popups(hwnd).into_iter();
-    el.control_type == "ListItem" && el.told_by == hwnd && above.any(|(window, _)| is_page(window))
 }
 
 /// Text for a control, or for where the cursor is.

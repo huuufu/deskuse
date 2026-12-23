@@ -14,6 +14,8 @@ use super::collect::describe;
 use super::open_list::{act, ask, few_details, is_entry, is_kind, LOOK_LIMIT, PAUSE, TELLS_WITHIN};
 use super::parts::find_all;
 use super::{find_control, pattern, ControlAt};
+use crate::dpi::floating_popups;
+use crate::page::is_page;
 
 /// How an option is marked that its browser tells as out of sight, see [`ElementNode::source`].
 pub const OUT_OF_SIGHT: &str = "uia_option";
@@ -50,6 +52,13 @@ pub fn uia_options_out_of_sight(hwnd: isize) -> Vec<ElementNode> {
     };
     let options = options.inspect_err(|why| tracing::debug!("no options are told: {why}"));
     options.unwrap_or_default().into_iter().map(mark).collect()
+}
+
+/// Whether a control of window `hwnd` may be one of these options. The list that the browser itself
+/// has opened is a window of its own, and its options are told by the page.
+pub fn may_be_an_option(hwnd: isize, el: &ElementNode) -> bool {
+    let mut above = floating_popups(hwnd).into_iter();
+    el.control_type == "ListItem" && el.told_by == hwnd && above.any(|(window, _)| is_page(window))
 }
 
 /// What came of looking for the list of an option.
