@@ -134,11 +134,15 @@ jobs:
       - name: go build (release tags)
         run: go build -buildvcs=false -trimpath -tags "$env:GO_BUILD_TAGS" '-ldflags=-s -w' -o "$env:RUNNER_TEMP\deskuse-tsfunnel.exe" .
 
-  # The Chrome extension's request handlers, called in a test browser. The runner image comes
-  # with Chromium; Google Chrome does not take --load-extension any more.
+  # The Chrome extension's request handlers, called in a test browser, on Windows like for the
+  # people who use it. Google Chrome does not take --load-extension any more, so the job gets a
+  # Chrome for Testing: https://googlechromelabs.github.io/chrome-for-testing/
   extension:
     name: Chrome extension
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      CHROME_FOR_TESTING: 159.0.8154.112
     steps:
       - uses: actions/checkout@v7
         with:
@@ -147,16 +151,19 @@ jobs:
         with:
           node-version: 24
       - name: Check the syntax
+        shell: bash
         run: for f in browser-extension/*.js; do node --check "$f"; done
       - name: Check the package for the Chrome Web Store
-        shell: pwsh
         run: ./scripts/build-extension-package.ps1 -Check
-      - name: Test
+      - name: Get the test browser
         run: |
-          DESKUSE_TEST_CHROMIUM="$(command -v chromium || command -v chromium-browser)"
-          export DESKUSE_TEST_CHROMIUM
-          "$DESKUSE_TEST_CHROMIUM" --version
-          node --test "scripts/extension-tests/*.test.mjs"
+          $zip = "$env:RUNNER_TEMP\chrome.zip"
+          curl.exe --fail --silent --show-error --retry 3 --output $zip "https://storage.googleapis.com/chrome-for-testing-public/$env:CHROME_FOR_TESTING/win64/chrome-win64.zip"
+          tar.exe -xf $zip -C $env:RUNNER_TEMP
+          "DESKUSE_TEST_CHROMIUM=$env:RUNNER_TEMP\chrome-win64\chrome.exe" >> $env:GITHUB_ENV
+      - name: Test
+        # One browser at a time: several slow each other down, and some tests look at the time.
+        run: node --test --test-concurrency=1 "scripts/extension-tests/*.test.mjs"
 
   # scripts/build-release.ps1 checks its own helper functions (version lookup,
   # locale scan rules, checksum format, readme list) without building anything.
