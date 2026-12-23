@@ -24,6 +24,7 @@ use windows::Win32::UI::Accessibility::{
 use winuse_common::{ElementNode, Rect};
 
 use super::collect::{describe, describe_live, is_interactive_control_type, Questions};
+use super::open_list::{is_drop_down_list, tells_a_list};
 use super::{
     find_control, find_in_window, is_secret, parts, pattern, worker, ControlAt, UiaCommand,
     PROBE_LIMIT, UIA_E_TIMEOUT,
@@ -50,11 +51,31 @@ pub enum ForText {
     },
 }
 
+/// Ask what a control does with text, when that decides what happens next. `None` when its program
+/// does not answer, or does not tell of the control. One that is large or busy gets its time.
+pub fn uia_ask_for_text(control: ControlAt) -> Option<ForText> {
+    const LONGEST: Duration = Duration::from_secs(2);
+    let (tell, told) = mpsc::channel();
+    let question = Box::new(move |uia: &IUIAutomation, questions: &Questions| {
+        questions.limit(LONGEST);
+        // SAFETY: this runs on the thread that made `uia`.
+        let answer = unsafe {
+            let el = find_control(uia, control).ok();
+            let answer = |el| for_text(uia, questions, control.hwnd, &el);
+            el.map(|el| answer(el).unwrap_or(ForText::Takes))
+        };
+        let _ = tell.send(answer);
+    });
+    worker().tx.send(UiaCommand::Ask(question)).ok()?;
+    told.recv_timeout(LONGEST).ok()?
+}
+
 /// Ask what a control does with text.
 pub fn uia_for_text(control: ControlAt) -> ForText {
     let answer = ask(move |uia, questions| unsafe {
         // SAFETY: this runs on the thread that made `uia`.
-        for_text(uia, questions, control)
+        let el = find_control(uia, control).ok()?;
+        for_text(uia, questions, control.hwnd, &el)
     });
     answer.flatten().unwrap_or(ForText::Takes)
 }
@@ -425,23 +446,27 @@ pub(super) fn ask_for<T: Send + 'static>(
 unsafe fn for_text(
     uia: &IUIAutomation,
     questions: &Questions,
-    control: ControlAt,
+    window: isize,
+    el: &IUIAutomationElement,
 ) -> Option<ForText> {
-    let el = find_control(uia, control).ok()?;
-    if let Some(inside) = field_in(uia, questions, &el) {
-        let node = describe(&inside, Some(control.hwnd))?;
+    let kind = el.CurrentControlType().ok()?;
+    // Before .NET Framework 4.7.1 one of Windows Forms says only that it has a value.
+    if kind == UIA_ComboBoxControlTypeId && is_drop_down_list(window_of(el)) {
+        return Some(ForText::Choose);
+    }
+    if let Some(inside) = field_in(uia, questions, el) {
+        let node = describe(&inside, Some(window))?;
         return Some(ForText::In(Box::new(node)));
     }
-    let kind = el.CurrentControlType().ok()?;
     if kind == UIA_SliderControlTypeId {
-        if let Some(slider) = slider_of_windows(&el) {
+        if let Some(slider) = slider_of_windows(el) {
             return Some(ForText::Number {
                 least: f64::from(slider.least),
                 most: f64::from(slider.most),
                 is_whole: true,
             });
         }
-        let limits = pattern::<IUIAutomationRangeValuePattern>(&el, UIA_RangeValuePatternId)?;
+        let limits = pattern::<IUIAutomationRangeValuePattern>(el, UIA_RangeValuePatternId)?;
         return Some(ForText::Number {
             least: limits.CurrentMinimum().ok()?,
             most: limits.CurrentMaximum().ok()?,
@@ -451,13 +476,18 @@ unsafe fn for_text(
     if kind == UIA_ComboBoxControlTypeId {
         let takes = el.GetCurrentPropertyValue(UIA_IsTextPatternAvailablePropertyId);
         let takes = takes.ok().and_then(|it| bool::try_from(&it).ok());
-        // A date is one for Windows Forms, and has neither text nor entries to tell of.
-        let opens = pattern::<IUIAutomationExpandCollapsePattern>(&el, UIA_ExpandCollapsePatternId);
-        if takes != Some(true) && opens.is_some() {
+        // A date is one for Windows Forms, and has neither text nor entries to tell of. Qt 5 does
+        // not say that its lists open.
+        let opens = || {
+            let way = UIA_ExpandCollapsePatternId;
+            pattern::<IUIAutomationExpandCollapsePattern>(el, way).is_some()
+                || tells_a_list(uia, el)
+        };
+        if takes != Some(true) && opens() {
             return Some(ForText::Choose);
         }
     }
-    let value = pattern::<IUIAutomationValuePattern>(&el, UIA_ValuePatternId);
+    let value = pattern::<IUIAutomationValuePattern>(el, UIA_ValuePatternId);
     let is_read_only =
         value.is_some_and(|value| value.CurrentIsReadOnly().is_ok_and(|it| it.as_bool()));
     Some(match is_read_only {
@@ -531,8 +561,15 @@ unsafe fn field_in(
 ) -> Option<IUIAutomationElement> {
     let is_field = VARIANT::from(UIA_EditControlTypeId.0);
     let is_field = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &is_field);
-    let found = el.FindFirstBuildCache(TreeScope_Descendants, &is_field.ok()?, &questions.details);
-    found.ok()
+    // WPF would look into every entry of a list that was open before.
+    let is_list = el.CurrentControlType() == Ok(UIA_ComboBoxControlTypeId)
+        && el.CurrentFrameworkId().is_ok_and(|id| id == *"WPF");
+    let scope = match is_list {
+        true => TreeScope_Children,
+        false => TreeScope_Descendants,
+    };
+    el.FindFirstBuildCache(scope, &is_field.ok()?, &questions.details)
+        .ok()
 }
 
 #[cfg(test)]

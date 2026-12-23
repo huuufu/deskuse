@@ -65,6 +65,13 @@ pub(super) struct Allowances {
 }
 
 impl Allowances {
+    /// The person was asked about this target before the first step.
+    pub fn of(aimed: &Aimed, risk: RiskLevel) -> Self {
+        let mut allowed = Self::default();
+        allowed.add(Allowed::of(aimed), risk);
+        allowed
+    }
+
     pub fn len(&self) -> usize {
         self.controls.len()
     }
@@ -1677,7 +1684,15 @@ impl ToolRegistry {
         }
         if let Wants::Entry(list) = self.what_takes_text(&mut aimed, text).await? {
             shown.done();
-            return self.choose_entry(args, &aimed, *list, text).await;
+            let known = Aimed {
+                known: Some((*list).clone()),
+                ..aimed.clone()
+            };
+            let allowed = match permit.asked {
+                true => Allowances::of(&known, permit.risk),
+                false => Allowances::default(),
+            };
+            return self.choose_entry(args, &aimed, *list, text, allowed).await;
         }
 
         let input = TypeInput {

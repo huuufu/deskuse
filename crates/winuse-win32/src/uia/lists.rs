@@ -24,12 +24,12 @@ use windows::Win32::UI::Accessibility::{
     TreeScope_Children,
 };
 use windows::Win32::UI::Controls::{
-    LVM_ENSUREVISIBLE, LVM_GETEXTENDEDLISTVIEWSTYLE, LVM_GETIMAGELIST, LVM_GETITEMCOUNT,
-    LVM_GETITEMSPACING, LVM_GETTOPINDEX, LVM_GETVIEW, LVM_ISGROUPVIEWENABLED, LVSIL_SMALL,
-    LVSIL_STATE, LVS_AUTOARRANGE, LVS_EX_FULLROWSELECT, LVS_OWNERDATA, LVS_TYPEMASK,
-    LV_VIEW_DETAILS, LV_VIEW_LIST, LV_VIEW_SMALLICON, LV_VIEW_TILE, TVGN_CHILD, TVGN_FIRSTVISIBLE,
-    TVGN_NEXT, TVGN_NEXTVISIBLE, TVGN_ROOT, TVM_ENSUREVISIBLE, TVM_GETCOUNT, TVM_GETNEXTITEM,
-    TVM_MAPHTREEITEMTOACCID,
+    GetComboBoxInfo, COMBOBOXINFO, LVM_ENSUREVISIBLE, LVM_GETEXTENDEDLISTVIEWSTYLE,
+    LVM_GETIMAGELIST, LVM_GETITEMCOUNT, LVM_GETITEMSPACING, LVM_GETTOPINDEX, LVM_GETVIEW,
+    LVM_ISGROUPVIEWENABLED, LVSIL_SMALL, LVSIL_STATE, LVS_AUTOARRANGE, LVS_EX_FULLROWSELECT,
+    LVS_OWNERDATA, LVS_TYPEMASK, LV_VIEW_DETAILS, LV_VIEW_LIST, LV_VIEW_SMALLICON, LV_VIEW_TILE,
+    TVGN_CHILD, TVGN_FIRSTVISIBLE, TVGN_NEXT, TVGN_NEXTVISIBLE, TVGN_ROOT, TVM_ENSUREVISIBLE,
+    TVM_GETCOUNT, TVM_GETNEXTITEM, TVM_MAPHTREEITEMTOACCID,
 };
 use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, GetWindowDpiAwarenessContext, LogicalToPhysicalPointForPerMonitorDPI,
@@ -117,6 +117,7 @@ fn kind_of(class: &str) -> Option<Kind> {
     }
 }
 
+/// Send a window a message. `None` when there is no answer in time.
 pub(super) fn ask(hwnd: isize, message: u32, wparam: usize, lparam: isize) -> Option<usize> {
     let mut answer = 0;
     // SAFETY: waits at most this long for the program of a window that may be gone. An address
@@ -255,6 +256,60 @@ impl List {
             }
         }
         (lists, silent)
+    }
+
+    /// The list that a combo box of Windows opens. It is a window of its own, which is there all
+    /// the time.
+    pub fn of_combo_box(hwnd: isize) -> Option<Self> {
+        let mut about = COMBOBOXINFO {
+            cbSize: std::mem::size_of::<COMBOBOXINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: fills in the structure; any other window is an error.
+        unsafe { GetComboBoxInfo(window(hwnd), &mut about) }.ok()?;
+        let hwnd = about.hwndList.0 as isize;
+        (hwnd != 0).then_some(Self {
+            hwnd,
+            kind: Kind::Lines,
+        })
+    }
+
+    /// How many lines a plain list has. `None` when its program does not answer.
+    pub fn count_lines(self) -> Option<usize> {
+        ask(self.hwnd, LB_GETCOUNT, 0, 0)
+    }
+
+    /// What the lines from `from` to `to` of a plain list say, as far as the time lasts. `None`
+    /// when its program does not answer.
+    pub fn lines(self, from: usize, to: usize, limit: Duration) -> Option<Vec<String>> {
+        let until = Instant::now() + limit;
+        on_its_own_thread(limit, move || {
+            let list = Open::of(self)?;
+            let mut lines = Vec::new();
+            for at in from..to {
+                if Instant::now() >= until {
+                    break;
+                }
+                lines.push(list.by_number(at as isize)?.name().trim().to_string());
+            }
+            Some(lines)
+        })
+    }
+
+    /// Bring a line of a plain list into view, and tell where it is then.
+    pub fn bring(self, at: usize, limit: Duration) -> Option<ElementNode> {
+        on_its_own_thread(limit, move || {
+            let list = Open::of(self)?;
+            let _pixels = ItsPixels::of(self.hwnd);
+            let at = at as isize;
+            let line = list.row(at)?;
+            let is_shown = |place: Rect| place.intersection(list.shows) == Some(place);
+            if !line.place().is_some_and(is_shown) {
+                Row { list: self, at }.show();
+            }
+            let place = line.place()?.intersection(list.shows)?;
+            Some(list.describe(at, &line, place))
+        })
     }
 
     /// What fits `question` in the row of a table at this height of the screen. `None` for every

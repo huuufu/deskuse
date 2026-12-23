@@ -1,14 +1,22 @@
 //! Text for a control that is more than a field. A combo box or a number with two arrows has
-//! the field inside of it. A drop-down list has none: there the entry that says the text is
-//! chosen, with the clicks that a person would use.
+//! the field inside of it. A drop-down list has none: it is opened with a click, as a person does
+//! it, and the entry that says the text is chosen from it.
 
-use super::aim::{Aimed, At, Spot};
-use super::desktop::{arg_bool, Allowances, Done};
-use super::find::{likeness_of_text, plain, Wanted};
+use super::aim::{changed_meanwhile, Aimed, At, Spot};
+use super::desktop::{arg_bool, arg_str, Allowances, Done};
+use super::find::plain;
 use super::*;
+use winuse_win32::{uia_ask_for_text, FieldList, ListEntry, ListLook, ListPassed};
 
 /// How long a list may take to open, and to show its entries.
 const OPENS_WITHIN: Duration = Duration::from_millis(1_500);
+/// When it is still closed so long after the click, that click has done something else: it closed
+/// the list of another field.
+const OPENS_AT_ONCE: Duration = Duration::from_millis(500);
+/// How long a list may take to close after a click on one of its entries.
+const CLOSES_WITHIN: Duration = Duration::from_millis(300);
+/// How long a list is looked through. Some have thousands of entries and show ten of them.
+const LOOKS_THROUGH: Duration = Duration::from_secs(10);
 /// Most entries that an error lists.
 const LISTED_MAX: usize = 30;
 
@@ -51,7 +59,16 @@ impl ToolRegistry {
             true => ControlAt::behind(&el),
             false => ControlAt::new(&el, aimed.point),
         };
-        let answer = tokio::task::spawn_blocking(move || uia_for_text(control)).await;
+        let answer = tokio::task::spawn_blocking(move || uia_ask_for_text(control));
+        let answer = answer.await.ok().flatten();
+        // Letters that are typed at a list would choose something else.
+        let can_be_a_list = el.control_type == "ComboBox" && field_in(el.native_hwnd).is_none();
+        if answer.is_none() && can_be_a_list {
+            return Err(WinUseError::Timeout(
+                "The program does not answer, so it is not known what this field takes. Nothing was typed. Wait a moment and try again."
+                    .into(),
+            ));
+        }
         match answer.unwrap_or(ForText::Takes) {
             ForText::Takes => Ok(Wants::Text),
             ForText::Choose => Ok(Wants::Entry(Box::new(el))),
@@ -146,69 +163,414 @@ impl ToolRegistry {
         truncate(&self.policy.redact_text(text), 200)
     }
 
-    /// Open a drop-down list and click the entry that says `text`.
+    /// Open a drop-down list and choose the entry that says `text`. `allowed` has the list in it
+    /// when the person was asked about that already.
     pub(super) async fn choose_entry(
         &self,
         args: &Value,
         aimed: &Aimed,
         list: ElementNode,
         text: &str,
+        allowed: Allowances,
     ) -> WinUseResult<Done> {
         let window = aimed.window.clone().unwrap_or_default();
-        let window = self.window_to_search(Some(&window))?;
-        let mut allowed = Allowances::default();
-        let quiet = a_click(args, false);
-        let was_open = list.patterns.iter().any(|p| p == IS_OPEN);
-        let before = match was_open {
-            true => Vec::new(),
-            false => self.entries_in(&window).await,
+        let (field, is_behind) = (list.clone(), self.stays_behind(args));
+        let its_list = tokio::task::spawn_blocking(move || FieldList::of(&field, is_behind));
+        let mut choice = Choice {
+            window: self.window_to_search(Some(&window))?,
+            quiet: a_click(args, false),
+            list: its_list
+                .await
+                .map_err(|e| WinUseError::Internal(e.to_string()))?,
+            field: list,
+            said: None,
+            text,
+            allowed,
+            permitted: None,
         };
-        if !was_open {
-            let opens = Self::spot_on(&quiet, &window, list.clone());
-            self.click_allowed(&quiet, opens, &mut allowed).await?;
+        let mut chosen = self.choose_in(&mut choice).await;
+        // To ask the person takes the front away from the program, and its list closes. They are
+        // not asked about the same entry again.
+        if chosen.is_err() && std::mem::take(&mut choice.allowed.gone) {
+            chosen = self.choose_in(&mut choice).await;
         }
-        let until = Instant::now() + OPENS_WITHIN;
-        let entry = loop {
-            let looked = Instant::now();
-            let mut entries = self.entries_in(&window).await;
-            entries.retain(|entry| !before.contains(entry));
-            let over = Instant::now() >= until;
-            match choose(&entries, text) {
-                Ok(entry) if !entry.is_enabled => {
-                    self.close_list(&quiet, &window, list).await;
-                    return Err(WinUseError::NotSupported(
-                        "This entry of the list is disabled, so nothing was chosen.".into(),
-                    ));
+        if chosen.is_err() {
+            self.close_list(&mut choice).await;
+        }
+        let Chosen {
+            mut answer,
+            risk,
+            entry,
+        } = chosen?;
+        if let Some(shows) = self.what_was_made_of(&choice, &entry).await {
+            answer["shows"] = json!(shows);
+            answer["note"] = json!(
+                "The field shows something else than the entry that was chosen, see 'shows'."
+            );
+        }
+        let press_enter = arg_bool(args, "press_enter").unwrap_or(false);
+        if press_enter {
+            let mut enter = choice.quiet.clone();
+            enter["keys"] = json!(["enter"]);
+            enter["return_screenshot"] = args.get("return_screenshot").cloned().into();
+            enter["wait_after_ms"] = args.get("wait_after_ms").cloned().into();
+            return Box::pin(self.hotkey(&enter)).await;
+        }
+        let detail = answer["detail"].as_str().unwrap_or_default().to_string();
+        let hwnd = Some(choice.window.hwnd);
+        let patience = Some(Patience::AfterClick);
+        let content = self
+            .finalize_gui_result(&a_click(args, true), answer, None, hwnd, patience, true)
+            .await;
+        Ok((content, detail, risk))
+    }
+
+    /// Open the list, find the entry in it and take it.
+    async fn choose_in(&self, choice: &mut Choice<'_>) -> WinUseResult<Chosen> {
+        choice.allowed.step = 0;
+        let mut look = self.open_list(choice).await?;
+        choice.allowed.step = 1;
+        let mut may_look_again = true;
+        loop {
+            let entry = self.entry_in(choice, &look).await?;
+            if !entry.is_enabled {
+                return Err(WinUseError::NotSupported(
+                    "This entry of the list is disabled, so nothing was chosen.".into(),
+                ));
+            }
+            let done = match look.is_taken {
+                true => self.take_entry(choice, entry).await,
+                false => self.click_entry(choice, entry).await,
+            };
+            match done {
+                // The list was still moving.
+                Err(WinUseError::StaleElement(_)) if !choice.allowed.gone && may_look_again => {
+                    may_look_again = false;
+                    look = self.look_at(choice).await?;
                 }
-                Ok(entry) => break entry.clone(),
-                Err(_) if entries.is_empty() && !over => {}
-                Err(why) => {
-                    // It may be further down in a long list.
-                    let hidden = Wanted::entry(text);
-                    if over
-                        || !self
-                            .bring_into_view(&window, &hidden, find::IN_ALL_ROWS)
-                            .await?
-                    {
-                        self.close_list(&quiet, &window, list).await;
-                        return Err(why.with_screen_text(names_of(&entries)));
+                done => return done,
+            }
+        }
+    }
+
+    /// Click the field until its list is open, and look at that.
+    async fn open_list(&self, choice: &mut Choice<'_>) -> WinUseResult<ListLook> {
+        let mut now = self.look_first(choice).await?;
+        let is_known = choice.list.is_of_windows();
+        if now.is_open == Some(true) && now.entries.is_empty() && !is_known {
+            // Nothing says which entries are its own, so it has to be seen how they come.
+            self.close_list(choice).await;
+            now = self.look_first(choice).await?;
+        }
+        if now.is_open != Some(true) {
+            let hwnd = choice.window.hwnd;
+            if is_qt(hwnd) && !floating_popups(hwnd).is_empty() {
+                let list = choice.list.clone();
+                self.with_list(choice, move |runtime| list.clear_the_way(runtime))
+                    .await?;
+            }
+            self.click_field(choice).await?;
+        }
+        let mut until = Instant::now() + OPENS_WITHIN;
+        let mut again = Some(Instant::now() + OPENS_AT_ONCE);
+        let is_time = |at: Option<Instant>| at.is_some_and(|at| Instant::now() >= at);
+        loop {
+            let asked = Instant::now();
+            let looked = self.look_at(choice).await;
+            let is_over = asked >= until;
+            match looked {
+                Ok(now) if now.has_entries() => return Ok(now),
+                Ok(now) if is_over => return Err(no_entries(&now)),
+                Err(why) if is_over => return Err(why),
+                Ok(now) if now.is_open == Some(false) && is_time(again) => {
+                    again = None;
+                    self.click_field(choice).await?;
+                    until = Instant::now() + OPENS_WITHIN;
+                }
+                _ => {}
+            }
+            self.runtime.ensure_can_act()?;
+            self.runtime.ensure_may_touch()?;
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    async fn click_field(&self, choice: &mut Choice<'_>) -> WinUseResult<()> {
+        let field = Self::spot_on(&choice.quiet, &choice.window, choice.field.clone());
+        let click = self.click_allowed(&choice.quiet, field, &mut choice.allowed);
+        Box::pin(click).await.map(drop)
+    }
+
+    /// Look at the list before it is opened, and at what the field says.
+    async fn look_first(&self, choice: &mut Choice<'_>) -> WinUseResult<ListLook> {
+        let mut list = choice.list.clone();
+        let control = ControlAt::behind(&choice.field);
+        let looked = tokio::task::spawn_blocking(move || {
+            let look = list.look_first();
+            (uia_value_of(control), look, list)
+        });
+        let looked = looked.await;
+        let (said, look, list) = looked.map_err(|e| WinUseError::Internal(e.to_string()))?;
+        (choice.said, choice.list) = (said, list);
+        look.map_err(|_| does_not_answer())
+    }
+
+    async fn look_at(&self, choice: &Choice<'_>) -> WinUseResult<ListLook> {
+        let floating = self.floating_above(&choice.window).open;
+        let popups: Vec<isize> = floating.iter().map(|(hwnd, _)| *hwnd).collect();
+        let (list, text) = (choice.list.clone(), choice.text.to_string());
+        tokio::task::spawn_blocking(move || list.look(Some(&text), &popups))
+            .await
+            .map_err(|e| WinUseError::Internal(e.to_string()))?
+            .map_err(|_| does_not_answer())
+    }
+
+    /// The entry that is meant, where it can be seen, as its program tells it. The whole list is
+    /// looked through for one that says just the text before one is taken that only contains it.
+    async fn entry_in(&self, choice: &Choice<'_>, look: &ListLook) -> WinUseResult<ElementNode> {
+        let (policy, text) = (Arc::clone(&self.policy), choice.text.to_string());
+        let says_it = move |entry: &ElementNode| {
+            let shown = find::shown_names(&policy, vec![entry.clone()]);
+            shown
+                .iter()
+                .any(|entry| matches!(how_it_says(&text, entry), Some(Says::Exactly | Says::Whole)))
+        };
+        let mut fits = look.entries.iter().filter(|entry| says_it(&entry.node));
+        if let (Some(ListEntry { node, in_view }), None) = (fits.next(), fits.next()) {
+            if *in_view || look.is_taken {
+                return Ok(node.clone());
+            }
+        }
+        let says_it = Arc::new(says_it);
+        let is_known = choice.list.is_of_windows();
+        let until = Instant::now() + OPENS_WITHIN;
+        loop {
+            let meant = Arc::clone(&says_it);
+            let passed = self
+                .look_through_list(choice, move |entry| meant(entry))
+                .await?;
+            if let Some(found) = passed.found {
+                return Ok(found);
+            }
+            let entries = self.shown_names(passed.entries.clone());
+            match choose(&entries, choice.text, passed.is_all) {
+                Ok(n) => {
+                    let meant = passed.entries[n].label().into_owned();
+                    let is_it = move |entry: &ElementNode| entry.label() == meant;
+                    let found = self.look_through_list(choice, is_it).await?.found;
+                    return found.ok_or_else(list_has_changed);
+                }
+                // A list that is still being filled has one entry, and that says so.
+                Err(_) if entries.len() < 2 && !is_known && Instant::now() < until => {
+                    tokio::time::sleep(Duration::from_millis(60)).await;
+                }
+                Err(why) => return Err(why.with_screen_text(names_of(&entries))),
+            }
+        }
+    }
+
+    /// An entry with the name that an observation would show.
+    fn as_shown(&self, entry: &ElementNode) -> ElementNode {
+        let mut shown = self.shown_names(vec![entry.clone()]);
+        shown.pop().unwrap_or_default()
+    }
+
+    async fn look_through_list(
+        &self,
+        choice: &Choice<'_>,
+        is_it: impl Fn(&ElementNode) -> bool + Send + 'static,
+    ) -> WinUseResult<ListPassed> {
+        let (list, text) = (choice.list.clone(), choice.text.to_string());
+        let until = Instant::now() + LOOKS_THROUGH;
+        self.with_list(choice, move |runtime| {
+            list.look_through(runtime, &text, until, &is_it)
+        })
+        .await
+    }
+
+    /// Do something with the list that is no click. In the background the front stays the
+    /// person's.
+    async fn with_list<T: Send + 'static>(
+        &self,
+        choice: &Choice<'_>,
+        act: impl FnOnce(&RuntimeState) -> WinUseResult<T> + Send + 'static,
+    ) -> WinUseResult<T> {
+        if self.stays_behind(&choice.quiet) && !choice.list.is_of_windows() {
+            // What counts for the answer is what the window looked like before the list was open.
+            let before = self.before.lock().take();
+            let done = self.act_behind(choice.window.hwnd, act).await;
+            if before.is_some() {
+                *self.before.lock() = before;
+            }
+            return done;
+        }
+        self.runtime.ensure_may_touch()?;
+        let runtime = Arc::clone(&self.runtime);
+        tokio::task::spawn_blocking(move || act(&runtime))
+            .await
+            .map_err(|e| WinUseError::Internal(e.to_string()))?
+    }
+
+    /// Click an entry, and make sure that the list has taken it.
+    async fn click_entry(
+        &self,
+        choice: &mut Choice<'_>,
+        entry: ElementNode,
+    ) -> WinUseResult<Chosen> {
+        let mut entry = self.as_shown(&entry);
+        if !self.stays_behind(&choice.quiet) && !choice.list.is_of_windows() {
+            // As the window that shows it tells of it: that is compared with what is there.
+            let all = self.controls_of(&choice.window, None).await.all;
+            let mut all = self.shown_names(all).into_iter();
+            let same = all.find(|now| {
+                now.control_type == entry.control_type
+                    && now.name == entry.name
+                    && behind::stays(now.rect, entry.rect)
+            });
+            entry = ElementNode {
+                runtime_id: entry.runtime_id.clone(),
+                state: entry.state,
+                ..same.unwrap_or(entry)
+            };
+        }
+        for _ in 0..2 {
+            let spot = Self::spot_on(&choice.quiet, &choice.window, entry.clone());
+            let click = self.click_allowed(&choice.quiet, spot, &mut choice.allowed);
+            let (content, _, risk) = Box::pin(click).await?;
+            if self.has_taken(choice, &entry).await {
+                return Ok(Chosen {
+                    answer: answer_in(&content),
+                    risk,
+                    entry: entry.label().into_owned(),
+                });
+            }
+        }
+        Err(WinUseError::NotSupported(
+            "The entry was clicked, but the list is still open and the field shows what it showed before, so nothing was chosen. Open the list with a click, and use the arrow keys and Enter (hotkey)."
+                .into(),
+        ))
+    }
+
+    /// Whether something came of a click on an entry: the list has closed, or the field or the
+    /// entry says something else now. Some lists stay open for more than one entry.
+    async fn has_taken(&self, choice: &Choice<'_>, entry: &ElementNode) -> bool {
+        // An entry of Qt changes its state as soon as the mouse is over it.
+        let tells_by_state = !is_qt(choice.window.hwnd);
+        let clicked = Instant::now();
+        loop {
+            let Ok(now) = self.look_at(choice).await else {
+                return true;
+            };
+            if now.is_open != Some(true) || clicked.elapsed() >= CLOSES_WITHIN {
+                let mut entries = now.entries.iter().map(|now| &now.node);
+                let is_as_before = |now: &ElementNode| {
+                    let is_changed = tells_by_state && now.state != entry.state;
+                    now.runtime_id == entry.runtime_id && !is_changed
+                };
+                return now.is_open != Some(true)
+                    || !entries.any(is_as_before)
+                    || self.said_now(choice).await != choice.said;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    async fn said_now(&self, choice: &Choice<'_>) -> Option<String> {
+        let control = ControlAt::behind(&choice.field);
+        let said = tokio::task::spawn_blocking(move || uia_value_of(control));
+        said.await.ok().flatten()
+    }
+
+    /// Take an entry where the list itself does it. The person is asked about it as about a click.
+    async fn take_entry(
+        &self,
+        choice: &mut Choice<'_>,
+        entry: ElementNode,
+    ) -> WinUseResult<Chosen> {
+        const LABEL: &str = "desktop_click";
+        let meant = entry;
+        let entry = self.as_shown(&meant);
+        let quiet = choice.quiet.clone();
+        let before = self.before.lock().take();
+        let shown = self.begin(&quiet, LiveAction::Click).await?;
+        *self.before.lock() = before;
+        let window = &choice.window;
+        shown.aim(Some(choice.field.rect.center()), Some(&choice.field));
+        let decision = self.policy.evaluate_click(Some(window), [&entry]);
+        let label = entry.label().into_owned();
+        let known = choice
+            .permitted
+            .as_ref()
+            .filter(|(known, _)| *known == label && decision.action == PolicyAction::Approve);
+        let risk = match known {
+            Some((_, risk)) => *risk,
+            None => {
+                let summary = format!("click left x1 on '{label}'");
+                let reason = arg_str(&quiet, "reason").unwrap_or("UI click");
+                let permit = self.permit(decision, LABEL, &summary, reason, Some(window));
+                let permit = permit.await?;
+                if permit.asked {
+                    choice.permitted = Some((label, permit.risk));
+                    if self.look_at(choice).await?.is_open != Some(true) {
+                        choice.allowed.gone = true;
+                        return Err(changed_meanwhile(LABEL));
                     }
                 }
+                permit.risk
             }
-            self.next_look_at(Some(&window), looked, until).await?;
         };
-        allowed.step += 1;
-        let press_enter = arg_bool(args, "press_enter").unwrap_or(false);
-        let args = a_click(args, !press_enter);
-        let chooses = Self::spot_on(&args, &window, entry);
-        let done = self.click_allowed(&args, chooses, &mut allowed).await?;
-        if !press_enter {
-            return Ok(done);
+        if !self.stays_behind(&quiet) {
+            self.before_action().await;
         }
-        let mut enter = args.clone();
-        enter["keys"] = json!(["enter"]);
-        enter["return_screenshot"] = json!(true);
-        Box::pin(self.hotkey(&enter)).await
+        let list = choice.list.clone();
+        let taken = self.with_list(choice, move |runtime| {
+            let taken = list.take(runtime, &meant)?;
+            if taken.is_some() {
+                // One that was only asked for its entry stays open.
+                let closed = list.close(runtime);
+                tracing::debug!("took an entry, and its list is closed: {closed:?}");
+            }
+            Ok(taken)
+        });
+        let method = taken.await?.ok_or_else(list_has_changed)?;
+        let label = entry.label().into_owned();
+        let out = ActionOutcome::new(method, format!("Chose '{label}'"));
+        let aimed = Aimed {
+            known: Some(entry),
+            window: Some(choice.window.clone()),
+            ..Aimed::default()
+        };
+        let answer = self.outcome(&out, &aimed);
+        shown.done();
+        Ok(Chosen {
+            answer,
+            risk,
+            entry: label,
+        })
+    }
+
+    /// What the field shows when that is not the entry that was chosen: its program can have
+    /// refused it, or gone back to what it always shows.
+    async fn what_was_made_of(&self, choice: &Choice<'_>, entry: &str) -> Option<String> {
+        let is_said = |said: &str| {
+            let (said, entry) = (plain(said), plain(entry));
+            has_words(&said, &entry) || has_words(&entry, &said)
+        };
+        let clicked = Instant::now();
+        loop {
+            // One that says nothing at all is not one that says something else.
+            let said = self
+                .said_now(choice)
+                .await
+                .filter(|said| !said.is_empty())?;
+            if is_said(&self.policy.redact_text(&said)) {
+                return None;
+            }
+            if clicked.elapsed() >= CLOSES_WITHIN {
+                return Some(self.shown_text(&said));
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 
     fn spot_on<'a>(args: &'a Value, window: &WindowInfo, control: ElementNode) -> Spot<'a> {
@@ -216,32 +578,78 @@ impl ToolRegistry {
             window: args.get("target_window").and_then(Value::as_str),
             hwnd: Some(window.hwnd),
             observation: None,
-            at: At::Known(Box::new(control)),
+            at: At::Known(Box::new(ElementNode {
+                // Its number is one of this look, and nothing that the call knows of.
+                element_id: 0,
+                ..control
+            })),
             behind: args.get("background").and_then(Value::as_bool) == Some(true),
         }
     }
 
-    /// The entries of all lists of a window that can be seen.
-    async fn entries_in(&self, window: &WindowInfo) -> Vec<ElementNode> {
-        let mut all = self.controls_of(window, None).await.all;
-        all.retain(|el| el.control_type == "ListItem");
-        self.shown_names(all)
-    }
-
-    /// Close a list from which nothing was chosen. A page would hear the key, and could close
-    /// more than the list with it.
-    async fn close_list(&self, args: &Value, window: &WindowInfo, list: ElementNode) {
-        if is_page(window.hwnd) {
-            let again = Self::spot_on(args, window, list);
-            let _ = self
-                .click_allowed(args, again, &mut Allowances::default())
-                .await;
+    /// Close a list from which nothing was chosen. Whoever has stopped the AI, or taken over, finds
+    /// it as it is.
+    async fn close_list(&self, choice: &mut Choice<'_>) {
+        if self.runtime.ensure_can_act().is_err() || self.runtime.ensure_may_touch().is_err() {
             return;
         }
-        let mut escape = args.clone();
-        escape["keys"] = json!(["esc"]);
-        let _ = Box::pin(self.hotkey(&escape)).await;
+        let list = choice.list.clone();
+        let closed = self
+            .with_list(choice, move |runtime| list.close(runtime))
+            .await;
+        tracing::debug!("closed the list that nothing was chosen from: {closed:?}");
+        if matches!(closed, Ok(false)) && is_page(choice.window.hwnd) {
+            // Some fields of a page listen only to the mouse.
+            choice.allowed.step = 0;
+            let _ = self.click_field(choice).await;
+        }
     }
+}
+
+/// An entry that is being chosen.
+struct Choice<'a> {
+    window: WindowInfo,
+    /// The arguments of the call for a plain click without a picture.
+    quiet: Value,
+    list: FieldList,
+    field: ElementNode,
+    /// What the field said before.
+    said: Option<String>,
+    text: &'a str,
+    allowed: Allowances,
+    /// The person has allowed an entry that is not clicked.
+    permitted: Option<(String, RiskLevel)>,
+}
+
+/// An entry that was chosen.
+struct Chosen {
+    /// What the call answers, as far as it is known without a picture.
+    answer: Value,
+    risk: RiskLevel,
+    /// What the entry says.
+    entry: String,
+}
+
+fn does_not_answer() -> WinUseError {
+    WinUseError::Timeout(
+        "The program does not answer, so it is not known what this list has. Nothing was chosen. Wait a moment and try again."
+            .into(),
+    )
+}
+
+fn list_has_changed() -> WinUseError {
+    WinUseError::StaleElement(
+        "The list has changed meanwhile, so nothing was chosen. Try it once more.".into(),
+    )
+}
+
+/// The error for a list that does not open, or shows nothing.
+fn no_entries(look: &ListLook) -> WinUseError {
+    let why = match look.is_open {
+        Some(true) => "This field takes no text, only one of its entries, and its list shows none, so nothing was chosen.",
+        _ => "This field takes no text, only one of its entries, and its list did not open, so nothing was chosen. It may be empty. observe shows the field.",
+    };
+    WinUseError::ElementNotFound(why.into())
 }
 
 /// Whether a control is a colour of a page. It is a button that says what the colour consists of:
@@ -399,39 +807,121 @@ fn typed_number(text: &str) -> Option<Vec<Written>> {
     Some(all)
 }
 
-/// The entry that is meant: the one that says just this, or the only one that contains it.
-fn choose<'a>(entries: &'a [ElementNode], text: &str) -> WinUseResult<&'a ElementNode> {
-    let text = plain(text);
-    let mut fits: Vec<(u8, &ElementNode)> = entries
-        .iter()
-        .filter_map(|entry| Some((likeness_of_text(&text, &entry.name)?, entry)))
-        .collect();
-    fits.sort_by_key(|(how, _)| *how);
-    match fits.as_slice() {
-        [] => Err(WinUseError::ElementNotFound(
-            "This field takes no text, only one of its entries, and none of them says that. Nothing was chosen. These can be seen:"
-                .into(),
-        )),
-        [(_, only)] => Ok(only),
-        // Words in the middle of a name do not count as much as the whole name.
-        [(first, entry), (second, _), ..] if first < second && *first == 0 => Ok(entry),
-        _ => Err(WinUseError::Ambiguous(
-            "This field takes no text, only one of its entries, and more than one fits. Nothing was chosen. Give the whole text of the entry. These can be seen:"
-                .into(),
-        )),
+/// How well an entry says a text, the best first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Says {
+    /// Sign by sign.
+    Exactly,
+    /// The same without what only decorates it.
+    Whole,
+    /// One of the texts in it says just this.
+    InOneText,
+    /// It contains these words, and others.
+    Among,
+}
+
+fn how_it_says(text: &str, entry: &ElementNode) -> Option<Says> {
+    let label = entry.label();
+    let wanted = plain(text);
+    if wanted.is_empty() {
+        return None;
     }
+    let is_text = |said: &str| plain(said) == wanted;
+    if label.trim() == text.trim() {
+        Some(Says::Exactly)
+    } else if is_text(&label) || is_text(&entry.name) {
+        Some(Says::Whole)
+    } else if entry.words.iter().any(|word| is_text(word)) {
+        Some(Says::InOneText)
+    } else {
+        has_words(&plain(&label), &wanted).then_some(Says::Among)
+    }
+}
+
+/// Whether some words are in a text, and not as a part of other words or of a longer number.
+fn has_words(text: &str, words: &str) -> bool {
+    !words.is_empty()
+        && text.match_indices(words).any(|(at, part)| {
+            let (before, after) = (&text[..at], &text[at + part.len()..]);
+            let (first, last) = (part.chars().next(), part.chars().next_back());
+            !goes_on(last, after.chars()) && !goes_on(first, before.chars().rev()) && {
+                // The sign belongs to its number.
+                let is_number = first.is_some_and(|c| c.is_ascii_digit());
+                let is_minus = before.ends_with(['-', '\u{2212}']);
+                !(is_number && is_minus)
+            }
+        })
+}
+
+/// Whether what stands next to a word is a part of it. `next` goes away from the word.
+fn goes_on(edge: Option<char>, next: impl Iterator<Item = char>) -> bool {
+    let next: Vec<char> = next.take(4).collect();
+    let is_digit = |c: Option<&char>| c.is_some_and(char::is_ascii_digit);
+    let is_in_number = is_digit(edge.as_ref()) && is_digit(next.get(1));
+    match next.first() {
+        // An accent of its own belongs to the letter before it.
+        Some(&c) if c.is_alphanumeric() || ('\u{300}'..='\u{36f}').contains(&c) => true,
+        // 1.5, 10:30, 12/2026
+        Some('.' | ',' | ':' | '/' | '-' | '\'' | '\u{2019}') => is_in_number,
+        // 1 000
+        Some(' ') => is_in_number && is_digit(next.get(2)) && is_digit(next.get(3)),
+        _ => false,
+    }
+}
+
+/// The entry that is meant: the only one that says the text best. `is_all`: none is missing. One that
+/// only contains the text is taken when it is known that no other one says just that.
+fn choose(entries: &[ElementNode], text: &str, is_all: bool) -> WinUseResult<usize> {
+    let fits: Vec<(Says, usize)> = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(n, entry)| Some((how_it_says(text, entry)?, n)))
+        .collect();
+    let best = fits.iter().map(|(how, _)| *how).min();
+    let mut meant = fits.iter().filter(|(how, _)| Some(*how) == best);
+    let (first, second) = (meant.next(), meant.next());
+    let why = match (first, second) {
+        (Some((how, n)), None) if is_all || *how <= Says::Whole => return Ok(*n),
+        (Some(_), None) => WinUseError::Ambiguous(
+            "This field takes no text, only one of its entries. One of them contains this text, but its list could not be looked through to the end, and another one may say just this. Nothing was chosen. Give the whole text of the entry. These were seen:"
+                .into(),
+        ),
+        (Some(_), Some(_)) => WinUseError::Ambiguous(
+            "This field takes no text, only one of its entries, and more than one fits. Nothing was chosen. Give the whole text of the entry. These were seen:"
+                .into(),
+        ),
+        (None, _) if is_all => WinUseError::ElementNotFound(
+            "This field takes no text, only one of its entries, and none of them says that. Nothing was chosen. Its entries:"
+                .into(),
+        ),
+        (None, _) => WinUseError::ElementNotFound(
+            "This field takes no text, only one of its entries. None of those that were seen says that, but its list could not be looked through to the end. Nothing was chosen. Open it with a click and scroll in it to see the others. These were seen:"
+                .into(),
+        ),
+    };
+    Err(why)
 }
 
 fn names_of(entries: &[ElementNode]) -> String {
     let names = entries.iter().take(LISTED_MAX);
     let names: Vec<String> = names
-        .map(|entry| format!("'{}'", truncate(&entry.name, 80)))
+        .map(|entry| format!("'{}'", truncate(&entry.label(), 80)))
         .collect();
     let more = entries.len().saturating_sub(LISTED_MAX);
     match more {
         0 => names.join(", "),
         more => format!("{}, and {more} more", names.join(", ")),
     }
+}
+
+/// What the answer to an action says, as it was before it was written down.
+fn answer_in(content: &[Value]) -> Value {
+    let text = content.iter().rev().find_map(|part| part["text"].as_str());
+    let inside = text.and_then(|text| {
+        let (from, to) = (text.find('{')?, text.rfind('}')?);
+        serde_json::from_str(text.get(from..=to)?).ok()
+    });
+    inside.unwrap_or_else(|| json!({ "ok": true }))
 }
 
 /// The arguments of a call for a plain click on something else.
@@ -470,22 +960,119 @@ mod tests {
         names.iter().map(entry).collect()
     }
 
+    /// The entry that is chosen from a list that was looked through as a whole.
+    fn chosen<'a>(names: &[&'a str], text: &str) -> WinUseResult<&'a str> {
+        choose(&entries(names), text, true).map(|n| names[n])
+    }
+
     #[test]
     fn the_entry_with_just_this_text_is_chosen() {
-        let list = entries(&["Country 1", "Country 12", "Red", "Dark red", "Blue"]);
-        let chosen = |text: &str| choose(&list, text).map(|entry| entry.name.as_str());
-        assert_eq!(chosen("country 1").unwrap(), "Country 1");
-        assert_eq!(chosen("Red").unwrap(), "Red");
+        let list = ["Country 1", "Country 12", "Red", "Dark red", "Blue"];
+        assert_eq!(chosen(&list, "country 1").unwrap(), "Country 1");
+        assert_eq!(chosen(&list, "Red").unwrap(), "Red");
         // The only one that contains it.
-        assert_eq!(chosen("dark").unwrap(), "Dark red");
-        assert!(matches!(chosen("Count"), Err(WinUseError::Ambiguous(_))));
+        assert_eq!(chosen(&list, "dark").unwrap(), "Dark red");
         assert!(matches!(
-            chosen("Green"),
-            Err(WinUseError::ElementNotFound(_))
+            chosen(&list, "Country"),
+            Err(WinUseError::Ambiguous(_))
         ));
+        let missing =
+            |text: &str| matches!(chosen(&list, text), Err(WinUseError::ElementNotFound(_)));
+        assert!(missing("Green") && missing(""));
         // Two with the same name.
-        let twice = entries(&["Berlin", "Berlin"]);
-        assert!(choose(&twice, "Berlin").is_err());
+        assert!(chosen(&["Berlin", "Berlin"], "Berlin").is_err());
+        // Sign by sign goes before the same without capitals.
+        assert_eq!(chosen(&["a", "A"], "A").unwrap(), "A");
+        assert!(chosen(&["a", "A"], "a ").is_ok());
+    }
+
+    #[test]
+    fn a_part_of_a_word_does_not_count() {
+        for (list, text) in [
+            (["Arkansas", "Ohio"], "Kansas"),
+            (["Female", "Other"], "Male"),
+            (["Ukraine", "Romania"], "UK"),
+            (["Ukraine", "Romania"], "Oman"),
+            (["Infrared", "Green"], "red"),
+            (["Österreich", "Schweiz"], "sterreich"),
+            (["Café", "Bar"], "Caf"),
+            (["Cafe\u{301}", "Bar"], "Cafe"),
+            // Nothing says where a word ends there.
+            (
+                ["\u{6771}\u{4eac}\u{90fd}", "\u{5927}\u{962a}\u{5e9c}"],
+                "\u{4eac}\u{90fd}",
+            ),
+            // Nor is it the same number.
+            (["1.5", "2.5"], "5"),
+            (["10:30", "11:45"], "10"),
+            (["-5", "15"], "5"),
+            (["1 000", "2 500"], "1"),
+            (["12/2026", "12/2027"], "2026"),
+        ] {
+            let why = chosen(&list, text);
+            assert!(
+                matches!(why, Err(WinUseError::ElementNotFound(_))),
+                "{text} in {list:?}"
+            );
+        }
+        for (list, text, entry) in [
+            (["United Kingdom", "Ukraine"], "united", "United Kingdom"),
+            (
+                ["Germany (+49)", "France (+33)"],
+                "Germany",
+                "Germany (+49)",
+            ),
+            (["Germany (+49)", "France (+33)"], "+33", "France (+33)"),
+            (["30 days", "130 days"], "30", "30 days"),
+            (["10, 20", "30, 40"], "20", "10, 20"),
+            (["5 %", "15 %"], "5", "5 %"),
+            (
+                ["\u{65e5}\u{672c} (JP)", "US"],
+                "\u{65e5}\u{672c}",
+                "\u{65e5}\u{672c} (JP)",
+            ),
+        ] {
+            assert_eq!(chosen(&list, text).unwrap(), entry, "{text}");
+        }
+    }
+
+    #[test]
+    fn what_only_contains_the_text_needs_the_whole_list() {
+        let seen = entries(&["West Virginia", "Ohio"]);
+        // Virginia can still come.
+        let why = choose(&seen, "Virginia", false);
+        assert!(matches!(why, Err(WinUseError::Ambiguous(why)) if why.contains("to the end")));
+        assert_eq!(choose(&seen, "Virginia", true).unwrap(), 0);
+        assert_eq!(choose(&seen, "Ohio", false).unwrap(), 1);
+        // Nobody says that an entry is not there who has not seen all of them.
+        let why = choose(&seen, "Utah", false);
+        assert!(
+            matches!(why, Err(WinUseError::ElementNotFound(why)) if why.contains("to the end"))
+        );
+        let why = choose(&seen, "Utah", true);
+        assert!(
+            matches!(why, Err(WinUseError::ElementNotFound(why)) if !why.contains("to the end"))
+        );
+    }
+
+    #[test]
+    fn a_row_is_called_by_the_texts_in_it() {
+        let row = |words: &[&str]| ElementNode {
+            words: words.iter().map(|word| (*word).into()).collect(),
+            ..entries(&["Shop.Person"]).remove(0)
+        };
+        let rows = [
+            row(&["Anna", "Rome"]),
+            row(&["Anna Maria", "Oslo"]),
+            row(&["Bert", "Oslo"]),
+        ];
+        let n = |text: &str| choose(&rows, text, true).ok();
+        // One whole text of a row goes before a part of one.
+        assert_eq!(n("Anna"), Some(0));
+        assert_eq!(n("Maria"), Some(1));
+        assert_eq!(n("Bert, Oslo"), Some(2));
+        assert_eq!(n("Oslo"), None);
+        assert_eq!(names_of(&rows[..2]), "'Anna, Rome', 'Anna Maria, Oslo'");
     }
 
     #[test]
@@ -593,6 +1180,14 @@ mod tests {
         assert!(!was_sent("ab", "a\nb") && !was_sent("dog", "dog"));
         // Only the line break has not come.
         assert!(says("dog", "dog\n", true));
+    }
+
+    #[test]
+    fn an_answer_is_read_before_it_is_completed() {
+        let said = wrap_untrusted_screen_text("{\"ok\":true,\"hit\":{\"name\":\"a } b\"}}");
+        let answer = answer_in(&[raw_text_content(said)]);
+        assert_eq!(answer["hit"]["name"], "a } b");
+        assert_eq!(answer_in(&[]), json!({ "ok": true }));
     }
 
     #[test]

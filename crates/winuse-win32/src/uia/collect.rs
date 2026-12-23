@@ -631,7 +631,7 @@ const WORDS_MAX: usize = 8;
 
 /// Give what is told of a window from `from` on the names that a person reads. The parts of a
 /// control come right after it.
-fn name_by_words(elements: &mut Vec<ElementNode>, from: usize) {
+pub(super) fn name_by_words(elements: &mut Vec<ElementNode>, from: usize) {
     let mut around: Vec<usize> = Vec::new();
     // Each text with the control that it is a part of.
     let mut parts: Vec<(usize, usize)> = Vec::new();
