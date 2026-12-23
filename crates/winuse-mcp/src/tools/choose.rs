@@ -15,6 +15,9 @@ const OPENS_WITHIN: Duration = Duration::from_millis(1_500);
 const OPENS_AT_ONCE: Duration = Duration::from_millis(500);
 /// How long a list may take to close after a click on one of its entries.
 const CLOSES_WITHIN: Duration = Duration::from_millis(300);
+/// The same for a list of a page. It can be busy with the choice, and the browser tells what was
+/// there before for as long.
+const PAGE_TAKES_IT_WITHIN: Duration = Duration::from_millis(2_500);
 /// How long a list is looked through. Some have thousands of entries and show ten of them.
 const LOOKS_THROUGH: Duration = Duration::from_secs(10);
 /// Most entries that an error lists.
@@ -190,6 +193,7 @@ impl ToolRegistry {
             text,
             allowed,
             permitted: None,
+            may_be_chosen: false,
         };
         let mut chosen = self.choose_in(&mut choice).await;
         // To ask the person takes the front away from the program, and its list closes. They are
@@ -197,7 +201,8 @@ impl ToolRegistry {
         if chosen.is_err() && std::mem::take(&mut choice.allowed.gone) {
             chosen = self.choose_in(&mut choice).await;
         }
-        if chosen.is_err() {
+        // To close the list of a page that is busy would open it again after that.
+        if chosen.is_err() && !choice.may_be_chosen {
             self.close_list(&mut choice).await;
         }
         let Chosen {
@@ -331,19 +336,23 @@ impl ToolRegistry {
     /// The entry that is meant, where it can be seen, as its program tells it. The whole list is
     /// looked through for one that says just the text before one is taken that only contains it.
     async fn entry_in(&self, choice: &Choice<'_>, look: &ListLook) -> WinUseResult<ElementNode> {
+        let seen = look.entries.iter().map(|entry| entry.node.clone());
+        let seen = self.shown_names(seen.collect());
+        let meant = choose(&seen, choice.text, look.is_all).ok();
+        if let Some(ListEntry { node, in_view }) = meant.map(|n| &look.entries[n]) {
+            if *in_view || look.is_taken {
+                return Ok(node.clone());
+            }
+        }
+        // One that says it with other capitals is not taken as long as one further down can say
+        // it sign by sign: "mb" is not "MB".
         let (policy, text) = (Arc::clone(&self.policy), choice.text.to_string());
         let says_it = move |entry: &ElementNode| {
             let shown = find::shown_names(&policy, vec![entry.clone()]);
             shown
                 .iter()
-                .any(|entry| matches!(how_it_says(&text, entry), Some(Says::Exactly | Says::Whole)))
+                .any(|entry| how_it_says(&text, entry) == Some(Says::Exactly))
         };
-        let mut fits = look.entries.iter().filter(|entry| says_it(&entry.node));
-        if let (Some(ListEntry { node, in_view }), None) = (fits.next(), fits.next()) {
-            if *in_view || look.is_taken {
-                return Ok(node.clone());
-            }
-        }
         let says_it = Arc::new(says_it);
         let is_known = choice.list.is_of_windows();
         let until = Instant::now() + OPENS_WITHIN;
@@ -436,7 +445,11 @@ impl ToolRegistry {
                 ..same.unwrap_or(entry)
             };
         }
-        for _ in 0..2 {
+        let is_in_page = is_page(choice.window.hwnd);
+        // A page that is busy with the first click gets a second one when the list has closed, and
+        // that would hit what was under it. Any other program has read the first one by then.
+        let times = if is_in_page { 1 } else { 2 };
+        for _ in 0..times {
             let spot = Self::spot_on(&choice.quiet, &choice.window, entry.clone());
             let click = self.click_allowed(&choice.quiet, spot, &mut choice.allowed);
             let (content, _, risk) = Box::pin(click).await?;
@@ -447,6 +460,13 @@ impl ToolRegistry {
                     entry: entry.label().into_owned(),
                 });
             }
+        }
+        if is_in_page {
+            choice.may_be_chosen = true;
+            return Err(WinUseError::Timeout(
+                "The entry was clicked, but its list is still open and the field shows what it showed before. The page can be busy with the choice, or the list does not listen to a click. Look at the field with observe before you choose again."
+                    .into(),
+            ));
         }
         Err(WinUseError::NotSupported(
             "The entry was clicked, but the list is still open and the field shows what it showed before, so nothing was chosen. Open the list with a click, and use the arrow keys and Enter (hotkey)."
@@ -459,20 +479,35 @@ impl ToolRegistry {
     async fn has_taken(&self, choice: &Choice<'_>, entry: &ElementNode) -> bool {
         // An entry of Qt changes its state as soon as the mouse is over it.
         let tells_by_state = !is_qt(choice.window.hwnd);
+        let within = match is_page(choice.window.hwnd) {
+            true => PAGE_TAKES_IT_WITHIN,
+            false => CLOSES_WITHIN,
+        };
         let clicked = Instant::now();
         loop {
             let Ok(now) = self.look_at(choice).await else {
                 return true;
             };
-            if now.is_open != Some(true) || clicked.elapsed() >= CLOSES_WITHIN {
+            if now.is_closed() {
+                return true;
+            }
+            if clicked.elapsed() >= CLOSES_WITHIN {
                 let mut entries = now.entries.iter().map(|now| &now.node);
                 let is_as_before = |now: &ElementNode| {
                     let is_changed = tells_by_state && now.state != entry.state;
                     now.runtime_id == entry.runtime_id && !is_changed
                 };
-                return now.is_open != Some(true)
-                    || !entries.any(is_as_before)
-                    || self.said_now(choice).await != choice.said;
+                if !entries.any(is_as_before) {
+                    return true;
+                }
+                // One that is hidden while its list is open says nothing.
+                let said = self.said_now(choice).await;
+                if said.is_some() && said != choice.said {
+                    return true;
+                }
+            }
+            if clicked.elapsed() >= within {
+                return false;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -622,6 +657,8 @@ struct Choice<'a> {
     allowed: Allowances,
     /// The person has allowed an entry that is not clicked.
     permitted: Option<(String, RiskLevel)>,
+    /// An entry was clicked, and it is not known what came of it.
+    may_be_chosen: bool,
 }
 
 /// An entry that was chosen.
@@ -895,7 +932,7 @@ fn goes_on(edge: Option<char>, next: impl Iterator<Item = char>) -> bool {
 }
 
 /// The entry that is meant: the only one that says the text best. `is_all`: none is missing. One that
-/// only contains the text is taken when it is known that no other one says just that.
+/// does not say it sign by sign is taken when it is known that no other one does.
 fn choose(entries: &[ElementNode], text: &str, is_all: bool) -> WinUseResult<usize> {
     let fits: Vec<(Says, usize)> = entries
         .iter()
@@ -906,9 +943,9 @@ fn choose(entries: &[ElementNode], text: &str, is_all: bool) -> WinUseResult<usi
     let mut meant = fits.iter().filter(|(how, _)| Some(*how) == best);
     let (first, second) = (meant.next(), meant.next());
     let why = match (first, second) {
-        (Some((how, n)), None) if is_all || *how <= Says::Whole => return Ok(*n),
+        (Some((how, n)), None) if is_all || *how == Says::Exactly => return Ok(*n),
         (Some(_), None) => WinUseError::Ambiguous(
-            "This field takes no text, only one of its entries. One of them contains this text, but its list could not be looked through to the end, and another one may say just this. Nothing was chosen. Give the whole text of the entry. These were seen:"
+            "This field takes no text, only one of its entries. One of them fits, but its list could not be looked through to the end, and another one may say just this. Nothing was chosen. Give the whole text of the entry, with its capitals. These were seen:"
                 .into(),
         ),
         (Some(_), Some(_)) => WinUseError::Ambiguous(
@@ -1069,6 +1106,12 @@ mod tests {
         assert!(matches!(why, Err(WinUseError::Ambiguous(why)) if why.contains("to the end")));
         assert_eq!(choose(&seen, "Virginia", true).unwrap(), 0);
         assert_eq!(choose(&seen, "Ohio", false).unwrap(), 1);
+        // So can one with these capitals.
+        let units = entries(&["GB", "mb"]);
+        let why = choose(&units, "MB", false);
+        assert!(matches!(why, Err(WinUseError::Ambiguous(why)) if why.contains("to the end")));
+        assert_eq!(choose(&units, "MB", true).unwrap(), 1);
+        assert_eq!(chosen(&["GB", "mb", "MB"], "MB").unwrap(), "MB");
         // Nobody says that an entry is not there who has not seen all of them.
         let why = choose(&seen, "Utah", false);
         assert!(

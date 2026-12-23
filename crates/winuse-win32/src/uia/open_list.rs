@@ -7,11 +7,12 @@
 //! entries only then. Qt tells of nothing but what can be seen, and its lists take only the wheel.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
-use windows::core::{HRESULT, VARIANT};
+use windows::core::{BSTR, HRESULT, VARIANT};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::SAFEARRAY;
 use windows::Win32::System::Ole::{
     SafeArrayDestroy, SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound,
@@ -23,29 +24,34 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use winuse_common::{ElementNode, Rect, RuntimeState, WinUseError, WinUseResult};
 
+use super::by_place::{self, distance};
 use super::collect::{describe, name_by_words, Questions};
 use super::lists::{ask as send, List};
 use super::parts::find_all;
-use super::{find_in_window, pattern, worker, ControlAt, ProbeError, UiaCommand};
+use super::{
+    find_in_window, pattern, try_cancel_before_start, try_claim_uia_start, worker, ControlAt,
+    ProbeError, UiaCommand, UIA_STATE_PENDING,
+};
 use crate::behind::{
-    child_at, class_of, is_qt, is_wpf, post_click, post_keys, post_wheel, style_of, surface_at,
-    wait_until_read,
+    child_at, class_of, is_qt, is_wpf, let_it_take_keys, post_click, post_keys, post_wheel,
+    style_of, surface_at, wait_until_read,
 };
 use crate::dpi::floating_popups;
+use crate::page::place_of_page;
 
 /// How long one look at a list may take. One of WPF with some hundred entries needs its time.
-const LOOK_LIMIT: Duration = Duration::from_millis(1_500);
+pub(super) const LOOK_LIMIT: Duration = Duration::from_millis(1_500);
 /// How long reading all lines of a list of Windows may take. Some have ten thousand.
 const READ_LIMIT: Duration = Duration::from_secs(8);
 /// How long a program may take to tell of the entries that its list shows after it was asked to
 /// scroll. A page does it when it has nothing else to do.
-const TELLS_WITHIN: Duration = Duration::from_millis(900);
+pub(super) const TELLS_WITHIN: Duration = Duration::from_millis(900);
 /// How long a list may take to move with the wheel, or to close.
 const MOVES_WITHIN: Duration = Duration::from_millis(350);
 /// The same for a list of Qt, which has moved when it has heard the wheel.
 const QT_MOVES_WITHIN: Duration = Duration::from_millis(120);
 /// The time between two looks while something is on its way.
-const PAUSE: Duration = Duration::from_millis(12);
+pub(super) const PAUSE: Duration = Duration::from_millis(12);
 /// How long a list of WPF may take to tell what all of its entries are called.
 const NAMES_LIMIT: Duration = Duration::from_secs(5);
 /// A list of Windows with more lines than this is asked for one of them first.
@@ -92,6 +98,8 @@ pub struct FieldList {
     /// Tells the fields apart that the thread of UI Automation remembers.
     id: u64,
     field: ControlAt,
+    /// What the field is called.
+    name: String,
     /// Its window stays behind others, so that no real mouse can click in it.
     is_behind: bool,
     /// A drop-down list of Windows, and the list that it opens.
@@ -134,6 +142,16 @@ enum Way {
     None,
 }
 
+/// How a list closes from which nothing is chosen.
+enum Closes {
+    /// It was asked to.
+    WhenAsked,
+    WithAKey,
+    /// The page has hidden the field from UI Automation, as some do with everything but the list
+    /// while that is open.
+    WithItsPage,
+}
+
 /// What came of moving a list.
 enum Moved {
     /// This is what it shows now.
@@ -158,6 +176,7 @@ impl FieldList {
         Self {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             field: at,
+            name: field.name.clone(),
             is_behind,
             of_windows: of_windows.map(|list| (window, list)),
             before: None,
@@ -556,24 +575,35 @@ impl FieldList {
             return click_line(runtime, field, list, entry);
         }
         let (this, meant) = (self.clone(), entry.clone());
-        let taken = ask(LOOK_LIMIT, move |uia| unsafe {
+        let there = ask(LOOK_LIMIT, move |uia| unsafe {
             // SAFETY: as above.
             let is_it = |entry: &IUIAutomationElement| {
                 let name = entry.CurrentName();
                 name.is_ok_and(|name| name.to_string().trim() == meant.name)
             };
-            let mut entry = this.control(&meant.runtime_id).filter(is_it);
-            if entry.is_none() {
+            if this.control(&meant.runtime_id).filter(is_it).is_none() {
                 this.told(uia, None, &[])?;
-                entry = this.control(&meant.runtime_id).filter(is_it);
             }
-            let way = entry.and_then(|entry| {
+            Ok(this.control(&meant.runtime_id).filter(is_it).is_some())
+        });
+        if !there.map_err(does_not_answer)? {
+            return Ok(None);
+        }
+        let (this, id) = (self.clone(), entry.runtime_id.clone());
+        act(move |_, begin| unsafe {
+            // SAFETY: as above.
+            let way = this.control(&id).and_then(|entry| {
                 pattern::<IUIAutomationSelectionItemPattern>(&entry, UIA_SelectionItemPatternId)
             });
-            way.map(|way| way.Select().map(|()| "uia_select"))
-                .transpose()
-        });
-        taken.map_err(does_not_answer)
+            let Some(way) = way else {
+                return Ok(None);
+            };
+            if !begin() {
+                return Err(windows::core::Error::empty());
+            }
+            way.Select()?;
+            Ok(Some("uia_select"))
+        })
     }
 
     /// Close the list if it is open. No key is pressed where there is another way: a dialog around
@@ -594,6 +624,10 @@ impl FieldList {
             true => MOVES_WITHIN,
             false => TELLS_WITHIN,
         };
+        self.closes_within(within)
+    }
+
+    fn closes_within(&self, within: Duration) -> WinUseResult<bool> {
         let asked = Instant::now();
         while !self.look_again(None)?.is_closed() {
             if asked.elapsed() >= within {
@@ -608,22 +642,73 @@ impl FieldList {
         let this = self.clone();
         let asked = ask(LOOK_LIMIT, move |uia| unsafe {
             // SAFETY: as above.
-            let field = this.itself(uia)?;
+            let mut field = this.itself(uia)?;
+            let kind = field.CurrentControlType();
+            if kind.is_err_and(|why| why.code() == GONE) {
+                let Some(there) = this.made_anew(uia).ok().flatten() else {
+                    return Ok(Closes::WithItsPage);
+                };
+                this.remember(|known| known.field = there.clone());
+                field = there;
+            }
             let way = UIA_ExpandCollapsePatternId;
-            let way = pattern::<IUIAutomationExpandCollapsePattern>(&field, way);
-            way.map(|way| way.Collapse()).transpose()
+            match pattern::<IUIAutomationExpandCollapsePattern>(&field, way) {
+                Some(way) => way.Collapse().map(|()| Closes::WhenAsked),
+                None => Ok(Closes::WithAKey),
+            }
         });
+        if let Ok(Closes::WithItsPage) = asked {
+            return self.leave_hidden_page(runtime, now);
+        }
         // Qt 5 does not know this way. The key goes to the window that the list is, and never to the
         // one with the field.
         let shown = now.entries.iter().find(|entry| entry.in_view);
         let above = shown.map(|entry| surface_at(self.field.hwnd, entry.node.rect.center()));
         let above = above.filter(|&above| above != self.field.hwnd);
-        if let (Ok(None), Some(above)) = (asked, above) {
+        if let (Ok(Closes::WithAKey), Some(above)) = (asked, above) {
             post_keys(runtime, above, &["esc".to_string()], 1)?;
             wait_until_read(above);
         }
         Ok(())
     }
+
+    /// Close a list for which the page has hidden everything else. The page is locked for as long,
+    /// so the key goes to the list and to no dialog around the field. Where that does nothing, a
+    /// click beside the list closes it, and the place of the field is one where a click is meant.
+    fn leave_hidden_page(&self, runtime: &RuntimeState, now: &ListLook) -> WinUseResult<()> {
+        let (window, place) = (self.field.hwnd, self.field.rect.center());
+        let shown = now.shown().into_iter().map(|entry| entry.rect);
+        let list = shown.reduce(|all, rect| all.union(rect));
+        let this = self.clone();
+        let is_hidden = ask(LOOK_LIMIT, move |uia| unsafe {
+            // SAFETY: as above.
+            this.is_all_there_is(uia, list)
+        });
+        // A page that tells more than the list can have a dialog, and the key would close that.
+        if is_hidden.unwrap_or(false) {
+            let_it_take_keys(window);
+            post_keys(runtime, window, &["esc".to_string()], 1)?;
+            if self.closes_within(MOVES_WITHIN)? {
+                return Ok(());
+            }
+        }
+        if !list.is_some_and(|list| list.contains(place.0, place.1)) {
+            post_click(runtime, window, place, 1)?;
+        }
+        Ok(())
+    }
+}
+
+/// Whether what is at this place can be a part of an open list: a field to search in it, a button
+/// below its entries. Something that has no size cannot be seen.
+fn can_belong_to(list: Option<Rect>, place: Rect) -> bool {
+    const AROUND: i32 = 120;
+    let near = |list: Rect| {
+        let (left, top) = (list.left - AROUND, list.top - AROUND);
+        let near = Rect::new(left, top, list.right + AROUND, list.bottom + AROUND);
+        place.intersection(near) == Some(place)
+    };
+    place.width() <= 0 || place.height() <= 0 || list.is_some_and(near)
 }
 
 impl ListLook {
@@ -632,7 +717,8 @@ impl ListLook {
         self.is_open != Some(false) && (!self.entries.is_empty() || self.has_more)
     }
 
-    fn is_closed(&self) -> bool {
+    /// Whether nothing of the list can be seen, also when the field does not say that it is closed.
+    pub fn is_closed(&self) -> bool {
         match self.is_open {
             Some(is_open) => !is_open,
             None => !self.entries.iter().any(|entry| entry.in_view),
@@ -692,7 +778,7 @@ fn is_same(a: &ElementNode, b: &ElementNode) -> bool {
     a.runtime_id == b.runtime_id && a.name == b.name && a.words == b.words
 }
 
-fn does_not_answer(why: ProbeError) -> WinUseError {
+pub(super) fn does_not_answer(why: ProbeError) -> WinUseError {
     tracing::debug!("a list does not tell of its entries: {why}");
     WinUseError::Timeout(
         "The program does not answer, so it is not known what its list has. Nothing was chosen. Wait a moment and try again."
@@ -731,27 +817,6 @@ fn look_with_messages(
         return Ok(look);
     }
     let count = list.count_lines().ok_or_else(silent)?;
-    let (mut from, mut to) = (0, count);
-    if let Some(text) = text.filter(|_| count > MANY_LINES) {
-        let text: Vec<u16> = text.trim().encode_utf16().chain(Some(0)).collect();
-        // Windows carries the text to the other program. It is there until the answer comes.
-        let line = send(
-            field,
-            CB_FINDSTRINGEXACT,
-            usize::MAX,
-            text.as_ptr() as isize,
-        );
-        match line.map(|line| line as i32) {
-            Some(line) if line >= 0 => (from, to) = (line as usize, line as usize + 1),
-            _ => {
-                look.has_more = true;
-                return Ok(look);
-            }
-        }
-    }
-    let lines = list.lines(from, to, READ_LIMIT).ok_or_else(silent)?;
-    // One that its program draws can be without a text.
-    look.is_all = lines.len() == count && !lines.iter().any(String::is_empty);
     let entry = |(line, name): (usize, String)| ListEntry {
         node: ElementNode {
             runtime_id: vec![line as i32],
@@ -759,8 +824,50 @@ fn look_with_messages(
         },
         in_view: false,
     };
-    look.entries = (from..).zip(lines).map(entry).collect();
+    if let Some(text) = text.filter(|_| count > MANY_LINES) {
+        let lines = lines_that_say(field, text);
+        for &line in &lines {
+            let name = list.lines(line, line + 1, READ_LIMIT).ok_or_else(silent)?;
+            look.entries
+                .extend(name.into_iter().map(|name| entry((line, name))));
+        }
+        look.has_more = lines.is_empty();
+        return Ok(look);
+    }
+    let lines = list.lines(0, count, READ_LIMIT).ok_or_else(silent)?;
+    look.is_all = lines.len() == count && are_all_read(&lines, style_of(field));
+    look.entries = lines.into_iter().enumerate().map(entry).collect();
     Ok(look)
+}
+
+/// The lines of a combo box of Windows that say just `text`, in capitals or not. It finds them
+/// itself, one after the other, and begins again at the top after the last one.
+fn lines_that_say(field: isize, text: &str) -> Vec<usize> {
+    /// More lines that say the same help nobody.
+    const MOST: usize = 20;
+    let text: Vec<u16> = text.trim().encode_utf16().chain(Some(0)).collect();
+    let next = |after: Option<&usize>| {
+        let after = after.map_or(usize::MAX, |line| *line);
+        // Windows carries the text to the other program. It is there until the answer comes.
+        let line = send(field, CB_FINDSTRINGEXACT, after, text.as_ptr() as isize);
+        let line = usize::try_from(line? as i32).ok();
+        line.filter(|&line| after == usize::MAX || line > after)
+    };
+    let mut lines = Vec::new();
+    while let Some(line) = next(lines.last()).filter(|_| lines.len() < MOST) {
+        lines.push(line);
+    }
+    lines
+}
+
+/// Whether the lines of a combo box say all that a person reads there. A blank one mostly stands for
+/// no choice at all. Only where the program draws the lines and Windows does not know their texts
+/// can it be one that shows something.
+fn are_all_read(lines: &[String], style: u32) -> bool {
+    const IS_DRAWN_BY_PROGRAM: u32 = 0x10 | 0x20; // CBS_OWNERDRAWFIXED, CBS_OWNERDRAWVARIABLE
+    const HAS_TEXTS: u32 = 0x200; // CBS_HASSTRINGS
+    let is_told = style & IS_DRAWN_BY_PROGRAM == 0 || style & HAS_TEXTS != 0;
+    is_told || !lines.iter().any(String::is_empty)
 }
 
 fn bring_line(list: List, id: &[i32]) -> Option<ElementNode> {
@@ -779,7 +886,7 @@ fn click_line(
     list: List,
     entry: &ElementNode,
 ) -> WinUseResult<Option<&'static str>> {
-    /// Some programs do much with the choice, or fetch every message slowly.
+    /// It reads the click late when it fetches every message slowly.
     const TAKES_IT_WITHIN: Duration = Duration::from_secs(2);
     let line = bring_line(list, &entry.runtime_id);
     let Some(line) = line.filter(|line| line.name == entry.name) else {
@@ -788,14 +895,34 @@ fn click_line(
     if !post_click(runtime, list.hwnd, line.rect.center(), 1)? {
         return Ok(None);
     }
+    // From here on nobody may say that nothing was chosen, or choose once more.
     let clicked = Instant::now();
-    while send(field, CB_GETDROPPEDSTATE, 0, 0) != Some(0) {
-        if clicked.elapsed() >= TAKES_IT_WITHIN {
-            return Ok(None);
+    loop {
+        match send(field, CB_GETDROPPEDSTATE, 0, 0) {
+            Some(0) => return Ok(Some("bg_postmessage")),
+            Some(_) if clicked.elapsed() >= TAKES_IT_WITHIN => {
+                return Err(WinUseError::NotSupported(
+                    "The entry was clicked, but its list is still open, so it may not have been chosen. Look at the field with observe before you choose again, or use the arrow keys and Enter (hotkey)."
+                        .into(),
+                ));
+            }
+            // The choice has closed the window that the field was in.
+            None if class_of(field).is_empty() => return Ok(Some("bg_postmessage")),
+            None if clicked.elapsed() >= IS_BUSY_FOR => return Err(is_busy_with_it()),
+            _ => std::thread::sleep(PAUSE),
         }
-        std::thread::sleep(PAUSE);
     }
-    Ok(Some("bg_postmessage"))
+}
+
+/// How long a program may be busy with a choice. Some fetch other data for it.
+const IS_BUSY_FOR: Duration = Duration::from_secs(5);
+
+/// The error for an entry that its program was told to choose, and that has said nothing since.
+fn is_busy_with_it() -> WinUseError {
+    WinUseError::Timeout(
+        "The program was told to choose the entry and is still busy, so it is not known what came of it. Wait a moment, and look at the field with observe before you choose again."
+            .into(),
+    )
 }
 
 /// An entry of which only the name is known.
@@ -811,7 +938,7 @@ fn named(name: String) -> ElementNode {
 }
 
 /// Ask a question on the thread of UI Automation, with a limit of its own.
-fn ask<T: Send + 'static>(
+pub(super) fn ask<T: Send + 'static>(
     limit: Duration,
     question: impl FnOnce(&IUIAutomation) -> windows::core::Result<T> + Send + 'static,
 ) -> Result<T, ProbeError> {
@@ -832,12 +959,39 @@ fn ask<T: Send + 'static>(
     }
 }
 
+/// Ask a program to choose an entry. `question` calls what it is given right before that, and does
+/// nothing when it says that nobody waits any more. An error tells whether it can have been chosen.
+pub(super) fn act<T: Send + 'static>(
+    question: impl FnOnce(&IUIAutomation, &dyn Fn() -> bool) -> windows::core::Result<T>
+        + Send
+        + 'static,
+) -> WinUseResult<T> {
+    let state = Arc::new(AtomicU8::new(UIA_STATE_PENDING));
+    let begins = Arc::clone(&state);
+    let done = ask(IS_BUSY_FOR, move |uia| {
+        question(uia, &|| try_claim_uia_start(&begins))
+    });
+    done.map_err(|why| match try_cancel_before_start(&state) {
+        true => does_not_answer(why),
+        false => {
+            tracing::debug!("a list does not say whether it has taken an entry: {why}");
+            is_busy_with_it()
+        }
+    })
+}
+
 /// What the thread of UI Automation remembers of a field, which it would otherwise look for in its
 /// whole window again and again.
 struct Known {
     id: u64,
+    /// It can be gone while its list is open: a page can hide everything else from UI Automation
+    /// for that time.
     field: IUIAutomationElement,
+    /// What has made it: "Chrome", "WPF", "Qt".
+    framework: String,
     list: Option<Holder>,
+    /// Since when there are new entries of which nothing says that they are for choosing.
+    others_since: Option<Instant>,
     /// The entries of the last look, by their ids.
     controls: Vec<(Vec<i32>, IUIAutomationElement)>,
     /// The names of its entries are what a person reads. The rows of WPF can be named after their
@@ -857,23 +1011,101 @@ thread_local! {
     static KNOWN: RefCell<Option<Known>> = const { RefCell::new(None) };
 }
 
+/// What a control answers that is not there any more.
+const GONE: HRESULT = HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32);
+
 // All of these run on the thread that made `uia`.
 impl FieldList {
     unsafe fn itself(&self, uia: &IUIAutomation) -> windows::core::Result<IUIAutomationElement> {
         if let Some(field) = self.known(|known| Some(known.field.clone())) {
             return Ok(field);
         }
-        let gone = HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32);
         let field = find_in_window(uia, self.field)?;
-        let field = field.ok_or_else(|| windows::core::Error::from(gone))?;
+        let field = field.ok_or_else(|| windows::core::Error::from(GONE))?;
         KNOWN.set(Some(Known {
             id: self.id,
+            framework: field.CurrentFrameworkId()?.to_string(),
             field: field.clone(),
+            others_since: None,
             list: None,
             controls: Vec::new(),
             has_names: false,
         }));
         Ok(field)
+    }
+
+    /// The field, when its page has made it anew since it was looked up, as many do whenever
+    /// something in it changes: at its place, or under its name. `None` when the page does not tell
+    /// of it any more.
+    unsafe fn made_anew(
+        &self,
+        uia: &IUIAutomation,
+    ) -> windows::core::Result<Option<IUIAutomationElement>> {
+        let there = find_in_window(uia, self.field)?;
+        if there.is_some() || self.name.is_empty() {
+            return Ok(there);
+        }
+        let kind = VARIANT::from(self.field.kind);
+        let kind = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &kind)?;
+        let details = uia.CreateCacheRequest()?;
+        details.AddProperty(UIA_NamePropertyId)?;
+        details.AddProperty(UIA_BoundingRectanglePropertyId)?;
+        let is_called_so = |it: &IUIAutomationElement| {
+            let name = it.CachedName();
+            name.is_ok_and(|name| name.to_string().trim() == self.name)
+        };
+        let all = find_all(uia, self.field.hwnd, &kind, &details)?;
+        let its = all.into_iter().filter(is_called_so);
+        Ok(its.min_by_key(|it| {
+            let place = by_place::place_of(it);
+            place.map_or(i32::MAX, |place| distance(place, self.field.rect))
+        }))
+    }
+
+    /// Whether the page tells of nothing that can be used but its list, which is at this place.
+    unsafe fn is_all_there_is(
+        &self,
+        uia: &IUIAutomation,
+        list: Option<Rect>,
+    ) -> windows::core::Result<bool> {
+        let is = |kind: UIA_CONTROLTYPE_ID| {
+            let kind = VARIANT::from(kind.0);
+            uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &kind)
+        };
+        let mut kinds = Vec::new();
+        for kind in [
+            UIA_ButtonControlTypeId,
+            UIA_CheckBoxControlTypeId,
+            UIA_ComboBoxControlTypeId,
+            UIA_EditControlTypeId,
+            UIA_HyperlinkControlTypeId,
+            UIA_RadioButtonControlTypeId,
+            UIA_TabItemControlTypeId,
+        ] {
+            kinds.push(Some(is(kind)?));
+        }
+        let kinds = uia.CreateOrConditionFromNativeArray(&kinds)?;
+        let places = uia.CreateCacheRequest()?;
+        places.AddProperty(UIA_BoundingRectanglePropertyId)?;
+        let window = self.field.hwnd;
+        let whole = uia.ElementFromHandle(HWND(window as *mut std::ffi::c_void))?;
+        let all = whole.FindAllBuildCache(TreeScope_Descendants, &kinds, &places)?;
+        // Above the page are the buttons of the browser.
+        let page = place_of_page(window);
+        let is_in_page = |place: Rect| page.is_none_or(|page| page.intersection(place).is_some());
+        for n in 0..all.Length()? {
+            let place = by_place::place_of(&all.GetElement(n)?)?;
+            if is_in_page(place) && !can_belong_to(list, place) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// What has made the field, once that was found.
+    fn framework(&self) -> String {
+        let its = self.known(|known| Some(known.framework.clone()));
+        its.unwrap_or_default()
     }
 
     /// Look up something that is remembered of this field.
@@ -918,7 +1150,7 @@ impl FieldList {
         if look.is_open == Some(false) {
             return Ok(look);
         }
-        let framework = field.CurrentFrameworkId()?.to_string();
+        let framework = self.framework();
         if let Some(list) = self.holder() {
             look.entries = self.entries_in(uia, &list, &framework)?;
         }
@@ -993,7 +1225,12 @@ impl FieldList {
         let details = few_details(uia)?;
         let all = list
             .control
-            .FindAllBuildCache(TreeScope_Descendants, &question, &details)?;
+            .FindAllBuildCache(TreeScope_Descendants, &question, &details);
+        let all = match all {
+            // The field is hidden while its list is open, or the list has closed.
+            Err(why) if why.code() == GONE => return Ok(Vec::new()),
+            all => all?,
+        };
         let (mut nodes, mut controls, mut hidden) = (Vec::new(), Vec::new(), Vec::new());
         for n in 0..all.Length()? {
             let control = all.GetElement(n)?;
@@ -1036,37 +1273,42 @@ impl FieldList {
         uia: &IUIAutomation,
         popups: &[isize],
     ) -> windows::core::Result<Option<IUIAutomationElement>> {
-        /// An entry can be in a group of its list.
-        const HIGHEST: usize = 3;
+        /// An entry that is not told as one for choosing can be of any list that has got longer
+        /// just now: news, or messages. So the entries that are for choosing have this long to
+        /// come.
+        const OTHERS_AFTER: Duration = Duration::from_millis(250);
         let Some(before) = &self.before else {
             return Ok(None);
         };
         let shows = VARIANT::from(false);
         let shows = uia.CreatePropertyCondition(UIA_IsOffscreenPropertyId, &shows)?;
         let question = uia.CreateAndCondition(&is_entry(uia)?, &shows)?;
-        let nothing_more = uia.CreateCacheRequest()?;
+        let details = uia.CreateCacheRequest()?;
+        details.AddProperty(UIA_IsSelectionItemPatternAvailablePropertyId)?;
+        details.AddProperty(UIA_AriaRolePropertyId)?;
+        let mut another = None;
         for &window in popups.iter().chain([&self.field.hwnd]) {
-            let all = find_all(uia, window, &question, &nothing_more);
+            let all = find_all(uia, window, &question, &details);
             for entry in all.unwrap_or_default() {
-                if before.contains(&id_of(&entry)?) {
+                let is_known = another.is_some() && !is_for_choosing(&entry);
+                if is_known || before.contains(&id_of(&entry)?) {
                     continue;
                 }
-                let walker = uia.ControlViewWalker()?;
-                let nearest = walker.GetParentElement(&entry)?;
-                let mut at = nearest.clone();
-                for _ in 0..HIGHEST {
-                    if at.CurrentControlType()? == UIA_ListControlTypeId {
-                        return Ok(Some(at));
-                    }
-                    let Ok(next) = walker.GetParentElement(&at) else {
-                        break;
-                    };
-                    at = next;
+                if is_for_choosing(&entry) {
+                    return list_around(uia, &entry).map(Some);
                 }
-                return Ok(Some(nearest));
+                another = Some(entry);
             }
         }
-        Ok(None)
+        let Some(another) = another else {
+            return Ok(None);
+        };
+        let mut since = Instant::now();
+        self.remember(|known| since = *known.others_since.get_or_insert(since));
+        match since.elapsed() >= OTHERS_AFTER {
+            true => list_around(uia, &another).map(Some),
+            false => Ok(None),
+        }
     }
 
     /// Let a list that makes only the entries that can be seen make the one that says `text`.
@@ -1151,7 +1393,8 @@ impl FieldList {
         uia: &IUIAutomation,
         count: usize,
     ) -> windows::core::Result<Option<Vec<String>>> {
-        let is_wpf = self.itself(uia)?.CurrentFrameworkId()? == *"WPF";
+        self.itself(uia)?;
+        let is_wpf = self.framework() == "WPF";
         let list = self.holder().filter(|_| is_wpf).and_then(|list| {
             let way = UIA_ItemContainerPatternId;
             pattern::<IUIAutomationItemContainerPattern>(&list.control, way)
@@ -1181,8 +1424,8 @@ impl FieldList {
         if self.scroller(uia).is_some() {
             return Ok(Way::Asked);
         }
-        let framework = self.itself(uia)?.CurrentFrameworkId()?.to_string();
-        Ok(match framework.as_str() {
+        self.itself(uia)?;
+        Ok(match self.framework().as_str() {
             "Chrome" | "WPF" | "XAML" => Way::None,
             _ => Way::Wheel,
         })
@@ -1272,6 +1515,44 @@ unsafe fn is_open(uia: &IUIAutomation, field: &IUIAutomationElement) -> Option<b
     }
 }
 
+/// Whether an entry says that it can be chosen. A plain point of a list on a page is told as an
+/// entry, too.
+unsafe fn is_for_choosing(entry: &IUIAutomationElement) -> bool {
+    let is_chosen = entry.GetCachedPropertyValue(UIA_IsSelectionItemPatternAvailablePropertyId);
+    let role = entry.GetCachedPropertyValue(UIA_AriaRolePropertyId).ok();
+    let role = role.and_then(|role| BSTR::try_from(&role).ok());
+    is_chosen.is_ok_and(|told| bool::try_from(&told) == Ok(true))
+        // An option that does not say whether it is chosen cannot be asked to be.
+        || role.is_some_and(|role| is_option(&role.to_string()))
+}
+
+/// Whether a role of a page is that of an option. A page can name more than one.
+fn is_option(role: &str) -> bool {
+    role.split_whitespace().next() == Some("option")
+}
+
+/// The list that an entry is in.
+unsafe fn list_around(
+    uia: &IUIAutomation,
+    entry: &IUIAutomationElement,
+) -> windows::core::Result<IUIAutomationElement> {
+    /// An entry can be in a group of its list.
+    const HIGHEST: usize = 3;
+    let walker = uia.ControlViewWalker()?;
+    let nearest = walker.GetParentElement(entry)?;
+    let mut at = nearest.clone();
+    for _ in 0..HIGHEST {
+        if at.CurrentControlType()? == UIA_ListControlTypeId {
+            return Ok(at);
+        }
+        let Ok(next) = walker.GetParentElement(&at) else {
+            break;
+        };
+        at = next;
+    }
+    Ok(nearest)
+}
+
 /// The controls that a page says a field controls.
 unsafe fn controlled_by(field: &IUIAutomationElement) -> Vec<IUIAutomationElement> {
     let Ok(all) = field.CurrentControllerFor() else {
@@ -1293,7 +1574,9 @@ unsafe fn bring(entry: &IUIAutomationElement) -> bool {
 
 /// What has to be known about an entry. All that is asked about other controls would take a program
 /// with some hundred entries too long.
-unsafe fn few_details(uia: &IUIAutomation) -> windows::core::Result<IUIAutomationCacheRequest> {
+pub(super) unsafe fn few_details(
+    uia: &IUIAutomation,
+) -> windows::core::Result<IUIAutomationCacheRequest> {
     let details = uia.CreateCacheRequest()?;
     for property in [
         UIA_NamePropertyId,
@@ -1316,14 +1599,16 @@ unsafe fn place_of(control: &IUIAutomationElement) -> Option<Rect> {
     Some(Rect::new(at.left, at.top, at.right, at.bottom))
 }
 
-unsafe fn is_kind(
+pub(super) unsafe fn is_kind(
     uia: &IUIAutomation,
     kind: UIA_CONTROLTYPE_ID,
 ) -> windows::core::Result<IUIAutomationCondition> {
     uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(kind.0))
 }
 
-unsafe fn is_entry(uia: &IUIAutomation) -> windows::core::Result<IUIAutomationCondition> {
+pub(super) unsafe fn is_entry(
+    uia: &IUIAutomation,
+) -> windows::core::Result<IUIAutomationCondition> {
     is_kind(uia, UIA_ListItemControlTypeId)
 }
 
@@ -1374,6 +1659,16 @@ mod tests {
             entries,
             ..ListLook::default()
         }
+    }
+
+    #[test]
+    fn a_field_to_search_in_belongs_to_the_list_and_the_form_does_not() {
+        let list = Some(Rect::new(400, 300, 600, 500));
+        assert!(can_belong_to(list, Rect::new(405, 260, 595, 290)), "search");
+        assert!(can_belong_to(list, Rect::new(500, 510, 590, 540)), "button");
+        assert!(can_belong_to(list, Rect::default()), "nobody can see it");
+        assert!(!can_belong_to(list, Rect::new(100, 260, 300, 290)), "form");
+        assert!(!can_belong_to(None, Rect::new(405, 260, 595, 290)));
     }
 
     #[test]
@@ -1437,6 +1732,22 @@ mod tests {
         assert!(at(100) && at(178) && at(185));
         assert!(!at(188) && !at(189) && !at(200) && !at(80));
         assert!(is_inside(Rect::new(0, 900, 200, 922), None));
+    }
+
+    #[test]
+    fn a_blank_line_is_missing_only_where_the_program_draws_it() {
+        let lines = ["", "Germany (+49)"].map(String::from);
+        let (drawn, has_texts) = (0x13, 0x200);
+        assert!(are_all_read(&lines, 0x3), "a line for no choice");
+        assert!(are_all_read(&lines, drawn | has_texts));
+        assert!(!are_all_read(&lines, drawn) && !are_all_read(&lines, 0x23));
+        assert!(are_all_read(&lines[1..], drawn));
+    }
+
+    #[test]
+    fn a_point_of_a_list_is_no_option() {
+        assert!(is_option("option") && is_option("option listitem"));
+        assert!(!is_option("listitem") && !is_option("") && !is_option("optional"));
     }
 
     #[test]
