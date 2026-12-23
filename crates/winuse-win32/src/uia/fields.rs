@@ -5,23 +5,25 @@ use std::cell::RefCell;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use windows::core::VARIANT;
+use windows::core::{BSTR, VARIANT};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{
     IUIAutomation, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
     IUIAutomationLegacyIAccessiblePattern, IUIAutomationRangeValuePattern,
     IUIAutomationSelectionPattern, IUIAutomationTextPattern, IUIAutomationTextRange,
     IUIAutomationValuePattern, TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start,
-    TreeScope_Children, TreeScope_Descendants, UIA_BoundingRectanglePropertyId,
-    UIA_ButtonControlTypeId, UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId,
-    UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_ExpandCollapsePatternId,
-    UIA_GroupControlTypeId, UIA_HeaderItemControlTypeId, UIA_IsKeyboardFocusablePropertyId,
-    UIA_IsTextPatternAvailablePropertyId, UIA_IsTogglePatternAvailablePropertyId,
-    UIA_IsValuePatternAvailablePropertyId, UIA_LegacyIAccessiblePatternId,
-    UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId, UIA_NamePropertyId,
-    UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId, UIA_SelectionPatternId,
-    UIA_SliderControlTypeId, UIA_SpinnerControlTypeId, UIA_TabItemControlTypeId, UIA_TextPatternId,
-    UIA_ValuePatternId, UIA_WindowControlTypeId, UIA_WindowIsModalPropertyId, UIA_CONTROLTYPE_ID,
+    TreeScope_Children, TreeScope_Descendants, UIA_AriaPropertiesPropertyId,
+    UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId, UIA_ComboBoxControlTypeId,
+    UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
+    UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId, UIA_HeaderItemControlTypeId,
+    UIA_IsDataValidForFormPropertyId, UIA_IsKeyboardFocusablePropertyId,
+    UIA_IsRangeValuePatternAvailablePropertyId, UIA_IsTextPatternAvailablePropertyId,
+    UIA_IsTogglePatternAvailablePropertyId, UIA_IsValuePatternAvailablePropertyId,
+    UIA_LegacyIAccessiblePatternId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
+    UIA_NamePropertyId, UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId,
+    UIA_RangeValueValuePropertyId, UIA_SelectionPatternId, UIA_SliderControlTypeId,
+    UIA_SpinnerControlTypeId, UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ValuePatternId,
+    UIA_WindowControlTypeId, UIA_WindowIsModalPropertyId, UIA_CONTROLTYPE_ID, UIA_PROPERTY_ID,
 };
 use winuse_common::{ElementNode, Rect};
 
@@ -95,9 +97,42 @@ pub fn uia_value_of(control: ControlAt) -> Option<String> {
             return position_of(&field).map(|at| meant(at).to_string());
         }
         let value = pattern::<IUIAutomationValuePattern>(&field, UIA_ValuePatternId)?;
-        Some(value.CurrentValue().ok()?.to_string())
+        let value = value.CurrentValue().ok()?.to_string();
+        match value.is_empty() {
+            true => (!is_drawn_by_a_page(&field)).then_some(value),
+            false if is_no_number(&field) => Some(String::new()),
+            false => Some(value),
+        }
     });
     answer.flatten()
+}
+
+/// What UI Automation tells of a control, or nothing. It has a default for what is not told.
+unsafe fn told<T: for<'a> TryFrom<&'a VARIANT>>(
+    el: &IUIAutomationElement,
+    property: UIA_PROPERTY_ID,
+) -> Option<T> {
+    let told = el.GetCurrentPropertyValueEx(property, true).ok()?;
+    T::try_from(&told).ok()
+}
+
+/// Whether a field of a page takes a number and has something else in it, for example 1999-10. The
+/// browser still shows that, but for its page the field is empty. What a page has made itself
+/// always tells a number.
+unsafe fn is_no_number(field: &IUIAutomationElement) -> bool {
+    field.CurrentControlType() == Ok(UIA_SpinnerControlTypeId)
+        && told(field, UIA_IsRangeValuePatternAvailablePropertyId) == Some(true)
+        && told::<f64>(field, UIA_RangeValueValuePropertyId).is_none()
+}
+
+/// Whether a page only calls something a field, and draws the text itself, for example in a
+/// picture. Its value is always empty. A real field says whether its value is valid, and an editor
+/// that it has lines.
+unsafe fn is_drawn_by_a_page(field: &IUIAutomationElement) -> bool {
+    let has_lines = |more: BSTR| more.to_string().contains("multiline=true");
+    field.CurrentFrameworkId().is_ok_and(|id| id == *"Chrome")
+        && told::<bool>(field, UIA_IsDataValidForFormPropertyId).is_none()
+        && !told(field, UIA_AriaPropertiesPropertyId).is_some_and(has_lines)
 }
 
 /// What a list has chosen, when that is not the entry with this name. `None` when it is, and when

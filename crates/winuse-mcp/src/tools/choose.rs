@@ -1353,6 +1353,9 @@ mod tests {
         assert!(!was_sent("ab", "a\nb") && !was_sent("dog", "dog"));
         // Only the line break has not come.
         assert!(says("dog", "dog\n", true));
+        // Without a line break nothing was sent, and an empty field is told.
+        assert!(!was_sent("", "1999-10") && !says("", "1999-10", true));
+        assert!(!was_sent("", "red,") && !says("", "red,", false));
     }
 
     #[test]
