@@ -497,7 +497,7 @@ impl AppConfig {
         if config_path.exists() {
             let raw = fs::read_to_string(&config_path)
                 .with_context(|| format!("failed reading config at {}", config_path.display()))?;
-            let raw_val: serde_json::Value = serde_json::from_str(&raw).with_context(|| {
+            let raw_val: serde_json::Value = parse_json(&raw).with_context(|| {
                 format!("failed parsing config JSON at {}", config_path.display())
             })?;
             let had_autonomous_key = raw_val
@@ -571,7 +571,7 @@ impl AppConfig {
         let mut cfg = if config_path.exists() {
             let raw = fs::read_to_string(&config_path)
                 .with_context(|| format!("failed reading config at {}", config_path.display()))?;
-            let raw_val: serde_json::Value = serde_json::from_str(&raw).with_context(|| {
+            let raw_val: serde_json::Value = parse_json(&raw).with_context(|| {
                 format!("failed parsing config JSON at {}", config_path.display())
             })?;
             let had_autonomous_key = raw_val
@@ -717,6 +717,11 @@ pub fn replace_config_file(path: &Path, body: &str) -> Result<()> {
     done.with_context(|| format!("failed writing config at {}", path.display()))
 }
 
+/// Windows PowerShell 5.1 and some editors put a byte order mark at the beginning of a file.
+fn parse_json(text: &str) -> serde_json::Result<serde_json::Value> {
+    serde_json::from_str(text.trim_start_matches('\u{feff}'))
+}
+
 pub fn default_data_dir() -> PathBuf {
     for env_key in ["DESKUSE_DATA_DIR", "GEMINI_WINUSE_DATA_DIR"] {
         if let Ok(override_dir) = std::env::var(env_key) {
@@ -770,6 +775,18 @@ mod tests {
         assert_eq!(cfg.language, "auto");
         let with_lang: AppConfig = serde_json::from_str(r#"{ "language": "ja" }"#).unwrap();
         assert_eq!(with_lang.language, "ja");
+    }
+
+    #[test]
+    fn a_config_with_a_byte_order_mark_is_read() {
+        let dir = std::env::temp_dir().join(format!("winuse_mark_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        fs::write(&path, "\u{feff}{ \"language\": \"ja\" }").unwrap();
+        for load in [AppConfig::load_readonly, AppConfig::load_or_create] {
+            assert_eq!(load(Some(&path)).unwrap().language, "ja");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// The copy that is written before the file is replaced has the bearer token in it.

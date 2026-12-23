@@ -396,6 +396,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not been refreshed or revoked in turn and the old refresh token has not
   expired. A client without a secret keeps the 60 seconds. Explicit revocation
   still ends the whole chain.
+- A `config.json` with a byte order mark is read. Windows PowerShell 5.1 and some
+  editors write one, and DeskUse ended with `expected value at line 1 column 1`.
 - The request log (`logs\mcp-http.log`) wrote an OAuth refusal as
   `error=null invalid_grant`, without its reason. It now writes the error code
   and the `error_description`, for example
