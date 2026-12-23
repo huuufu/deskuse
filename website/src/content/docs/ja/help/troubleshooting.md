@@ -87,7 +87,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### `invalid_token` 付きの `401` が返る、またはリモートクライアントで再サインインを求められる
 
-**対処法：** クライアントにもう一度サインインさせ、ローカルコンソールに表示されている現在のペアリングコードを入力します。**原因：** アクセストークンがない、期限切れ（12 時間後）、取り消し済み、または不明な場合、`/mcp` は `401` を返します。たとえば `oauth\store.json` を削除した後や、別のデータフォルダーを使った場合です。リフレッシュトークンは 1 回しか使えず、使用済みのものは `invalid_grant`（`refresh_token already used or expired`）で拒否されます。**詳細：** [OAuth のエラー](../reference/error-codes.md#oauth-errors)、[リモート認証](../concepts/remote-auth.md#token-lifetimes-and-storage)
+**対処法：** クライアントにもう一度サインインさせ、ローカルコンソールに表示されている現在のペアリングコードを入力します。**原因：** アクセストークンがない、期限切れ（12 時間後）、取り消し済み、または不明な場合、`/mcp` は `401` を返します。たとえば `oauth\store.json` を削除した後や、別のデータフォルダーを使った場合です。古いリフレッシュトークンは、それに対して発行された新しいペアがさらに更新されるか取り消されるまでは、もう一度受け付けられます（クライアントシークレットを持たないクライアントは 60 秒まで）。それを過ぎると `invalid_grant`（`refresh_token already rotated, or its grace window is over`）で拒否されます。**詳細：** [OAuth のエラー](../reference/error-codes.md#oauth-errors)、[リモート認証](../concepts/remote-auth.md#token-lifetimes-and-storage)
 
 ## 画面と入力
 

@@ -90,7 +90,7 @@ WWW-Authenticate: Bearer resource_metadata="https://<name>.<tailnet>.ts.net/.wel
 | Redirect URIs | `https://` addresses, or `http://` on `127.0.0.1`, `localhost` or `::1`. Compared exactly, port included, with the registered value |
 | Authorization | `GET /oauth/authorize` with `response_type=code` and PKCE `S256` (required). The person types the 6-digit pairing code shown on the PC; it is valid for 10 minutes and works once |
 | Token | `POST /oauth/token`, grant types `authorization_code` and `refresh_token`. Client authentication `none`, `client_secret_post` or `client_secret_basic` |
-| Lifetimes | Access token 12 hours. Refresh token 30 days, single use: each refresh returns a new one and revokes the old one |
+| Lifetimes | Access token 12 hours. Refresh token 30 days, rotated: each refresh returns a new pair, and the old access token stops working at once |
 | Revocation | `POST /oauth/revoke` |
 
 Scopes (`mcp:desktop`, `mcp:system`, `mcp:tools`) are advertised but not enforced: any valid token can call every tool. Tokens are stored unencrypted in the data folder. See [Remote authentication](../concepts/remote-auth.md) for the full flow and its limits.

@@ -90,7 +90,7 @@ WWW-Authenticate: Bearer resource_metadata="https://<name>.<tailnet>.ts.net/.wel
 | リダイレクト URI | `https://` のアドレス、または `127.0.0.1`、`localhost`、`::1` 上の `http://`。登録した値と、ポートまで含めて完全に一致するかを比較します |
 | 認可 | `response_type=code` と PKCE `S256`（必須）を付けた `GET /oauth/authorize`。利用者は、パソコンに表示される 6 桁のペアリングコードを入力します。コードの有効期間は 10 分で、使えるのは 1 回だけです |
 | トークン | `POST /oauth/token`。グラントタイプは `authorization_code` と `refresh_token`。クライアント認証は `none`、`client_secret_post`、`client_secret_basic` のいずれか |
-| 有効期間 | アクセストークンは 12 時間。リフレッシュトークンは 30 日で、使えるのは 1 回だけです。更新のたびに新しいトークンが返され、古いものは無効になります |
+| 有効期間 | アクセストークンは 12 時間。リフレッシュトークンは 30 日で、更新のたびにローテーションされます。新しいペアが返され、古いアクセストークンはすぐに使えなくなります |
 | 取り消し | `POST /oauth/revoke` |
 
 スコープ（`mcp:desktop`、`mcp:system`、`mcp:tools`）は提示されますが、実際には適用されません。有効なトークンであれば、どれでもすべてのツールを呼び出せます。トークンは、データフォルダーに暗号化されずに保存されます。フロー全体とその制限については、[リモート認証](../concepts/remote-auth.md)をご覧ください。

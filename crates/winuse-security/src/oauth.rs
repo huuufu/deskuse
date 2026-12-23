@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -21,10 +21,18 @@ use crate::policy::PolicyEngine;
 const MAX_DCR_CLIENTS: usize = 256;
 /// Lifetime of a one-time authorization code.
 const AUTH_CODE_TTL_SEC: i64 = 300;
-/// Replay grace window (seconds) after a refresh token is rotated.
-/// If a remote client (such as Gemini) times out before storing the rotated token pair and
+/// Replay grace window (seconds) after a refresh token is rotated, for a public client (one with
+/// no client secret). If such a client times out before storing the rotated token pair and
 /// retries with the previous refresh token within this window, the server idempotently returns
 /// the already-issued successor token pair instead of failing with `invalid_grant`.
+///
+/// A client that authenticates with its secret on every refresh (Gemini does) gets no window of
+/// this kind: its previous refresh token keeps returning the successor for as long as the
+/// successor is the live token of the grant, that is until the successor is itself refreshed or
+/// revoked, and the previous token has not reached its own expiry. A refresh by Gemini a quarter
+/// of an hour after a rotation was once refused with `invalid_grant` (most likely it carried the
+/// previous refresh token, past the 60-second window), and Gemini then dropped the connection
+/// until the person connected it again.
 const REFRESH_ROTATION_GRACE_SEC: i64 = 60;
 const MAX_DCR_REGISTRATIONS_PER_MIN: usize = 20;
 const MAX_DCR_REDIRECT_URIS: usize = 8;
@@ -490,6 +498,9 @@ impl OAuthServer {
         for rec in self.tokens.read().values() {
             if !rec.revoked {
                 policy.register_runtime_secret(&rec.access_token);
+                policy.register_runtime_secret(&rec.refresh_token);
+            } else if rec.replaced_by_access_token.is_some() {
+                // A rotated refresh token that can still be replayed is still a secret.
                 policy.register_runtime_secret(&rec.refresh_token);
             }
         }
@@ -1017,8 +1028,10 @@ impl OAuthServer {
                     .as_deref()
                     .ok_or_else(|| ("invalid_request".into(), "missing refresh_token".into()))?;
 
-                // Step 1: Locate either an active refresh token or a recently rotated one still
-                // inside its replay grace window (without mutating yet).
+                // Step 1: Locate either an active refresh token or a rotated one that still
+                // points at its successor (explicit revocation clears the pointer), without
+                // mutating yet. Whether a rotated one may be replayed is decided in step 3, once
+                // the client is known.
                 let (matched_key, old) = {
                     let tokens = self.tokens.read();
                     let found = tokens
@@ -1030,7 +1043,6 @@ impl OAuthServer {
                         .or_else(|| {
                             tokens.iter().find(|(_, v)| {
                                 v.revoked
-                                    && v.rotated_grace_until >= now
                                     && v.replaced_by_access_token.is_some()
                                     && constant_time_eq(v.refresh_token.as_bytes(), rt.as_bytes())
                             })
@@ -1049,9 +1061,16 @@ impl OAuthServer {
                 // Per RFC 6749 §6, public clients (`none`) may omit `client_id` on refresh,
                 // while any supplied `client_id` MUST match and confidential clients MUST authenticate.
                 self.verify_client_authentication(&old.client_id, req, basic_auth.as_ref(), true)?;
+                // Step 2 has just checked this client's secret, if it has one.
+                let secret_client = self
+                    .clients
+                    .read()
+                    .get(&old.client_id)
+                    .is_some_and(|c| c.token_endpoint_auth_method != "none");
 
-                // Step 3: Atomically either serve the already-issued successor pair during the
-                // grace window, or rotate the active refresh token and record its successor.
+                // Step 3: Atomically either serve the already-issued successor pair to a replay
+                // of a rotated refresh token, or rotate the active refresh token and record its
+                // successor.
                 let new_access_token = format!("wuat_{}", random_token(44));
                 let new_refresh_token = format!("wurt_{}", random_token(48));
                 let issued_response = {
@@ -1062,63 +1081,69 @@ impl OAuthServer {
                     if rec.refresh_expires_at < now {
                         return Err(("invalid_grant".into(), "refresh_token expired".into()));
                     }
+                    // The record to rotate: the one presented, or the successor of a replayed one
+                    // whose access token has run out.
+                    let mut rotate_key = matched_key.clone();
                     if rec.revoked {
-                        // Replay within the short grace window after a previous rotation: return
-                        // the exact successor token pair if it is still live and unrevoked.
-                        if rec.rotated_grace_until >= now {
-                            if let Some(ref succ_key) = rec.replaced_by_access_token {
-                                if let Some(succ) = tokens.get(succ_key) {
-                                    if !succ.revoked && succ.refresh_expires_at > now {
-                                        let remaining_access =
-                                            (succ.access_expires_at - now).max(1) as u64;
-                                        return Ok(json!({
-                                            "access_token": succ.access_token,
-                                            "token_type": "Bearer",
-                                            "expires_in": remaining_access,
-                                            "refresh_token": succ.refresh_token,
-                                            "scope": succ.scope
-                                        }));
-                                    }
-                                }
-                            }
+                        // A replay of a rotated refresh token is answered with its successor while
+                        // the successor is still the live token of the grant (not refreshed in
+                        // turn, not revoked): within REFRESH_ROTATION_GRACE_SEC for a public
+                        // client, until the presented token's own expiry (checked above) for a
+                        // client that proved its secret.
+                        let successor = rec
+                            .replaced_by_access_token
+                            .as_ref()
+                            .and_then(|k| tokens.get(k).map(|s| (k.clone(), s.clone())))
+                            .filter(|(_, s)| !s.revoked && s.refresh_expires_at > now)
+                            .filter(|_| secret_client || rec.rotated_grace_until >= now);
+                        let Some((succ_key, succ)) = successor else {
+                            return Err((
+                                "invalid_grant".into(),
+                                "refresh_token already rotated, or its grace window is over".into(),
+                            ));
+                        };
+                        if succ.access_expires_at > now {
+                            return Ok(json!({
+                                "access_token": succ.access_token,
+                                "token_type": "Bearer",
+                                "expires_in": (succ.access_expires_at - now) as u64,
+                                "refresh_token": succ.refresh_token,
+                                "scope": succ.scope
+                            }));
                         }
-                        return Err((
-                            "invalid_grant".into(),
-                            "refresh_token already used or expired".into(),
-                        ));
+                        // The successor's access token has expired since: an access token that
+                        // is already dead would only bounce, so refresh the successor for the
+                        // client, as it would have done itself with the successor's refresh token.
+                        rotate_key = succ_key;
                     }
 
-                    if let Some(old_mut) = tokens.get_mut(&matched_key) {
-                        old_mut.revoked = true;
-                        old_mut.rotated_grace_until = now + REFRESH_ROTATION_GRACE_SEC;
-                        old_mut.replaced_by_access_token = Some(new_access_token.clone());
-                    }
-
+                    let Some(cur) = tokens.get_mut(&rotate_key) else {
+                        return Err(("invalid_grant".into(), "invalid refresh_token".into()));
+                    };
+                    cur.revoked = true;
+                    cur.rotated_grace_until = now + REFRESH_ROTATION_GRACE_SEC;
+                    cur.replaced_by_access_token = Some(new_access_token.clone());
                     let new_rec = TokenRecord {
                         access_token: new_access_token.clone(),
                         refresh_token: new_refresh_token.clone(),
-                        client_id: old.client_id.clone(),
-                        scope: old.scope.clone(),
-                        resource: old.resource.clone(),
+                        client_id: cur.client_id.clone(),
+                        scope: cur.scope.clone(),
+                        resource: cur.resource.clone(),
                         access_expires_at: now + self.auth_cfg.access_token_ttl_sec as i64,
                         refresh_expires_at: now + self.auth_cfg.refresh_token_ttl_sec as i64,
                         revoked: false,
                         rotated_grace_until: 0,
                         replaced_by_access_token: None,
                     };
-                    tokens.retain(|_, v| {
-                        (!v.revoked && v.refresh_expires_at > now)
-                            || (v.revoked
-                                && v.rotated_grace_until >= now
-                                && v.replaced_by_access_token.is_some())
-                    });
+                    let scope = new_rec.scope.clone();
                     tokens.insert(new_access_token.clone(), new_rec);
+                    prune_tokens(&mut tokens, now);
                     json!({
                         "access_token": new_access_token,
                         "token_type": "Bearer",
                         "expires_in": self.auth_cfg.access_token_ttl_sec,
                         "refresh_token": new_refresh_token,
-                        "scope": old.scope
+                        "scope": scope
                     })
                 };
 
@@ -1267,13 +1292,8 @@ impl OAuthServer {
         };
         {
             let mut tokens = self.tokens.write();
-            tokens.retain(|_, v| {
-                (!v.revoked && v.refresh_expires_at > now)
-                    || (v.revoked
-                        && v.rotated_grace_until >= now
-                        && v.replaced_by_access_token.is_some())
-            });
             tokens.insert(access_token.clone(), rec);
+            prune_tokens(&mut tokens, now);
         }
         if let Some(ref pol) = *self.policy.read() {
             pol.register_runtime_secret(&access_token);
@@ -1319,6 +1339,27 @@ impl OAuthServer {
             }
         }
     }
+}
+
+/// Drops the token records that can no longer be used: expired and revoked ones, except a
+/// rotated record whose successor is still the live token of its grant. That one is kept so that
+/// a client that missed the rotation can still be answered (see the `refresh_token` grant), and
+/// so that revoking with it still reaches the successor. A grant thus holds at most its live
+/// record and the one before it.
+fn prune_tokens(tokens: &mut HashMap<String, TokenRecord>, now: i64) {
+    let live: HashSet<String> = tokens
+        .iter()
+        .filter(|(_, v)| !v.revoked && v.refresh_expires_at > now)
+        .map(|(k, _)| k.clone())
+        .collect();
+    tokens.retain(|key, v| {
+        live.contains(key)
+            || (v.revoked
+                && v.refresh_expires_at > now
+                && v.replaced_by_access_token
+                    .as_ref()
+                    .is_some_and(|succ| live.contains(succ)))
+    });
 }
 
 pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -2155,27 +2196,31 @@ mod tests {
         assert_eq!(tok2_retry["access_token"], at2);
         assert_eq!(tok2_retry["refresh_token"], rt2);
 
-        // 5. After grace expiry, replaying rt1 fails with invalid_grant.
+        // 5. After the 60s window, this client (it proves its secret) still gets (at2, rt2) for
+        //    rt1, because at2 is still the live token of the grant.
         {
             let mut tokens = oauth.tokens.write();
             if let Some(old_rec) = tokens.get_mut(&at1) {
                 old_rec.rotated_grace_until = UtcTimestamp::now().unix_seconds() - 5;
             }
         }
-        let expired_replay = oauth.exchange_token(
-            &TokenRequest {
-                grant_type: "refresh_token".into(),
-                code: None,
-                redirect_uri: None,
-                client_id: None,
-                client_secret: None,
-                code_verifier: None,
-                refresh_token: Some(rt1.clone()),
-                resource: None,
-            },
-            Some((cid.clone(), csec.clone())),
-        );
-        assert!(expired_replay.is_err());
+        let late_replay = oauth
+            .exchange_token(
+                &TokenRequest {
+                    grant_type: "refresh_token".into(),
+                    code: None,
+                    redirect_uri: None,
+                    client_id: None,
+                    client_secret: None,
+                    code_verifier: None,
+                    refresh_token: Some(rt1.clone()),
+                    resource: None,
+                },
+                Some((cid.clone(), csec.clone())),
+            )
+            .unwrap();
+        assert_eq!(late_replay["access_token"], at2);
+        assert_eq!(late_replay["refresh_token"], rt2);
 
         // 6. Explicit /oauth/revoke on the current refresh token kills both access & grace replay.
         let tok3 = oauth
@@ -2195,6 +2240,22 @@ mod tests {
             .unwrap();
         let at3 = tok3["access_token"].as_str().unwrap().to_string();
         let rt3 = tok3["refresh_token"].as_str().unwrap().to_string();
+        // at2 has been refreshed in turn, so rt1 is dead for good, secret or not.
+        assert!(oauth
+            .exchange_token(
+                &TokenRequest {
+                    grant_type: "refresh_token".into(),
+                    code: None,
+                    redirect_uri: None,
+                    client_id: None,
+                    client_secret: None,
+                    code_verifier: None,
+                    refresh_token: Some(rt1.clone()),
+                    resource: None,
+                },
+                Some((cid.clone(), csec.clone())),
+            )
+            .is_err());
         oauth
             .revoke_token_checked(&rt3, None, None, Some(&(cid.clone(), csec.clone())))
             .unwrap();
@@ -2215,6 +2276,138 @@ mod tests {
                 Some((cid, csec)),
             )
             .is_err());
+
+        let _ = fs::remove_file(tmp);
+    }
+
+    fn refresh_with(
+        server: &OAuthServer,
+        client_id: &str,
+        secret: Option<&str>,
+        refresh_token: &str,
+    ) -> Result<Value, (String, String)> {
+        server.exchange_token(
+            &TokenRequest {
+                grant_type: "refresh_token".into(),
+                code: None,
+                redirect_uri: None,
+                client_id: Some(client_id.to_string()),
+                client_secret: secret.map(str::to_string),
+                code_verifier: None,
+                refresh_token: Some(refresh_token.to_string()),
+                resource: None,
+            },
+            None,
+        )
+    }
+
+    fn pair(tok: &Value) -> (String, String) {
+        (
+            tok["access_token"].as_str().unwrap().to_string(),
+            tok["refresh_token"].as_str().unwrap().to_string(),
+        )
+    }
+
+    /// A refresh by Gemini a quarter of an hour after a rotation was refused, most likely a
+    /// replay of the previous refresh token past the 60-second window, and Gemini dropped the
+    /// connection. A client that
+    /// proves its secret gets the successor for as long as the successor is the live token,
+    /// also after a restart; a public client keeps the 60-second window.
+    #[test]
+    fn a_late_replay_of_a_rotated_refresh_token_is_answered_for_secret_clients() {
+        let tmp = std::env::temp_dir().join(format!(
+            "winuse_oauth_late_replay_{}.json",
+            uuid::Uuid::new_v4()
+        ));
+        let rt = RuntimeState::new(IsolationMode::Host);
+        let oauth = OAuthServer::new(AuthConfig::default(), tmp.clone(), Arc::clone(&rt));
+        fn register(server: &OAuthServer, method: &str) -> (String, Option<String>) {
+            let reg = server
+                .register_client(ClientRegistrationRequest {
+                    client_name: Some(format!("test {method}")),
+                    redirect_uris: vec!["https://client.example/callback".into()],
+                    token_endpoint_auth_method: Some(method.into()),
+                })
+                .unwrap();
+            let cid = reg["client_id"].as_str().unwrap().to_string();
+            server.clients.write().get_mut(&cid).unwrap().authorized = true;
+            (cid, reg["client_secret"].as_str().map(str::to_string))
+        }
+        let set_grace_past = |server: &OAuthServer, access_token: &str| {
+            let now = UtcTimestamp::now().unix_seconds();
+            server
+                .tokens
+                .write()
+                .get_mut(access_token)
+                .unwrap()
+                .rotated_grace_until = now - 16 * 60;
+            server.persist();
+        };
+
+        // A client that proves its secret, like Gemini.
+        let (cid, secret) = register(&oauth, "client_secret_post");
+        let secret = secret.unwrap();
+        let (at1, rt1) = pair(&oauth.issue_tokens(&cid, "mcp:tools", None));
+        let (at2, rt2) = pair(&refresh_with(&oauth, &cid, Some(&secret), &rt1).unwrap());
+        assert_ne!(rt1, rt2);
+        set_grace_past(&oauth, &at1);
+        let late = refresh_with(&oauth, &cid, Some(&secret), &rt1).unwrap();
+        assert_eq!(pair(&late), (at2.clone(), rt2.clone()));
+        assert!(late["expires_in"].as_u64().unwrap() > 0);
+        // The old access token stays dead, and a wrong secret gets nothing.
+        assert!(!oauth.validate_oauth_access_token(&at1));
+        assert!(refresh_with(&oauth, &cid, Some("wrong"), &rt1).is_err());
+
+        // The same after a restart, from the store on disk; rt1 can still be replayed, so it is
+        // still scrubbed from tool output.
+        let oauth = OAuthServer::new(AuthConfig::default(), tmp.clone(), Arc::clone(&rt));
+        let policy = Arc::new(PolicyEngine::from_default());
+        oauth.attach_policy(Arc::clone(&policy));
+        assert!(!policy
+            .redact_text(&format!("token {rt1} here"))
+            .contains(&rt1));
+        let late = refresh_with(&oauth, &cid, Some(&secret), &rt1).unwrap();
+        assert_eq!(pair(&late), (at2.clone(), rt2.clone()));
+
+        // When the successor's access token has run out by then, the replay refreshes the
+        // successor instead of handing out a dead access token.
+        oauth
+            .tokens
+            .write()
+            .get_mut(&at2)
+            .unwrap()
+            .access_expires_at = UtcTimestamp::now().unix_seconds() - 1;
+        let (at3, rt3) = pair(&refresh_with(&oauth, &cid, Some(&secret), &rt1).unwrap());
+        assert_ne!(at3, at2);
+        assert_ne!(rt3, rt2);
+        assert!(oauth.validate_oauth_access_token(&at3));
+        // at2 has now been rotated, so rt1 is dead; rt2 still answers with at3.
+        assert!(refresh_with(&oauth, &cid, Some(&secret), &rt1).is_err());
+        let again = refresh_with(&oauth, &cid, Some(&secret), &rt2).unwrap();
+        assert_eq!(pair(&again), (at3.clone(), rt3.clone()));
+        // The grant holds only its live record and the one before it.
+        let mut held: Vec<String> = oauth
+            .tokens
+            .read()
+            .values()
+            .filter(|r| r.client_id == cid)
+            .map(|r| r.access_token.clone())
+            .collect();
+        held.sort();
+        let mut expected = vec![at2.clone(), at3.clone()];
+        expected.sort();
+        assert_eq!(held, expected);
+
+        // A public client keeps the 60-second window.
+        let (pub_cid, pub_secret) = register(&oauth, "none");
+        assert!(pub_secret.is_none());
+        let (p_at1, p_rt1) = pair(&oauth.issue_tokens(&pub_cid, "mcp:tools", None));
+        let (p_at2, p_rt2) = pair(&refresh_with(&oauth, &pub_cid, None, &p_rt1).unwrap());
+        let quick = refresh_with(&oauth, &pub_cid, None, &p_rt1).unwrap();
+        assert_eq!(pair(&quick), (p_at2.clone(), p_rt2.clone()));
+        set_grace_past(&oauth, &p_at1);
+        assert!(refresh_with(&oauth, &pub_cid, None, &p_rt1).is_err());
+        assert!(oauth.validate_oauth_access_token(&p_at2));
 
         let _ = fs::remove_file(tmp);
     }

@@ -225,7 +225,7 @@ Body: form-encoded or JSON. Client credentials in the body or with HTTP Basic.
 | `grant_type` | Required fields | Notes |
 | --- | --- | --- |
 | `authorization_code` | `code`, `redirect_uri`, `code_verifier`, `client_id` (and the secret for confidential clients) | `redirect_uri` must match exactly; PKCE S256 is required; a wrong verifier uses up the code. |
-| `refresh_token` | `refresh_token`; the secret for confidential clients (`client_id` may be omitted by public clients, and must match if sent) | Single use: the old token pair is revoked and a new pair is issued. |
+| `refresh_token` | `refresh_token`; the secret for confidential clients (`client_id` may be omitted by public clients, and must match if sent) | Rotates: a new pair is issued and the old access token stops working. Sending the old refresh token again returns the same new pair until that pair is refreshed or revoked (60 seconds for public clients). |
 
 Response `200` with `Cache-Control: no-store`: `access_token` (`wuat_…`), `token_type` `Bearer`, `expires_in` (`auth.access_token_ttl_sec`, 43200 by default), `refresh_token` (`wurt_…`), `scope`. Refresh tokens live `auth.refresh_token_ttl_sec` (30 days by default).
 

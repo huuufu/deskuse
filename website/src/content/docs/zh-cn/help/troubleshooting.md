@@ -87,7 +87,7 @@ C:\Tools\deskuse\deskuse.exe doctor
 
 ### `401` 和 `invalid_token`，或远程客户端要求重新登录
 
-**解决**：让客户端重新登录，并输入本地控制台中当前的配对码。**原因**：访问令牌缺失、过期（12 小时后）、被吊销或无法识别时，`/mcp` 会返回 `401`，例如删除了 `oauth\store.json` 或换用了另一个数据目录之后。刷新令牌只能用一次，服务器会以 `invalid_grant`（`refresh_token already used or expired`）拒绝用过的刷新令牌。**详见**：[OAuth 错误](../reference/error-codes.md#oauth-errors)、[远程认证](../concepts/remote-auth.md#token-lifetimes-and-storage)。
+**解决**：让客户端重新登录，并输入本地控制台中当前的配对码。**原因**：访问令牌缺失、过期（12 小时后）、被吊销或无法识别时，`/mcp` 会返回 `401`，例如删除了 `oauth\store.json` 或换用了另一个数据目录之后。旧的刷新令牌只在为它签发的新令牌对尚未再次刷新或被吊销之前还能用（没有客户端密钥的客户端只有 60 秒）；之后服务器会以 `invalid_grant`（`refresh_token already rotated, or its grace window is over`）拒绝。**详见**：[OAuth 错误](../reference/error-codes.md#oauth-errors)、[远程认证](../concepts/remote-auth.md#token-lifetimes-and-storage)。
 
 ## 屏幕与输入
 

@@ -49,7 +49,7 @@ export default ({ name, binary, license }: LandingContext): Landing => ({
 		body: [
 			`${name} 是一款开源 **Windows Computer Use MCP 服务器**，最初就是为了让 Gemini 网页端与手机 App（以及 claude.ai、ChatGPT 等远程 AI 客户端）能够安全操控你的 Windows 电脑，同时也支持 Claude Code、Cursor、Codex 等本机编程智能体操作屏幕、鼠标键盘、命令行、文件、Office 文档和 Chrome。`,
 			`它是用 Rust 编写的原生 Windows 程序 \`${binary}.exe\`，以 ${license} 许可证发布。不需要安装 Python 或 Node.js 运行时；远程隧道会用到随包附带的第二个可执行文件 \`deskuse-tsfunnel.exe\`。它的控制台、托盘和对话框提供英语、简体中文和日语三种界面语言，在程序启动时选定。`,
-			'“看”屏幕时，它读取 Windows 的 UI Automation（UI 自动化）控件树，在截图上给每个按钮和输入框画上编号，并在需要时离线调用 Windows 自带 OCR——即使某些远程客户端剥离 MCP 二进制图片块，仍可依靠结构化 UI 文本继续工作。连接支持本机 stdio，或公网 HTTPS + OAuth 2.1（内置 60 秒 refresh token 幂等宽限期兼容）+ 6 位配对码。审批提示默认关闭，本站会如实说明哪些操作无需确认直接执行。',
+			'“看”屏幕时，它读取 Windows 的 UI Automation（UI 自动化）控件树，在截图上给每个按钮和输入框画上编号，并在需要时离线调用 Windows 自带 OCR——即使某些远程客户端剥离 MCP 二进制图片块，仍可依靠结构化 UI 文本继续工作。连接支持本机 stdio，或公网 HTTPS + OAuth 2.1（refresh token 每次刷新都会轮换，错过一次轮换的客户端仍会拿到新的令牌对）+ 6 位配对码。审批提示默认关闭，本站会如实说明哪些操作无需确认直接执行。',
 		],
 		termsHeading: '本站用到的几个词',
 		terms: [

@@ -90,7 +90,7 @@ WWW-Authenticate: Bearer resource_metadata="https://<name>.<tailnet>.ts.net/.wel
 | 重定向 URI | `https://` 地址，或 `127.0.0.1`、`localhost`、`::1` 上的 `http://` 地址。与注册值做精确比较，端口也包括在内 |
 | 授权 | `GET /oauth/authorize`，使用 `response_type=code` 和 PKCE `S256`（必需）。用户输入电脑上显示的 6 位配对码；配对码 10 分钟内有效，只能用一次 |
 | 令牌 | `POST /oauth/token`，授权类型为 `authorization_code` 和 `refresh_token`。客户端认证方式为 `none`、`client_secret_post` 或 `client_secret_basic` |
-| 有效期 | 访问令牌 12 小时。刷新令牌 30 天，只能用一次：每次刷新都会返回一个新的刷新令牌，并撤销旧的 |
+| 有效期 | 访问令牌 12 小时。刷新令牌 30 天，每次刷新都会轮换：返回一对新令牌，旧的访问令牌立即失效 |
 | 撤销 | `POST /oauth/revoke` |
 
 作用域（`mcp:desktop`、`mcp:system`、`mcp:tools`）虽然会公布，但并不强制执行：任何有效令牌都能调用所有工具。令牌以未加密的形式保存在数据目录中。完整流程及其限制见[远程认证](../concepts/remote-auth.md)。

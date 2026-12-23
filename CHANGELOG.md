@@ -387,6 +387,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The Gemini app lost its connection to DeskUse when a refresh about 16 minutes
+  after a rotation was answered with `invalid_grant`, most likely because it
+  carried the previous refresh token, which the server took back only within 60
+  seconds. A client that sends its client secret with every refresh, as Gemini's
+  custom apps do, now gets the pair already issued for as long as that pair has
+  not been refreshed or revoked in turn and the old refresh token has not
+  expired. A client without a secret keeps the 60 seconds. Explicit revocation
+  still ends the whole chain.
 - A window with a long list, tree or table is seen as quickly as any other, with
   20,000 rows as well. UI Automation goes through every row, and until it was
   through, the program did not answer the person, and its buttons were "not

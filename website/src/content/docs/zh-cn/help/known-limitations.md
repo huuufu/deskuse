@@ -137,7 +137,7 @@ DeskUse 2.2.0 确实存在不足：审批提示默认关闭，隔离模式能力
 
 **AI 客户端的端到端使用。** 每个客户端的配置都是依据厂商文档和服务器代码推导出来的；没有任何客户端留下过端到端测试记录。见[“未测试”是什么意思](../clients/index.md#what-untested-means)。
 
-**Gemini 应用的整套流程。** 有两个问题尚无定论：服务器每次刷新都会轮换刷新令牌，Gemini 应用能否应对；以及一份尚未证实的第三方报告，称 Gemini 应用会丢弃工具结果中的图片块，那样模型就只能看到元素列表，看不到截图。此外，Google 只向年满 18 岁、身在美国、使用个人 Google 账号、开启了 History 且 Gemini 语言为英语的用户开放自定义应用。见[已知限制与待解决问题](../clients/gemini-app.md#known-limits-and-open-questions)。
+**Gemini 应用的整套流程。** 目前的记录还很短。2026 年 12 月，应用在一次轮换约 16 分钟后的刷新被拒，最可能是又发来了上一个刷新令牌；服务器现在会用新令牌对应答这种情况，改动之后的 6 天里 9 次刷新全部被接受。还有一个问题尚无定论：一份尚未证实的第三方报告称，Gemini 应用会丢弃工具结果中的图片块，那样模型就只能看到元素列表，看不到截图。此外，Google 只向年满 18 岁、身在美国、使用个人 Google 账号、开启了 History 且 Gemini 语言为英语的用户开放自定义应用。见[已知限制与待解决问题](../clients/gemini-app.md#known-limits-and-open-questions)。
 
 **技能 ZIP。** 按照 Google 帮助页面的要求，ZIP 把 `SKILL.md` 放在根目录，但 Gemini 应用是否接受它，尚未测试。见 [ZIP 的目录结构](../guides/gemini-skill.md#the-zip-layout-untested)。
 

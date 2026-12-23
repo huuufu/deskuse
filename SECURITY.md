@@ -887,10 +887,24 @@ item is removed when its fix is merged, and the fix is recorded in
 
 **Remote access**
 
-- Refresh tokens rotate on every refresh with a 60-second idempotent replay
-  grace window (returning the already-issued pair on network retries, while
-  immediately revoking the old access token and respecting explicit revocation).
-  Live end-to-end refresh behavior with hosted clients has not been measured yet.
+- Refresh tokens rotate on every refresh, and the old access token stops working
+  at once. A replay of the previous refresh token gets the pair that was already
+  issued, as long as that pair has not been refreshed or revoked in turn: for 60
+  seconds from a public client; from a client that sends its client secret with
+  every refresh (the Gemini app's custom apps do), for as long as the old refresh
+  token itself is valid (30 days by default). So a stolen previous refresh token
+  of such a client works until the client next refreshes, and only together with
+  the client secret. It gets the pair the client was given, or, once that pair's
+  access token has expired, a refresh of that pair, which cuts off the client's
+  own copy; it never opens a second grant. Explicit revocation ends the whole
+  chain.
+- In December 2026, after a week of daily refreshes that worked, a refresh by
+  the Gemini app about 16 minutes after a rotation was refused with
+  `invalid_grant`, and Gemini dropped the connection until the person connected
+  it again. The log did not record which token it sent; most likely it was the
+  previous refresh token, which the 60-second limit then applied to every client
+  refused. In the six days after the change above all nine refreshes were
+  accepted, and the app stayed connected.
 - The MCP and OAuth endpoints answer cross-origin requests from any origin
   (`Access-Control-Allow-Origin: *`); `server.allowed_origins` is not used.
 - In `auto` tunnel mode, if an installed Tailscale client is running, the server

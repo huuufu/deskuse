@@ -87,7 +87,7 @@ If the command starts, it prints log lines and waits; end it with <kbd>Ctrl</kbd
 
 ### `401` with `invalid_token`, or a remote client asks you to sign in again
 
-**Fix:** let the client sign in again and type the current pairing code from the local console. **Why:** `/mcp` answers `401` when the access token is missing, expired (after 12 hours), revoked or unknown, for example after `oauth\store.json` was deleted or another data folder was used. A refresh token works once, and the server rejects a used one with `invalid_grant` (`refresh_token already used or expired`). **More:** [OAuth errors](../reference/error-codes.md#oauth-errors), [remote authentication](../concepts/remote-auth.md#token-lifetimes-and-storage).
+**Fix:** let the client sign in again and type the current pairing code from the local console. **Why:** `/mcp` answers `401` when the access token is missing, expired (after 12 hours), revoked or unknown, for example after `oauth\store.json` was deleted or another data folder was used. An old refresh token is accepted again only until the pair issued for it has been refreshed or revoked (60 seconds for a client without a client secret); after that the server answers `invalid_grant` (`refresh_token already rotated, or its grace window is over`). **More:** [OAuth errors](../reference/error-codes.md#oauth-errors), [remote authentication](../concepts/remote-auth.md#token-lifetimes-and-storage).
 
 ## Screen and input
 
