@@ -420,7 +420,7 @@ impl ToolRegistry {
     ) -> WinUseResult<()> {
         let first = self.check_control(obs, &el, expected, label).await;
         let (el, seen, point) = match first {
-            Ok((point, seen)) => (el, seen, point),
+            Ok(checked) => checked.or(el),
             Err(WinUseError::StaleElement(why)) => {
                 // One that was looked up just now is where it is; something covers it.
                 let Some(obs) = obs else {
@@ -430,12 +430,12 @@ impl ToolRegistry {
                 let Some(found) = self.find_again(&el, home.or(obs.target_hwnd)).await else {
                     return Err(WinUseError::StaleElement(why));
                 };
-                let (point, seen) = self
+                let checked = self
                     .check_control(Some(obs), &found, expected, label)
                     .await
                     .map_err(|_| WinUseError::StaleElement(why))?;
                 aimed.moved = true;
-                (found, seen, point)
+                checked.or(found)
             }
             Err(other) => return Err(other),
         };
@@ -453,7 +453,7 @@ impl ToolRegistry {
         el: &ElementNode,
         expected: Option<isize>,
         label: &str,
-    ) -> WinUseResult<((i32, i32), Seen)> {
+    ) -> WinUseResult<Checked> {
         if let Some(checked) = self.check_in_page(obs, el, expected, label).await {
             return checked;
         }
@@ -472,7 +472,13 @@ impl ToolRegistry {
                 Ok(seen)
             };
             match checked.await {
-                Ok(seen) => return Ok((point, seen)),
+                Ok(seen) => {
+                    return Ok(Checked {
+                        point,
+                        seen,
+                        moved: None,
+                    });
+                }
                 // Something else lies over this place, or the control is not there: that can
                 // be different a few pixels away. Any other answer is final.
                 Err(e @ WinUseError::StaleElement(_)) => {
@@ -484,28 +490,31 @@ impl ToolRegistry {
         Err(first_error.unwrap_or_else(|| WinUseError::StaleElement(label.to_string())))
     }
 
-    /// The same for a control of a page: the page itself tells where it can be hit. `None` when
-    /// it is not in one, or the page does not say.
+    /// The same for a control of a page: the page itself tells where it can be hit, and scrolls
+    /// it to where it can be. `None` when it is not in one, or the page does not say.
     async fn check_in_page(
         &self,
         obs: Option<&ObservationResult>,
         el: &ElementNode,
         expected: Option<isize>,
         label: &str,
-    ) -> Option<WinUseResult<((i32, i32), Seen)>> {
+    ) -> Option<WinUseResult<Checked>> {
         if el.source == "ocr" {
             return None;
         }
         // Another window can lie over a part of it.
-        let shows = |&(x, y): &(i32, i32)| {
-            self.validate_host_screen_point((x, y), label).is_ok()
-                && window_from_point(x, y).is_some_and(|w| w.hwnd == el.hwnd)
+        let shown = |el: &ElementNode| {
+            let mut places = places_on(el);
+            places.retain(|&(x, y)| window_from_point(x, y).is_some_and(|w| w.hwnd == el.hwnd));
+            places
         };
-        let places: Vec<(i32, i32)> = places_on(el).into_iter().filter(shows).collect();
-        let page = page_at(el.hwnd, *places.first()?)?;
+        let page = page_at(el.hwnd, *shown(el).first()?)?;
         let control = el.clone();
-        let found = tokio::task::spawn_blocking(move || find_in_page(page, &control, places));
-        let (point, is_password) = match found.await.ok()? {
+        let found = tokio::task::spawn_blocking(move || find_or_uncover(page, &control, shown));
+        let (found, now) = found.await.ok()?;
+        let moved = Some(now).filter(|now| now.rect != el.rect);
+        let el = moved.as_ref().unwrap_or(el);
+        let (point, is_password) = match found {
             InPage::There { at, is_password } => (at, is_password),
             InPage::SomethingElse => return Some(Err(behind::covered_in_the_page())),
             InPage::NoAnswer => {
@@ -536,9 +545,10 @@ impl ToolRegistry {
         };
         let window = seen.window.as_ref();
         let checked = self
-            .verify_point_matches_target_window(point, window, expected, label)
+            .validate_host_screen_point(point, label)
+            .and_then(|_| self.verify_point_matches_target_window(point, window, expected, label))
             .and_then(|()| self.validate_element_freshness(obs, el, window, &seen.control));
-        Some(checked.map(|()| (point, seen)))
+        Some(checked.map(|()| Checked { point, seen, moved }))
     }
 
     /// A control is not where it was observed: the page was scrolled, the window was moved.
@@ -677,6 +687,21 @@ pub(super) fn is_same_control(a: Option<&ElementNode>, b: Option<&ElementNode>) 
         }
         (None, None) => true,
         _ => false,
+    }
+}
+
+/// A place where a control can be hit.
+struct Checked {
+    point: (i32, i32),
+    seen: Seen,
+    /// The control, when it had to be scrolled there.
+    moved: Option<ElementNode>,
+}
+
+impl Checked {
+    /// The control as it is now, what is there, and where to hit it.
+    fn or(self, el: ElementNode) -> (ElementNode, Seen, (i32, i32)) {
+        (self.moved.unwrap_or(el), self.seen, self.point)
     }
 }
 

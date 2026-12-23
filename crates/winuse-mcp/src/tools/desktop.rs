@@ -1696,6 +1696,9 @@ impl ToolRegistry {
         };
         let out = self.without_secrets(out);
         let mut outcome = self.outcome(&out, &aimed);
+        if let (Some(el), Some(rect)) = (&mut aimed.known, out.now_at) {
+            el.rect = rect;
+        }
         if let Some(now) = self.what_it_shows(&aimed, &input).await {
             outcome["note"] = json!(match now.is_empty() {
                 true => "The field is empty now. It may have refused the text, or its program has taken it. A field for a number can still show a text that is none.",

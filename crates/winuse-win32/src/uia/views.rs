@@ -43,8 +43,8 @@ pub(super) struct Told {
     is_page: bool,
 }
 
-/// One that is looked through.
-struct View<'a> {
+/// One that is moved.
+pub(super) struct View<'a> {
     questions: &'a Questions,
     hwnd: isize,
     el: IUIAutomationElement,
@@ -124,6 +124,33 @@ pub(super) unsafe fn page_stands_at(uia: &IUIAutomation, hwnd: isize, across: bo
         true => scrolls.CurrentHorizontalScrollPercent().ok(),
         false => scrolls.CurrentVerticalScrollPercent().ok(),
     }
+}
+
+/// The part of a window that scrolls in this direction and has a control in it, the innermost one.
+///
+/// # Safety
+/// On the thread that made `uia`.
+pub(super) unsafe fn moves_around<'a>(
+    uia: &IUIAutomation,
+    questions: &'a Questions,
+    hwnd: isize,
+    control: &IUIAutomationElement,
+    across: bool,
+) -> Option<View<'a>> {
+    let walker = uia
+        .CreateTreeWalker(&that_scrolls(uia, across).ok()?)
+        .ok()?;
+    let el = walker.GetParentElement(control).ok()?;
+    let at = el.CurrentBoundingRectangle().ok()?;
+    Some(View {
+        questions,
+        hwnd,
+        scrolls: pattern(&el, UIA_ScrollPatternId)?,
+        el,
+        rect: Rect::new(at.left, at.top, at.right, at.bottom),
+        across,
+        free: Cell::new(0),
+    })
 }
 
 /// Look through the views of a window until `pick` chooses one of the controls in them.
@@ -233,6 +260,38 @@ unsafe fn in_the_order_to_look(mut views: Vec<Told>, quest: &Quest) -> Vec<Told>
 }
 
 impl View<'_> {
+    /// Whether only a part of a control in it can be seen, or nothing.
+    pub fn cuts_off(&self, control: Rect) -> bool {
+        let window = crate::dpi::get_window_info(self.hwnd).map(|window| window.rect);
+        let shown = window.and_then(|window| self.rect.intersection(window));
+        shown.is_none_or(|shown| shown.intersection(control) != Some(control))
+    }
+
+    /// How many pixels a control in it is from its middle, along the way it moves.
+    fn beside_its_middle(&self, control: Rect) -> i32 {
+        let (control, middle) = (control.center(), self.rect.center());
+        match self.across {
+            true => control.0 - middle.0,
+            false => control.1 - middle.1,
+        }
+    }
+
+    /// The same in parts of its length.
+    pub fn to_its_middle(&self, control: Rect) -> f64 {
+        f64::from(self.beside_its_middle(control).abs()) / f64::from(self.length().max(1))
+    }
+
+    /// Move it until a control in it is in its middle, or as far as that goes. False when it has
+    /// not moved.
+    pub fn brings_to_its_middle(&self, control: Rect) -> bool {
+        self.moves_by(self.beside_its_middle(control))
+    }
+
+    /// Move it by so many pixels. False when it has not moved.
+    pub fn moves_by(&self, pixels: i32) -> bool {
+        self.go(pixels, &AtomicBool::new(false)) != 0
+    }
+
     fn look_through(
         &self,
         uia: &IUIAutomation,

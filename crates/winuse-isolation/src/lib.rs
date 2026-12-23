@@ -8,7 +8,7 @@ use base64::Engine;
 use serde::Serialize;
 use serde_json::{json, Value};
 use winuse_common::{
-    display_chord, AppConfig, ControlSessionGuard, IsolationMode, LiveCue, ObservationResult,
+    display_chord, AppConfig, ControlSessionGuard, IsolationMode, LiveCue, ObservationResult, Rect,
     RuntimeState, WinUseError, WinUseResult, WindowInfo,
 };
 use winuse_security::{is_loopback_http_url, PolicyEngine};
@@ -31,6 +31,8 @@ pub struct ActionOutcome {
     /// What the caller has to know about the effect.
     pub note: Option<&'static str>,
     pub spawned_pid: Option<u32>,
+    /// Where the control is now, when it had to be scrolled to a place where it can be used.
+    pub now_at: Option<Rect>,
 }
 
 impl ActionOutcome {
@@ -40,6 +42,7 @@ impl ActionOutcome {
             detail: detail.into(),
             note: None,
             spawned_pid: None,
+            now_at: None,
         }
     }
 
@@ -436,6 +439,7 @@ impl IsolationDriver for HostDriver {
             detail: res.detail,
             note: None,
             spawned_pid: res.pid,
+            now_at: None,
         })
     }
 

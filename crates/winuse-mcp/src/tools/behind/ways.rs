@@ -124,20 +124,11 @@ impl Target {
         }
     }
 
-    /// Where the page has the control, and the control as it is then: one that its list cuts off
-    /// is scrolled to.
+    /// Where the page has the control, and the control as it is then: it may have to be scrolled
+    /// to where it can be hit.
     fn in_page(&self, el: &ElementNode) -> (InPage, ElementNode) {
         let page = page_at(self.surface, self.point).unwrap_or(self.surface);
-        let found = find_in_page(page, el, places_on(el));
-        let moved = match found {
-            InPage::SomethingElse => uia_bring_into_view(ControlAt::behind(el)),
-            _ => None,
-        };
-        let Some(rect) = moved else {
-            return (found, el.clone());
-        };
-        let now = ElementNode { rect, ..el.clone() };
-        (find_in_page(page, &now, places_on(&now)), now)
+        find_or_uncover(page, el, places_on)
     }
 
     /// The control that is asked by itself.
@@ -588,7 +579,7 @@ impl Typing {
             // The page as a whole, and not an editor: a click hits what is in its middle.
             self.ensure_can_change(target)?;
         }
-        let (found, el) = target.in_page(el);
+        let (found, now) = target.in_page(el);
         let at = match found {
             InPage::There {
                 is_password: true, ..
@@ -598,7 +589,11 @@ impl Typing {
             InPage::NoAnswer => return Err(does_not_answer()),
             InPage::NotTold => middle,
         };
-        self.with_keys(runtime, surface, Some(at), Some(&el))
+        let done = self.with_keys(runtime, surface, Some(at), Some(&now))?;
+        Ok(ActionOutcome {
+            now_at: Some(now.rect).filter(|&rect| rect != el.rect),
+            ..done
+        })
     }
 
     /// A click for the cursor, and then the text as from the keyboard. `meant` is the control at

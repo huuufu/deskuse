@@ -30,7 +30,8 @@ use winuse_common::{ElementNode, Rect, WinUseError, WinUseResult};
 use crate::behind::{child_at, children_of, is_held_by_a_dialog, is_qt};
 use crate::dpi::{get_root_window_hwnd, get_window_info, read_window_class};
 use crate::hidden::has_stopped_drawing;
-use crate::uia::{entries_around, uia_is_written_in};
+use crate::uia::uncover::{put_back, uncover, Way};
+use crate::uia::{entries_around, uia_is_written_in, ControlAt};
 
 /// How long a page may need to find out what is at a point. Mostly it is one picture, and on a PC
 /// that is busy with something else it was never more than this.
@@ -87,6 +88,41 @@ pub fn find_in_page(page: isize, control: &ElementNode, places: Vec<(i32, i32)>)
     let meant = Meant::of(control);
     let found = ask(page, move |page| Some(page.find(&meant, &places)));
     found.map_or(InPage::NoAnswer, |found| found.unwrap_or(InPage::NotTold))
+}
+
+/// The same, but a control that nothing can hit where it is gets scrolled to where it can be hit:
+/// one that is cut off by its list, or that lies under a header or a banner of the page. Returns
+/// the control as it is then. `places` tells where to try one.
+pub fn find_or_uncover(
+    page: isize,
+    control: &ElementNode,
+    places: impl Fn(&ElementNode) -> Vec<(i32, i32)>,
+) -> (InPage, ElementNode) {
+    let found = find_in_page(page, control, places(control));
+    let mut control = control.clone();
+    if found != InPage::SomethingElse {
+        return (found, control);
+    }
+    let mut tried = Vec::new();
+    while let Some((way, rect)) = uncover(ControlAt::behind(&control), tried.clone()) {
+        let moved = ElementNode {
+            rect,
+            ..control.clone()
+        };
+        let found = find_in_page(page, &moved, places(&moved));
+        tracing::debug!("{way:?} has moved it to {rect:?}, and there is {found:?}");
+        if found != InPage::SomethingElse {
+            return (found, moved);
+        }
+        match way {
+            // There all of it is shown, which is no harm when it cannot be used.
+            Way::IntoView => control = moved,
+            // A dialog covers all of the page. That stays as the person has left it.
+            Way::UpOrDown | Way::Sideways => put_back(ControlAt::behind(&moved), control.rect),
+        }
+        tried.push(way);
+    }
+    (found, control)
 }
 
 /// What a page has answered at first about a point, before anybody needed to know it.

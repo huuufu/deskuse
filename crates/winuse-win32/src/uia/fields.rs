@@ -8,15 +8,14 @@ use windows::core::VARIANT;
 use windows::Win32::UI::Accessibility::{
     ExpandCollapseState_Expanded, IUIAutomation, IUIAutomationElement,
     IUIAutomationExpandCollapsePattern, IUIAutomationLegacyIAccessiblePattern,
-    IUIAutomationRangeValuePattern, IUIAutomationScrollItemPattern, IUIAutomationValuePattern,
-    TreeScope_Children, TreeScope_Descendants, UIA_BoundingRectanglePropertyId,
-    UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
-    UIA_EditControlTypeId, UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId,
-    UIA_HeaderItemControlTypeId, UIA_IsKeyboardFocusablePropertyId,
-    UIA_IsTextPatternAvailablePropertyId, UIA_IsTogglePatternAvailablePropertyId,
-    UIA_IsValuePatternAvailablePropertyId, UIA_LegacyIAccessiblePatternId,
-    UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId,
-    UIA_RangeValuePatternId, UIA_ScrollItemPatternId, UIA_SliderControlTypeId,
+    IUIAutomationRangeValuePattern, IUIAutomationValuePattern, TreeScope_Children,
+    TreeScope_Descendants, UIA_BoundingRectanglePropertyId, UIA_ComboBoxControlTypeId,
+    UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
+    UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId, UIA_HeaderItemControlTypeId,
+    UIA_IsKeyboardFocusablePropertyId, UIA_IsTextPatternAvailablePropertyId,
+    UIA_IsTogglePatternAvailablePropertyId, UIA_IsValuePatternAvailablePropertyId,
+    UIA_LegacyIAccessiblePatternId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
+    UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId, UIA_SliderControlTypeId,
     UIA_SpinnerControlTypeId, UIA_TabItemControlTypeId, UIA_ValuePatternId,
     UIA_WindowControlTypeId, UIA_WindowIsModalPropertyId,
 };
@@ -294,35 +293,6 @@ unsafe fn entries_at(
     Ok(places.filter(|at| *at != control).collect())
 }
 
-/// Let the program scroll to a control that can only be seen in part. Returns its new place, and
-/// `None` when the program cannot do that, or the control is still where it was.
-pub fn uia_bring_into_view(control: ControlAt) -> Option<Rect> {
-    const MOVES_WITHIN: Duration = Duration::from_millis(250);
-    let answer = ask(move |uia, _| unsafe {
-        // SAFETY: as above.
-        let el = find_control(uia, control).ok()?;
-        let place = || {
-            let at = el.CurrentBoundingRectangle().ok()?;
-            Some(Rect::new(at.left, at.top, at.right, at.bottom))
-        };
-        let before = place()?;
-        let scrolls = pattern::<IUIAutomationScrollItemPattern>(&el, UIA_ScrollItemPatternId)?;
-        scrolls.ScrollIntoView().ok()?;
-        let (asked, mut last) = (Instant::now(), before);
-        // It has come to rest when two looks see it at the same new place.
-        while asked.elapsed() < MOVES_WITHIN {
-            std::thread::sleep(Duration::from_millis(15));
-            let now = place()?;
-            if now == last && now != before {
-                break;
-            }
-            last = now;
-        }
-        Some(last).filter(|now| *now != before)
-    });
-    answer.flatten()
-}
-
 /// Give a control the focus of its window, which stays where it is. UI Automation has a way of
 /// its own for this, and that brings the window to the front every time. Returns whether the
 /// control has the focus then, and `None` when its program does not answer in time.
@@ -372,7 +342,7 @@ fn ask<T: Send + 'static>(
     ask_for(PROBE_LIMIT + Duration::from_millis(100), question)
 }
 
-fn ask_for<T: Send + 'static>(
+pub(super) fn ask_for<T: Send + 'static>(
     limit: Duration,
     question: impl FnOnce(&IUIAutomation, &Questions) -> T + Send + 'static,
 ) -> Option<T> {
