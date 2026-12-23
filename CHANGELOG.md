@@ -234,8 +234,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With strict approvals, a change of the configuration that tells an AI client
   which programs to start is asked about each time, with the text that is to be
   written: `fs_write` and `fs_edit` on `.claude.json`, `mcp.json`, the
-  `config.toml` of Codex and the like, and commands such as `claude mcp add`.
-  These ran without a question.
+  `config.toml` of Codex, the files with hooks (`.claude\settings.json`,
+  `hooks.json`) and the like, and commands such as `claude mcp add`. These ran
+  without a question.
 - When you use the mouse or the keyboard while the AI clicks or types, it no
   longer stays paused until you resume it. It goes on by itself after ten
   seconds without your input, and the pill counts them down. When you interrupt

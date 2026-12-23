@@ -2744,8 +2744,8 @@ fn chrome_bridge_dir_override_from_env() -> Option<String> {
         .filter(|dir| !dir.is_empty())
 }
 
-/// Names under which the AI clients keep the MCP servers they start, for a person or for a
-/// project.
+/// Names under which the AI clients keep what they start: their MCP servers, and the commands that
+/// they run by themselves at certain moments (hooks), for a person or for a project.
 const CLIENT_CONFIG_FILES: &[&str] = &[
     ".claude.json",
     ".mcp.json",
@@ -2754,7 +2754,10 @@ const CLIENT_CONFIG_FILES: &[&str] = &[
     "mcp_config.json",
     "claude_desktop_config.json",
     "cline_mcp_settings.json",
+    "hooks.json",
     // These names say something in the folder of the client only.
+    r".claude\settings.json",
+    r".claude\settings.local.json",
     r".codex\config.toml",
     r".gemini\settings.json",
 ];
@@ -2857,9 +2860,10 @@ fn changes_an_ai_client(candidates: &[String]) -> bool {
 /// what they are; normalized.
 fn moved_client_configs_from_env() -> Vec<String> {
     let place = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
+    let claude = place("CLAUDE_CONFIG_DIR").map(|folder| Path::new(&folder).join("settings.json"));
     let codex = place("CODEX_HOME").map(|folder| Path::new(&folder).join("config.toml"));
     let cline = place("CLINE_MCP_SETTINGS_PATH").map(PathBuf::from);
-    let files = codex.into_iter().chain(cline);
+    let files = claude.into_iter().chain(codex).chain(cline);
     files
         .filter_map(|file| canonicalize_for_policy(&file).ok())
         .collect()
@@ -6645,6 +6649,12 @@ pii_regex_rules:
             r".gemini\config\mcp_config.json",
             r"Claude\claude_desktop_config.json",
             r"settings\cline_mcp_settings.json",
+            // Hooks: commands that a client runs by itself.
+            r".claude\settings.json",
+            r"project\.claude\settings.local.json",
+            r".codex\hooks.json",
+            r".cursor\hooks.json",
+            r"plugin\hooks\hooks.json",
             r"own\config.toml",
             // Windows drops what stands at the end of these.
             ".mcp.json.",
