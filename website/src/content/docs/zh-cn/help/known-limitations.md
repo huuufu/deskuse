@@ -155,6 +155,6 @@ DeskUse 2.2.0 确实存在不足：审批提示默认关闭，隔离模式能力
 
 **未签名的程序。** `deskuse.exe` 和 `deskuse-tsfunnel.exe` 没有做代码签名，所以 SmartScreen 会发出警告，智能应用控制可能会阻止它们运行。请用 `SHA256SUMS` 和构建证明（build attestation）校验下载的文件。见[“Windows 已保护你的电脑”](./smartscreen.md)。
 
-**发布历史很短。** 首个版本 2.0.0 发布于 2026-12-07，2.1.0 发布于 2026-12-14，2.1.1 发布于 2026-12-15，所以更新记录还很少。所有界面语言共用一个发布 zip，即 `DeskUse-v<version>-win64-universal.zip`；请从最新发布页下载，并用 `SHA256SUMS` 校验。见[校验下载的文件](../start/install.md#verify-the-download)。
+**发布历史很短。** 首个版本 2.0.0 发布于 2026-12-07，2.1.0 发布于 2026-12-14，2.1.1 发布于 2026-12-15，2.2.0 发布于 2026-12-23，所以更新记录还很少。所有界面语言共用一个发布 zip，即 `DeskUse-v<version>-win64-universal.zip`；请从最新发布页下载，并用 `SHA256SUMS` 校验。见[校验下载的文件](../start/install.md#verify-the-download)。
 
 相关页面：[故障排查](./troubleshooting.md) · [常见问题](./faq.md) · [安全模型](../concepts/security-model.md) · [帮助概览](./index.md)
