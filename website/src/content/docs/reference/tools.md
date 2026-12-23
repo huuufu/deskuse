@@ -813,12 +813,12 @@ Scrolls by an amount, or, with `find`, until something is in view.
 - **Annotations:** `readOnlyHint` false, `destructiveHint` false.
 - **By an amount:** an element is scrolled with the UI Automation ScrollPattern when possible, otherwise with the mouse wheel on it; with `x`, `y` the wheel is turned at that point. With neither, it is turned under the pointer if that is over the window (the target, or the one in front), else in the middle of it.
 - **With `find`:** if the control is in view already, nothing is scrolled. If the program can scroll it into view itself, it is asked to. Otherwise the list is looked through in `direction`, until the control shows, the end is reached, or 20 seconds have passed. `modifiers` are not used.
-  - **How it moves:** the program is asked to move its view. Where that does nothing, the wheel is turned. One turn goes less far than the view is long, so no entry goes by unseen.
+  - **How it moves:** the program is asked to move its view. Where that does nothing, the wheel is turned, but not over tabs, sliders and fields with a list, which it would change. One turn goes less far than the view is long, so no entry goes by unseen.
   - **A list in order** (by name or by number, up or down) is not gone through: it is moved to where the entry has to be, which takes a few looks also with 10,000 entries. Without `direction` that can be further up as well.
-  - **Where:** the view at `x`, `y` if given. Else the one in the middle of the window, then the others. The wheel turns over what looks like a list, the largest one first.
+  - **Where:** the view at `x`, `y` if given: a list in a page, or the page itself when no list is there. Else the one in the middle of the window, then the others. The wheel turns over what looks like a list, the largest one first.
   - **A browser that other windows cover completely** brings no new entries. Nothing is scrolled then, and the error says so.
 - **Answer:** see [The answer to an action](#the-answer-to-an-action). With `find`, `hit` is the control that was found.
-- **Notable errors:** `ELEMENT_NOT_FOUND` (with `find`: the end was reached, there is more and the same call goes on from here, or nothing there scrolls; the message says which and what to do), `NOT_SUPPORTED` (with `find`: a covered browser), `STALE_ELEMENT`, `STALE_OBSERVATION_ID`, `FOCUS_FAILED`, `INPUT_BLOCKED`, `LOOK_ONLY`, `POLICY_DENIED`, `USER_CONTROL`, `CONTROL_RETURNED`.
+- **Notable errors:** `ELEMENT_NOT_FOUND` (with `find`: the end was reached, there is more and the same call goes on from here, or nothing there scrolls; the message says which and what to do), `NOT_SUPPORTED` (with `find`: a covered browser), `TIMEOUT` (with `find`: the program has stopped answering, and the search is not finished), `STALE_ELEMENT`, `STALE_OBSERVATION_ID`, `FOCUS_FAILED`, `INPUT_BLOCKED`, `LOOK_ONLY`, `POLICY_DENIED`, `USER_CONTROL`, `CONTROL_RETURNED`.
 
 | Parameter | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |

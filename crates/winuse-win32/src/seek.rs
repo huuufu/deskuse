@@ -98,6 +98,9 @@ pub enum Step {
 /// Compares two names in the way in which lists are put into order.
 type Order = fn(&str, &str) -> Ordering;
 
+/// After so many good steps a longer one is tried again.
+const TRIES_AGAIN: u32 = 10;
+
 /// So many times a view is moved at most to come near to where an entry has to be.
 const JUMPS: u32 = 40;
 
@@ -109,15 +112,24 @@ pub struct Seek {
     back: bool,
     /// Nobody has said in which direction to look.
     either_way: bool,
-    /// How long the view is.
+    /// How long the view is, and whether that is only what it is taken for.
     view: i32,
+    is_guessed: bool,
     /// How far one step goes.
     step: i32,
+    /// A longer one has passed entries unseen. That can have been the program, which was late, so
+    /// it is tried again after some steps.
+    longest: i32,
+    good_steps: u32,
+    /// Go where the entry has to be when they stand in an order.
+    jumps: bool,
     /// What could be seen when everything up to there had been shown.
     seen: Vec<Row>,
     plan: Plan,
     /// The last step went back because the one before had gone too far.
     turned_back: bool,
+    /// A shorter one than the last cannot be made.
+    is_shortest: bool,
     order: Order,
     /// Where it stands, counted from where it began.
     at: i64,
@@ -156,18 +168,44 @@ impl Seek {
             back,
             either_way,
             view: view.max(1),
+            is_guessed: false,
             step: view.max(1),
+            longest: i32::MAX,
+            good_steps: 0,
+            jumps: true,
             seen: Vec::new(),
             plan: Plan::New,
             turned_back: false,
+            is_shortest: false,
             order: in_order,
             at: 0,
+        }
+    }
+
+    /// Nobody knows how long the view really is: at most as long as it is said to be.
+    pub fn with_a_guessed_view(self) -> Self {
+        Self {
+            is_guessed: true,
+            ..self
+        }
+    }
+
+    /// Only go step by step: something else than the list could move when it is sent far.
+    pub fn without_jumps(self) -> Self {
+        Self {
+            jumps: false,
+            ..self
         }
     }
 
     /// Whether it goes step by step now, because nothing tells where the entry has to be.
     pub fn is_walking(&self) -> bool {
         self.plan == Plan::Walk
+    }
+
+    /// The program cannot move its view by less than it did.
+    pub fn takes_no_shorter_step(&mut self) {
+        self.is_shortest = true;
     }
 
     /// Where to go after these entries were seen and what is wanted was not one of them. `moved`
@@ -186,7 +224,8 @@ impl Seek {
                     Place::Below
                 };
                 let sorted = place
-                    .filter(|&place| place == ahead || (self.either_way && place != Place::Here));
+                    .filter(|&place| place == ahead || (self.either_way && place != Place::Here))
+                    .filter(|_| self.jumps);
                 if let Some(place) = sorted {
                     let far = i64::from(self.view) * if place == Place::Above { -4 } else { 4 };
                     self.plan = Plan::Jump {
@@ -211,13 +250,14 @@ impl Seek {
                 self.seen = rows;
                 self.walk_on()
             }
-            Plan::Walk => self.go_on_walking(rows, stuck),
+            Plan::Walk => self.go_on_walking(rows, moved),
         }
     }
 
-    fn go_on_walking(&mut self, rows: Vec<Row>, stuck: bool) -> Step {
+    fn go_on_walking(&mut self, rows: Vec<Row>, moved: i32) -> Step {
         let turned_back = std::mem::take(&mut self.turned_back);
-        if stuck && !turned_back {
+        let is_shortest = std::mem::take(&mut self.is_shortest);
+        if moved == 0 && !turned_back {
             return Step::End;
         }
         if rows == self.seen {
@@ -226,12 +266,16 @@ impl Seek {
         }
         // Everything has gone by: something may have been in between. Some programs move by a
         // whole page at least.
-        let is_new = !self.seen.is_empty() && !rows.is_empty();
-        let passed = is_new && shift_between(&self.seen, &rows).is_none();
-        if passed && self.step / 2 >= (self.view / 6).max(1) {
+        let passed = !rows.is_empty() && self.has_passed_all(&rows, moved);
+        if passed && !is_shortest && self.step / 2 >= (self.view / 6).max(1) {
             self.step /= 2;
+            (self.longest, self.good_steps) = (self.step, 0);
             self.turned_back = true;
             return Self::by(self.towards(-self.step));
+        }
+        self.good_steps += 1;
+        if self.good_steps >= TRIES_AGAIN {
+            (self.longest, self.good_steps) = (self.longest.saturating_mul(2), 0);
         }
         if !rows.is_empty() {
             self.look_closer(&rows);
@@ -240,8 +284,23 @@ impl Seek {
         self.walk_on()
     }
 
-    /// What has moved shows how long the view really is. It may be a part of what was thought at
-    /// first, for a program that draws its list and tells nothing of it.
+    /// Whether nothing that was there before is there still, after the view has moved so far.
+    fn has_passed_all(&self, now: &[Row], moved: i32) -> bool {
+        if self.seen.is_empty() || shift_between(&self.seen, now).is_some() {
+            return false;
+        }
+        // Where many entries say the same, one of them has to be where the movement has brought it.
+        !self.seen.iter().any(|was| {
+            let near = (was.to - was.from) / 2;
+            let is_it =
+                |is: &Row| is.name == was.name && (was.from - moved - is.from).abs() <= near;
+            now.iter().any(is_it)
+        })
+    }
+
+    /// What has moved shows how long a view is that was only guessed: for a program that draws its
+    /// list and tells nothing of it. A step that was too long for the guess need not be so for the
+    /// view.
     fn look_closer(&mut self, rows: &[Row]) {
         let stays = |row: &&Row| {
             let mut before = self.seen.iter();
@@ -251,8 +310,14 @@ impl Seek {
         let begin = moves.iter().map(|row| row.from).min();
         let end = moves.iter().map(|row| row.to).max();
         if let Some((begin, end)) = begin.zip(end).filter(|_| moves.len() >= 3) {
-            self.view = (end - begin).clamp(1, self.view);
-            self.step = self.longest_step(&moves);
+            let view = (end - begin).clamp(1, self.view);
+            if self.is_guessed && view < self.view - self.view / 4 {
+                self.longest = i32::MAX;
+            }
+            if self.is_guessed {
+                self.view = view;
+            }
+            self.step = self.longest_step(&moves).min(self.longest);
         }
     }
 
@@ -326,7 +391,7 @@ impl Seek {
         (self.view - twice).max(self.view / 2).max(1)
     }
 
-    /// Where what is wanted has to be, when a column of these entries stands in an order.
+    /// Where what is wanted has to be, when the entries like it stand in an order.
     fn place_among(&self, rows: &[Row]) -> Option<Place> {
         let mut columns: Vec<(i32, Vec<&str>)> = Vec::new();
         for row in rows {
@@ -339,15 +404,16 @@ impl Seek {
             let (a, b) = (name.to_lowercase(), self.wanted.to_lowercase());
             a.chars().zip(b.chars()).take_while(|(a, b)| a == b).count()
         };
-        let sorted = columns.iter().filter_map(|(_, names)| {
+        // Of the columns of a table it is the one whose entries begin like what is wanted. An
+        // order of others beside it says nothing.
+        let like_it = |names: &[&str]| names.iter().map(|name| alike(name)).max().unwrap_or(0);
+        columns.retain(|(_, names)| names.len() > 3);
+        let most = columns.iter().map(|(_, names)| like_it(names)).max()?;
+        let mut columns = columns.iter().filter(|(_, names)| like_it(names) == most);
+        let (up, names) = columns.find_map(|(_, names)| {
             // The first one may be the head of a table, which stays where it is.
             let names = names.get(1..)?;
             Some((self.direction_of(names)?, names))
-        });
-        // Of the columns of a table it is the one whose entries begin like what is wanted.
-        let (up, names) = sorted.min_by_key(|(_, names)| {
-            let most = names.iter().map(|name| alike(name)).max().unwrap_or(0);
-            std::cmp::Reverse(most)
         })?;
         let (first, last) = (names.first()?, names.last()?);
         let (first, last) = if up { (first, last) } else { (last, first) };
@@ -561,7 +627,7 @@ mod tests {
     #[test]
     fn the_view_is_as_long_as_what_moves_in_it() {
         let mut list = List::new(mixed(300), 26, 260);
-        let mut seek = Seek::new("nobody", 600, false, false);
+        let mut seek = Seek::new("nobody", 600, false, false).with_a_guessed_view();
         let mut moved = 0;
         let mut steps = Vec::new();
         while let Step::By(by) = seek.next(list.rows(), moved) {
@@ -571,6 +637,73 @@ mod tests {
         assert!(list.shown.iter().all(|shown| *shown));
         assert!(steps[5..].iter().all(|by| *by > 200), "{steps:?}");
         assert!(list.looks < 45, "{}", list.looks);
+    }
+
+    /// Every page of a list in which all entries say the same was looked at five times, back and
+    /// forth, because no name showed how far it had moved.
+    #[test]
+    fn a_list_of_equal_names_is_looked_through_once() {
+        let names = |of: &[&str], n: usize| -> Vec<String> {
+            (0..n).map(|i| of[i % of.len()].to_string()).collect()
+        };
+        for of in [
+            &["Untitled"][..],
+            &["Anna", "Boris", "Clara"],
+            &["Anna", "Anna", "Boris"],
+        ] {
+            let mut list = List::new(names(of, 400), 27, 260);
+            assert!(!list.seek("Target", false, false, 1).0);
+            assert!(list.shown.iter().all(|shown| *shown), "{of:?}");
+            assert!(list.looks < 60, "{of:?}: {}", list.looks);
+        }
+        // Where a program goes further than it is asked to, that is so every time.
+        let mut list = List::new(mixed(300), 26, 260);
+        list.seek("nobody", false, false, 260);
+        assert!(list.looks < 45, "{}", list.looks);
+    }
+
+    /// The texts beside a list stand in an order, and the list itself does not.
+    #[test]
+    fn an_order_beside_the_list_says_nothing() {
+        let row = |name: String, column: i32, n: i32| Row {
+            name,
+            from: n * 26,
+            to: n * 26 + 26,
+            column,
+        };
+        let posts = [5, 2, 9, 1, 7].into_iter().zip(0..);
+        let posts = posts.map(|(k, n)| row(format!("Post {k} of all"), 0, n));
+        let words = (0..5).map(|n| row(format!("Words number {n}"), 300, n));
+        let rows: Vec<Row> = posts.chain(words).collect();
+        let seek = |wanted| Seek::new(wanted, 260, false, false);
+        assert_eq!(seek("Post 151 of").place_among(&rows), None);
+        assert_eq!(
+            seek("Words number 30").place_among(&rows),
+            Some(Place::Below)
+        );
+        // Where nothing begins like it, any order may be the one.
+        assert_eq!(seek("Zoe").place_among(&rows), Some(Place::Below));
+        assert_eq!(
+            seek("Words number 30").without_jumps().next(rows, 0),
+            Step::By(228)
+        );
+    }
+
+    /// The wheel cannot go less far than a notch, so it does not go back for that.
+    #[test]
+    fn the_shortest_step_is_not_made_shorter() {
+        let row = |name: &str| Row {
+            name: name.into(),
+            from: 0,
+            to: 26,
+            column: 0,
+        };
+        let mut seek = Seek::new("nobody", 100, false, false);
+        assert_eq!(seek.next(vec![row("Anna")], 0), Step::By(68));
+        seek.takes_no_shorter_step();
+        assert_eq!(seek.next(vec![row("Boris")], 100), Step::By(68));
+        // Else it would have.
+        assert_eq!(seek.next(vec![row("Clara")], 100), Step::By(-34));
     }
 
     /// What looks like an order at first need not be one.

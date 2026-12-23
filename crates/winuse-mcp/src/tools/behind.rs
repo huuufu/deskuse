@@ -219,7 +219,7 @@ impl ToolRegistry {
                         0 => "The control that was found".to_string(),
                         id => format!("Element #{id}"),
                     };
-                    return Err(match complete || self.answers(&window).await {
+                    return Err(match complete || self.answers(&window, find::ANSWERS_WITHIN).await {
                         true => WinUseError::StaleElement(format!(
                             "{what} is no longer in the window; call observe again."
                         )),

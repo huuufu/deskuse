@@ -23,7 +23,7 @@ pub(super) const IN_ALL_ROWS: Duration = Duration::from_secs(3);
 const IN_SOME_ROWS: Duration = Duration::from_millis(250);
 
 /// A program that needs longer for an empty message is busy with something else.
-const ANSWERS_WITHIN: Duration = Duration::from_millis(150);
+pub(super) const ANSWERS_WITHIN: Duration = Duration::from_millis(150);
 /// How long a program that does not answer is waited for before a call gives up.
 const BUSY_FOR: Duration = Duration::from_millis(2_500);
 
@@ -719,7 +719,7 @@ impl ToolRegistry {
             if !fits.none() && (is_it || !wanted.may_be_set_nicely()) {
                 return Ok(fits);
             }
-            is_busy = !some.complete && !self.answers(window).await;
+            is_busy = !some.complete && !self.answers(window, ANSWERS_WITHIN).await;
         }
         let found = match is_busy {
             // It would only be waited for once more.
@@ -781,7 +781,7 @@ impl ToolRegistry {
         complete: bool,
     ) -> Option<Missing> {
         let has_page = told.iter().any(|el| el.control_type == "Document");
-        if !complete && !self.answers(window).await {
+        if !complete && !self.answers(window, ANSWERS_WITHIN).await {
             return Some(Missing::Busy);
         }
         let hwnd = window.hwnd;
@@ -837,16 +837,19 @@ impl ToolRegistry {
             if found.complete || Instant::now() >= until || self.runtime.ensure_can_act().is_err() {
                 return found;
             }
-            if self.answers(window).await {
+            if self.answers(window, ANSWERS_WITHIN).await {
                 return found;
             }
         }
     }
 
-    /// Whether the program of a window answers at all just now.
-    pub(super) async fn answers(&self, window: &WindowInfo) -> bool {
+    /// Whether the program of a window answers at all just now, or does so `within` this time.
+    pub(super) async fn answers(&self, window: &WindowInfo, within: Duration) -> bool {
+        if !self.is_host_desktop() {
+            return true;
+        }
         let hwnd = window.hwnd;
-        tokio::task::spawn_blocking(move || is_window_answering(hwnd, ANSWERS_WITHIN))
+        tokio::task::spawn_blocking(move || is_window_answering(hwnd, within))
             .await
             .unwrap_or(true)
     }

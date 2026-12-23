@@ -50,13 +50,14 @@ use winuse_win32::{
     since_last_input, surface_at, take_turn, text_over, type_into, uia_bring_into_view,
     uia_control_under, uia_element_at_point_checked, uia_focused_element_checked, uia_for_text,
     uia_give_focus, uia_invoke_element, uia_is_in_open_list, uia_is_shut_off, uia_look_through,
-    uia_open_element, uia_read_text, uia_read_window, uia_scroll_element, uia_scroll_into_view,
-    uia_set_value, uia_value_of, virtual_screen_rect, wait_for_change, wait_for_looks,
-    wait_until_at_rest, wait_until_read, wait_until_settled, watch_from_now, window_from_point,
-    ChordActivation, Clicked, Clipboard, ControlAt, FieldKind, FieldText, Fill, ForText, Hands,
-    InPage, Into, KeepsFront, Look, MenuEntry, MenuWay, Moment, MomentField, ObserveParams, Only,
-    Passage, Patience, PointProbe, ProbeError, Quest, Row, Seek, Settled, Step, TextLine, TextOf,
-    Turn, UiaActionError, UiaCollectRequest, WorksBehind, IS_CLOSED, IS_OPEN, WINDOW_PLACES,
+    uia_open_element, uia_page_stands_at, uia_read_text, uia_read_window, uia_scroll_element,
+    uia_scroll_into_view, uia_set_value, uia_value_of, virtual_screen_rect, wait_for_change,
+    wait_for_looks, wait_until_at_rest, wait_until_read, wait_until_settled, watch_from_now,
+    window_from_point, ChordActivation, Clicked, Clipboard, ControlAt, FieldKind, FieldText, Fill,
+    ForText, Hands, InPage, Into, KeepsFront, Look, MenuEntry, MenuWay, Moment, MomentField,
+    ObserveParams, Only, Passage, Patience, PointProbe, ProbeError, Quest, Row, Seek, Settled,
+    Step, TextLine, TextOf, Turn, UiaActionError, UiaCollectRequest, WorksBehind, IS_CLOSED,
+    IS_OPEN, WINDOW_PLACES,
 };
 
 mod aim;

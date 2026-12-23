@@ -23,6 +23,20 @@ const TELLS_WITHIN: Duration = Duration::from_millis(1_500);
 const LOADS_MORE: Duration = Duration::from_millis(600);
 /// It has come to rest when two looks this far apart see the same.
 const BETWEEN_LOOKS: Duration = Duration::from_millis(15);
+/// So long a program that has stopped answering is waited for. Windows calls it hung after that.
+const ANSWERS_AGAIN: Duration = Duration::from_secs(5);
+
+/// Where the wheel is turned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Round {
+    /// Over one list after the other.
+    Lists,
+    /// At the place that the call names in a page, as long as the page stays where it is: a list
+    /// of which the page tells nothing can be there.
+    InPage,
+    /// On at the end of a page. It may get longer then, and does not always tell.
+    AtTheEnd,
+}
 
 /// How a call wants to have it searched.
 #[derive(Debug, Clone)]
@@ -113,6 +127,15 @@ fn is_entry(el: &ElementNode) -> bool {
     )
 }
 
+/// Whether the wheel does something else over a control than to scroll: it takes another entry of
+/// its list, another number, or the next tab.
+fn is_chosen_by_the_wheel(el: &ElementNode) -> bool {
+    matches!(
+        el.control_type.as_str(),
+        "ComboBox" | "Slider" | "Spinner" | "TabItem"
+    )
+}
+
 /// The parts of a window that may be lists, the most likely one first: those with entries, then
 /// those in which several things stand under each other, and at last the window as a whole. With
 /// `place` only the one that is there. `across`: lists that go from left to right.
@@ -140,13 +163,10 @@ fn lists_in(
         }
     }
     // A page can have a list of which it says nothing but the texts in it. Fields under each
-    // other are a form.
+    // other are a form, and tabs lead to other pages of the window.
     let is_field = |el: &&ElementNode| {
         let kind = el.control_type.as_str();
-        matches!(
-            kind,
-            "Edit" | "Document" | "ComboBox" | "Slider" | "Spinner" | "MenuItem"
-        )
+        is_chosen_by_the_wheel(el) || matches!(kind, "Edit" | "Document" | "MenuItem")
     };
     let others = others.into_iter().filter(|el| !is_field(el));
     let mut others: Vec<Rect> = others.map(|el| turned(el.rect)).collect();
@@ -192,14 +212,11 @@ fn lists_in(
     lists
 }
 
-/// A place in a list where the wheel does nothing but scroll it. Over a field with a list or a
-/// slider it chooses another value.
+/// A place in a list where the wheel does nothing but scroll it.
 fn place_in(list: Rect, controls: &[ElementNode]) -> Option<(i32, i32)> {
     let is_changed = |x: i32, y: i32| {
-        controls.iter().any(|el| {
-            let kind = el.control_type.as_str();
-            matches!(kind, "ComboBox" | "Slider" | "Spinner") && el.rect.contains(x, y)
-        })
+        let mut there = controls.iter().filter(|el| el.rect.contains(x, y));
+        there.any(is_chosen_by_the_wheel)
     };
     let at = |x: i32, y: i32| {
         let (w, h) = (list.width() * x / 8, list.height() * y / 8);
@@ -235,6 +252,86 @@ fn notches_for(by: i32, one_moves: Option<i32>, list: i32, most: Option<i32>) ->
     match most.filter(|_| by.abs() <= list) {
         Some(most) => notches.min(most.max(1)),
         None => notches,
+    }
+}
+
+/// The wheel over one list, and what is known about it by now.
+struct Turns {
+    seek: Seek,
+    place: Option<(i32, i32)>,
+    /// How long the list is at most.
+    length: i32,
+    /// How far one notch goes.
+    one_moves: Option<i32>,
+    /// How far the last turn has moved the list.
+    moved: i32,
+    has_moved: bool,
+    /// It had time to load more since it has moved.
+    waited: bool,
+}
+
+impl Turns {
+    fn over(
+        list: Rect,
+        wanted: &Wanted,
+        way: &Way,
+        round: Round,
+        place: Option<(i32, i32)>,
+    ) -> Self {
+        let length = match way.across() {
+            true => list.width(),
+            false => list.height(),
+        };
+        let seek = Seek::new(&wanted.text, length, way.back(), way.either).with_a_guessed_view();
+        Self {
+            // Far beyond the end of a list the page would go along.
+            seek: match round {
+                Round::Lists => seek,
+                Round::InPage | Round::AtTheEnd => seek.without_jumps(),
+            },
+            place,
+            length,
+            one_moves: None,
+            moved: 0,
+            has_moved: false,
+            waited: false,
+        }
+    }
+
+    fn ended(&self) -> Passage {
+        match self.has_moved {
+            true => Passage::End,
+            false => Passage::NoView,
+        }
+    }
+
+    /// Whether to wait once more: a list that does not move any longer may only be late, or get
+    /// more entries in a moment.
+    fn may_load_more(&mut self) -> bool {
+        self.has_moved && !std::mem::replace(&mut self.waited, true)
+    }
+
+    /// Whether it has gone less far than so many notches go. They arrive one after the other.
+    fn is_on_the_way(&self, shift: Option<i32>, notches: i32) -> bool {
+        let whole = self.one_moves.map_or(0, |one| one.saturating_mul(notches));
+        shift.is_some_and(|shift| shift.abs() < whole - whole / 10)
+    }
+
+    /// So many notches were turned to go `by`, and what is in the list has moved by `shift`.
+    fn went(&mut self, shift: Option<i32>, by: i32, notches: i32) {
+        if let Some(far) = shift.map(|shift| (shift.abs() / notches).max(1)) {
+            // At the end of a list, or while it still glides, a turn goes less far.
+            self.one_moves = Some(self.one_moves.map_or(far, |known| known.max(far)));
+        }
+        // When everything has gone by, it went at least as far as the list is long.
+        let far = self
+            .one_moves
+            .map_or(self.length, |one| one.saturating_mul(notches));
+        self.moved = shift.unwrap_or(far * by.signum());
+        self.waited = false;
+        if notches == 1 {
+            self.seek.takes_no_shorter_step();
+        }
     }
 }
 
@@ -332,22 +429,26 @@ impl ToolRegistry {
             if is_blind {
                 return Err(self.brings_nothing_new(window, wanted));
             }
-            let mut ended = self.ask_to_look_through(window, wanted, way).await?;
-            // A page gets longer when somebody comes to its end, and does not always tell that
-            // there is more. The wheel goes on then.
-            let may_go_on = ended == Passage::End && is_page(window.hwnd);
-            if ended == Passage::NoView || may_go_on {
-                has_scrolled |= may_go_on;
-                ended = self.turn_the_wheel(window, wanted, way, may_go_on).await?;
-            }
+            let ended = self
+                .look_through(window, wanted, way, &mut has_scrolled)
+                .await?;
             match ended {
                 Passage::Found(_) => {
-                    if let Some(el) = first(self.look_for(window, wanted).await?) {
+                    let mut there = first(self.look_for(window, wanted).await?);
+                    // A part of the list can lie outside of the window.
+                    if there.is_none()
+                        && self
+                            .bring_into_view(window, wanted, find::IN_ALL_ROWS)
+                            .await?
+                    {
+                        there = first(self.look_for(window, wanted).await?);
+                    }
+                    if let Some(el) = there {
                         return Ok((el, format!("looked through the list ({})", way.direction)));
                     }
                 }
                 Passage::End => has_scrolled = true,
-                Passage::NotYet => {
+                Passage::NotYet | Passage::NoAnswer => {
                     return Err(self.not_in_view(window, wanted, way, &ended, &missing))
                 }
                 Passage::NoView => {}
@@ -359,6 +460,39 @@ impl ToolRegistry {
             }
             self.next_look_at(Some(window), looked, effects).await?;
         }
+    }
+
+    /// Look through what the call means: the program moves its views when it is asked to, and
+    /// the wheel does the rest.
+    async fn look_through(
+        &self,
+        window: &WindowInfo,
+        wanted: &Wanted,
+        way: &Way,
+        has_scrolled: &mut bool,
+    ) -> WinUseResult<Passage> {
+        let is_page = is_page(window.hwnd);
+        if is_page && way.place.is_some() {
+            // The place may lie in a list of the page or in the page itself, and a page does not
+            // tell of every list.
+            let mut ended = self.ask_to_look_through(window, wanted, way, false).await?;
+            if ended == Passage::NoView {
+                ended = self
+                    .turn_the_wheel(window, wanted, way, Round::InPage)
+                    .await?;
+            }
+            if ended != Passage::NoView {
+                return Ok(ended);
+            }
+        }
+        let ended = self.ask_to_look_through(window, wanted, way, true).await?;
+        let round = match ended {
+            Passage::End if is_page => Round::AtTheEnd,
+            Passage::NoView => Round::Lists,
+            ended => return Ok(ended),
+        };
+        *has_scrolled |= round == Round::AtTheEnd;
+        self.turn_the_wheel(window, wanted, way, round).await
     }
 
     /// Why something did not come into view, and what to do about it.
@@ -376,6 +510,9 @@ impl ToolRegistry {
             None => ", and 'x' and 'y' say which list is meant when there are several",
             Some(_) => "",
         };
+        if *ended == Passage::NoAnswer {
+            return WinUseError::Timeout(format!("The program of window '{title}' ({program}) does not answer at the moment, so the search for {what} has stopped on the way. It has not come up so far. Wait a moment, then the same call goes on from here."));
+        }
         // That it may be out of sight is said better here.
         let advice = match missing {
             Missing::NotShown => String::new(),
@@ -413,6 +550,7 @@ impl ToolRegistry {
         window: &WindowInfo,
         wanted: &Wanted,
         way: &Way,
+        with_page: bool,
     ) -> WinUseResult<Passage> {
         if !self.is_host_desktop() {
             return Ok(Passage::NoView);
@@ -428,6 +566,7 @@ impl ToolRegistry {
             place: way.place,
             direction: way.direction.clone(),
             either_way: way.either,
+            with_page,
             limit: way.until.saturating_duration_since(Instant::now()),
         };
         let point = way.place.unwrap_or_else(|| window.rect.center());
@@ -440,7 +579,7 @@ impl ToolRegistry {
         };
         let look = move |runtime: &RuntimeState| {
             let go_on = || runtime.ensure_may_go_on().is_ok();
-            // One that does not answer is left to the wheel.
+            // One that does not know its views is left to the wheel.
             Ok(uia_look_through(quest, pick, &go_on).unwrap_or(Passage::NoView))
         };
         let ended = if way.behind {
@@ -455,17 +594,29 @@ impl ToolRegistry {
         };
         // It has also ended when somebody stopped it.
         self.runtime.ensure_can_act()?;
-        Ok(ended)
+        // What a program does not answer looks as if nothing there scrolled.
+        match ended {
+            Passage::NoView if !self.answers(window, ANSWERS_AGAIN).await => Ok(Passage::NoAnswer),
+            ended => Ok(ended),
+        }
     }
 
-    /// Turn the wheel until it comes up, over one list after the other, or `only_once` in the middle
-    /// of the window.
+    /// Where the page around the place stands that the call names.
+    async fn page_stands_at(&self, window: &WindowInfo, way: &Way) -> Option<f64> {
+        let (hwnd, across) = (window.hwnd, way.across());
+        tokio::task::spawn_blocking(move || uia_page_stands_at(hwnd, across))
+            .await
+            .ok()
+            .flatten()
+    }
+
+    /// Turn the wheel until it comes up.
     async fn turn_the_wheel(
         &self,
         window: &WindowInfo,
         wanted: &Wanted,
         way: &Way,
-        only_once: bool,
+        round: Round,
     ) -> WinUseResult<Passage> {
         let until = Instant::now() + TELLS_WITHIN;
         let mut shows = self.what_shows(window, false).await?;
@@ -474,12 +625,12 @@ impl ToolRegistry {
             shows = self.what_shows(window, false).await?;
         }
         let mut has_moved = false;
-        let lists = match only_once {
-            true => vec![window.rect],
-            false => lists_in(&shows.all(), way.place, window.rect, way.across()),
+        let lists = match round {
+            Round::AtTheEnd => vec![window.rect],
+            _ => lists_in(&shows.all(), way.place, window.rect, way.across()),
         };
         for list in lists {
-            let passage = self.turn_over(window, wanted, way, list, &mut shows);
+            let passage = self.turn_over(window, wanted, way, round, list, &mut shows);
             match passage.await? {
                 Passage::End => has_moved = true,
                 Passage::NoView => {}
@@ -498,6 +649,7 @@ impl ToolRegistry {
         window: &WindowInfo,
         wanted: &Wanted,
         way: &Way,
+        round: Round,
         list: Rect,
         shows: &mut Shows,
     ) -> WinUseResult<Passage> {
@@ -505,13 +657,11 @@ impl ToolRegistry {
         if place.is_none() && self.is_host_desktop() {
             return Ok(Passage::NoView);
         }
-        let length = match way.across() {
-            true => list.width(),
-            false => list.height(),
+        let page = match round {
+            Round::InPage => self.page_stands_at(window, way).await,
+            _ => None,
         };
-        let mut seek = Seek::new(&wanted.text, length, way.back(), way.either);
-        let mut one_moves = None;
-        let (mut moved, mut has_moved, mut waited) = (0, false, false);
+        let mut turns = Turns::over(list, wanted, way, round, place);
         loop {
             let rows = rows_in(shows, list, way.across());
             if let Some(el) = self.found_in(window, wanted, shows).await {
@@ -520,52 +670,89 @@ impl ToolRegistry {
             if Instant::now() >= way.until {
                 return Ok(Passage::NotYet);
             }
-            let by = match seek.next(rows.clone(), moved) {
+            let by = match turns.seek.next(rows.clone(), turns.moved) {
                 Step::By(by) => by,
-                Step::End if has_moved => return Ok(Passage::End),
-                Step::End => return Ok(Passage::NoView),
+                Step::End => return Ok(turns.ended()),
             };
-            let notches = notches_for(by, one_moves, length, way.most);
-            if !way.behind {
-                self.before_action().await;
+            let notches = notches_for(by, turns.one_moves, turns.length, way.most);
+            let effect = self.turn(window, way, &mut turns, (by, notches), shows);
+            let Some(effect) = effect.await? else {
+                return Ok(turns.ended());
+            };
+            if page.is_some() && self.page_stands_at(window, way).await != page {
+                // No list there has moved, or not any more.
+                return Ok(turns.ended());
             }
-            let to = way.towards(by);
-            if !self.send_notches(window, way, place, to, notches).await? {
-                return Ok(Passage::NoView);
-            }
-            let mut effect = self.what_comes(window, way, shows, TURNS_WITHIN).await?;
-            if matches!(effect, Effect::Nothing) && has_moved && !waited {
-                // It may only be late, or there will be more in a moment.
-                waited = true;
-                tokio::time::sleep(LOADS_MORE).await;
-                self.send_notches(window, way, place, to, notches).await?;
-                effect = self.what_comes(window, way, shows, LOADS_MORE).await?;
-            }
-            let now = match effect {
+            let mut now = match effect {
+                Effect::Nothing if !self.answers(window, TURNS_WITHIN).await => {
+                    return Ok(Passage::NoAnswer)
+                }
                 Effect::Nothing => {
-                    moved = 0;
+                    turns.moved = 0;
                     continue;
                 }
                 Effect::Shows(now) => {
-                    has_moved = true;
+                    turns.has_moved = true;
                     now
                 }
                 Effect::IsDrawn(now) => now,
             };
             // Entries that have moved the other way were drawn a little differently.
-            let shift = shift_between(&rows, &rows_in(&now, list, way.across()));
-            let shift = shift.filter(|shift| shift.signum() == by.signum());
-            if let Some(far) = shift.map(|shift| (shift.abs() / notches).max(1)) {
-                // At the end of a list, or while it still glides, a turn goes less far.
-                one_moves = Some(one_moves.map_or(far, |known: i32| known.max(far)));
+            let shift_to = |now: &Shows| {
+                let shift = shift_between(&rows, &rows_in(now, list, way.across()));
+                shift.filter(|shift| shift.signum() == by.signum())
+            };
+            let mut shift = shift_to(&now);
+            if now.lines.is_none() && turns.is_on_the_way(shift, notches) {
+                let later = self.what_comes(window, way, &now, TURNS_WITHIN / 2).await?;
+                if let Effect::Shows(later) = later {
+                    shift = shift_to(&later);
+                    now = later;
+                }
             }
-            // When everything has gone by, it went at least as far as the list is long.
-            let far = one_moves.map_or(length, |one| one.saturating_mul(notches));
-            moved = shift.unwrap_or(far * by.signum());
-            waited = false;
-            tracing::debug!("{notches} notches of the wheel moved it by {moved} of {by}");
+            turns.went(shift, by, notches);
+            tracing::debug!(
+                "{notches} notches of the wheel moved it by {} of {by}",
+                turns.moved
+            );
             *shows = now;
         }
+    }
+
+    /// Turn the wheel once, and see what comes of it. `None` when the window takes no wheel.
+    async fn turn(
+        &self,
+        window: &WindowInfo,
+        way: &Way,
+        turns: &mut Turns,
+        (by, notches): (i32, i32),
+        shows: &Shows,
+    ) -> WinUseResult<Option<Effect>> {
+        let to = way.towards(by);
+        if !way.behind {
+            self.before_action().await;
+        }
+        if !self
+            .send_notches(window, way, turns.place, to, notches)
+            .await?
+        {
+            return Ok(None);
+        }
+        let mut effect = self.what_comes(window, way, shows, TURNS_WITHIN).await?;
+        if matches!(effect, Effect::Nothing) {
+            let asked = Instant::now();
+            if self.answers(window, ANSWERS_AGAIN).await && asked.elapsed() > TURNS_WITHIN {
+                // Now it can do what it was told.
+                effect = self.what_comes(window, way, shows, TELLS_WITHIN).await?;
+            }
+        }
+        if matches!(effect, Effect::Nothing) && turns.may_load_more() {
+            tokio::time::sleep(LOADS_MORE).await;
+            self.send_notches(window, way, turns.place, to, notches)
+                .await?;
+            effect = self.what_comes(window, way, shows, LOADS_MORE).await?;
+        }
+        Ok(Some(effect))
     }
 
     /// What is wanted, when a look has seen it. A program that tells no entries at all, because
@@ -697,7 +884,8 @@ impl ToolRegistry {
         }
         let told = self.controls_of(window, None).await;
         let enough = self.cfg.capture.ocr_min_uia_elements.max(1);
-        let lines = match read || told.told < enough {
+        let tells = told.told >= enough || told.all.iter().any(is_entry);
+        let lines = match read || !tells {
             true => Some(self.read_window(window).await.unwrap_or_default()),
             false => None,
         };
@@ -833,9 +1021,45 @@ mod tests {
         let city = control("City", "ComboBox", [50, 180, 750, 220]);
         let size = control("Size", "Slider", [0, 90, 800, 110]);
         assert_eq!(place_in(form, &[city.clone(), size]), Some((400, 300)));
+        let tab = control("Colours", "TabItem", [390, 0, 410, 400]);
+        assert_eq!(place_in(form, &[tab]), Some((200, 200)));
         let label = control("City", "Text", [380, 190, 420, 210]);
         assert_eq!(place_in(form, &[label]), Some((400, 200)));
         assert_eq!(place_in(city.rect, &[city]), None);
+        // The tabs at the side of a window are no list, and the wheel leads through them all.
+        let tab = |n: i32| control("Tab", "TabItem", [0, n * 90, 30, n * 90 + 80]);
+        let tabs = [tab(0), tab(1), tab(2), tab(3)];
+        assert_eq!(lists_in(&tabs, None, form, false), [form]);
+    }
+
+    /// Two notches arrive one after the other, and the first was taken for all there is.
+    #[test]
+    fn the_wheel_learns_how_far_a_notch_goes() {
+        let wanted = Wanted::of(&json!({"find": "Miller"}), "").unwrap().unwrap();
+        let way = Way {
+            place: None,
+            direction: "down".into(),
+            either: true,
+            most: None,
+            behind: true,
+            until: Instant::now(),
+        };
+        let list = Rect::new(0, 0, 300, 260);
+        let mut turns = Turns::over(list, &wanted, &way, Round::Lists, None);
+        assert_eq!(turns.ended(), Passage::NoView);
+        turns.has_moved = true;
+        turns.went(None, 230, 1);
+        assert_eq!((turns.moved, turns.one_moves), (260, None));
+        assert!(!turns.is_on_the_way(Some(5), 1), "nothing is known yet");
+        turns.went(Some(100), 230, 1);
+        assert_eq!((turns.moved, turns.one_moves), (100, Some(100)));
+        assert!(turns.is_on_the_way(Some(100), 2) && !turns.is_on_the_way(Some(198), 2));
+        turns.went(None, -230, 2);
+        assert_eq!(turns.moved, -200);
+        assert!(turns.may_load_more() && !turns.may_load_more());
+        turns.went(Some(200), 230, 2);
+        assert!(turns.may_load_more(), "it went on");
+        assert_eq!(turns.ended(), Passage::End);
     }
 
     #[test]
@@ -886,6 +1110,10 @@ mod tests {
         for ended in [Passage::NoView, Passage::End, Passage::NotYet] {
             assert!(!said(&way, ended).contains("amount"));
         }
+        // A program that hung was said to have shown all of its list.
+        let hangs = said(&way, Passage::NoAnswer);
+        assert!(hangs.contains("TIMEOUT") && hangs.contains("does not answer"));
+        assert!(!hangs.contains("as far as it goes") && hangs.contains("goes on from here"));
         let button = why(&way, Passage::End, Missing::OtherKind("Button".into()));
         assert!(button.contains("without 'role'"), "{button}");
     }

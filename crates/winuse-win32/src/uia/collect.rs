@@ -372,6 +372,18 @@ pub(super) fn has_shown_its_page(hwnd: isize) {
     });
 }
 
+/// When the page of a browser window has told all it knows. Until then it leaves out the parts
+/// that scroll and have neither a role nor a name. `None` for other windows, and for one that was
+/// not asked yet.
+pub(super) fn tells_all_from(hwnd: isize) -> Option<Instant> {
+    /// Chromium took 1.2 to 1.5 seconds from the first question on.
+    const NEEDS: Duration = Duration::from_millis(1_600);
+    BROWSERS.with_borrow(|known| {
+        let browser = known.iter().find(|browser| browser.hwnd == hwnd);
+        browser.map(|browser| browser.since + NEEDS)
+    })
+}
+
 /// The controls of the requested windows.
 ///
 /// # Safety

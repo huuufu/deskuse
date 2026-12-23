@@ -324,6 +324,11 @@ enum UiaCommand {
         cancel: Arc<AtomicBool>,
         reply: mpsc::Sender<Result<Passage, String>>,
     },
+    PageStandsAt {
+        hwnd: isize,
+        across: bool,
+        reply: mpsc::Sender<Option<f64>>,
+    },
     ElementAtPoint {
         x: i32,
         y: i32,
@@ -386,7 +391,20 @@ pub struct Quest {
     pub direction: String,
     /// Nobody has asked for this direction, so it can be the other one when that is known.
     pub either_way: bool,
+    /// The page of a browser as a whole, too, and not only the parts of it that scroll.
+    pub with_page: bool,
     pub limit: Duration,
+}
+
+#[cfg(windows)]
+impl Quest {
+    fn goes_across(&self) -> bool {
+        matches!(self.direction.as_str(), "left" | "right")
+    }
+
+    fn goes_back(&self) -> bool {
+        matches!(self.direction.as_str(), "up" | "left")
+    }
 }
 
 /// How the search has ended.
@@ -400,6 +418,8 @@ pub enum Passage {
     NotYet,
     /// Nothing there scrolls when the program is asked to.
     NoView,
+    /// The program has stopped answering, and nobody knows how it goes on.
+    NoAnswer,
 }
 
 /// Dedicated persistent STA COM thread keeping a warm `IUIAutomation` instance alive (eliminates COM init overhead).
@@ -818,6 +838,19 @@ pub fn uia_look_through(
     })
 }
 
+/// Where the page in a window stands as a whole, in percent of the way it can go. `None` when it
+/// does not scroll in this direction, or does not say.
+pub fn uia_page_stands_at(hwnd: isize, across: bool) -> Option<f64> {
+    let (reply, answer) = mpsc::channel();
+    let question = UiaCommand::PageStandsAt {
+        hwnd,
+        across,
+        reply,
+    };
+    worker().tx.send(question).ok()?;
+    answer.recv_timeout(PROBE_LIMIT).ok().flatten()
+}
+
 /// Attempt cursorless UIA ScrollPattern::Scroll on the target element.
 pub fn uia_scroll_element(
     control: ControlAt,
@@ -1159,6 +1192,9 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                     UiaCommand::LookThrough { reply, .. } => {
                         let _ = reply.send(Err("IUIAutomation unavailable".into()));
                     }
+                    UiaCommand::PageStandsAt { reply, .. } => {
+                        let _ = reply.send(None);
+                    }
                     UiaCommand::ElementAtPoint { reply, .. } => {
                         let _ = reply.send(Err(ProbeError::Failed(
                             "IUIAutomation unavailable".to_string(),
@@ -1262,6 +1298,14 @@ fn uia_sta_loop(rx: mpsc::Receiver<UiaCommand>) {
                         None => Err("IUIAutomation unavailable".to_string()),
                     };
                     let _ = reply.send(ended);
+                }
+                UiaCommand::PageStandsAt {
+                    hwnd,
+                    across,
+                    reply,
+                } => {
+                    limit(PROBE_LIMIT);
+                    let _ = reply.send(views::page_stands_at(uia, hwnd, across));
                 }
                 UiaCommand::ElementAtPoint {
                     x,
@@ -1967,9 +2011,12 @@ unsafe fn view_around(
 ) -> windows::core::Result<Option<(IUIAutomationElement, Rect)>> {
     let mut views = views::views_of(uia, control.hwnd, across)?;
     let (x, y) = control.rect.center();
-    let around = views.iter().position(|(_, at)| at.contains(x, y));
+    let around = views.iter().position(|view| view.rect.contains(x, y));
     let last = views.len().checked_sub(1);
-    Ok(around.or(last).map(|n| views.swap_remove(n)))
+    Ok(around.or(last).map(|n| {
+        let view = views.swap_remove(n);
+        (view.el, view.rect)
+    }))
 }
 
 #[cfg(windows)]
