@@ -92,7 +92,7 @@ pub fn uia_value_of(control: ControlAt) -> Option<String> {
             return None;
         }
         if field.CurrentControlType() == Ok(UIA_SliderControlTypeId) {
-            return position_of(&field).map(written);
+            return position_of(&field).map(|at| meant(at).to_string());
         }
         let value = pattern::<IUIAutomationValuePattern>(&field, UIA_ValuePatternId)?;
         Some(value.CurrentValue().ok()?.to_string())
@@ -608,8 +608,8 @@ unsafe fn for_text(
         }
         let limits = pattern::<IUIAutomationRangeValuePattern>(el, UIA_RangeValuePatternId)?;
         return Some(ForText::Number {
-            least: limits.CurrentMinimum().ok()?,
-            most: limits.CurrentMaximum().ok()?,
+            least: meant(limits.CurrentMinimum().ok()?),
+            most: meant(limits.CurrentMaximum().ok()?),
             is_whole: false,
         });
     }
@@ -647,14 +647,13 @@ unsafe fn slider_of_windows(el: &IUIAutomationElement) -> Option<Slider> {
     Slider::at(window_of(el))
 }
 
-/// A number as a person writes it. Some programs count with less than what is told here, and 0.3
-/// comes as 0.30000001192092896.
-fn written(number: f64) -> String {
+/// The number that a program means. Some count with less than what is told here, and 0.3 comes as
+/// 0.30000001192092896.
+fn meant(number: f64) -> f64 {
     let short = number as f32;
-    match f64::from(short) == number {
-        true => short.to_string(),
-        false => number.to_string(),
-    }
+    let is_short = f64::from(short) == number;
+    let meant = is_short.then(|| short.to_string().parse().ok()).flatten();
+    meant.unwrap_or(number)
 }
 
 /// Where a slider stands.
@@ -680,9 +679,19 @@ pub(super) unsafe fn set_slider(
         return Ok(false);
     };
     let before = way.CurrentValue()?;
+    // A limit can be told with more digits than it is meant to have, and nothing beyond is taken.
+    let limits = [way.CurrentMinimum(), way.CurrentMaximum()];
+    let limit = limits
+        .into_iter()
+        .flatten()
+        .find(|&limit| meant(limit) == to);
+    let to = limit.unwrap_or(to);
     way.SetValue(to)?;
+    // Chromium tells where one stands with less digits than it takes.
+    let is_rounded = slider.CurrentFrameworkId().is_ok_and(|id| id == *"Chrome");
+    let is_there = to == before || (is_rounded && to as f32 == before as f32);
     let asked = Instant::now();
-    while to != before && way.CurrentValue().is_ok_and(|now| now == before) {
+    while !is_there && way.CurrentValue().is_ok_and(|now| now == before) {
         if asked.elapsed() >= MOVES_WITHIN {
             // It may go only in steps, and this is the nearest one.
             let step = way.CurrentSmallChange().unwrap_or(0.0);
@@ -738,10 +747,15 @@ mod tests {
     }
 
     #[test]
-    fn a_number_is_written_as_short_as_it_is_meant() {
-        assert_eq!(written(f64::from(0.3f32)), "0.3");
-        assert_eq!(written(0.1), "0.1");
-        assert_eq!(written(250.0), "250");
-        assert_eq!(written(-20.5), "-20.5");
+    fn a_number_is_taken_for_the_one_that_is_meant() {
+        for number in [0.1f32, 0.3, 0.7, -0.7, 250.0, -20.5, 1.7e12] {
+            let written = number.to_string();
+            assert_eq!(meant(f64::from(number)).to_string(), written);
+        }
+        assert_eq!(meant(f64::from(0.1f32)), 0.1);
+        assert_eq!(meant(1.7e12f32.into()), 1_700_000_000_000.0);
+        // One that is told in full.
+        assert_eq!(meant(0.1), 0.1);
+        assert_eq!(meant(f64::MAX), f64::MAX);
     }
 }

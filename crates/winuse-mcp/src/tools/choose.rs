@@ -76,7 +76,7 @@ impl ToolRegistry {
                 least,
                 most,
                 is_whole,
-            } => match fits_a_slider(text, least, most, is_whole) {
+            } => match fits_a_slider(text, (least, most), is_whole, is_rounded(&el)) {
                 true => Ok(Wants::Text),
                 false => Err(WinUseError::InvalidParams(format!(
                     "This slider takes a {}number from {least} to {most}. Nothing was changed.",
@@ -119,9 +119,8 @@ impl ToolRegistry {
         if input.press_enter || field.is_password || is_long || !self.is_host_desktop() {
             return None;
         }
-        // Whatever stood there before, a slider has only one number.
         let is_slider = field.control_type == "Slider";
-        let cleared = input.clear_first || is_slider;
+        let is_rounded = is_slider && is_rounded(field);
         let control = ControlAt::behind(field);
         let may_be_moment =
             !is_slider && (Moment::parse(&input.text).is_some() || input.text.is_empty());
@@ -147,7 +146,11 @@ impl ToolRegistry {
                 None => text_over(&field).or_else(|| uia_value_of(control)),
             });
             let now = asked.await.ok().flatten()?;
-            if says(&now, &input.text, cleared) || was_sent(&now, &input.text) {
+            let is_said = match is_slider {
+                true => stands_at(&now, &input.text, is_rounded),
+                false => says(&now, &input.text, input.clear_first) || was_sent(&now, &input.text),
+            };
+            if is_said {
                 return None;
             }
             if typed.elapsed() >= SHOWS_WITHIN {
@@ -659,11 +662,33 @@ fn is_a_colour(control: &ElementNode) -> bool {
     control.control_type == "Button" && says.matches('%').count() == 3
 }
 
-fn fits_a_slider(text: &str, least: f64, most: f64, is_whole: bool) -> bool {
+fn fits_a_slider(text: &str, (least, most): (f64, f64), is_whole: bool, is_rounded: bool) -> bool {
     let text = text.trim();
-    let number = text.parse::<f64>().ok();
-    let is_whole_one = text.parse::<i32>().is_ok();
-    number.is_some_and(|number| (least..=most).contains(&number)) && (is_whole_one || !is_whole)
+    if is_whole && text.parse::<i32>().is_err() {
+        return false;
+    }
+    text.parse::<f64>().is_ok_and(|number| {
+        let is_it = |limit: f64| is_same_place(number, limit, is_rounded);
+        (least..=most).contains(&number) || is_it(least) || is_it(most)
+    })
+}
+
+/// Whether only about seven digits are told of where a slider stands and of its limits. Chromium
+/// counts them in this way, and its pages can count in time stamps. Everybody else tells the number.
+fn is_rounded(slider: &ElementNode) -> bool {
+    page_at(slider.hwnd, slider.rect.center()).is_some()
+}
+
+/// Whether two numbers are the same for a slider.
+fn is_same_place(one: f64, other: f64, is_rounded: bool) -> bool {
+    one == other || (is_rounded && one as f32 == other as f32)
+}
+
+/// Whether a slider stands where it was set to.
+fn stands_at(now: &str, typed: &str, is_rounded: bool) -> bool {
+    let number = |text: &str| text.trim().parse::<f64>().ok();
+    let both = number(now).zip(number(typed));
+    both.is_some_and(|(now, typed)| is_same_place(now, typed, is_rounded))
 }
 
 /// Whether the line breaks in a text have sent it line by line, as Enter does in a field of one
@@ -1077,13 +1102,46 @@ mod tests {
 
     #[test]
     fn a_slider_takes_a_number_between_its_limits() {
-        let fits = |text: &str, is_whole| fits_a_slider(text, -20.0, 300.0, is_whole);
+        let fits = |text: &str, is_whole| fits_a_slider(text, (-20.0, 300.0), is_whole, false);
         assert!(fits("250", true) && fits(" -20 ", true) && fits("7.5", false));
         for text in ["301", "-21", "abc", "", "nan", "inf"] {
             assert!(!fits(text, true) && !fits(text, false), "{text}");
         }
         // One of Windows counts in whole numbers.
         assert!(!fits("7.5", true));
+        assert!(!fits_a_slider("16777217", (0.0, 16_777_216.0), true, false));
+    }
+
+    #[test]
+    fn a_slider_takes_its_limits() {
+        let fits = |text: &str, least, most| fits_a_slider(text, (least, most), false, true);
+        assert!(fits("0.1", 0.1, 0.7) && fits("0.7", 0.1, 0.7) && fits("0.70", 0.1, 0.7));
+        assert!(!fits("0.09", 0.1, 0.7) && !fits("0.71", 0.1, 0.7));
+        // A page has set it to 0.123456789, and its browser tells less.
+        assert!(fits("0.123456789", 0.12345679, 0.9));
+        assert!(!fits("0.12345", 0.12345679, 0.9));
+        // Other programs tell all of it.
+        let limits = (0.0, 50_000_000.0);
+        assert!(!fits_a_slider("50000001", limits, false, false));
+    }
+
+    #[test]
+    fn a_slider_that_moved_on_is_told() {
+        for (now, typed) in [
+            ("0.3", " 0.30 "),
+            ("0.5123457", "0.5123456789"),
+            ("1750000100000", "1750000061000"),
+        ] {
+            assert!(stands_at(now, typed, true), "{typed} is {now}");
+        }
+        for (now, typed) in [("13", "12.5"), ("0.4", "0.35"), ("-7", "7"), ("", "7")] {
+            assert!(!stands_at(now, typed, true), "{typed} is no {now}");
+        }
+        // A program that goes in steps of ten, or of a minute, and tells every digit.
+        for (now, typed) in [("50000000", "50000001"), ("1749999960", "1750000010")] {
+            assert!(!stands_at(now, typed, false), "{typed} is no {now}");
+        }
+        assert!(stands_at("0.3", " 0.30 ", false));
     }
 
     #[test]
