@@ -61,6 +61,24 @@ describe('scrolling', needsBrowser, () => {
     }
   });
 
+  test('a page that gets the wheel late is not scrolled twice', async () => {
+    tab = await browser.open('/', { front: true });
+    await browser.inWorker(() => {
+      const real = globalThis.cdp;
+      globalThis.restore = () => { globalThis.cdp = real; };
+      globalThis.cdp = async (tabId, method, params) => {
+        if (params?.type === 'mouseWheel') await sleep(400);
+        return real(tabId, method, params);
+      };
+    });
+    try {
+      const { method, moved } = await scroll();
+      assert.deepEqual([method, moved, (await place()).page], ['wheel', true, 300]);
+    } finally {
+      await browser.inWorker(() => globalThis.restore());
+    }
+  });
+
   test('a page that uses the wheel itself gets it, in front and behind', async () => {
     for (const front of [true, false]) {
       tab = await browser.open('/map', { front });

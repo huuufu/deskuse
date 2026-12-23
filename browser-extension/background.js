@@ -2227,6 +2227,9 @@ async function pageWorld(tabId) {
 
 // How long Chrome glides after one turn of the wheel, in a frame that cannot be watched.
 const FRAME_GLIDE_MS = 250;
+// A page that has got the wheel begins to move at once. When it took longer than this to get it, the
+// look at whether it moves can have ended too early.
+const WHEEL_IS_LATE_MS = 100;
 
 // A tab that Chrome does not draw (behind the tab in front, or under another window) produces a
 // new frame only now and then, and Page.captureScreenshot waits for one. Two things make Chrome
@@ -2792,11 +2795,16 @@ const HANDLERS = {
         });
       }
       return withDebugger(call, tab.id, async () => {
-        const atRest = inPage(tab.id, 'scrollRest', { ...at, before });
+        const look = () => inPage(tab.id, 'scrollRest', { ...at, before });
+        const atRest = look();
         atRest.catch(() => {});
-        const r = await untilDialog(tab.id, sendNow(call, wheel).then(() => {
+        const sent = performance.now();
+        const r = await untilDialog(tab.id, sendNow(call, wheel).then(async () => {
+          const isLate = performance.now() - sent > WHEEL_IS_LATE_MS;
           turned();
-          return atRest;
+          const now = await atRest;
+          // Else the script would scroll it a second time.
+          return isLate && !moved(now) ? look() : now;
         }));
         if (r.dialog) return { method: 'wheel', moved: false, dialog: r.dialog };
         if (moved(r.value)) return { method: 'wheel', moved: true, dialog: null };
