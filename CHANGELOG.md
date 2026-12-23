@@ -395,6 +395,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not been refreshed or revoked in turn and the old refresh token has not
   expired. A client without a secret keeps the 60 seconds. Explicit revocation
   still ends the whole chain.
+- The request log (`logs\mcp-http.log`) wrote an OAuth refusal as
+  `error=null invalid_grant`, without its reason. It now writes the error code
+  and the `error_description`, for example
+  `error=invalid_grant refresh_token expired`.
 - A window with a long list, tree or table is seen as quickly as any other, with
   20,000 rows as well. UI Automation goes through every row, and until it was
   through, the program did not answer the person, and its buttons were "not

@@ -183,6 +183,22 @@ fn describe_reply(body: &[u8]) -> String {
         return String::new();
     };
     if let Some(err) = v.get("error") {
+        // An OAuth error (RFC 6749 §5.2) or a 401 of this server: `error` is a code word, and
+        // the reason, if any, is in `error_description`.
+        if let Some(code) = err.as_str() {
+            let desc = log_text(
+                v.get("error_description")
+                    .and_then(|d| d.as_str())
+                    .unwrap_or(""),
+                160,
+            );
+            let desc = if desc.trim().is_empty() {
+                String::new()
+            } else {
+                format!(" {desc}")
+            };
+            return format!(" error={}{desc}", log_word(code, 60));
+        }
         let msg = log_text(
             err.get("message")
                 .and_then(|m| m.as_str())
@@ -1893,6 +1909,23 @@ mod tests {
             serde_json::to_vec(&json!({ "error": { "code": 1, "message": "a\r\nb\u{0}c" } }))
                 .unwrap();
         assert_eq!(describe_reply(&reply), " error=1 a  b c");
+
+        // An OAuth refusal names its reason; a 401 of this server names only its code word.
+        let reply = serde_json::to_vec(&json!({
+            "error": "invalid_grant",
+            "error_description": "refresh_token expired\nX"
+        }))
+        .unwrap();
+        assert_eq!(
+            describe_reply(&reply),
+            " error=invalid_grant refresh_token expired X"
+        );
+        let reply = serde_json::to_vec(&json!({
+            "error": "invalid token",
+            "message": "Valid OAuth 2.1 Bearer token required"
+        }))
+        .unwrap();
+        assert_eq!(describe_reply(&reply), " error=invalid_token");
 
         assert_eq!(log_text("héllo", 2), "hé");
         assert_eq!(log_word("a\tb c", 10), "a_b_c");
