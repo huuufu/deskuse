@@ -10,7 +10,7 @@ use super::aim::{Aimed, At, Care, Spot};
 use super::*;
 
 pub(super) mod ways;
-use ways::{Target, Typing};
+use ways::{By, Target, Typing};
 
 /// How long a window takes to draw itself after it was minimized.
 const DRAWS_ITSELF: Duration = Duration::from_millis(300);
@@ -158,6 +158,14 @@ impl ToolRegistry {
         if care == Care::Text && spot.at == At::Nothing {
             let window = aimed.window.clone().unwrap_or_default();
             self.ensure_cursor_is_in_a_field(&window).await?;
+        }
+        if let Some(el) = aimed.known.as_ref().filter(|el| el.source != "ocr") {
+            // What it finds out is needed in a moment, after the picture of the window.
+            let place = super::aim::places_on(el)[0];
+            let page = page_at(aimed.hwnd().unwrap_or(0), place).filter(|_| care != Care::Keys);
+            if let Some(page) = page {
+                ask_early(page, el, place);
+            }
         }
         shown.aim(aimed.point, aimed.known.as_ref().or(aimed.live.as_ref()));
         Ok(aimed)
@@ -422,7 +430,7 @@ impl ToolRegistry {
             point,
             control,
             under: aimed.under.clone(),
-            by_place: aimed.known.is_none(),
+            by: By::of(aimed),
         };
         self.ensure_may_reach(hwnd, target.surface)?;
         self.runtime.cue(LiveCue::Press {
@@ -449,7 +457,7 @@ impl ToolRegistry {
                 point,
                 control,
                 under: None,
-                by_place: aimed.known.is_none(),
+                by: By::of(aimed),
             }
         });
         // A field of Windows itself is a window of its own.

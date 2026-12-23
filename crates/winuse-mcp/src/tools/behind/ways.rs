@@ -43,12 +43,6 @@ impl Made {
     }
 }
 
-/// Whether the controls at a point hear no messages about the mouse, so that they are asked to
-/// act. A text is told by itself there, and not as the name of what it stands on.
-pub(in super::super) fn asks_its_controls(surface: isize, point: (i32, i32)) -> bool {
-    matches!(Made::at(surface, point), Made::Wpf | Made::Otherwise)
-}
-
 /// Where an action goes.
 #[derive(Debug, Clone)]
 pub(super) struct Target {
@@ -60,37 +54,41 @@ pub(super) struct Target {
     pub control: Option<ElementNode>,
     /// For a text, the button, the entry or the tab that it stands on.
     pub under: Option<ElementNode>,
-    /// The call gave a place and no control: that place gets it, and nothing beside it.
-    pub by_place: bool,
+    pub by: By,
 }
 
-impl Target {
-    /// A point where the control can be hit.
-    fn place(&self) -> WinUseResult<(i32, i32)> {
-        let Some(el) = self.control.as_ref().filter(|_| !self.by_place) else {
-            return Ok(self.point);
-        };
-        let mut places = places_on(el).into_iter();
-        let place = places.find(|&place| can_be_hit(self.surface, el, place));
-        place.ok_or_else(|| {
-            WinUseError::StaleElement(
-                "Another control of the window lies over this one, or it is scrolled out of sight, so nothing was done. observe shows what is there."
-                    .into(),
-            )
-        })
-    }
+/// Whether the controls at a point hear no messages about the mouse, so that they are asked to
+/// act. A text is told by itself there, and not as the name of what it stands on.
+pub(in super::super) fn asks_its_controls(surface: isize, point: (i32, i32)) -> bool {
+    matches!(Made::at(surface, point), Made::Wpf | Made::Otherwise)
+}
 
-    /// Whether the call has chosen a place in a field, and not only the field. Words that were
-    /// read from the pixels are a place, too.
-    fn is_place(&self) -> bool {
-        self.by_place || self.control.as_ref().is_some_and(|el| el.source == "ocr")
-    }
+/// What a call has said about where an action goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum By {
+    /// This control, wherever it can be hit.
+    Control,
+    /// A place, which gets it, and nothing beside it.
+    Place,
+    /// Words that were read from the pixels. They are a place, too.
+    Words,
+}
 
-    /// The control that is asked by itself.
-    fn asked(&self) -> Option<(&ElementNode, ControlAt)> {
-        let el = self.control.as_ref()?;
-        Some((el, ControlAt::behind(el)))
+impl By {
+    pub fn of(aimed: &Aimed) -> Self {
+        match &aimed.known {
+            None => Self::Place,
+            Some(el) if el.source == "ocr" => Self::Words,
+            Some(_) => Self::Control,
+        }
     }
+}
+
+/// Said when nothing can be sent to a control where it is.
+fn cannot_be_hit(what: &str) -> WinUseError {
+    WinUseError::StaleElement(format!(
+        "Another control of the window lies over this one, or it is scrolled out of sight, so nothing was {what}. observe shows what is there; scroll with 'find' brings it into view."
+    ))
 }
 
 fn does_not_answer() -> WinUseError {
@@ -98,6 +96,55 @@ fn does_not_answer() -> WinUseError {
         "The program does not answer in time, so nothing was done. Wait a moment and try again."
             .into(),
     )
+}
+
+impl Target {
+    /// The control that was named, and none when only a place was given.
+    fn named(&self) -> Option<&ElementNode> {
+        self.control.as_ref().filter(|_| self.by == By::Control)
+    }
+
+    /// A point where the control can be hit.
+    fn place(&self) -> Option<(i32, i32)> {
+        let Some(el) = self.named() else {
+            return Some(self.point);
+        };
+        let mut places = places_on(el);
+        places.retain(|&place| can_be_hit(self.surface, el, place));
+        let first = *places.first()?;
+        let window = child_at(self.surface, first);
+        if !is_qt(window) {
+            return Some(first);
+        }
+        // Qt draws all of its controls into one window, and tells which one is at a place.
+        match find_in_page(window, el, places) {
+            InPage::There { at, .. } => Some(at),
+            InPage::NotTold | InPage::NoAnswer => Some(first),
+            InPage::SomethingElse => None,
+        }
+    }
+
+    /// Where the page has the control, and the control as it is then: one that its list cuts off
+    /// is scrolled to.
+    fn in_page(&self, el: &ElementNode) -> (InPage, ElementNode) {
+        let page = page_at(self.surface, self.point).unwrap_or(self.surface);
+        let found = find_in_page(page, el, places_on(el));
+        let moved = match found {
+            InPage::SomethingElse => uia_bring_into_view(ControlAt::behind(el)),
+            _ => None,
+        };
+        let Some(rect) = moved else {
+            return (found, el.clone());
+        };
+        let now = ElementNode { rect, ..el.clone() };
+        (find_in_page(page, &now, places_on(&now)), now)
+    }
+
+    /// The control that is asked by itself.
+    fn asked(&self) -> Option<(&ElementNode, ControlAt)> {
+        let el = self.control.as_ref()?;
+        Some((el, ControlAt::behind(el)))
+    }
 }
 
 /// Whether a box to tick is a whole group with the box in its title.
@@ -133,22 +180,23 @@ pub(super) fn click(
         .unwrap_or(target);
     match Made::at(target.surface, point) {
         Made::Page => click_in_page(runtime, target, clicks),
-        Made::Classic => send_click(runtime, target, target.place()?, clicks),
+        Made::Classic => click_on_it(runtime, target, clicks),
         Made::Qt => match kind {
             // Its menus take a click now and then, see `uia_invoke_element`.
             Some("MenuItem" | "Group") => ask_or_click(runtime, target, clicks),
-            Some("CheckBox") if !target.by_place && is_high(target) => {
+            Some("CheckBox") if target.by == By::Control && is_high(target) => {
                 ask_or_click(runtime, target, clicks)
             }
-            _ => send_click(runtime, target, target.place()?, clicks),
+            _ => click_on_it(runtime, target, clicks),
         },
         Made::WindowsForms => match kind {
             Some("Button" | "SplitButton" | "MenuItem" | "CheckBox" | "Link")
-                if !target.by_place && !is_pair_of_arrows(child_at(target.surface, point)) =>
+                if target.by == By::Control
+                    && !is_pair_of_arrows(child_at(target.surface, point)) =>
             {
                 ask_or_click(runtime, target, clicks)
             }
-            _ => send_click(runtime, target, target.place()?, clicks),
+            _ => click_on_it(runtime, target, clicks),
         },
         Made::Wpf => click_in_wpf(runtime, target, clicks),
         Made::Otherwise => ask_or_click(runtime, target, clicks),
@@ -188,6 +236,16 @@ fn click_in_wpf(
     ask(runtime, target, clicks)?.ok_or_else(|| needs_the_front("A click there"))
 }
 
+/// A click at a point where the control can be hit.
+fn click_on_it(
+    runtime: &RuntimeState,
+    target: &Target,
+    clicks: u32,
+) -> WinUseResult<ActionOutcome> {
+    let at = target.place().ok_or_else(|| cannot_be_hit("done"))?;
+    send_click(runtime, target, at, clicks)
+}
+
 fn send_click(
     runtime: &RuntimeState,
     target: &Target,
@@ -217,7 +275,7 @@ fn ask_or_click(
     if let Some(done) = ask(runtime, target, clicks)? {
         return Ok(done);
     }
-    send_click(runtime, target, target.place()?, clicks)
+    click_on_it(runtime, target, clicks)
 }
 
 /// Ask the control to act. `None` when it offers nothing of the kind.
@@ -260,9 +318,8 @@ fn click_in_page(
         point,
         ..
     } = *target;
-    let control = target.control.as_ref().filter(|_| !target.by_place);
     // Nothing lies over what floats above the page, a calendar for example.
-    let Some(el) = control.filter(|_| surface == hwnd) else {
+    let Some(el) = target.named().filter(|_| surface == hwnd) else {
         return send_click(runtime, target, point, clicks);
     };
     let over = surface_at(hwnd, point);
@@ -273,18 +330,19 @@ fn click_in_page(
         };
         return send_click(runtime, &list, point, clicks);
     }
-    let page = page_at(surface, point).unwrap_or(surface);
-    match find_in_page(page, el, places_on(el)) {
-        InPage::There { at, .. } => send_click(runtime, target, at, clicks),
-        // It can still be asked itself.
-        InPage::SomethingElse | InPage::NotTold => {
-            let asked = match clicks {
-                1 => ask(runtime, target, clicks)?,
-                _ => None,
-            };
-            asked.ok_or_else(covered_in_the_page)
-        }
+    match target.in_page(el).0 {
+        InPage::There { at, .. } => return send_click(runtime, target, at, clicks),
+        InPage::NoAnswer => return Err(does_not_answer()),
+        InPage::SomethingElse | InPage::NotTold => {}
     }
+    // It can still be asked itself. A row that only listens to clicks says that it was, and
+    // nothing happens.
+    let acts = |pattern: &String| matches!(pattern.as_str(), "Invoke" | "Toggle" | "Select");
+    let asked = match clicks == 1 && el.patterns.iter().any(acts) {
+        true => ask(runtime, target, clicks)?,
+        false => None,
+    };
+    asked.ok_or_else(covered_in_the_page)
 }
 
 /// Text for a control, or for where the cursor is.
@@ -340,11 +398,16 @@ impl Typing {
         if is_held_by_a_dialog(surface) {
             return Err(held_by_a_dialog());
         }
+        let control = self.target.as_ref().and_then(|it| it.control.as_ref());
+        let kind = control.map_or("", |el| el.control_type.as_str());
         if let Some(target) = &self.target {
             let window = child_at(surface, target.point);
-            let field = MomentField::of(target.control.as_ref(), window, &self.text);
-            if let Some(field) = field {
+            if let Some(field) = MomentField::of(control, window, &self.text) {
                 return self.for_moment(runtime, target, window, field);
+            }
+            if kind == "Slider" {
+                // The keys would move it to its end, and mean nothing after that.
+                return self.as_a_whole(runtime, target);
             }
         }
         let there = || {
@@ -356,7 +419,7 @@ impl Typing {
         }
         let Some(target) = &self.target else {
             return match is_page(self.hwnd) {
-                true => self.with_keys(runtime, self.hwnd, None),
+                true => self.with_keys(runtime, self.hwnd, None, None),
                 false => Err(needs_the_front(
                     "Typing without saying where, with 'find' or 'element_id',",
                 )),
@@ -366,11 +429,13 @@ impl Typing {
             Made::Page => self.for_page(runtime, target),
             Made::Qt => {
                 self.ensure_can_change(target)?;
-                let at = target.place()?;
-                self.with_keys(runtime, surface, Some(at))
+                let at = target.place().ok_or_else(|| cannot_be_hit("typed"))?;
+                self.with_keys(runtime, surface, Some(at), control)
             }
-            Made::Wpf => self.for_wpf(runtime, target),
-            Made::WindowsForms => self.for_cell(runtime, target),
+            // To anything else a letter can be one of the keys that press a button.
+            Made::Wpf if is_field(kind) => self.for_wpf(runtime, target),
+            // A table that draws its cells itself, and may not tell of them.
+            Made::WindowsForms if is_field(kind) || is_cell(kind) => self.for_cell(runtime, target),
             _ => self.as_a_whole(runtime, target),
         }
     }
@@ -383,7 +448,7 @@ impl Typing {
             None => false,
         };
         match keyboard_focus_in(self.hwnd).filter(|_| has_focus) {
-            Some(window) => self.with_keys(runtime, window, None),
+            Some(window) => self.with_keys(runtime, window, None, None),
             None => self.as_a_whole(runtime, target),
         }
     }
@@ -393,15 +458,17 @@ impl Typing {
     fn for_cell(&self, runtime: &RuntimeState, target: &Target) -> WinUseResult<ActionOutcome> {
         const OPENS_WITHIN: Duration = Duration::from_millis(300);
         self.ensure_can_change(target)?;
-        let at = target.place()?;
+        let at = target.place().ok_or_else(|| cannot_be_hit("typed"))?;
         let table = child_at(target.surface, at);
         if !post_click(runtime, target.surface, at, 1)? {
             return self.as_a_whole(runtime, target);
         }
         wait_until_read(table);
+        let cell = target.control.as_ref().map(|el| el.rect);
         let field = || {
             let there = keyboard_focus_in(self.hwnd)?;
-            (field_kind(there) == FieldKind::Text).then_some(there)
+            let is_its = field_kind(there) == FieldKind::Text && is_opened_at(there, at, cell);
+            is_its.then_some(there)
         };
         let mut opened = field();
         if opened.is_none() {
@@ -436,7 +503,7 @@ impl Typing {
         }
         ensure_takes(field, &self.text)?;
         let at = match &self.target {
-            Some(target) if target.is_place() => Some(target.point),
+            Some(target) if target.by != By::Control => Some(target.point),
             Some(target) => Some(place_on_window(target.surface, field).ok_or_else(|| {
                 WinUseError::StaleElement(
                     "Another control of the window lies over this field, or it is scrolled out of sight, so nothing was typed. observe shows what is there."
@@ -447,7 +514,7 @@ impl Typing {
         };
         let into = match (self.clear_first, &self.target) {
             (true, _) => Into::Everything,
-            (false, Some(target)) if !target.is_place() => Into::TheEnd,
+            (false, Some(target)) if target.by == By::Control => Into::TheEnd,
             (false, _) => Into::TheCursor,
         };
         type_into(runtime, field, at, &self.text, into, self.press_enter)?;
@@ -484,28 +551,34 @@ impl Typing {
     /// The page tells where the field is, and whether it has the cursor then.
     fn for_page(&self, runtime: &RuntimeState, target: &Target) -> WinUseResult<ActionOutcome> {
         let (surface, middle) = (target.surface, target.point);
-        let control = target.control.as_ref().filter(|_| !target.by_place);
-        if control.is_some_and(|el| el.control_type == "Slider") {
-            return self.as_a_whole(runtime, target);
-        }
-        let page = page_at(surface, middle).unwrap_or(surface);
-        let at = match control.map(|el| find_in_page(page, el, places_on(el))) {
-            Some(InPage::There {
-                is_password: true, ..
-            }) => return Err(password_field()),
-            Some(InPage::There { at, .. }) => at,
-            Some(InPage::SomethingElse) => return Err(covered_in_the_page()),
-            Some(InPage::NotTold) | None => middle,
+        let Some(el) = target.named() else {
+            return self.with_keys(runtime, surface, Some(middle), target.control.as_ref());
         };
-        self.with_keys(runtime, surface, Some(at))
+        if el.control_type == "Document" {
+            // The page as a whole, and not an editor: a click hits what is in its middle.
+            self.ensure_can_change(target)?;
+        }
+        let (found, el) = target.in_page(el);
+        let at = match found {
+            InPage::There {
+                is_password: true, ..
+            } => return Err(password_field()),
+            InPage::There { at, .. } => at,
+            InPage::SomethingElse => return Err(covered_in_the_page()),
+            InPage::NoAnswer => return Err(does_not_answer()),
+            InPage::NotTold => middle,
+        };
+        self.with_keys(runtime, surface, Some(at), Some(&el))
     }
 
-    /// A click for the cursor, and then the text as from the keyboard.
+    /// A click for the cursor, and then the text as from the keyboard. `meant` is the control at
+    /// this point.
     fn with_keys(
         &self,
         runtime: &RuntimeState,
         surface: isize,
         at: Option<(i32, i32)>,
+        meant: Option<&ElementNode>,
     ) -> WinUseResult<ActionOutcome> {
         let window = at.map_or(surface, |at| child_at(surface, at));
         let_it_take_keys(window);
@@ -513,19 +586,34 @@ impl Typing {
             let keys: Vec<String> = keys.iter().map(|k| (*k).to_string()).collect();
             post_keys(runtime, window, &keys, 1)
         };
+        // These tell which of their controls has the cursor. Others are a field of their own.
+        let tells = is_page(window) || is_qt(window);
+        let before = (tells && at.is_some()).then(|| cursor_of(window));
         if let Some(at) = at {
             if !post_click(runtime, surface, at, 1)? {
                 return Err(needs_the_front("Typing there"));
             }
             wait_until_read(window);
         }
-        if is_page(window) {
-            let meant = self.target.as_ref().and_then(|it| it.control.as_ref());
-            ensure_cursor_in_a_field(window, meant.map(|el| (el.name.as_str(), el.rect)))?;
+        let mut is_new_cell = false;
+        if tells {
+            let clicked = at.zip(before).map(|(at, before)| Clicked {
+                at,
+                control: meant,
+                before,
+            });
+            let open_cell = || {
+                press(&["f2"])?;
+                wait_until_read(window);
+                Ok(())
+            };
+            is_new_cell = ensure_cursor_in_a_field(window, clicked.as_ref(), open_cell)?;
         }
         match (self.clear_first, &self.target) {
             (true, _) => press(&["ctrl", "a"])?,
-            (false, Some(target)) if !target.is_place() => press(&["ctrl", "end"])?,
+            // Its field does not know Ctrl+End, and passes it on to the table.
+            (false, _) if is_new_cell => press(&["end"])?,
+            (false, Some(target)) if target.by == By::Control => press(&["ctrl", "end"])?,
             // The text goes to where the cursor is.
             (false, _) => true,
         };
@@ -556,7 +644,8 @@ impl Typing {
                 return self.done("bg_text");
             }
         }
-        let how = match self.clear_first {
+        let is_slider = el.control_type == "Slider";
+        let how = match self.clear_first || is_slider {
             true => Fill::Replace,
             false => Fill::Append,
         };
@@ -568,6 +657,12 @@ impl Typing {
             }
             Err(UiaActionError::Stale(why)) => return Err(WinUseError::StaleElement(why)),
             Err(UiaActionError::NoAnswer(_)) => return Err(does_not_answer()),
+            Err(_) if is_slider => {
+                return Err(WinUseError::NotSupported(
+                    "This slider takes no value, so nothing was done. Click it and use the arrow keys (hotkey)."
+                        .into(),
+                ));
+            }
             Err(UiaActionError::FallbackAllowed(_) | UiaActionError::HasText) => {}
         }
         // An editor with a window of its own, for example in an office program.
@@ -579,7 +674,7 @@ impl Typing {
                     .into(),
             ));
         }
-        self.with_keys(runtime, target.surface, Some(target.point))
+        self.with_keys(runtime, target.surface, Some(target.point), None)
     }
 
     /// Refuse a field that nobody can change.
@@ -594,6 +689,16 @@ impl Typing {
             _ => Ok(()),
         }
     }
+}
+
+/// Whether a control of this kind is written into.
+fn is_field(kind: &str) -> bool {
+    matches!(kind, "Edit" | "Document" | "ComboBox" | "Spinner")
+}
+
+/// Whether it can be a cell of a table, or something that nobody knows anything of.
+fn is_cell(kind: &str) -> bool {
+    matches!(kind, "DataItem" | "ListItem" | "Control" | "")
 }
 
 fn password_field() -> WinUseError {

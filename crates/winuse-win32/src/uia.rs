@@ -21,9 +21,11 @@ mod parts;
 mod views;
 pub use collect::{IS_CLOSED, IS_OPEN};
 #[cfg(windows)]
+pub(crate) use fields::entries_around;
 pub use fields::{
-    uia_control_under, uia_field_around, uia_for_text, uia_give_focus, uia_is_in_open_list,
-    uia_parts_of, uia_value_of, ForText, NumberPart,
+    uia_bring_into_view, uia_control_under, uia_field_around, uia_for_text, uia_give_focus,
+    uia_is_in_open_list, uia_is_shut_off, uia_is_written_in, uia_parts_of, uia_value_of, ForText,
+    NumberPart,
 };
 
 const UIA_STATE_PENDING: u8 = 0;
@@ -154,7 +156,7 @@ use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
 #[cfg(windows)]
 use crate::hidden::has_stopped_drawing;
 #[cfg(windows)]
-use crate::page::{find_in_page, is_page, page_at, InPage, LOOKS_FOR};
+use crate::page::{find_in_page, has_found_out, is_page, page_at, InPage};
 #[cfg(windows)]
 use crate::window_text::{document_of, main_control};
 
@@ -1597,11 +1599,21 @@ unsafe fn invoke_impl(
             "UIA invoke cancelled after lookup".into(),
         ));
     }
+    let framework = el.CurrentFrameworkId().unwrap_or_default().to_string();
+    let kind = el.CurrentControlType().unwrap_or_default();
+    let is_entry = [
+        UIA_ListItemControlTypeId,
+        UIA_DataItemControlTypeId,
+        UIA_TreeItemControlTypeId,
+    ]
+    .contains(&kind);
     let exp = expected_name.trim().to_lowercase();
     if !exp.is_empty() {
         if let Ok(live_bstr) = el.CurrentName() {
             let live = live_bstr.to_string().trim().to_lowercase();
-            if !live.is_empty() && live != exp && !live.contains(&exp) && !exp.contains(&live) {
+            // Beside "Extra small" there is "Small", and a list can have moved by one entry.
+            let is_like_it = !is_entry && (live.contains(&exp) || exp.contains(&live));
+            if !live.is_empty() && live != exp && !is_like_it {
                 // The live name is text from the screen that no observation has shown to
                 // the caller yet: it is compared, never quoted.
                 return Err(UiaActionError::Stale(
@@ -1628,14 +1640,6 @@ unsafe fn invoke_impl(
         }
         how => how.map_err(|e| classify_uia_com_error(what, e.code().0, e)),
     };
-    let framework = el.CurrentFrameworkId().unwrap_or_default().to_string();
-    let kind = el.CurrentControlType().unwrap_or_default();
-    let is_entry = [
-        UIA_ListItemControlTypeId,
-        UIA_DataItemControlTypeId,
-        UIA_TreeItemControlTypeId,
-    ]
-    .contains(&kind);
     if is_entry && !open {
         // To be asked to do what it is for means for a file in a list: to open. A click chooses
         // it, and what else it does only the program knows, so in front it gets the mouse.
@@ -2045,8 +2049,13 @@ unsafe fn element_at_point_impl(
     let window = crate::dpi::top_level_window_at((x, y));
     let page = page_at(window, (x, y));
     if page.is_some() {
-        let _ = uia.ElementFromPoint(point);
-        std::thread::sleep(LOOKS_FOR);
+        let there = || uia.ElementFromPoint(point).ok();
+        let is_same = |a: &Option<IUIAutomationElement>, b: &Option<IUIAutomationElement>| {
+            let same = a.as_ref().zip(b.as_ref());
+            same.is_some_and(|(a, b)| uia.CompareElements(a, b).is_ok_and(|same| same.as_bool()))
+        };
+        let asked = Instant::now();
+        has_found_out(asked, &there(), there, is_same);
     }
     let mut found = uia.ElementFromPointBuildCache(point, details);
     let kind = found.as_ref().map(|el| el.CachedControlType());

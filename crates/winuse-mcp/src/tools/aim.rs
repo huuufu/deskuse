@@ -199,10 +199,28 @@ impl ToolRegistry {
             true => self.aim_behind(spot, care, shown).await?,
             false => self.aim_in_front(spot, care, label, shown).await?,
         };
+        if care != Care::Keys && self.is_host_desktop() {
+            self.ensure_not_shut_off(&aimed).await?;
+        }
         if care == Care::Pointer && self.is_host_desktop() {
             aimed.under = self.under_the_text(&aimed).await;
         }
         Ok(aimed)
+    }
+
+    /// Refuse words of a page that are read behind an open dialog: a click there goes to the
+    /// dialog, and can close it.
+    async fn ensure_not_shut_off(&self, aimed: &Aimed) -> WinUseResult<()> {
+        let words = aimed.known.as_ref().filter(|el| el.source == "ocr");
+        let Some((window, point)) = words.map(|el| el.hwnd).zip(aimed.point) else {
+            return Ok(());
+        };
+        let is_shut_off =
+            move || page_at(window, point).is_some() && uia_is_shut_off(window, point);
+        match tokio::task::spawn_blocking(is_shut_off).await {
+            Ok(true) => Err(behind::covered_in_the_page()),
+            _ => Ok(()),
+        }
     }
 
     /// What a text stands on. The person is asked about the button and not about the words on it,
@@ -490,6 +508,12 @@ impl ToolRegistry {
         let (point, is_password) = match found.await.ok()? {
             InPage::There { at, is_password } => (at, is_password),
             InPage::SomethingElse => return Some(Err(behind::covered_in_the_page())),
+            InPage::NoAnswer => {
+                return Some(Err(WinUseError::Timeout(
+                    "The program at the target does not answer, so nothing was done. Wait a moment and try again."
+                        .into(),
+                )));
+            }
             // What is told of the place then is a guess. It is there when it was found just now,
             // or is found there again.
             InPage::NotTold => {

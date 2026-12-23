@@ -66,6 +66,14 @@ pub fn text_over(cell: &ElementNode) -> Option<String> {
         .flatten()
 }
 
+/// Whether a field has been opened for the cell at a point: it lies there, or inside of the cell.
+/// The one that had the cursor before can be anywhere else in the window.
+pub fn is_opened_at(field: isize, point: (i32, i32), cell: Option<Rect>) -> bool {
+    let place = place_of(field);
+    let lies_in = |cell: Rect| place.intersection(cell) == Some(place);
+    place.contains(point.0, point.1) || cell.is_some_and(lies_in)
+}
+
 /// Which part of the text in a field is replaced by what is typed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Into {
@@ -87,8 +95,8 @@ pub fn type_into(
     into: Into,
     press_enter: bool,
 ) -> WinUseResult<()> {
-    /// Longer texts are put in as a whole.
-    const LONG: usize = 1_000;
+    /// Longer texts are put in as a whole, as in front.
+    const LONG: usize = 500;
     let text = text.replace("\r\n", "\n");
     match (into, at) {
         (Into::TheCursor, Some(at)) => {
@@ -106,7 +114,7 @@ pub fn type_into(
         if !is_empty(field) {
             post_keys(runtime, field, &["delete".to_string()], 1)?;
         }
-    } else if has_lines(field) && (text.contains('\n') || text.len() > LONG) {
+    } else if has_lines(field) && (text.contains('\n') || text.chars().count() > LONG) {
         put_text_in(runtime, field, &text)?;
     } else {
         for (n, line) in text.split('\n').enumerate() {

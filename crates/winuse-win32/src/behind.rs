@@ -50,8 +50,8 @@ mod fields;
 mod front;
 
 pub use fields::{
-    ensure_takes, field_in, field_kind, has_lines, is_empty, move_slider, place_cursor,
-    put_text_in, text_over, type_into, wait_for_cursor, FieldKind, Into,
+    ensure_takes, field_in, field_kind, has_lines, is_empty, is_opened_at, move_slider,
+    place_cursor, put_text_in, text_over, type_into, wait_for_cursor, FieldKind, Into,
 };
 pub use front::{KeepsFront, KeysCome, WorksBehind};
 
@@ -626,17 +626,23 @@ pub fn post_text(runtime: &RuntimeState, hwnd: isize, text: &str) -> WinUseResul
         type_in_page(runtime, hwnd, text)?;
         return Ok(true);
     }
-    if !is_wpf(hwnd) {
+    let is_wpf = is_wpf(hwnd);
+    if !is_wpf && !is_qt(hwnd) {
         return post_characters(runtime, hwnd, text);
     }
-    // WPF takes a line break only as the key, too.
+    // These take a line break only as the key.
     for (n, line) in text.replace("\r\n", "\n").split('\n').enumerate() {
         if n > 0 {
             post_keys(runtime, hwnd, &["enter".to_string()], 1)?;
+            // Qt fetches the next character for the key, when there is one already.
+            wait_until_read(hwnd);
         }
         if !post_characters(runtime, hwnd, line)? {
             return Ok(false);
         }
+    }
+    if !is_wpf {
+        return Ok(true);
     }
     // It asks which buttons can be used only when a key has come up. This one does nothing else.
     let word = WPARAM(usize::from(VK_SHIFT.0));

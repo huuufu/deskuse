@@ -8,19 +8,24 @@ use windows::core::VARIANT;
 use windows::Win32::UI::Accessibility::{
     ExpandCollapseState_Expanded, IUIAutomation, IUIAutomationElement,
     IUIAutomationExpandCollapsePattern, IUIAutomationLegacyIAccessiblePattern,
-    IUIAutomationRangeValuePattern, IUIAutomationValuePattern, TreeScope_Children,
-    TreeScope_Descendants, UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId,
-    UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_ExpandCollapsePatternId,
-    UIA_HeaderItemControlTypeId, UIA_IsTextPatternAvailablePropertyId,
-    UIA_LegacyIAccessiblePatternId, UIA_RangeValuePatternId, UIA_SliderControlTypeId,
-    UIA_SpinnerControlTypeId, UIA_ValuePatternId, UIA_WindowControlTypeId,
+    IUIAutomationRangeValuePattern, IUIAutomationScrollItemPattern, IUIAutomationValuePattern,
+    TreeScope_Children, TreeScope_Descendants, UIA_BoundingRectanglePropertyId,
+    UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
+    UIA_EditControlTypeId, UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId,
+    UIA_HeaderItemControlTypeId, UIA_IsKeyboardFocusablePropertyId,
+    UIA_IsTextPatternAvailablePropertyId, UIA_IsTogglePatternAvailablePropertyId,
+    UIA_IsValuePatternAvailablePropertyId, UIA_LegacyIAccessiblePatternId,
+    UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId,
+    UIA_RangeValuePatternId, UIA_ScrollItemPatternId, UIA_SliderControlTypeId,
+    UIA_SpinnerControlTypeId, UIA_TabItemControlTypeId, UIA_ValuePatternId,
+    UIA_WindowControlTypeId, UIA_WindowIsModalPropertyId,
 };
 use winuse_common::{ElementNode, Rect};
 
 use super::collect::{describe, describe_live, is_interactive_control_type, Questions};
 use super::{
-    find_control, find_in_window, is_secret, pattern, worker, ControlAt, UiaCommand, PROBE_LIMIT,
-    UIA_E_TIMEOUT,
+    find_control, find_in_window, is_secret, parts, pattern, worker, ControlAt, UiaCommand,
+    PROBE_LIMIT, UIA_E_TIMEOUT,
 };
 
 /// What a control does with text that is typed into it.
@@ -158,6 +163,140 @@ pub fn uia_is_in_open_list(control: ControlAt) -> bool {
         Some(list?.CurrentExpandCollapseState() == Ok(ExpandCollapseState_Expanded))
     });
     answer.flatten().unwrap_or(false)
+}
+
+/// Whether letters go into something of a page that is told as a group or as a drop-down list,
+/// and has the cursor: an editor whose page gives it no role, a field for a time, a list that is
+/// written into. `place` is where it is told to be.
+pub fn uia_is_written_in(window: isize, place: Rect) -> bool {
+    /// A page rounds differently from time to time.
+    const NEAR: i32 = 4;
+    let answer = ask(move |uia, _| unsafe {
+        // SAFETY: as above.
+        let is = |property| uia.CreatePropertyCondition(property, &VARIANT::from(true));
+        let says = uia.CreateOrCondition(
+            &is(UIA_IsTextPatternAvailablePropertyId).ok()?,
+            &is(UIA_IsValuePatternAvailablePropertyId).ok()?,
+        );
+        let takes_focus = is(UIA_IsKeyboardFocusablePropertyId).ok()?;
+        let question = uia.CreateAndCondition(&takes_focus, &says.ok()?).ok()?;
+        let details = uia.CreateCacheRequest().ok()?;
+        for property in [
+            UIA_BoundingRectanglePropertyId,
+            UIA_ControlTypePropertyId,
+            UIA_IsTextPatternAvailablePropertyId,
+        ] {
+            details.AddProperty(property).ok()?;
+        }
+        let all = parts::find_all(uia, window, &question, &details).ok()?;
+        let is_here = |el: &IUIAutomationElement| {
+            let at = el.CachedBoundingRectangle().ok()?;
+            let off = [
+                at.left - place.left,
+                at.top - place.top,
+                at.right - place.right,
+                at.bottom - place.bottom,
+            ];
+            Some(off.iter().all(|off| off.abs() <= NEAR))
+        };
+        let is_written_in = |el: &IUIAutomationElement| {
+            let text = el.GetCachedPropertyValue(UIA_IsTextPatternAvailablePropertyId);
+            let has_text = text.ok().and_then(|it| bool::try_from(&it).ok());
+            // A drop-down list has a value, too, and takes only one of its entries.
+            has_text == Some(true) || el.CachedControlType() == Ok(UIA_GroupControlTypeId)
+        };
+        let mut here = all.iter().filter(|el| is_here(el) == Some(true));
+        Some(here.any(is_written_in))
+    });
+    answer.flatten().unwrap_or(false)
+}
+
+/// Whether a dialog of the page in window `hwnd` is open that takes every click beside it. What is
+/// drawn there can still be read.
+pub fn uia_is_shut_off(hwnd: isize, (x, y): (i32, i32)) -> bool {
+    let answer = ask(move |uia, _| unsafe {
+        // SAFETY: as above.
+        let is_modal = VARIANT::from(true);
+        let is_modal = uia.CreatePropertyCondition(UIA_WindowIsModalPropertyId, &is_modal);
+        let places = uia.CreateCacheRequest().ok()?;
+        places.AddProperty(UIA_BoundingRectanglePropertyId).ok()?;
+        let dialogs = parts::find_all(uia, hwnd, &is_modal.ok()?, &places).ok()?;
+        // The last one is on top.
+        let at = dialogs.last()?.CachedBoundingRectangle().ok()?;
+        Some(!Rect::new(at.left, at.top, at.right, at.bottom).contains(x, y))
+    });
+    answer.flatten().unwrap_or(false)
+}
+
+/// Look for the entries of lists and menus, the tabs and the boxes of a page that share a place
+/// with a control. Nobody has to wait for the answer.
+pub(crate) fn entries_around(hwnd: isize, control: Rect) -> mpsc::Receiver<Vec<Rect>> {
+    let (tell, told) = mpsc::channel();
+    let question = Box::new(move |uia: &IUIAutomation, _: &Questions| {
+        // SAFETY: as above.
+        let entries = unsafe { entries_at(uia, hwnd, control) };
+        let _ = tell.send(entries.unwrap_or_default());
+    });
+    // Without the thread nobody answers, which the one who waits can see.
+    let _ = worker().tx.send(UiaCommand::Ask(question));
+    told
+}
+
+unsafe fn entries_at(
+    uia: &IUIAutomation,
+    hwnd: isize,
+    control: Rect,
+) -> windows::core::Result<Vec<Rect>> {
+    let is = |property, value: VARIANT| uia.CreatePropertyCondition(property, &value);
+    // A switch is a button that can be on or off.
+    let mut which = is(UIA_IsTogglePatternAvailablePropertyId, VARIANT::from(true))?;
+    for kind in [
+        UIA_ListItemControlTypeId,
+        UIA_MenuItemControlTypeId,
+        UIA_RadioButtonControlTypeId,
+        UIA_TabItemControlTypeId,
+    ] {
+        let one = is(UIA_ControlTypePropertyId, VARIANT::from(kind.0))?;
+        which = uia.CreateOrCondition(&which, &one)?;
+    }
+    let places = uia.CreateCacheRequest()?;
+    places.AddProperty(UIA_BoundingRectanglePropertyId)?;
+    let all = parts::find_all(uia, hwnd, &which, &places)?;
+    let places = all.iter().filter_map(|entry| {
+        let at = entry.CachedBoundingRectangle().ok()?;
+        let at = Rect::new(at.left, at.top, at.right, at.bottom);
+        at.intersection(control).map(|_| at)
+    });
+    Ok(places.filter(|at| *at != control).collect())
+}
+
+/// Let the program scroll to a control that can only be seen in part. Returns its new place, and
+/// `None` when the program cannot do that, or the control is still where it was.
+pub fn uia_bring_into_view(control: ControlAt) -> Option<Rect> {
+    const MOVES_WITHIN: Duration = Duration::from_millis(250);
+    let answer = ask(move |uia, _| unsafe {
+        // SAFETY: as above.
+        let el = find_control(uia, control).ok()?;
+        let place = || {
+            let at = el.CurrentBoundingRectangle().ok()?;
+            Some(Rect::new(at.left, at.top, at.right, at.bottom))
+        };
+        let before = place()?;
+        let scrolls = pattern::<IUIAutomationScrollItemPattern>(&el, UIA_ScrollItemPatternId)?;
+        scrolls.ScrollIntoView().ok()?;
+        let (asked, mut last) = (Instant::now(), before);
+        // It has come to rest when two looks see it at the same new place.
+        while asked.elapsed() < MOVES_WITHIN {
+            std::thread::sleep(Duration::from_millis(15));
+            let now = place()?;
+            if now == last && now != before {
+                break;
+            }
+            last = now;
+        }
+        Some(last).filter(|now| *now != before)
+    });
+    answer.flatten()
 }
 
 /// Give a control the focus of its window, which stays where it is. UI Automation has a way of

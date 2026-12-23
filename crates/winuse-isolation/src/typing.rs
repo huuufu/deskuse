@@ -7,12 +7,12 @@ use std::time::{Duration, Instant};
 
 use winuse_common::{ElementNode, Rect, RuntimeState, WinUseError, WinUseResult};
 use winuse_win32::{
-    child_at, ensure_cursor_in_a_field, ensure_takes, field_kind, focus_window, has_lines,
-    is_empty, is_windows_forms, is_wpf, move_slider, page_at, place_cursor, post_text, put_text_in,
-    send_hotkey, send_key_up, send_mouse_click, send_unicode_text, uia_element_at_point_checked,
-    uia_focused_element_checked, uia_for_text, uia_set_value, wait_for_cursor, window_from_point,
-    ClickStyle, ControlAt, FieldKind, Fill, FocusProbe, ForText, Hands, Into, Moment, MomentField,
-    UiaActionError,
+    child_at, cursor_of, ensure_cursor_in_a_field, ensure_takes, field_kind, focus_window,
+    has_lines, is_empty, is_windows_forms, is_wpf, move_slider, page_at, place_cursor, post_text,
+    put_text_in, send_hotkey, send_key_up, send_mouse_click, send_unicode_text,
+    uia_element_at_point_checked, uia_focused_element_checked, uia_for_text, uia_set_value,
+    wait_for_cursor, window_from_point, ClickStyle, Clicked, ControlAt, FieldKind, Fill,
+    FocusProbe, ForText, Hands, Into, Moment, MomentField, UiaActionError,
 };
 
 use crate::{ActionOutcome, TypeInput};
@@ -137,6 +137,8 @@ enum Cursor {
     InText(Option<isize>),
     /// On a cell that has to be opened first, or a key replaces what is in it.
     OnCell,
+    /// In a cell that has just been opened. All of its text is selected.
+    InCell,
 }
 
 struct Field<'a> {
@@ -187,9 +189,13 @@ impl<'a> Field<'a> {
         let Some(el) = self.element.filter(|el| el.source != "ocr") else {
             return Ok(());
         };
-        // A page is asked after the click.
-        let is_asked = self.page.is_none()
-            && matches!(el.control_type.as_str(), "Edit" | "Document" | "Spinner");
+        // A page is asked after the click. As a whole it is no field, and the click would hit what
+        // is in its middle.
+        let is_asked = match el.control_type.as_str() {
+            "Edit" | "Spinner" => self.page.is_none(),
+            "Document" => true,
+            _ => false,
+        };
         let control = ControlAt::new(el, Some(self.point));
         if is_asked && uia_for_text(control) == ForText::ReadOnly {
             return Err(WinUseError::NotSupported(
@@ -242,16 +248,23 @@ impl<'a> Field<'a> {
     /// Click the field, and make sure that the cursor is in it.
     fn click(&self, rt: &Arc<RuntimeState>, give_back: bool) -> WinUseResult<Cursor> {
         rt.ensure_may_go_on()?;
-        let asks = self.page.is_none() && self.own.is_none();
-        let before = asks.then(uia_focused_element_checked);
         let by_hand = ByHand { rt, give_back };
         by_hand.go_to(self.element);
-        by_hand.click(self.point)?;
         if let Some(page) = self.page {
-            let meant = self.element.map(|el| (el.name.as_str(), el.rect));
-            ensure_cursor_in_a_field(page, meant)?;
-            return Ok(Cursor::InText(None));
+            let clicked = Clicked {
+                at: self.point,
+                control: self.element,
+                before: cursor_of(page),
+            };
+            by_hand.click(self.point)?;
+            let has_opened = ensure_cursor_in_a_field(page, Some(&clicked), || press(rt, &["f2"]))?;
+            return Ok(match has_opened {
+                true => Cursor::InCell,
+                false => Cursor::InText(None),
+            });
         }
+        let before = self.own.is_none().then(uia_focused_element_checked);
+        by_hand.click(self.point)?;
         match self.own {
             Some(own) if wait_for_cursor(own, CURSOR_COMES_WITHIN) => Ok(Cursor::InText(Some(own))),
             Some(_) => Err(not_in_a_field()),
@@ -348,15 +361,17 @@ impl<'a> Field<'a> {
             Cursor::OnCell => self.open_cell(rt)?,
             in_text => in_text,
         };
-        let Cursor::InText(own) = cursor else {
+        let own = match cursor {
+            Cursor::InText(own) => own,
+            Cursor::InCell => None,
             // The first key replaces what is in it.
-            return match input.clear_first && !input.text.is_empty() {
-                true => Ok(None),
-                false => Err(WinUseError::NotSupported(
+            Cursor::OnCell if input.clear_first && !input.text.is_empty() => return Ok(None),
+            Cursor::OnCell => {
+                return Err(WinUseError::NotSupported(
                     "Text cannot be added to this cell. Give the whole new content with 'clear_first'. Nothing was typed."
                         .into(),
-                )),
-            };
+                ));
+            }
         };
         if let Some(own) = own.filter(|_| self.own.is_none()) {
             ensure_takes(own, &input.text)?;
@@ -365,6 +380,8 @@ impl<'a> Field<'a> {
         match (own, input.clear_first) {
             (Some(own), true) => place_cursor(own, Into::Everything),
             (None, true) => press(rt, &["ctrl", "a"])?,
+            // The field of a cell may not know Ctrl+End, and pass it on to the table.
+            (None, false) if cursor == Cursor::InCell => press(rt, &["end"])?,
             (_, false) if place_was_chosen => {}
             (Some(own), false) => place_cursor(own, Into::TheEnd),
             (None, false) => press(rt, &["ctrl", "end"])?,
@@ -385,7 +402,10 @@ impl<'a> Field<'a> {
                     return Err(not_in_a_field());
                 }
                 if is_text_kind(&now.control_type) && !self.is_closed(&now) {
-                    return Ok(Cursor::InText(field_of_windows(now.native_hwnd)));
+                    return Ok(match field_of_windows(now.native_hwnd) {
+                        None => Cursor::InCell,
+                        own => Cursor::InText(own),
+                    });
                 }
             }
             std::thread::sleep(Duration::from_millis(15));
