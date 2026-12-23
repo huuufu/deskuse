@@ -2,15 +2,17 @@
 //! so on, in the order of the country, and each takes only its own number. So a date that is
 //! typed has to be taken apart first.
 
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use winuse_common::{ElementNode, Rect, WinUseError, WinUseResult};
 
 use crate::behind::{class_of, has_stopped_drawing, is_qt};
 use crate::dpi::get_root_window_hwnd;
-use crate::page::{find_in_page, is_page, page_at, InPage};
+use crate::page::{date_with_the_cursor, find_in_page, is_page, page_at, InPage};
 use crate::uia::{
-    uia_field_around, uia_parts_of, uia_takes_a_number, ControlAt, NumberPart, PlaceOfPart,
+    uia_field_around, uia_parts_now, uia_parts_of, uia_takes_a_number, ControlAt, NumberPart,
+    PlaceOfPart,
 };
 
 mod line;
@@ -46,6 +48,7 @@ impl Moment {
         };
         let (date, time) = match text.contains(':') {
             true => match text.rsplit_once(['T', ' ', '日']) {
+                Some(("", time)) if text.starts_with('T') => (None, Some(time)),
                 Some((date, time)) => (Some(date), Some(time)),
                 None => (None, Some(text)),
             },
@@ -300,6 +303,18 @@ impl MomentField {
         (!is_plain).then_some(Self::Page(field))
     }
 
+    /// What a click has made of a field of a page for text. Many pages show what a date is for in
+    /// one of these, and make a field for a date of it when it gets the cursor.
+    pub fn with_the_cursor(page: isize, text: &str) -> Option<Self> {
+        Moment::parse(text)?;
+        // A page that is covered goes on to tell which field had the cursor before.
+        if has_stopped_drawing(get_root_window_hwnd(page)) {
+            return None;
+        }
+        let field = date_with_the_cursor(page)?;
+        Self::of(Some(&field), page, text)
+    }
+
     /// What it shows now. A field of a page tells only numbers: they are given as a date is typed.
     /// `None` when it does not tell.
     pub fn shown(&self) -> Option<String> {
@@ -332,8 +347,8 @@ impl MomentField {
     /// it said before, and that is an error.
     pub fn fill_in(&self, text: &str, hands: &impl Hands) -> WinUseResult<()> {
         match *self {
-            Self::Page(field) => fill_in_page(&OnPage { field, hands }, text),
-            Self::Part(field, place) => fill_in_part(&OnPage { field, hands }, place, text),
+            Self::Page(field) => fill_in_page(&OnPage::new(field, hands), text),
+            Self::Part(field, place) => fill_in_part(&OnPage::new(field, hands), place, text),
             Self::Line(line) => line.fill_in(text, hands),
         }
     }
@@ -341,7 +356,7 @@ impl MomentField {
 
 /// A field that consists of controls for numbers, and the hands that fill it in.
 trait InParts: Hands {
-    /// `None` when the page does not tell them now.
+    /// `None` when the page does not tell them now, and nothing when the field is gone.
     fn parts(&self) -> Option<Vec<NumberPart>>;
     /// Whether it tells what is entered. A page that is covered does not.
     fn tells(&self) -> bool;
@@ -355,12 +370,29 @@ trait InParts: Hands {
 
 struct OnPage<'a, H> {
     field: ControlAt,
+    /// Whether it was found. From then on it is that field, wherever it goes.
+    is_found: Cell<bool>,
     hands: &'a H,
+}
+
+impl<'a, H> OnPage<'a, H> {
+    fn new(field: ControlAt, hands: &'a H) -> Self {
+        Self {
+            field,
+            is_found: Cell::new(false),
+            hands,
+        }
+    }
 }
 
 impl<H: Hands> InParts for OnPage<'_, H> {
     fn parts(&self) -> Option<Vec<NumberPart>> {
-        uia_parts_of(self.field).filter(|parts| !parts.is_empty())
+        let parts = match self.is_found.get() {
+            true => uia_parts_now(self.field),
+            false => uia_parts_of(self.field),
+        }?;
+        self.is_found.set(!parts.is_empty());
+        Some(parts)
     }
 
     fn tells(&self) -> bool {
@@ -407,8 +439,23 @@ impl<H: Hands> Hands for OnPage<'_, H> {
     }
 }
 
+/// What a field consists of before anything is done to it.
+fn parts_before(field: &impl InParts) -> WinUseResult<Vec<NumberPart>> {
+    let parts = field.parts().filter(|parts| !parts.is_empty());
+    parts.ok_or_else(not_told)
+}
+
+/// The same when it has been clicked or typed into.
+fn parts_now(field: &impl InParts) -> WinUseResult<Vec<NumberPart>> {
+    match field.parts() {
+        Some(parts) if parts.is_empty() => Err(has_changed()),
+        Some(parts) => Ok(parts),
+        None => Err(no_longer_told()),
+    }
+}
+
 fn fill_in_page(field: &impl InParts, text: &str) -> WinUseResult<()> {
-    let parts = field.parts().ok_or_else(not_told)?;
+    let parts = parts_before(field)?;
     // It says no before anything is clicked.
     numbers_for(&parts, text)?;
     let pickers = Pickers::close_those_before(field, &parts)?;
@@ -431,7 +478,7 @@ fn entered(parts: &[NumberPart], n: usize) -> Option<u32> {
 
 /// Enter a number into one part of a field, or the beginning of a name. An empty text empties it.
 fn fill_in_part(field: &impl InParts, place: Rect, text: &str) -> WinUseResult<()> {
-    let parts = field.parts().ok_or_else(not_told)?;
+    let parts = parts_before(field)?;
     let n = part_at(&parts, place).ok_or_else(has_changed)?;
     let (least, most) = (parts[n].least, parts[n].most);
     let text = text.trim();
@@ -459,7 +506,7 @@ fn fill_in_part(field: &impl InParts, place: Rect, text: &str) -> WinUseResult<(
         return Err(covered());
     }
     let go_there = || -> WinUseResult<NumberPart> {
-        let parts = field.parts().ok_or_else(not_told)?;
+        let parts = parts_now(field)?;
         let part = parts.get(n).ok_or_else(has_changed)?;
         put_cursor(field, &pickers, &parts, n, |n| parts[n].is_word)?;
         Ok(*part)
@@ -473,7 +520,7 @@ fn fill_in_part(field: &impl InParts, place: Rect, text: &str) -> WinUseResult<(
         // Only the page knows the names.
         true => go_there().and_then(|_| field.write(text)),
         false => {
-            let before = entered(&field.parts().ok_or_else(not_told)?, n);
+            let before = entered(&parts_now(field)?, n);
             // The first time a calendar can have opened that got the keys.
             let is_there = write(number).and_then(|is_there| Ok(is_there || write(number)?));
             is_there.and_then(|is_there| match is_there {
@@ -516,7 +563,7 @@ fn numbers_for(parts: &[NumberPart], text: &str) -> WinUseResult<(Vec<Part>, Vec
 
 fn fill_in_parts(field: &impl InParts, pickers: &Pickers, text: &str) -> WinUseResult<()> {
     // Once more: something may have been chosen in a calendar that was open.
-    let before = field.parts().ok_or_else(not_told)?;
+    let before = parts_now(field)?;
     let (kinds, numbers) = numbers_for(&before, text)?;
     // The page has told only that a click gets to the middle of the field.
     let is_covered = |part: &NumberPart| match part.place {
@@ -541,6 +588,10 @@ fn fill_in_parts(field: &impl InParts, pickers: &Pickers, text: &str) -> WinUseR
     let Err(why) = put_in() else {
         return Ok(());
     };
+    // The page has put something else in its place, and nothing can be put back.
+    if field.parts().is_some_and(|parts| parts.is_empty()) {
+        return Err(has_changed());
+    }
     let as_before = before
         .iter()
         .map(|part| (!part.is_empty).then_some(part.now));
@@ -564,6 +615,13 @@ fn fill_in_parts(field: &impl InParts, pickers: &Pickers, text: &str) -> WinUseR
 fn not_told() -> WinUseError {
     WinUseError::Timeout(
         "The page does not tell in time what this field consists of, and one for a date or a time takes no plain text, so nothing was typed. Wait a moment, close a calendar or a list that is open in the page, and try again."
+            .into(),
+    )
+}
+
+fn no_longer_told() -> WinUseError {
+    WinUseError::Timeout(
+        "The page no longer tells what this field says, so the date or time may be in it, or only a part of it. Look at the field (observe) before you go on."
             .into(),
     )
 }
@@ -608,7 +666,7 @@ fn write_parts(
     numbers: &[Option<u32>],
     kinds: &[Part],
 ) -> WinUseResult<()> {
-    let parts = field.parts().ok_or_else(not_told)?;
+    let parts = parts_now(field)?;
     if parts.len() != kinds.len() {
         return Err(has_changed());
     }
@@ -682,7 +740,7 @@ fn put_cursor_into(field: &impl InParts, pickers: &Pickers, n: usize) -> WinUseR
     let mut clicked = None;
     loop {
         // A narrow field scrolls to the part that has the cursor, and the others move with it.
-        let parts = field.parts().ok_or_else(not_told)?;
+        let parts = parts_now(field)?;
         let place = match parts.get(n).map(|part| part.place) {
             Some(PlaceOfPart::Free(place)) => place,
             _ if focused_part(field).is_some() => break,
@@ -1068,6 +1126,7 @@ mod tests {
             ("2028-02-29", date(2028, 2, Some(29))),
             ("2028-04", date(2028, 4, None)),
             ("18:05", time(18, 5, None)),
+            ("T18:05", time(18, 5, None)),
             ("07:08:09", time(7, 8, Some(9))),
             ("6:05 PM", time(18, 5, None)),
             ("12:30 am", time(0, 30, None)),
@@ -1098,6 +1157,8 @@ mod tests {
             "25:00",
             "13:00 PM",
             "2026-12-24T10:15Z",
+            "T2026-12-24",
+            "日18:05",
             "10:15:30:40",
             // Behind the time there is how far it is from that of Greenwich, or a fraction.
             "2026-12-24T10:15-05",
@@ -1284,6 +1345,8 @@ mod tests {
         typed: Cell<u32>,
         /// The page does not tell of its parts.
         is_silent: bool,
+        /// How often it takes keys. Then the page puts another field in its place.
+        stays_for: Cell<usize>,
     }
 
     /// What opens the calendar of a field.
@@ -1326,6 +1389,7 @@ mod tests {
                 lost: Cell::new(0),
                 typed: Cell::new(0),
                 is_silent: false,
+                stays_for: Cell::new(usize::MAX),
             };
             field.lay_out();
             field
@@ -1432,6 +1496,7 @@ mod tests {
             if self.opens == Opens::Late && self.pickers.get() == 0 {
                 self.open();
             }
+            self.stays_for.set(self.stays_for.get().saturating_sub(1));
             // One digit after the other. A calendar that one of them opens gets the next ones.
             for digit in text.chars() {
                 let digit = digit.to_digit(10).expect("a number");
@@ -1479,6 +1544,9 @@ mod tests {
         fn parts(&self) -> Option<Vec<NumberPart>> {
             if self.is_silent {
                 return None;
+            }
+            if self.stays_for.get() == 0 {
+                return Some(Vec::new());
             }
             if let Some(told) = &self.when_covered {
                 return Some(told.clone());
@@ -1729,6 +1797,19 @@ mod tests {
             (field.says().as_str(), field.clicks.get()),
             ("2026-05-06", 0)
         );
+    }
+
+    /// Before the first click nothing was typed, and after it nobody can say so.
+    #[test]
+    fn a_field_that_goes_away_while_it_is_filled_in_is_no_field_that_was_left_alone() {
+        for stays_for in 0..3 {
+            let field = Played::new(&[(1, 12), (1, 31), YEARS], &[]);
+            field.stays_for.set(stays_for);
+            let why = fill_in_page(&field, "2027-04-03").unwrap_err().to_string();
+            let is_untouched = why.contains("nothing was typed");
+            assert_eq!(is_untouched, stays_for == 0, "{stays_for}: {why}");
+            assert_eq!(why.contains("has changed"), stays_for > 0, "{why}");
+        }
     }
 
     #[test]

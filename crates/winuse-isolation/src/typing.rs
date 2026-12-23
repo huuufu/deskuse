@@ -50,20 +50,27 @@ pub(crate) fn type_text(
         false => None,
     };
     let control = input.element.as_ref().or(there.as_ref());
-    if let Some(moment) = MomentField::of(control, field.window, &input.text) {
-        let by_hand = field.by_hand(rt, give_back);
-        by_hand.go_to(control);
+    let by_hand = field.by_hand(rt, give_back);
+    let fill_in = |moment: MomentField| {
         moment.fill_in(&input.text, &by_hand)?;
         if input.press_enter {
             press(rt, &["enter"])?;
         }
-        return Ok(done("send_input_unicode"));
+        Ok(done("send_input_unicode"))
+    };
+    if let Some(moment) = MomentField::of(control, field.window, &input.text) {
+        by_hand.go_to(control);
+        return fill_in(moment);
     }
     field.ensure_takes(&input.text)?;
     if field.takes_it_as_a_whole(rt, input)? {
         return Ok(done("uia_value"));
     }
     let cursor = field.click(rt, give_back)?;
+    let made_anew = |page| MomentField::with_the_cursor(page, &input.text);
+    if let Some(moment) = field.page.and_then(made_anew) {
+        return fill_in(moment);
+    }
     let own = field.choose_what_goes(rt, input, cursor)?;
     let is_long =
         |more_than: usize| input.prefer_cursorless && input.text.chars().count() > more_than;

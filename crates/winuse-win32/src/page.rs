@@ -266,6 +266,25 @@ pub fn cursor_of(window: isize) -> CursorWas {
     CursorWas(ask(window, |page| page.focus(None)).flatten())
 }
 
+/// What has the cursor in a page, when that can be a field for a date or a time.
+pub(crate) fn date_with_the_cursor(page: isize) -> Option<ElementNode> {
+    let told = cursor_of(page).0?;
+    let part = told.around.first()?;
+    let kind = match part.kind {
+        Kind::Date => "Edit",
+        Kind::Field if told.is_number => "Spinner",
+        // One for a time, or something else with controls in it.
+        Kind::Group => "Control",
+        _ => return None,
+    };
+    Some(ElementNode {
+        control_type: kind.into(),
+        rect: part.at,
+        hwnd: page,
+        ..ElementNode::default()
+    })
+}
+
 /// A click into a page or a window of Qt, for finding out where it has put the cursor.
 #[derive(Debug, Clone)]
 pub struct Clicked<'a> {
@@ -525,6 +544,8 @@ fn ends_of(link: Rect) -> [(i32, i32); 2] {
 struct Told {
     /// From the inside to the outside.
     around: Vec<Part>,
+    /// It has buttons for the next number. The parts of a date are of this kind, too.
+    is_number: bool,
     takes_focus: bool,
     is_password: bool,
     is_read_only: bool,
@@ -942,6 +963,7 @@ fn tell(it: IAccessible, control: Option<Rect>) -> Option<Told> {
     let state = state_of(&it);
     let mut told = Told {
         around: Vec::new(),
+        is_number: role_of(&it) == Some(SPIN_BOX),
         takes_focus: state & FOCUSABLE != 0,
         is_password: state & PROTECTED != 0,
         is_read_only: state & READ_ONLY != 0,
@@ -1012,17 +1034,22 @@ fn name_of(it: &IAccessible) -> String {
     said(&name.unwrap_or_default().to_string())
 }
 
-fn kind_of(it: &IAccessible) -> Kind {
+const SPIN_BOX: i32 = 52;
+
+fn role_of(it: &IAccessible) -> Option<i32> {
     // SAFETY: a plain question.
     let role = unsafe { it.get_accRole(&itself()) };
-    let role = role.ok().and_then(|role| i32::try_from(&role).ok());
-    match role {
+    role.ok().and_then(|role| i32::try_from(&role).ok())
+}
+
+fn kind_of(it: &IAccessible) -> Kind {
+    match role_of(it) {
         // window, client area, document
         None | Some(9 | 10 | 15) => Kind::Page,
         // pane, grouping
         Some(16 | 20) => Kind::Group,
-        // text, spin box. A page calls a paragraph a text, too.
-        Some(42 | 52) if state_of(it) & FOCUSABLE != 0 => Kind::Field,
+        // text. A page calls a paragraph a text, too.
+        Some(42 | SPIN_BOX) if state_of(it) & FOCUSABLE != 0 => Kind::Field,
         // drop-down list, which a page calls a date
         Some(47) => Kind::Date,
         // combo box
@@ -1071,6 +1098,7 @@ mod tests {
     fn told(around: &[Part]) -> Told {
         Told {
             around: around.to_vec(),
+            is_number: false,
             takes_focus: true,
             is_password: false,
             is_read_only: false,
@@ -1214,6 +1242,7 @@ mod tests {
         let ok = meant("Button", "OK", (40, 12, 70, 28), &["Invoke"]);
         assert_eq!(time.reaches(&ok, middle(&ok)), Reaches::SomethingElse);
         let banner = Told {
+            is_number: false,
             takes_focus: false,
             ..time
         };

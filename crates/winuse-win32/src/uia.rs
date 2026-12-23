@@ -34,7 +34,7 @@ pub use collect::{IS_CLOSED, IS_OPEN, OF_A_TABLE};
 pub(crate) use fields::entries_around;
 pub use fields::{
     uia_ask_for_text, uia_cell_around, uia_chosen_instead_of, uia_control_under, uia_field_around,
-    uia_for_text, uia_give_focus, uia_is_shut_off, uia_is_written_in, uia_parts_of,
+    uia_for_text, uia_give_focus, uia_is_shut_off, uia_is_written_in, uia_parts_now, uia_parts_of,
     uia_selected_in, uia_takes_a_number, uia_value_of, ForText, NumberPart, PlaceOfPart,
     CELL_OF_WPF,
 };

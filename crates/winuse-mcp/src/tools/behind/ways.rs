@@ -574,9 +574,19 @@ impl Typing {
             }
         }
         let_it_take_keys(window);
+        self.fill_in(runtime, target.surface, window, field)
+    }
+
+    fn fill_in(
+        &self,
+        runtime: &RuntimeState,
+        surface: isize,
+        window: isize,
+        field: MomentField,
+    ) -> WinUseResult<ActionOutcome> {
         let by_message = ByMessage {
             runtime,
-            surface: target.surface,
+            surface,
             window,
         };
         field.fill_in(&self.text, &by_message)?;
@@ -650,6 +660,9 @@ impl Typing {
                 Ok(())
             };
             is_new_cell = ensure_cursor_in_a_field(window, clicked.as_ref(), open_cell)?;
+        }
+        if let Some(field) = at.and_then(|_| MomentField::with_the_cursor(window, &self.text)) {
+            return self.fill_in(runtime, surface, window, field);
         }
         match (self.clear_first, &self.target) {
             (true, _) => press(&["ctrl", "a"])?,

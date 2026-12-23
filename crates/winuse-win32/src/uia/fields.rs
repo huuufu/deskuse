@@ -220,10 +220,22 @@ thread_local! {
 /// The parts that a field of a page consists of, as they are shown. Only those for dates and
 /// times have any. `None` when the page does not tell it now.
 pub fn uia_parts_of(control: ControlAt) -> Option<Vec<NumberPart>> {
+    parts_of(control, false)
+}
+
+/// The same for the field that was asked about last, wherever it is now: a hint that comes or goes
+/// moves it, and some get wider when they say something.
+pub fn uia_parts_now(control: ControlAt) -> Option<Vec<NumberPart>> {
+    parts_of(control, true)
+}
+
+fn parts_of(control: ControlAt, may_have_moved: bool) -> Option<Vec<NumberPart>> {
     let answer = ask_for(PARTS_WITHIN, move |uia, questions| unsafe {
         // SAFETY: as above.
         let last = LAST_FIELD.with_borrow(|last| last.clone());
-        let last = last.filter(|(at, field, _)| *at == control && is_still_at(field, control.rect));
+        let last = last.filter(|(at, field, _)| {
+            *at == control && (may_have_moved || is_still_at(field, control.rect))
+        });
         let parts = last.and_then(|(_, field, has_any)| {
             // A field that has lost its parts is on its way out of the page.
             parts_in(uia, &field).filter(|parts| parts.is_empty() != has_any)
