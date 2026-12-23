@@ -6,6 +6,8 @@ use parking_lot::Mutex;
 use winuse_common::{spawn_vital, ElementNode, Rect};
 
 #[cfg(windows)]
+mod by_place;
+#[cfg(windows)]
 mod circle;
 #[cfg(windows)]
 mod collect;
@@ -1589,20 +1591,18 @@ unsafe fn find_in_window(
     };
     let places = uia.CreateCacheRequest()?;
     places.AddProperty(UIA_BoundingRectanglePropertyId)?;
+    if crate::behind::is_wpf(hwnd) {
+        let root = uia.ElementFromHandle(HWND(hwnd as *mut std::ffi::c_void))?;
+        places.AddProperty(UIA_ControlTypePropertyId)?;
+        let control = by_place::go_down(uia, root, (rect, kind), NEAR, &places)?;
+        if control.is_some() {
+            return Ok(control);
+        }
+    }
     let best_of = |all: Vec<IUIAutomationElement>| {
         let mut best = None;
         for el in all {
-            let at = el.CachedBoundingRectangle()?;
-            let off = [
-                at.left - rect.left,
-                at.top - rect.top,
-                at.right - rect.right,
-                at.bottom - rect.bottom,
-            ]
-            .map(i32::abs)
-            .into_iter()
-            .max()
-            .unwrap_or(0);
+            let off = by_place::distance(by_place::place_of(&el)?, rect);
             if off <= NEAR && best.as_ref().is_none_or(|(so_far, _)| off <= *so_far) {
                 best = Some((off, el));
             }
