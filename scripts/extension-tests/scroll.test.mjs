@@ -55,6 +55,14 @@ describe('scrolling', needsBrowser, () => {
   test('at the end of the page nothing moves, and the answer says so', async () => {
     for (const front of [true, false]) {
       tab = await browser.open('/', { front });
+      // Chrome's bar about debugging takes some of the height when it comes: there is more to scroll.
+      await scroll();
+      const height = () => browser.inPage(tab, () => innerHeight);
+      let before;
+      do {
+        before = await height();
+        await sleep(200);
+      } while (await height() !== before);
       await browser.inPage(tab, () => scrollTo(0, document.documentElement.scrollHeight));
       assert.equal((await scroll()).moved, false, `front: ${front}`);
       assert.equal((await scroll({ delta_y: -300 })).moved, true, `front: ${front}`);

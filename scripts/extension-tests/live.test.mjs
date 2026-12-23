@@ -353,11 +353,13 @@ describe('the layer in the page', needsBrowser, () => {
     // The request was ten seconds ago now: two more, in which the page loads itself anew at least once.
     await browser.inWorker((id) => { layers.get(id).told -= 10000; }, tab);
     await until(async () => !(await working()), 'the tab to be free again', 4000);
-    await until(async () => (await shows()) === false, 'the layer to leave', 3000);
-    for (let i = 0; i < 15; i++) {
+    // What was on its way to the page may still come. It does not stay.
+    let looks = 0;
+    await until(async () => {
       await new Promise((resolve) => { setTimeout(resolve, 100); });
-      assert.notEqual(await shows(), true);
-    }
+      looks = (await shows()) === true ? 0 : looks + 1;
+      return looks > 15;
+    }, 'the layer to stay away', 8000);
     await browser.call('tab_close', { tab_id: tab });
   });
 
@@ -420,7 +422,11 @@ describe('the layer in the page', needsBrowser, () => {
   test('it is not part of the page: not in what DeskUse reads, not in its looks, not on paper', async () => {
     const { tab, me } = await opened('/');
     await browser.inPage(tab, () => { document.title = 'Steady'; });
-    const read = () => browser.call('read_page', pin(tab, { scope: 'all' }));
+    const read = async () => {
+      // Chrome's bar about debugging takes some of the height when it comes.
+      const { viewport, ...page } = await browser.call('read_page', pin(tab, { scope: 'all' }));
+      return page;
+    };
     const before = await read();
     await click(tab);
     await until(() => seen(me), 'the light');
@@ -557,7 +563,14 @@ describe('the layer in the page', needsBrowser, () => {
         });
         return frame.result;
       }, tab, type);
-      await browser.inWorker(() => { globalThis.connects = 0; globalThis.realConnect = connect; connect = () => { globalThis.connects++; }; });
+      await browser.inWorker(async () => {
+        // The extension connects by itself as well, after a while and once a minute.
+        clearTimeout(reconnectTimer);
+        await chrome.alarms.clearAll();
+        globalThis.connects = 0;
+        globalThis.realConnect = connect;
+        connect = () => { globalThis.connects++; };
+      });
       for (const type of ['status', 'reconnect', 'resume']) assert.ok(!(await say(type)).answer?.tabs, type);
       assert.equal(await browser.inWorker(() => globalThis.connects), 0);
       assert.equal(await paused(), false);

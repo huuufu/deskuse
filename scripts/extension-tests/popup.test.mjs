@@ -7,6 +7,7 @@ import { needsBrowser, start, until } from './harness.mjs';
 describe('the popup', needsBrowser, () => {
   let browser;
   let tab;
+  let behind;
   let evaluate;
 
   before(async () => {
@@ -17,7 +18,7 @@ describe('the popup', needsBrowser, () => {
     // The test browser has no messaging host: let the extension think it is connected.
     await browser.inWorker(() => { connect = () => {}; port = { postMessage() {} }; });
     tab = await browser.open('/', { front: true });
-    await browser.open('/other');
+    behind = await browser.open('/other');
   });
   after(() => browser?.close());
 
@@ -49,7 +50,8 @@ describe('the popup', needsBrowser, () => {
     assert.match(await shows('last'), /^Last action: /);
     assert.equal(await shows('count'), '2');
 
-    await browser.call('click', { tab_id: tab, expect_origin: browser.origin, x: 100, y: 50, expect_frames: {} });
+    // Not in the tab in front: on Linux a click into that one closes the popup.
+    await browser.call('click', { tab_id: behind, expect_origin: browser.origin, x: 100, y: 50, expect_frames: {} });
     await until(async () => (await shows('title')) === 'DeskUse is working', 'the state');
     assert.equal(await shows('detail'), 'In control of 1 tab right now.');
     // What a page says about itself is text.

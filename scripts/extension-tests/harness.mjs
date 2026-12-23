@@ -120,8 +120,8 @@ export async function start(pages, { framePages = {}, deviceScaleFactor = 1, lan
     `--force-device-scale-factor=${deviceScaleFactor}`,
     `--user-data-dir=${path.join(home, 'profile')}`,
     `--disable-extensions-except=${extension}`, `--load-extension=${extension}`,
-    // The sandbox of a hosted CI runner lacks what Chromium's own needs.
-    ...(process.env.CI ? ['--no-sandbox'] : []),
+    // The sandbox of a hosted Linux runner lacks what Chromium's own needs.
+    ...(process.env.CI && process.platform === 'linux' ? ['--no-sandbox'] : []),
     'about:blank',
   ], { stdio: ['ignore', 'ignore', 'pipe'] });
   const kill = () => browser.kill();
@@ -134,6 +134,11 @@ export async function start(pages, { framePages = {}, deviceScaleFactor = 1, lan
       if (found) resolve(found[0]);
     });
     browser.once('exit', () => reject(new Error(`the browser ended: ${text}`)));
+  }).catch((error) => {
+    // Servers that go on would keep the tests from ending.
+    inner.close();
+    outer.close();
+    throw error;
   });
   const send = await connect(address);
 
@@ -193,9 +198,12 @@ export async function start(pages, { framePages = {}, deviceScaleFactor = 1, lan
 
   /** Open a page in a DeskUse tab, behind the others or in front. Answers its tab id. */
   const open = async (page, { front = false } = {}) => {
-    const tab = await call('tab_create', { url: origin + page });
-    if (front) await inWorker((id) => chrome.tabs.update(id, { active: true }).then(() => {}), tab.tab_id);
-    return tab.tab_id;
+    const { tab_id: id } = await call('tab_create', { url: origin + page });
+    if (front) {
+      await inWorker((tabId) => chrome.tabs.update(tabId, { active: true }).then(() => {}), id);
+      await until(() => inPage(id, () => document.visibilityState === 'visible'), 'the tab to come to the front');
+    }
+    return id;
   };
 
   /**

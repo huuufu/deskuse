@@ -176,7 +176,7 @@ describe('stopping', needsBrowser, () => {
         return window.presses;
       });
       // The page is busy for longer than DeskUse waits, and then gets to what has queued up.
-      await browser.inPage(tab, () => { setTimeout(() => { const until = Date.now() + 900; while (Date.now() < until); }, 0); });
+      await browser.inPage(tab, () => { setTimeout(() => { const until = Date.now() + 2500; while (Date.now() < until); }, 0); });
       await sleep(50);
       const answer = await browser.inWorker((m, p) => handle(m, p, 400).then(() => 'done', (e) => e.code), method, { ...params, tab_id: tab, expect_origin: browser.origin });
       assert.equal(answer, 'TIMEOUT', method);

@@ -116,12 +116,26 @@ describe('screenshots', needsBrowser, () => {
     return { red: Math.round(red / sx / sy), outside, rects: shot.password_rects.length };
   }, { tab_id: tab, expect_origin: browser.origin, max_width: 1600 });
 
-  test('password fields are where they are reported, however the page is zoomed and scrolled', async () => {
+  test('password fields are where they are reported, however the page is zoomed and scrolled', async (t) => {
+    // Chrome keeps the zoom for the whole site.
+    const zoomTo = (id, z) => browser.inWorker((tabId, zoom) => chrome.tabs.setZoom(tabId, zoom), id, z);
+    t.after(async () => zoomTo(await browser.open('/'), 1));
+    const isZoomed = (z) => Math.abs(devicePixelRatio - 2 * z) < 0.01;
     for (const front of [true, false]) {
       for (const path of ['/plain', '/red']) {
         const tab = await browser.open(path, { front });
         const [fields, area] = path === '/red' ? [2, 12000] : [1, 8000];
+        // A page that has just been scrolled or zoomed can still be on its way.
+        const atRest = () => browser.inPage(tab, async () => {
+          const now = () => [innerHeight, visualViewport.scale, visualViewport.pageLeft, visualViewport.pageTop].join();
+          let before;
+          do {
+            before = now();
+            await new Promise((resolve) => { setTimeout(resolve, 100); });
+          } while (now() !== before);
+        });
         const check = async (what) => {
+          await atRest();
           const { red, outside, rects } = await redOutside(tab);
           assert.deepEqual([outside, rects], [0, fields], `${path} ${what}, front: ${front}`);
           assert.ok(Math.abs(red - area) < area / 20, `${path} ${what}, front: ${front}: ${red} of ${area} red`);
@@ -133,8 +147,9 @@ describe('screenshots', needsBrowser, () => {
           assert.deepEqual([Math.abs(x - 700) <= 1, Math.abs(y - 400) <= 1, more.length], [true, true, 0], `${what}: ${x}, ${y}`);
         };
         for (const zoom of [1.25, 1.5, 0.8, 1]) {
-          await browser.inWorker((id, z) => chrome.tabs.setZoom(id, z), tab, zoom);
-          await until(() => browser.inPage(tab, (z) => Math.abs(devicePixelRatio - 2 * z) < 0.01, zoom), 'the zoom');
+          await zoomTo(tab, zoom);
+          await until(() => browser.inPage(tab, isZoomed, zoom), 'the zoom');
+          if (path === '/red') await until(() => browser.inFrame(tab, isZoomed, zoom), 'the zoom of the frame');
           await check(`at ${zoom}`);
         }
         // Zoomed in with two fingers, after the session is there that this stands on.
