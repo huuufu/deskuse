@@ -8,11 +8,11 @@ use std::time::{Duration, Instant};
 use winuse_common::{ElementNode, Rect, RuntimeState, WinUseError, WinUseResult};
 use winuse_win32::{
     child_at, cursor_of, ensure_cursor_in_a_field, ensure_takes, field_kind, focus_window,
-    has_lines, is_empty, is_windows_forms, is_wpf, move_slider, page_at, place_cursor, post_text,
-    put_text_in, send_hotkey, send_key_up, send_mouse_click, send_unicode_text,
-    uia_element_at_point_checked, uia_focused_element_checked, uia_for_text, uia_set_value,
-    wait_for_cursor, window_from_point, ClickStyle, Clicked, ControlAt, FieldKind, Fill,
-    FocusProbe, ForText, Hands, Into, Moment, MomentField, UiaActionError,
+    has_lines, is_empty, is_hwnd_owned_by_or_same, is_windows_forms, is_wpf, move_slider, page_at,
+    place_cursor, post_text, put_text_in, send_hotkey, send_key_up, send_mouse_click,
+    send_unicode_text, uia_element_at_point_checked, uia_focused_element_checked, uia_for_text,
+    uia_set_value, wait_for_cursor, window_from_point, ClickStyle, Clicked, ControlAt, FieldKind,
+    Fill, FocusProbe, ForText, Hands, Into, Moment, MomentField, UiaActionError,
 };
 
 use crate::{ActionOutcome, TypeInput};
@@ -23,6 +23,8 @@ const LONG: usize = 500;
 const LONG_FOR_A_PAGE: usize = 200;
 /// So long after a click the cursor may come.
 const CURSOR_COMES_WITHIN: Duration = Duration::from_millis(400);
+/// So long what is told of it can be from before the click.
+const FROM_BEFORE: Duration = Duration::from_millis(120);
 
 /// Type the text of a call. The pointer goes back to the person after the click (`give_back`).
 pub(crate) fn type_text(
@@ -49,7 +51,7 @@ pub(crate) fn type_text(
     };
     let control = input.element.as_ref().or(there.as_ref());
     if let Some(moment) = MomentField::of(control, field.window, &input.text) {
-        let by_hand = ByHand { rt, give_back };
+        let by_hand = field.by_hand(rt, give_back);
         by_hand.go_to(control);
         moment.fill_in(&input.text, &by_hand)?;
         if input.press_enter {
@@ -63,7 +65,8 @@ pub(crate) fn type_text(
     }
     let cursor = field.click(rt, give_back)?;
     let own = field.choose_what_goes(rt, input, cursor)?;
-    let is_long = |more_than: usize| input.prefer_cursorless && input.text.len() > more_than;
+    let is_long =
+        |more_than: usize| input.prefer_cursorless && input.text.chars().count() > more_than;
     let lines = input.text.contains('\n');
     match (field.page, own) {
         (Some(page), _) if is_long(LONG_FOR_A_PAGE) => {
@@ -74,7 +77,7 @@ pub(crate) fn type_text(
         }
         _ => {
             send_unicode_text(rt, &input.text, input.press_enter)?;
-            if field.is_in_wpf() {
+            if field.in_wpf {
                 send_key_up(rt)?;
             }
             return Ok(done("send_input_unicode"));
@@ -98,6 +101,8 @@ fn press(rt: &Arc<RuntimeState>, keys: &[&str]) -> WinUseResult<()> {
 struct ByHand<'a> {
     rt: &'a Arc<RuntimeState>,
     give_back: bool,
+    /// What is clicked is in this window.
+    window: isize,
 }
 
 impl ByHand<'_> {
@@ -118,6 +123,15 @@ impl Hands for ByHand<'_> {
             ..ClickStyle::default()
         };
         self.rt.ensure_may_go_on()?;
+        // The middle of a field, or one of its parts, can lie under another window although the
+        // place that was checked before does not.
+        let there = window_from_point(x, y).map_or(0, |window| window.hwnd);
+        if self.window != 0 && !is_hwnd_owned_by_or_same(there, self.window) {
+            return Err(WinUseError::StaleElement(
+                "Another window lies over this field, so it was not clicked. Call observe to see what is there."
+                    .into(),
+            ));
+        }
         send_mouse_click(self.rt, x, y, style)
     }
 
@@ -151,6 +165,7 @@ struct Field<'a> {
     /// Its own window, when it is one of the fields of Windows.
     own: Option<isize>,
     in_windows_forms: bool,
+    in_wpf: bool,
 }
 
 impl<'a> Field<'a> {
@@ -169,12 +184,20 @@ impl<'a> Field<'a> {
             page: page_at(window, point),
             own: field_of_windows(own),
             in_windows_forms: is_windows_forms(own),
+            in_wpf: is_wpf(window) || is_wpf(own),
         }
     }
 
-    fn is_in_wpf(&self) -> bool {
-        let window = window_from_point(self.point.0, self.point.1);
-        window.is_some_and(|window| is_wpf(window.hwnd))
+    fn by_hand<'b>(&self, rt: &'b Arc<RuntimeState>, give_back: bool) -> ByHand<'b> {
+        let window = self.element.map_or(0, |el| el.hwnd);
+        ByHand {
+            rt,
+            give_back,
+            window: match window {
+                0 => self.window,
+                window => window,
+            },
+        }
     }
 
     fn is(&self, kind: &str) -> bool {
@@ -209,7 +232,7 @@ impl<'a> Field<'a> {
     fn takes_it_as_a_whole(&self, rt: &RuntimeState, input: &TypeInput) -> WinUseResult<bool> {
         let slider = self.is("Slider");
         let is_long = input.prefer_cursorless
-            && input.text.len() > LONG
+            && input.text.chars().count() > LONG
             && !input.press_enter
             && self.page.is_none()
             && self.own.is_none();
@@ -248,7 +271,7 @@ impl<'a> Field<'a> {
     /// Click the field, and make sure that the cursor is in it.
     fn click(&self, rt: &Arc<RuntimeState>, give_back: bool) -> WinUseResult<Cursor> {
         rt.ensure_may_go_on()?;
-        let by_hand = ByHand { rt, give_back };
+        let by_hand = self.by_hand(rt, give_back);
         by_hand.go_to(self.element);
         if let Some(page) = self.page {
             let clicked = Clicked {
@@ -282,38 +305,59 @@ impl<'a> Field<'a> {
         loop {
             std::thread::sleep(Duration::from_millis(15));
             rt.ensure_may_go_on()?;
-            let is_over = clicked.elapsed() >= CURSOR_COMES_WITHIN;
+            let waited = clicked.elapsed();
             let focused = uia_focused_element_checked();
-            if let Some(cursor) = self.judge(focused, before.as_ref(), is_over)? {
+            if let Some(cursor) = self.judge(focused, before.as_ref(), waited)? {
                 return Ok(cursor);
             }
         }
     }
 
-    /// What a look at the focus means for the text. `None`: look again, unless the time `is_over`.
+    /// What a look at the focus means for the text, so long after the click. `None`: look again.
     fn judge(
         &self,
         focused: FocusProbe,
         before: Option<&ElementNode>,
-        is_over: bool,
+        waited: Duration,
     ) -> WinUseResult<Option<Cursor>> {
+        let is_over = waited >= CURSOR_COMES_WITHIN;
+        let is_of_now = waited >= FROM_BEFORE;
         match focused {
-            Ok(Some(now)) if now.is_password => Err(WinUseError::PolicyDenied(
+            Ok(Some(now)) if now.is_password && is_of_now => Err(WinUseError::PolicyDenied(
                 "The click put the keyboard focus into a password field; nothing was typed. Let the person fill it in (request_human)."
                     .into(),
             )),
-            Ok(Some(now)) => match self.cursor_in(&now, before) {
-                Some(cursor) => Ok(Some(cursor)),
-                None if is_over && tells_nothing(&now) => Ok(Some(Cursor::InText(None))),
-                None if is_over => Err(not_in_a_field()),
-                None => Ok(None),
-            },
-            // Nothing has the focus as far as UI Automation knows.
-            Ok(None) => Ok(is_over.then_some(Cursor::InText(None))),
+            Ok(now) => {
+                let known = now.as_ref().filter(|now| !now.is_password);
+                let cursor = known.and_then(|now| self.cursor_in(now, before));
+                match cursor.or_else(|| self.where_nobody_tells(now.as_ref()).filter(|_| is_of_now)) {
+                    None if is_over => Err(not_in_a_field()),
+                    cursor => Ok(cursor),
+                }
+            }
             Err(why) if is_over => Err(WinUseError::StaleElement(format!(
                 "Could not check which control has the keyboard focus after the click ({why}); nothing was typed. Call observe again."
             ))),
             Err(_) => Ok(None),
+        }
+    }
+
+    /// Where the cursor is as far as anybody can know, when the program tells no more than which
+    /// window has the focus. It was put there by the click when that was on a field, or on a
+    /// place that the call has chosen. A letter for a label could press a button.
+    fn where_nobody_tells(&self, focused: Option<&ElementNode>) -> Option<Cursor> {
+        if focused.is_some_and(|now| !tells_nothing(now)) {
+            return None;
+        }
+        // WPF always tells it.
+        if self.in_wpf && focused.is_none_or(|now| now.control_type == "Window") {
+            return None;
+        }
+        match self.element.filter(|el| el.source != "ocr") {
+            None => Some(Cursor::InText(None)),
+            Some(el) if is_text_kind(&el.control_type) => Some(Cursor::InText(None)),
+            Some(el) if is_cell(el) => Some(Cursor::OnCell),
+            Some(_) => None,
         }
     }
 
@@ -335,8 +379,9 @@ impl<'a> Field<'a> {
             (true, true) if self.is_closed(now) => Some(Cursor::OnCell),
             (true, true) => Some(in_text),
             // A table that has the focus while one of its cells is meant.
-            (true, false) if self.element.is_some_and(is_cell) => Some(Cursor::OnCell),
-            (true, false) => tells_nothing(now).then_some(in_text),
+            (true, false) if !tells_nothing(now) => {
+                self.element.is_some_and(is_cell).then_some(Cursor::OnCell)
+            }
             // A label passes the focus on, and "Search" can open a field.
             (false, true) if has_come && passes_on => Some(in_text),
             _ => None,
@@ -471,6 +516,7 @@ mod tests {
             page: None,
             own: None,
             in_windows_forms: false,
+            in_wpf: false,
         }
     }
 
@@ -481,7 +527,6 @@ mod tests {
             control("Edit", (100, 50, 200, 70)),
         );
         let label = control("Text", (10, 10, 80, 30));
-        let window = control("Window", (0, 0, 800, 600));
         // The field itself, and one that a label has passed the focus on to.
         assert_eq!(
             field(Some(&name)).cursor_in(&name, Some(&city)),
@@ -500,11 +545,48 @@ mod tests {
         // A button took the focus.
         let button = control("Button", (10, 100, 80, 130));
         assert_eq!(field(Some(&button)).cursor_in(&button, Some(&city)), None);
-        // A program that only has its window to tell of.
-        assert_eq!(
-            field(None).cursor_in(&window, Some(&window)),
-            Some(Cursor::InText(None))
+    }
+
+    /// A program that draws everything itself has only its window to tell of. In WPF a letter
+    /// that no field takes presses the button with this letter.
+    #[test]
+    fn where_nobody_tells_the_cursor_only_a_field_or_a_place_gets_text() {
+        let window = control("Window", (0, 0, 800, 600));
+        let at = |field: Field<'_>, waited| {
+            let judged = field.judge(Ok(Some(window.clone())), Some(&window), waited);
+            judged.map_err(|e| e.code())
+        };
+        let (name, label) = (
+            control("Edit", (100, 10, 200, 30)),
+            control("Text", (10, 10, 80, 30)),
         );
+        let in_text = Ok(Some(Cursor::InText(None)));
+        assert_eq!(
+            at(field(Some(&name)), Duration::ZERO),
+            Ok(None),
+            "too early"
+        );
+        assert_eq!(at(field(Some(&name)), FROM_BEFORE), in_text);
+        assert_eq!(at(field(None), FROM_BEFORE), in_text);
+        assert_eq!(at(field(Some(&label)), FROM_BEFORE), Ok(None));
+        assert_eq!(
+            at(field(Some(&label)), CURSOR_COMES_WITHIN),
+            Err("NOT_SUPPORTED")
+        );
+        let cell = control("DataItem", (100, 40, 200, 60));
+        assert_eq!(
+            at(field(Some(&cell)), FROM_BEFORE),
+            Ok(Some(Cursor::OnCell))
+        );
+        let in_wpf = |element| Field {
+            in_wpf: true,
+            ..field(element)
+        };
+        assert_eq!(
+            at(in_wpf(Some(&name)), CURSOR_COMES_WITHIN),
+            Err("NOT_SUPPORTED")
+        );
+        assert_eq!(at(in_wpf(None), CURSOR_COMES_WITHIN), Err("NOT_SUPPORTED"));
     }
 
     /// Clicking the label "Password" of a form puts the focus into the password field. The label
@@ -513,7 +595,7 @@ mod tests {
     fn a_label_does_not_lead_text_into_a_password_field() {
         let label = control("Text", (10, 10, 80, 30));
         let code = |focused| {
-            let judged = field(Some(&label)).judge(focused, None, true);
+            let judged = field(Some(&label)).judge(focused, None, CURSOR_COMES_WITHIN);
             judged.map_err(|e| e.code())
         };
         let secret = ElementNode {
@@ -524,10 +606,17 @@ mod tests {
         assert_eq!(code(Err("no answer".into())), Err("STALE_ELEMENT"));
         let plain = control("Edit", (100, 10, 200, 30));
         assert_eq!(code(Ok(Some(plain))), Ok(Some(Cursor::InText(None))));
-        assert_eq!(code(Ok(None)), Ok(Some(Cursor::InText(None))));
-        // It is looked for some time, not only once.
-        let early = field(Some(&label)).judge(Err("busy".into()), None, false);
-        assert_eq!(early.unwrap(), None);
+        assert_eq!(code(Ok(None)), Err("NOT_SUPPORTED"));
+        // It is looked for some time, not only once. The cursor can have been in the password
+        // field before the click.
+        let secret = ElementNode {
+            is_password: true,
+            ..control("Edit", (100, 10, 200, 30))
+        };
+        for focused in [Err("busy".into()), Ok(Some(secret))] {
+            let early = field(Some(&label)).judge(focused, None, Duration::ZERO);
+            assert_eq!(early.unwrap(), None);
+        }
     }
 
     #[test]
