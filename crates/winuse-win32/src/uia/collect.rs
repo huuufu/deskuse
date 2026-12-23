@@ -19,10 +19,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use winuse_common::{Checked, ControlState, ElementNode, Rect};
 
 use super::circle::{go_downwards, LONGEST};
+use super::cut_off;
 use super::lists::{List, Rows};
 use super::parts::{find_all, remember_slow, Care, Part};
 use super::{Only, UiaCollectRequest, UiaCollectResponse};
-use crate::behind::is_held_by_a_dialog;
+use crate::behind::{is_held_by_a_dialog, is_qt};
 use crate::dpi::{has_title_bar, is_window_answering, read_window_class, read_window_rect};
 use crate::hidden::has_stopped_drawing;
 use crate::observe::is_of_the_frame;
@@ -999,6 +1000,9 @@ impl<'a> Look<'a> {
                     None => nodes.push(node),
                 }
             }
+            if !nodes.is_empty() && is_qt(window) {
+                cut_off::leave_out(self.uia, control, &self.question, &mut nodes);
+            }
             // One control with the right name is an answer.
             let ready = match self.req.only {
                 Some(_) => !nodes.is_empty(),
@@ -1198,7 +1202,9 @@ pub(super) unsafe fn describe(
             .unwrap_or(false)
     };
     // What can have the cursor and has a text or a value is a field, whatever its page says.
+    // Qt says the same of every part that can be scrolled.
     let is_field_of_a_page = kind == UIA_GroupControlTypeId.0
+        && text(el.CachedFrameworkId()) != "Qt"
         && has(UIA_IsKeyboardFocusablePropertyId)
         && (has(UIA_IsTextPatternAvailablePropertyId)
             || has(UIA_IsValuePatternAvailablePropertyId));

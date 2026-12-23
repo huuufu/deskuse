@@ -10,6 +10,8 @@ mod circle;
 #[cfg(windows)]
 mod collect;
 #[cfg(windows)]
+mod cut_off;
+#[cfg(windows)]
 mod fields;
 #[cfg(windows)]
 mod lists;
