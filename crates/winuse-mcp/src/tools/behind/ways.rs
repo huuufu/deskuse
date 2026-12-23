@@ -43,6 +43,12 @@ impl Made {
     }
 }
 
+/// Whether the controls at a point hear no messages about the mouse, so that they are asked to
+/// act. A text is told by itself there, and not as the name of what it stands on.
+pub(in super::super) fn asks_its_controls(surface: isize, point: (i32, i32)) -> bool {
+    matches!(Made::at(surface, point), Made::Wpf | Made::Otherwise)
+}
+
 /// Where an action goes.
 #[derive(Debug, Clone)]
 pub(super) struct Target {
@@ -52,6 +58,8 @@ pub(super) struct Target {
     pub surface: isize,
     pub point: (i32, i32),
     pub control: Option<ElementNode>,
+    /// For a text, the button, the entry or the tab that it stands on.
+    pub under: Option<ElementNode>,
     /// The call gave a place and no control: that place gets it, and nothing beside it.
     pub by_place: bool,
 }
@@ -76,16 +84,6 @@ impl Target {
     /// read from the pixels are a place, too.
     fn is_place(&self) -> bool {
         self.by_place || self.control.as_ref().is_some_and(|el| el.source == "ocr")
-    }
-
-    /// For a text, the button, the entry or the tab that it stands on.
-    fn under_the_text(&self) -> Option<Self> {
-        let (_, text) = self.asked().filter(|(el, _)| el.control_type == "Text")?;
-        let control = Some(uia_control_under(text)?);
-        Some(Self {
-            control,
-            ..self.clone()
-        })
     }
 
     /// The control that is asked by itself.
@@ -125,14 +123,15 @@ pub(super) fn click(
         ));
     }
     let point = target.point;
-    let made = Made::at(target.surface, point);
-    // A text is told by itself there, and not as the name of what it stands on.
-    let under = match made {
-        Made::Wpf | Made::Otherwise => target.under_the_text(),
-        _ => None,
-    };
-    let target = under.as_ref().unwrap_or(target);
-    match made {
+    let on_it = target.under.as_ref().map(|under| Target {
+        control: Some(under.clone()),
+        ..target.clone()
+    });
+    let target = on_it
+        .as_ref()
+        .filter(|_| asks_its_controls(target.surface, point))
+        .unwrap_or(target);
+    match Made::at(target.surface, point) {
         Made::Page => click_in_page(runtime, target, clicks),
         Made::Classic => send_click(runtime, target, target.place()?, clicks),
         Made::Qt => match kind {

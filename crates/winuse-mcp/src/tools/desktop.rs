@@ -1436,7 +1436,8 @@ impl ToolRegistry {
     /// which window. The names of controls are text from the screen.
     pub(super) fn outcome(&self, out: &ActionOutcome, aimed: &Aimed) -> Value {
         let mut payload = json!({ "ok": true, "method": out.method, "detail": out.detail });
-        if let Some(hit) = aimed.live.as_ref().or(aimed.known.as_ref()) {
+        let hit = aimed.under.as_ref().or(aimed.live.as_ref());
+        if let Some(hit) = hit.or(aimed.known.as_ref()) {
             let mut target = json!({ "type": hit.control_type });
             let name = hit.label();
             if !name.is_empty() && !hit.is_password {
@@ -1503,10 +1504,12 @@ impl ToolRegistry {
         if !aimed.behind && window.is_some_and(|there| is_held_by_a_dialog(there.hwnd)) {
             return Err(behind::held_by_a_dialog());
         }
-        let decision = self
-            .policy
-            .evaluate_click(window, aimed.live.iter().chain(&aimed.known));
-        let (known, live) = (aimed.known.as_ref(), aimed.live.as_ref());
+        let there = aimed.live.iter().chain(&aimed.known).chain(&aimed.under);
+        let decision = self.policy.evaluate_click(window, there);
+        let (known, live) = (
+            aimed.known.as_ref(),
+            aimed.under.as_ref().or(aimed.live.as_ref()),
+        );
         // Text read from pixels has the whole window behind it, whose name says nothing. It is
         // only shown when it is what makes the policy ask.
         let harmless = self.policy.rate_click(window, known).action == PolicyAction::Allow;

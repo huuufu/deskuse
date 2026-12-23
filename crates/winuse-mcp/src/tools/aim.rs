@@ -5,6 +5,7 @@
 //! was once seen without looking: if something lies over its middle another place on it is
 //! used, and if it has moved it is looked up again in its window.
 
+use super::behind::ways;
 use super::desktop::{focused_control_for_untargeted_typing, probe_point};
 use super::find::Wanted;
 use super::*;
@@ -99,6 +100,9 @@ pub(super) struct Aimed {
     pub known: Option<ElementNode>,
     /// The control that is at the point now, or that has the keyboard focus.
     pub live: Option<ElementNode>,
+    /// The button, the entry or the tab that a text stands on: a click on the words does what it
+    /// does. Looked up where that makes a difference.
+    pub under: Option<ElementNode>,
     /// The window at the point, or the one in front. `None` in a guest mode.
     pub window: Option<WindowInfo>,
     /// The window the call asked for.
@@ -139,6 +143,7 @@ impl Aimed {
     fn ensure_same_target(&self, now: &Self, label: &str) -> WinUseResult<()> {
         let window = |a: &Self| a.window.as_ref().map(|w| (w.hwnd, w.pid));
         let same_control = is_same_control(self.live.as_ref(), now.live.as_ref())
+            && is_same_control(self.under.as_ref(), now.under.as_ref())
             // In the background the control itself is looked up again, not what is at its place.
             && (!self.behind || is_same_control(self.known.as_ref(), now.known.as_ref()));
         if window(self) != window(now) || !same_control {
@@ -190,9 +195,40 @@ impl ToolRegistry {
         label: &str,
         shown: &Shown<'_>,
     ) -> WinUseResult<Aimed> {
-        if spot.behind && self.is_host_desktop() {
-            return self.aim_behind(spot, care, shown).await;
+        let mut aimed = match spot.behind && self.is_host_desktop() {
+            true => self.aim_behind(spot, care, shown).await?,
+            false => self.aim_in_front(spot, care, label, shown).await?,
+        };
+        if care == Care::Pointer && self.is_host_desktop() {
+            aimed.under = self.under_the_text(&aimed).await;
         }
+        Ok(aimed)
+    }
+
+    /// What a text stands on. The person is asked about the button and not about the words on it,
+    /// and where nobody hears a click it is the button that is asked to act.
+    async fn under_the_text(&self, aimed: &Aimed) -> Option<ElementNode> {
+        let text = aimed.known.as_ref().or(aimed.live.as_ref())?;
+        let point = aimed.point?;
+        let is_asked = aimed.behind && ways::asks_its_controls(text.hwnd, point);
+        if text.control_type != "Text" || (self.cfg.autonomous_mode && !is_asked) {
+            return None;
+        }
+        let at = match aimed.behind {
+            true => ControlAt::behind(text),
+            false => ControlAt::new(text, Some(point)),
+        };
+        let under = tokio::task::spawn_blocking(move || uia_control_under(at));
+        under.await.ok().flatten()
+    }
+
+    async fn aim_in_front(
+        &self,
+        spot: &Spot<'_>,
+        care: Care,
+        label: &str,
+        shown: &Shown<'_>,
+    ) -> WinUseResult<Aimed> {
         // What the call refers to is looked up first: a wrong number fails before any window
         // is touched.
         let elements = self.resolve_observation_for_element(spot.observation)?;

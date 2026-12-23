@@ -9,7 +9,7 @@
 use super::aim::{Aimed, At, Care, Spot};
 use super::*;
 
-mod ways;
+pub(super) mod ways;
 use ways::{Target, Typing};
 
 /// How long a window takes to draw itself after it was minimized.
@@ -421,6 +421,7 @@ impl ToolRegistry {
             surface: surface_of(hwnd, control.as_ref(), point),
             point,
             control,
+            under: aimed.under.clone(),
             by_place: aimed.known.is_none(),
         };
         self.ensure_may_reach(hwnd, target.surface)?;
@@ -447,6 +448,7 @@ impl ToolRegistry {
                 surface: surface_of(hwnd, control.as_ref(), point),
                 point,
                 control,
+                under: None,
                 by_place: aimed.known.is_none(),
             }
         });
