@@ -10,18 +10,18 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{
     IUIAutomation, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
     IUIAutomationLegacyIAccessiblePattern, IUIAutomationRangeValuePattern,
-    IUIAutomationTextPattern, IUIAutomationTextRange, IUIAutomationValuePattern,
-    TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, TreeScope_Children,
-    TreeScope_Descendants, UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId,
-    UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
-    UIA_EditControlTypeId, UIA_ExpandCollapsePatternId, UIA_GroupControlTypeId,
-    UIA_HeaderItemControlTypeId, UIA_IsKeyboardFocusablePropertyId,
+    IUIAutomationSelectionPattern, IUIAutomationTextPattern, IUIAutomationTextRange,
+    IUIAutomationValuePattern, TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start,
+    TreeScope_Children, TreeScope_Descendants, UIA_BoundingRectanglePropertyId,
+    UIA_ButtonControlTypeId, UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId,
+    UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_ExpandCollapsePatternId,
+    UIA_GroupControlTypeId, UIA_HeaderItemControlTypeId, UIA_IsKeyboardFocusablePropertyId,
     UIA_IsTextPatternAvailablePropertyId, UIA_IsTogglePatternAvailablePropertyId,
     UIA_IsValuePatternAvailablePropertyId, UIA_LegacyIAccessiblePatternId,
-    UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId,
-    UIA_RangeValuePatternId, UIA_SliderControlTypeId, UIA_SpinnerControlTypeId,
-    UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ValuePatternId, UIA_WindowControlTypeId,
-    UIA_WindowIsModalPropertyId, UIA_CONTROLTYPE_ID,
+    UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId, UIA_NamePropertyId,
+    UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId, UIA_SelectionPatternId,
+    UIA_SliderControlTypeId, UIA_SpinnerControlTypeId, UIA_TabItemControlTypeId, UIA_TextPatternId,
+    UIA_ValuePatternId, UIA_WindowControlTypeId, UIA_WindowIsModalPropertyId, UIA_CONTROLTYPE_ID,
 };
 use winuse_common::{ElementNode, Rect};
 
@@ -96,6 +96,27 @@ pub fn uia_value_of(control: ControlAt) -> Option<String> {
         }
         let value = pattern::<IUIAutomationValuePattern>(&field, UIA_ValuePatternId)?;
         Some(value.CurrentValue().ok()?.to_string())
+    });
+    answer.flatten()
+}
+
+/// What a list has chosen, when that is not the entry with this name. `None` when it is, and when
+/// the list does not call its entries by what they show: in WPF each of them can have the name of
+/// the same class.
+pub fn uia_chosen_instead_of(control: ControlAt, entry: String) -> Option<String> {
+    let answer = ask(move |uia, _| unsafe {
+        // SAFETY: as above.
+        let list = find_control(uia, control).ok()?;
+        let chosen = pattern::<IUIAutomationSelectionPattern>(&list, UIA_SelectionPatternId)?;
+        let chosen = chosen.GetCurrentSelection().ok()?.GetElement(0).ok()?;
+        let chosen = chosen.CurrentName().ok()?.to_string();
+        if chosen.is_empty() || chosen == entry {
+            return None;
+        }
+        let is_entry = VARIANT::from(entry.as_str());
+        let is_entry = uia.CreatePropertyCondition(UIA_NamePropertyId, &is_entry);
+        list.FindFirst(TreeScope_Children, &is_entry.ok()?).ok()?;
+        Some(chosen)
     });
     answer.flatten()
 }

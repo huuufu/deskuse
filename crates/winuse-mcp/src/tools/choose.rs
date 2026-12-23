@@ -6,7 +6,9 @@ use super::aim::{changed_meanwhile, Aimed, At, Spot};
 use super::desktop::{arg_bool, arg_str, Allowances, Done};
 use super::find::plain;
 use super::*;
-use winuse_win32::{uia_ask_for_text, FieldList, ListEntry, ListLook, ListPassed};
+use winuse_win32::{
+    uia_ask_for_text, uia_chosen_instead_of, FieldList, ListEntry, ListLook, ListPassed,
+};
 
 /// How long a list may take to open, and to show its entries.
 const OPENS_WITHIN: Duration = Duration::from_millis(1_500);
@@ -587,23 +589,29 @@ impl ToolRegistry {
         })
     }
 
+    /// The entry that is chosen now, when that is another one. A list of WPF has no text of its own.
+    async fn chosen_instead_of(&self, choice: &Choice<'_>, entry: &str) -> Option<String> {
+        let (control, entry) = (ControlAt::behind(&choice.field), entry.to_string());
+        let chosen = tokio::task::spawn_blocking(move || uia_chosen_instead_of(control, entry));
+        chosen.await.ok().flatten()
+    }
+
     /// What the field shows when that is not the entry that was chosen: its program can have
     /// refused it, or gone back to what it always shows.
     async fn what_was_made_of(&self, choice: &Choice<'_>, entry: &str) -> Option<String> {
-        let is_said = |said: &str| {
-            let (said, entry) = (plain(said), plain(entry));
-            has_words(&said, &entry) || has_words(&entry, &said)
-        };
+        let redact = |said: &String| self.policy.redact_text(said);
+        let before = choice.said.as_ref().map(redact);
         let clicked = Instant::now();
         loop {
-            // One that says nothing at all is not one that says something else.
-            let said = self
-                .said_now(choice)
-                .await
-                .filter(|said| !said.is_empty())?;
-            if is_said(&self.policy.redact_text(&said)) {
-                return None;
-            }
+            let said = match self.said_now(choice).await {
+                // One that says nothing at all is not one that says something else.
+                Some(said) if said.is_empty() => return None,
+                Some(said) if shows_entry(before.as_deref(), &redact(&said), entry) => {
+                    return None;
+                }
+                Some(said) => said,
+                None => self.chosen_instead_of(choice, entry).await?,
+            };
             if clicked.elapsed() >= CLOSES_WITHIN {
                 return Some(self.shown_text(&said));
             }
@@ -900,6 +908,20 @@ fn how_it_says(text: &str, entry: &ElementNode) -> Option<Says> {
     }
 }
 
+/// Whether a field shows the entry that was chosen, a part of it, or more than that. A field that
+/// says what it said `before` has to say just this entry: the program can have gone back from
+/// West Virginia to Virginia.
+fn shows_entry(before: Option<&str>, now: &str, entry: &str) -> bool {
+    let is_as_before = before == Some(now);
+    let (now, entry) = (plain(now), plain(entry));
+    now == entry || (!is_as_before && (has_words(&now, &entry) || has_words(&entry, &now)))
+}
+
+/// Hyphens and dashes of one digit's width, and the minus sign.
+fn is_dash(sign: char) -> bool {
+    matches!(sign, '-' | '\u{2010}'..='\u{2013}' | '\u{2212}')
+}
+
 /// Whether some words are in a text, and not as a part of other words or of a longer number.
 fn has_words(text: &str, words: &str) -> bool {
     !words.is_empty()
@@ -909,7 +931,7 @@ fn has_words(text: &str, words: &str) -> bool {
             !goes_on(last, after.chars()) && !goes_on(first, before.chars().rev()) && {
                 // The sign belongs to its number.
                 let is_number = first.is_some_and(|c| c.is_ascii_digit());
-                let is_minus = before.ends_with(['-', '\u{2212}']);
+                let is_minus = before.ends_with(is_dash);
                 !(is_number && is_minus)
             }
         })
@@ -920,11 +942,19 @@ fn goes_on(edge: Option<char>, next: impl Iterator<Item = char>) -> bool {
     let next: Vec<char> = next.take(4).collect();
     let is_digit = |c: Option<&char>| c.is_some_and(char::is_ascii_digit);
     let is_in_number = is_digit(edge.as_ref()) && is_digit(next.get(1));
+    // From one number to another.
+    let is_to = |c: char| is_dash(c) || matches!(c, '~' | '\u{301c}');
     match next.first() {
         // An accent of its own belongs to the letter before it.
         Some(&c) if c.is_alphanumeric() || ('\u{300}'..='\u{36f}').contains(&c) => true,
         // 1.5, 10:30, 12/2026
-        Some('.' | ',' | ':' | '/' | '-' | '\'' | '\u{2019}') => is_in_number,
+        Some('.' | ',' | ':' | '/' | '\'' | '\u{2019}') => is_in_number,
+        // 1-10
+        Some(&c) if is_to(c) => is_in_number,
+        // 1 - 10
+        Some(' ') if next.get(1).is_some_and(|&c| is_to(c)) => {
+            is_digit(edge.as_ref()) && next.get(2) == Some(&' ') && is_digit(next.get(3))
+        }
         // 1 000
         Some(' ') => is_in_number && is_digit(next.get(2)) && is_digit(next.get(3)),
         _ => false,
@@ -1070,6 +1100,16 @@ mod tests {
             (["-5", "15"], "5"),
             (["1 000", "2 500"], "1"),
             (["12/2026", "12/2027"], "2026"),
+            (["\u{2013}5", "15"], "5"),
+            // One end of a range.
+            (["1-10", "11-100"], "10"),
+            (["1\u{2013}10", "11\u{2013}100"], "10"),
+            (["1\u{2013}10", "11\u{2013}100"], "11"),
+            (["1\u{2212}10", "11\u{2212}100"], "100"),
+            (["1 \u{2013} 10", "11 - 100"], "10"),
+            (["1 \u{2013} 10", "11 - 100"], "11"),
+            (["1~10", "11\u{ff5e}100"], "10"),
+            (["1~10", "11\u{ff5e}100"], "11"),
         ] {
             let why = chosen(&list, text);
             assert!(
@@ -1087,6 +1127,21 @@ mod tests {
             (["Germany (+49)", "France (+33)"], "+33", "France (+33)"),
             (["30 days", "130 days"], "30", "30 days"),
             (["10, 20", "30, 40"], "20", "10, 20"),
+            (
+                ["1\u{2013}10 days", "11\u{2013}100 days"],
+                "1\u{2013}10",
+                "1\u{2013}10 days",
+            ),
+            (
+                ["Oslo \u{2013} 10", "Rome \u{2013} 20"],
+                "10",
+                "Oslo \u{2013} 10",
+            ),
+            (
+                ["10 \u{2013} Oslo", "20 \u{2013} Rome"],
+                "10",
+                "10 \u{2013} Oslo",
+            ),
             (["5 %", "15 %"], "5", "5 %"),
             (
                 ["\u{65e5}\u{672c} (JP)", "US"],
@@ -1096,6 +1151,23 @@ mod tests {
         ] {
             assert_eq!(chosen(&list, text).unwrap(), entry, "{text}");
         }
+    }
+
+    #[test]
+    fn a_field_that_went_back_is_told() {
+        let shows = |before, now, entry| shows_entry(Some(before), now, entry);
+        // It shows the whole entry, a part of it, or it and others.
+        assert!(shows("Ohio", "West Virginia", "West Virginia"));
+        assert!(shows("Ohio", "+49", "Germany (+49)"));
+        assert!(shows("Red", "Red, Blue", "Blue"));
+        assert!(shows_entry(None, "+49", "Germany (+49)"));
+        // It was chosen already.
+        assert!(shows("Virginia", "Virginia", " virginia"));
+        // The program has gone back to what was there.
+        assert!(!shows("Virginia", "Virginia", "West Virginia"));
+        assert!(!shows("West Virginia", "West Virginia", "Virginia"));
+        assert!(!shows("Ohio", "Ohio", "West Virginia"));
+        assert!(!shows("Ohio", "Utah", "West Virginia"));
     }
 
     #[test]
