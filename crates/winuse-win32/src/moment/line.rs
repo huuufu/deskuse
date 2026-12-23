@@ -349,6 +349,8 @@ struct Filler<'a, F> {
     words: &'a DayWords,
     /// The part of a field of Windows with the cursor, and how many there are, when that is known.
     cursor: Cell<Option<(usize, usize)>>,
+    /// Whether a click at the beginning gives the cursor to the first part.
+    begins_with_a_part: Cell<bool>,
     /// Whether it has got through all keys.
     is_at_rest: Cell<bool>,
     /// Whether the last date was refused for good. It does not exist: a picker of Windows that
@@ -370,6 +372,7 @@ impl<'a, F: InLine> Filler<'a, F> {
             field,
             words,
             cursor: Cell::new(None),
+            begins_with_a_part: Cell::new(false),
             is_at_rest: Cell::new(false),
             is_hopeless: Cell::new(false),
             has_strayed: Cell::new(false),
@@ -542,12 +545,25 @@ impl<'a, F: InLine> Filler<'a, F> {
 
     fn press(&self, keys: &[&str]) -> WinUseResult<()> {
         self.is_at_rest.set(false);
+        if keys != ["right"] {
+            self.lose_the_cursor();
+        }
         self.field.press(keys)
     }
 
     fn write(&self, text: &str) -> WinUseResult<()> {
         self.is_at_rest.set(false);
+        self.lose_the_cursor();
         self.field.write(text)
+    }
+
+    /// When the program puts another date into a field with a box, the cursor goes to the box. So
+    /// after a key that can have changed the date nobody knows where it is, and a click has to bring
+    /// it back. Where that leads nowhere, to look for it each time would do more harm.
+    fn lose_the_cursor(&self) {
+        if self.field.has_box() && self.begins_with_a_part.get() {
+            self.cursor.set(None);
+        }
     }
 
     /// Give the field the cursor.
@@ -586,18 +602,19 @@ impl<'a, F: InLine> Filler<'a, F> {
     }
 
     fn look_for_the_cursor(&self) -> WinUseResult<Option<usize>> {
-        self.enter()?;
+        let begins = self.go_to_the_beginning()?;
         let first = self.shown_at_last()?;
         let count = self.count_of_stops(&first);
         // The way back has to be that of the same part. A limit could look like it.
         let has_changed = Cell::new(false);
-        let moves = |key: &str| -> WinUseResult<Option<usize>> {
+        let moves = |key: &str, only: Option<usize>| -> WinUseResult<Option<usize>> {
             let before = self.shown_at_last()?;
             self.press(&[key])?;
             let now = self.shown_at_last()?;
             has_changed.set(has_changed.get() || now != before);
             let pieces = |shown: &str| changing_in(shown, self.words);
             let at = moved(&pieces(&before), &pieces(&now), key == "up");
+            let at = at.filter(|at| only.is_none_or(|only| only == *at));
             let numbers = |shown: &str| -> Vec<u32> {
                 let pieces = changing_in(shown, self.words);
                 pieces.iter().map(|piece| piece.number).collect()
@@ -613,14 +630,36 @@ impl<'a, F: InLine> Filler<'a, F> {
                 // No key does anything there: it is off, or takes only this date.
                 return Ok(None);
             }
-            for (key, back) in [("up", "down"), ("down", "up")] {
-                let at = moves(key)?;
-                if at.is_some() && moves(back)? == at {
-                    self.cursor.set(at.map(|at| (at, count)));
+            // Where a click leads to the first part, it is known which one has the cursor.
+            let only = begins.then_some(n % count);
+            let go_there = || only.map_or(Ok(()), |n| self.go_to(n));
+            go_there()?;
+            // A program can take back what one of the keys has done, as when it takes no weekend.
+            let (one, other) = (("up", "down"), ("down", "up"));
+            let ways = if n % 2 == 0 {
+                [one, other]
+            } else {
+                [other, one]
+            };
+            for (key, back) in ways {
+                let at = moves(key, only)?;
+                if at.is_none() {
+                    continue;
+                }
+                go_there()?;
+                if moves(back, only)? == at {
+                    self.cursor
+                        .set(at.filter(|_| !begins).map(|at| (at, count)));
                     return Ok(at);
                 }
+                self.has_strayed.set(true);
             }
-            self.press(&["right"])?;
+            if !begins {
+                self.press(&["right"])?;
+            } else if has_changed.get() {
+                // The program has put another date there, so it is switched on.
+                return Ok(only);
+            }
         }
         // It only went from one limit to the other.
         for key in ["up", "down", "right"].repeat(count) {
@@ -642,17 +681,8 @@ impl<'a, F: InLine> Filler<'a, F> {
         if self.field.maker() == Maker::Qt {
             return self.go_to_section(n);
         }
-        if self.cursor.get().is_none() {
-            self.enter()?;
-            let shown = self.shown()?;
-            let first = pieces_of(&shown, self.words).first().copied();
-            if first.is_some_and(|it| it.at == 0 && it.changes()) {
-                self.cursor.set(Some((0, self.count_of_stops(&shown))));
-            } else {
-                // The day of the week, or a word. A click there leads nowhere, so the cursor can
-                // be anywhere.
-                self.find_the_cursor()?;
-            }
+        if self.cursor.get().is_none() && !self.go_to_the_beginning()? {
+            self.find_the_cursor()?;
         }
         let (at, count) = self.cursor.get().ok_or_else(unknown_order)?;
         // Behind the last one comes the first.
@@ -660,6 +690,20 @@ impl<'a, F: InLine> Filler<'a, F> {
         (0..steps).try_for_each(|_| self.press(&["right"]))?;
         self.cursor.set(Some((n, count)));
         Ok(())
+    }
+
+    /// Click the beginning. False when the day of the week or a word stands there: that leads
+    /// nowhere, so the cursor can be anywhere.
+    fn go_to_the_beginning(&self) -> WinUseResult<bool> {
+        self.enter()?;
+        let shown = self.shown()?;
+        let first = pieces_of(&shown, self.words).first().copied();
+        let is_there = first.is_some_and(|it| it.at == 0 && it.changes());
+        self.begins_with_a_part.set(is_there);
+        if is_there {
+            self.cursor.set(Some((0, self.count_of_stops(&shown))));
+        }
+        Ok(is_there)
     }
 
     /// The same in Qt, where the day of the week is a part as well. Ctrl and an arrow key lead from
@@ -726,8 +770,14 @@ impl<'a, F: InLine> Filler<'a, F> {
         self.press(&["ctrl", "right"])
     }
 
-    fn press_often(&self, key: &str, times: u32) -> WinUseResult<()> {
-        (0..times).try_for_each(|_| self.press(&[key]))
+    /// Press a key several times on the part at `n`, which has the cursor.
+    fn press_often(&self, n: usize, key: &str, times: u32) -> WinUseResult<()> {
+        (0..times).try_for_each(|_| {
+            if self.begins_with_a_part.get() {
+                self.go_to(n)?;
+            }
+            self.press(&[key])
+        })
     }
 
     /// Find out which of two numbers is the day. True when the month comes first. `usual` is where
@@ -835,7 +885,7 @@ impl<'a, F: InLine> Filler<'a, F> {
         match how {
             Try::Press(key) => self.press(&[key])?,
             Try::Write(number) => self.write(&number.to_string())?,
-            Try::TwentyMore => self.press_often("pageup", 2)?,
+            Try::TwentyMore => self.press_often(places[at], "pageup", 2)?,
         }
         self.numbers_at(places)
     }
@@ -989,16 +1039,18 @@ impl<'a, F: InLine> Filler<'a, F> {
         // What it shows at twelve, and one hour later. A limit can be in the way, and a program.
         let go_past_twelve = || -> WinUseResult<[Vec<Piece>; 2]> {
             self.go_to(hour)?;
-            self.press_often("up", to_twelve)?;
+            self.press_often(hour, "up", to_twelve)?;
             let at_twelve = pieces()?;
             if at_twelve[hour].number <= 12 && (is_windows || is_at(&at_twelve, 12)) {
-                self.press(&["up"])?;
+                self.press_often(hour, "up", 1)?;
             }
             Ok([at_twelve, pieces()?])
         };
         let tried = go_past_twelve()?;
         let [at_twelve, later] = &tried;
-        if later[hour].number > 12 {
+        // A field that counts to 12 says 12 at midnight.
+        let is_of_24 = |pieces: &[Piece]| !(1..=12).contains(&pieces[hour].number);
+        if is_of_24(at_twelve) || is_of_24(later) {
             return Ok(Some(true));
         }
         let is_usual = is_at(at_twelve, 12);
@@ -1006,6 +1058,10 @@ impl<'a, F: InLine> Filler<'a, F> {
         // The latest time holds on to the hour. Only at the end of the day the keys lead to the
         // earliest one, and there they lead on.
         let is_after_noon = is_windows && !is_usual && later != at_twelve;
+        if is_after_noon && later[hour].number != at_twelve[hour].number % 12 + 1 {
+            // No limit makes it go by two hours at once.
+            self.has_strayed.set(true);
+        }
         let moved = (at_twelve[hour].number + 12 - now) % 12 + u32::from(has_passed);
         let can_be = (is_after_noon || has_passed).then_some(false);
         let write = |at: usize, number: u32| {
@@ -1027,7 +1083,7 @@ impl<'a, F: InLine> Filler<'a, F> {
             Ok(())
         };
         if !is_after_noon {
-            self.press_often("down", moved)?;
+            self.press_often(hour, "down", moved)?;
         }
         put_back()?;
         if is_after_noon && self.shown_at_last()? == before {
@@ -1046,7 +1102,27 @@ impl<'a, F: InLine> Filler<'a, F> {
         if self.shown_at_last()? != before {
             self.has_strayed.set(true);
         }
-        Ok(can_be)
+        // Where no key leads up, the program can be one that takes only a few hours, and a zero
+        // could lead to one of the other half.
+        let is_stuck = at_twelve == &first && now != 11;
+        if can_be.is_some() || is_stuck || !is_windows {
+            return Ok(can_be);
+        }
+        // The other end of the hours tells it as well: a field that counts to 12 takes a zero for
+        // the 12 of the same half of the day.
+        write(hour, 0)?;
+        let at_zero = pieces()?;
+        if is_of_24(&at_zero) {
+            return Ok(Some(true));
+        }
+        if self.shown_at_last()? == before {
+            return Ok(None);
+        }
+        write(hour, now)?;
+        put_back()?;
+        let is_back = is_at(&at_zero, 12) && self.shown_at_last()? == before;
+        self.has_strayed.set(self.has_strayed.get() || !is_back);
+        Ok(is_back.then_some(false))
     }
 
     /// Write all parts, until the field shows them. False when it does not get there.
@@ -1066,6 +1142,8 @@ impl<'a, F: InLine> Filler<'a, F> {
         let mut rounds: Vec<String> = Vec::new();
         let mut before: Vec<Piece> = Vec::new();
         let mut is_corrected = false;
+        // Only the greatest part that is missing. Behind the others it can come to its number.
+        let mut one_by_one = false;
         // Which parts of a field of Qt the arrow keys lead to their numbers, because it did not
         // take the digits, and the one that they have led when all else was there.
         let mut needs_steps = vec![false; parts.len()];
@@ -1084,6 +1162,10 @@ impl<'a, F: InLine> Filler<'a, F> {
             let numbers = before.iter().zip(&pieces).zip(wanted).zip(&needs_steps);
             for (((before, now), wanted), needs_steps) in numbers {
                 is_corrected |= !needs_steps && has_another_number(before, now, *wanted);
+            }
+            if !is_qt && is_rounded(&before, &pieces, wanted, parts)? {
+                self.is_hopeless.set(true);
+                return Ok(false);
             }
             let missing: Vec<usize> = (0..pieces.len().min(wanted.len()))
                 .filter(|&n| wanted[n].number().is_some())
@@ -1117,17 +1199,23 @@ impl<'a, F: InLine> Filler<'a, F> {
                     let ends = self.ends.borrow();
                     ends.len() > 1 || ends.contains(&now)
                 };
-                if is_corrected || is_tried || !self.make_room(wanted, parts, &now)? {
+                if is_corrected && !one_by_one && !is_qt {
+                    // A Monday that is written into another month can lead back to this one.
+                    one_by_one = true;
+                } else if is_corrected || is_tried || !self.make_room(wanted, parts, &now)? {
                     return Ok(false);
+                } else {
+                    self.ends.borrow_mut().push(now);
                 }
-                self.ends.borrow_mut().push(now);
                 rounds.clear();
                 before.clear();
                 continue;
             }
             self.is_hopeless.set(false);
+            let greatest = missing.iter().copied().min_by_key(|&n| parts[n]);
             for (n, (piece, &wanted)) in pieces.iter().zip(wanted).enumerate() {
-                if !is_there(piece, wanted, has_half) {
+                let is_next = !one_by_one || greatest.is_none_or(|it| it == n);
+                if is_next && !is_there(piece, wanted, has_half) {
                     if let (true, Some(number)) = (needs_steps[n], wanted.steps_to()) {
                         is_corrected |= !self.step_to(n, number, parts, 4)?;
                         continue;
@@ -1174,7 +1262,7 @@ impl<'a, F: InLine> Filler<'a, F> {
             Wanted::Month(month) if is_qt => match sort()? {
                 Some(Sort::Month(now)) => {
                     let key = if now < month { "up" } else { "down" };
-                    return self.press_often(key, now.abs_diff(month));
+                    return self.press_often(n, key, now.abs_diff(month));
                 }
                 _ => (month, 2),
             },
@@ -1299,7 +1387,11 @@ impl<'a, F: InLine> Filler<'a, F> {
         match wanted[at] {
             Wanted::Hour(hour) if has_half && hour != now => {
                 self.go_to(at)?;
-                self.press_often(if now < hour { "up" } else { "down" }, now.abs_diff(hour))?;
+                self.press_often(
+                    at,
+                    if now < hour { "up" } else { "down" },
+                    now.abs_diff(hour),
+                )?;
                 Ok(true)
             }
             _ => Ok(false),
@@ -1320,7 +1412,7 @@ impl<'a, F: InLine> Filler<'a, F> {
         };
         let steps = before.abs_diff(wanted).min(MOST);
         self.go_to(at)?;
-        self.press_often(if wanted > before { "up" } else { "down" }, steps)?;
+        self.press_often(at, if wanted > before { "up" } else { "down" }, steps)?;
         let is_reached = number()?.is_some_and(|it| it.abs_diff(before) == steps);
         self.is_hopeless.set(!is_reached);
         Ok(is_reached)
@@ -1343,7 +1435,7 @@ impl<'a, F: InLine> Filler<'a, F> {
             return Ok(true);
         }
         self.go_to(at)?;
-        self.press_often(keys(now).1, (now.abs_diff(to) + more) / 10)?;
+        self.press_often(at, keys(now).1, (now.abs_diff(to) + more) / 10)?;
         now = number()?;
         if now == to {
             return Ok(true);
@@ -1355,7 +1447,7 @@ impl<'a, F: InLine> Filler<'a, F> {
             // At a limit it stays where it is.
             return Ok(next == now);
         }
-        self.press_often(key, left.min(10))?;
+        self.press_often(at, key, left.min(10))?;
         Ok((next.min(to)..=next.max(to)).contains(&number()?))
     }
 
@@ -1399,6 +1491,37 @@ fn has_another_number(before: &Piece, now: &Piece, wanted: Wanted) -> bool {
     let is_shorter = now.number >= 28 && now.number <= wanted.max(before.number);
     let is_number = before.sort == Sort::Number && now.sort == Sort::Number;
     is_number && ![before.number, wanted].contains(&now.number) && !is_a_part && !is_shorter
+}
+
+/// Whether the program has put another minute into a field that shows only a time. It does so each
+/// time, and at the end of the day it leads to the next one. That is an error of its own, because
+/// the field does not show it.
+fn is_rounded(
+    before: &[Piece],
+    now: &[Piece],
+    wanted: &[Wanted],
+    parts: &[Part],
+) -> WinUseResult<bool> {
+    if parts.contains(&Part::Year) {
+        return Ok(false);
+    }
+    let mut minutes = before.iter().zip(now).zip(wanted);
+    let is_rounded = minutes.any(|((before, now), wanted)| {
+        let numbers = [Some(before.number), wanted.number()];
+        matches!(wanted, Wanted::Number(_)) && !numbers.contains(&Some(now.number))
+    });
+    let hour = |pieces: &[Piece]| moment_in(pieces, parts).number(Part::Hour);
+    let is_wanted = |hour| wanted.contains(&Wanted::Hour(hour));
+    let was_late = match hour(before) {
+        Some(23) => true,
+        Some(0) => is_rounded && is_wanted(23),
+        before => before.is_some() && is_wanted(23),
+    };
+    if was_late && hour(now) == Some(0) && !is_wanted(0) {
+        return Err(not_put_back());
+    }
+    // Beside a half of the day it can have been the hour of the other half.
+    Ok(is_rounded && !has_half(wanted))
 }
 
 /// Whether a field of Qt did not take the digits of a number. It gets them one by one, and where
@@ -1450,6 +1573,10 @@ fn may_be_the_month(seen: &[[u32; 3]], at: usize, how: Try) -> bool {
 
 /// The part that an arrow key has moved by one. Two others can change with it: noon follows the
 /// hour, and the 31st a shorter month. `None` when more is different, as at a limit.
+///
+/// Beside the year the day can be another one of the same week, when the program asks for a Monday
+/// for example. Only the key for the year makes another year. That is not so with the month: between
+/// two limits the key for the year can lead from one month to the next.
 fn moved(before: &[Piece], now: &[Piece], up: bool) -> Option<usize> {
     // After the last number comes the first.
     let is_next = |low: u32, high: u32| high == low + 1 || low >= 12 && high <= 1;
@@ -1463,10 +1590,17 @@ fn moved(before: &[Piece], now: &[Piece], up: bool) -> Option<usize> {
         false => is_next(now.number, before.number),
     };
     let pairs = || before.iter().zip(now).enumerate();
-    let mut others = pairs().filter(|(_, pair)| !is_same(*pair));
-    match (others.next(), others.next()) {
-        (Some((at, pair)), None) if has_moved(pair) => Some(at),
-        (None, _) => pairs()
+    let others: Vec<_> = pairs().filter(|(_, pair)| !is_same(*pair)).collect();
+    let is_year = |(before, now): (&Piece, &Piece)| [before.digits, now.digits] == [4, 4];
+    let is_near = |(before, now): (&Piece, &Piece)| before.number.abs_diff(now.number) < 7;
+    match others[..] {
+        [(at, pair)] if has_moved(pair) => Some(at),
+        [(at, pair), (_, other)] | [(_, other), (at, pair)]
+            if is_year(pair) && has_moved(pair) && is_near(other) =>
+        {
+            Some(at)
+        }
+        [] => pairs()
             .find(|(_, (before, now))| is_half(before) && before.sort != now.sort)
             .map(|(at, _)| at),
         _ => None,
@@ -1475,7 +1609,7 @@ fn moved(before: &[Piece], now: &[Piece], up: bool) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::played::{Now, OfTime, Played, ENDLESS};
+    use super::super::played::{Now, OfDate, OfTime, Played, ENDLESS};
     use super::*;
 
     const MAKERS: [Maker; 2] = [Maker::Windows, Maker::Qt];
@@ -1705,22 +1839,22 @@ mod tests {
     }
 
     /// What programs make of a date, with one that they take and what the field says at first.
-    type Program = (fn(Now) -> Now, [u32; 3], [[u32; 3]; 2]);
-    const PROGRAMS: [Program; 9] = [
+    type Program = (OfDate, [u32; 3], [[u32; 3]; 2]);
+    const PROGRAMS: [Program; 10] = [
         // The first of the month, as for a bill.
         (
-            |[year, month, _, hour, minute]| [year, month, 1, hour, minute],
+            |[year, month, _, hour, minute], _| [year, month, 1, hour, minute],
             [2026, 3, 1],
             [[2026, 5, 1], [2025, 12, 1]],
         ),
         (
-            |[year, month, _, hour, minute]| [year, month, 5, hour, minute],
+            |[year, month, _, hour, minute], _| [year, month, 5, hour, minute],
             [2026, 3, 5],
             [[2026, 11, 5], [2027, 1, 5]],
         ),
         // The Monday of the week.
         (
-            |mut now| {
+            |mut now, _| {
                 while weekday(now) > 0 {
                     now = day_before(now);
                 }
@@ -1731,19 +1865,25 @@ mod tests {
         ),
         // Nothing in the past.
         (
-            |now| now.max([2026, 3, 5, 0, 0]),
+            |now, _| now.max([2026, 3, 5, 0, 0]),
             [2026, 3, 7],
             [[2026, 4, 3], [2027, 1, 2]],
         ),
+        // No weekend: it says again what it said before.
+        (
+            |now, before| if weekday(now) > 4 { before } else { now },
+            [2026, 9, 4],
+            [[2026, 10, 8], [2026, 11, 3]],
+        ),
         // It takes no other one at all.
         (
-            |_| [2026, 3, 5, 0, 0],
+            |_, _| [2026, 3, 5, 0, 0],
             [2026, 3, 5],
             [[2026, 3, 5], [2026, 3, 5]],
         ),
         // Within a week, and otherwise today.
         (
-            |now| match ([2026, 6, 5, 0, 0]..[2026, 6, 13, 0, 0]).contains(&now) {
+            |now, _| match ([2026, 6, 5, 0, 0]..[2026, 6, 13, 0, 0]).contains(&now) {
                 true => now,
                 false => [2026, 6, 5, 0, 0],
             },
@@ -1752,7 +1892,7 @@ mod tests {
         ),
         // Up to the 12th of each month and on no weekend, and otherwise one that is free.
         (
-            |now| match now[2] <= 12 && weekday(now) < 5 {
+            |now, _| match now[2] <= 12 && weekday(now) < 5 {
                 true => now,
                 false => [2026, 6, 3, 0, 0],
             },
@@ -1760,13 +1900,13 @@ mod tests {
             [[2026, 6, 4], [2026, 7, 3]],
         ),
         (
-            |[year, month, _, hour, minute]| [year, month, 12, hour, minute],
+            |[year, month, _, hour, minute], _| [year, month, 12, hour, minute],
             [2026, 5, 12],
             [[2026, 7, 12], [2026, 12, 12]],
         ),
         // The first of the next month, as something that one pays for each month begins.
         (
-            |[year, month, day, hour, minute]| match (month, day) {
+            |[year, month, day, hour, minute], _| match (month, day) {
                 (_, 1) => [year, month, day, hour, minute],
                 (12, _) => [year + 1, 1, 1, hour, minute],
                 _ => [year, month + 1, 1, hour, minute],
@@ -1792,21 +1932,24 @@ mod tests {
     ];
 
     /// Type dates into a field whose program corrects them. The first two of them it takes.
-    fn try_a_program(n: usize, maker: Maker, picture: &str, limits: (Now, Now)) {
+    fn try_a_program(n: usize, maker: Maker, picture: &str, limits: (Now, Now), has_box: bool) {
         let (program, [year, month, day], taken) = PROGRAMS[n];
         if !(limits.0..=limits.1).contains(&[year, month, day, 0, 0]) {
             return;
         }
         // In Qt each digit goes to a Monday of its own. And a date that never changes does not tell
         // the month from the day.
-        let can_be_taken = limits == ENDLESS && n < 4 && (maker == Maker::Windows || n != 2);
+        let can_be_taken = limits == ENDLESS && n < 5 && (maker == Maker::Windows || n != 2);
         for language in ["en-US", "en-GB"] {
             for wanted in taken.into_iter().chain(DAYS).chain(TWINS) {
                 let field = Played::new(maker, picture, [year, month, day, 0, 0])
                     .within(limits.0, limits.1)
                     .corrected_by(program);
+                let field = if has_box { field.with_box(true) } else { field };
                 let is_taken = takes(&field, wanted, &words(language));
-                let what = format!("{n} {maker:?} {picture} {language} {limits:?} <- {wanted:?}");
+                let what = format!(
+                    "{n} {maker:?} {picture} {has_box} {language} {limits:?} <- {wanted:?}"
+                );
                 let has_to_be = can_be_taken && taken.contains(&wanted);
                 assert!(is_taken || !has_to_be, "{what}");
                 let (keys, changes) = (field.keys(), field.changes());
@@ -1820,15 +1963,30 @@ mod tests {
         let from = |year, month| [year, month, 1, 0, 0];
         for n in 0..PROGRAMS.len() {
             for maker in MAKERS {
-                for picture in ["M/d/yyyy", "d/M/yyyy", "yyyy-MM-dd", "yyyy/dd/MM"] {
-                    try_a_program(n, maker, picture, ENDLESS);
-                    try_a_program(n, maker, picture, (from(2026, 1), ENDLESS.1));
-                    // The year cannot change.
-                    try_a_program(n, maker, picture, (from(2026, 1), [2026, 12, 31, 0, 0]));
-                    try_a_program(n, maker, picture, (from(2026, 3), [2026, 9, 30, 0, 0]));
-                    try_a_program(n, maker, picture, (from(2026, 2), [2026, 10, 31, 0, 0]));
-                    try_a_program(n, maker, picture, (ENDLESS.0, [2026, 3, 31, 0, 0]));
+                if (n, maker) == (4, Maker::Qt) {
+                    // It would take back each digit by itself.
+                    continue;
                 }
+                for picture in ["M/d/yyyy", "d/M/yyyy", "yyyy-MM-dd", "yyyy/dd/MM"] {
+                    for limits in [
+                        ENDLESS,
+                        (from(2026, 1), ENDLESS.1),
+                        // The year cannot change.
+                        (from(2026, 1), [2026, 12, 31, 0, 0]),
+                        (from(2026, 3), [2026, 9, 30, 0, 0]),
+                        (from(2026, 2), [2026, 10, 31, 0, 0]),
+                        (ENDLESS.0, [2026, 3, 31, 0, 0]),
+                    ] {
+                        try_a_program(n, maker, picture, limits, false);
+                        if maker == Maker::Windows {
+                            try_a_program(n, maker, picture, limits, true);
+                        }
+                    }
+                }
+            }
+            // The usual long date of Windows Forms, where the cursor has to be found first.
+            for picture in ["dddd, MMMM d, yyyy", "dddd M/d/yyyy", "dddd d/M/yyyy"] {
+                try_a_program(n, Maker::Windows, picture, ENDLESS, false);
             }
         }
     }
@@ -1840,7 +1998,9 @@ mod tests {
             for picture in ["M/d/yyyy", "d/M/yyyy"] {
                 let field = Played::new(maker, picture, [2026, 3, 5, 0, 0]);
                 assert!(takes(&field, [2026, 4, 3], &words));
-                let before = field.changes();
+                let (before, clicks) = (field.changes(), field.clicks());
+                // Only in a field with a box it is clicked for each part.
+                assert_eq!(clicks, 1, "{maker:?} {picture}");
                 assert!(takes(&field, [2026, 4, 7], &words));
                 assert_eq!(field.changes(), before + 1, "{maker:?} {picture}");
                 // Another text can stand in another order.
@@ -2038,31 +2198,42 @@ mod tests {
     }
 
     /// What programs make of a time.
-    const TIME_PROGRAMS: [(&str, OfTime); 7] = [
-        ("no lunch", |hour, minute| match hour {
+    const TIME_PROGRAMS: [(&str, OfTime); 9] = [
+        ("no lunch", |hour, minute, _| match hour {
             12 => (13, 0),
             _ => (hour, minute),
         }),
-        ("a longer lunch", |hour, minute| match hour {
+        ("a longer lunch", |hour, minute, _| match hour {
             12 | 13 => (14, 0),
             _ => (hour, minute),
         }),
-        ("lunch before noon", |hour, minute| match hour {
+        ("lunch before noon", |hour, minute, _| match hour {
             11 => (12, 30),
             _ => (hour, minute),
         }),
-        ("only in the office", |hour, minute| match hour {
+        (
+            "the old time instead of lunch",
+            |hour, minute, before| match hour {
+                12 => before,
+                _ => (hour, minute),
+            },
+        ),
+        ("the last time before lunch", |hour, minute, _| match hour {
+            12 => (11, 30),
+            _ => (hour, minute),
+        }),
+        ("only in the office", |hour, minute, _| match hour {
             8..=17 => (hour, minute),
             _ => (8, 0),
         }),
-        ("only in the morning", |hour, minute| match hour {
+        ("only in the morning", |hour, minute, _| match hour {
             8..=11 => (hour, minute),
             _ => (8, 0),
         }),
-        ("each quarter of an hour", |hour, minute| {
+        ("each quarter of an hour", |hour, minute, _| {
             (hour, minute / 15 * 15)
         }),
-        ("not at night", |hour, minute| match hour {
+        ("not at night", |hour, minute, _| match hour {
             0..=5 => (6, 0),
             22.. => (21, 45),
             _ => (hour, minute),
@@ -2106,15 +2277,48 @@ mod tests {
                 "dd/MM/yyyy hh:mm",
             ] {
                 for (hour, minute) in (0..24).flat_map(|hour| [0, 15, 45].map(|it| (hour, it))) {
-                    if program(hour, minute) != (hour, minute) {
+                    let before = ((hour + 1) % 24, minute);
+                    let stays = |time: (u32, u32)| program(time.0, time.1, before) == time;
+                    if !stays((hour, minute)) {
                         continue;
                     }
                     for to in [(16, 5), (7, 15), (11, 30), (12, 30), (0, 45), (10, 0)] {
                         let field =
                             Played::new(Maker::Windows, picture, [2026, 3, 25, hour, minute]);
                         let field = field.corrected_time_by(program);
-                        try_one(name, picture, &field, to, program(to.0, to.1) == to);
+                        try_one(name, picture, &field, to, stays(to));
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_program_that_rounds_a_time_does_not_lead_it_from_day_to_day() {
+        let words = words("en-US");
+        let nearest_quarter = |[year, month, day, hour, minute]: Now, _: Now| {
+            let minutes = hour * 60 + (minute + 7) / 15 * 15;
+            // No month ends in this test.
+            let day = day + minutes / 1440;
+            [year, month, day, minutes / 60 % 24, minutes % 60]
+        };
+        let late = [2026, 5, 13, 22, 30];
+        for picture in ["HH:mm", "h:mm tt"] {
+            for (least, text, now) in [
+                (22, "13:57", late),
+                // Here it is midnight with the first try. The field says the same on the next day.
+                (8, "23:53", [2026, 5, 14, 22, 30]),
+            ] {
+                let field = Played::new(Maker::Windows, picture, late)
+                    .within([2026, 5, 13, least, 0], ENDLESS.1)
+                    .corrected_by(nearest_quarter);
+                let why = fill_in(&field, text, &words).unwrap_err().to_string();
+                let what = format!("{picture} <- {text}: {why} {:?}", field.now());
+                let is_back = !why.contains("could not be put back");
+                assert_eq!(is_back, field.now() == late, "{what}");
+                if picture == "HH:mm" {
+                    assert_eq!(field.now(), now, "{what}");
+                    assert!(field.changes() < 8, "{what}");
                 }
             }
         }
@@ -2193,6 +2397,50 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn no_limit_brings_another_time_into_a_field() {
+        let words = words("en-US");
+        let at = |(hour, minute): (u32, u32)| [2026, 3, 5, hour, minute];
+        let times = [
+            (0, 5),
+            (0, 45),
+            (3, 20),
+            (9, 10),
+            (11, 50),
+            (12, 45),
+            (13, 30),
+            (20, 0),
+            (23, 10),
+            (23, 55),
+        ];
+        let mut refused = 0;
+        for picture in ["HH:mm", "h:mm tt"] {
+            for (first, least) in times.into_iter().enumerate() {
+                for (last, most) in times.into_iter().enumerate().skip(first) {
+                    for before in &times[first..=last] {
+                        for (n, to) in times.into_iter().enumerate() {
+                            let field = Played::new(Maker::Windows, picture, at(*before));
+                            let field = field.within(at(least), at(most));
+                            let text = format!("{:02}:{:02}", to.0, to.1);
+                            let answer = fill_in(&field, &text, &words);
+                            let what =
+                                format!("{picture} {before:?} in {least:?}..={most:?} <- {to:?}");
+                            let is_taken = answer.is_ok();
+                            let now = if is_taken { to } else { *before };
+                            assert_eq!(field.now(), at(now), "{what}: {answer:?}");
+                            let fits = (first..=last).contains(&n);
+                            assert!(fits || !is_taken, "{what}");
+                            refused += usize::from(fits && !is_taken);
+                            // One of 24 cannot be told from one of 12 between some limits.
+                            assert!(is_taken || !fits || picture == "HH:mm", "{what}");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(refused < 95, "{refused}");
     }
 
     #[test]

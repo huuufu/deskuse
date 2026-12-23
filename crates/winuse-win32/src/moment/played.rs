@@ -10,8 +10,10 @@ use super::{days_in, hour_of_twelve, Hands};
 
 /// Year, month, day, hour and minute.
 pub(super) type Now = [u32; 5];
-/// What a program makes of an hour and a minute.
-pub(super) type OfTime = fn(u32, u32) -> (u32, u32);
+/// What a program makes of a value, when it knows the one before.
+pub(super) type OfDate = fn(Now, Now) -> Now;
+/// The same for an hour and a minute.
+pub(super) type OfTime = fn(u32, u32, (u32, u32)) -> (u32, u32);
 
 const YEAR: usize = 0;
 const MONTH: usize = 1;
@@ -52,7 +54,7 @@ pub(super) struct Played {
     halves: [&'static str; 2],
     limits: (Now, Now),
     /// What the program makes of each value that it hears of.
-    program: Option<fn(Now) -> Now>,
+    program: Option<OfDate>,
     time_program: Option<OfTime>,
     /// `None` when it has no box in front.
     is_ticked: Cell<Option<bool>>,
@@ -63,6 +65,8 @@ pub(super) struct Played {
     stops_after: usize,
     /// How often somebody has waited for it.
     waits: Cell<usize>,
+    /// How often it was clicked.
+    clicks: Cell<usize>,
     /// How often the program has heard of another value.
     changes: Cell<usize>,
     order: RefCell<Option<(String, bool)>>,
@@ -112,6 +116,7 @@ impl Played {
             keys: Cell::new(0),
             waits: Cell::new(0),
             stops_after: usize::MAX,
+            clicks: Cell::new(0),
             changes: Cell::new(0),
             order: RefCell::new(None),
             state: RefCell::new(State {
@@ -135,7 +140,7 @@ impl Played {
         Self { limits, ..self }
     }
 
-    pub fn corrected_by(self, program: fn(Now) -> Now) -> Self {
+    pub fn corrected_by(self, program: OfDate) -> Self {
         let program = Some(program);
         Self { program, ..self }
     }
@@ -181,6 +186,10 @@ impl Played {
 
     pub fn waits(&self) -> usize {
         self.waits.get()
+    }
+
+    pub fn clicks(&self) -> usize {
+        self.clicks.get()
     }
 
     pub fn changes(&self) -> usize {
@@ -229,7 +238,8 @@ impl Played {
 
     /// Take a value that is allowed, as the program wants it. True when that is another one.
     fn set(&self, state: &mut State, now: Now) -> bool {
-        if state.now == now {
+        let before = state.now;
+        if before == now {
             return false;
         }
         state.now = now;
@@ -238,9 +248,10 @@ impl Played {
             return false;
         }
         self.changes.set(self.changes.get() + 1);
-        let mut wanted = self.program.map_or(now, |program| program(now));
+        let mut wanted = self.program.map_or(now, |program| program(now, before));
         if let Some(program) = self.time_program {
-            (wanted[HOUR], wanted[MINUTE]) = program(now[HOUR], now[MINUTE]);
+            let before = (before[HOUR], before[MINUTE]);
+            (wanted[HOUR], wanted[MINUTE]) = program(now[HOUR], now[MINUTE], before);
         }
         if !self.is_allowed(wanted) {
             // The limits hold for the program, too.
@@ -252,6 +263,10 @@ impl Played {
         if wanted != now {
             self.changes.set(self.changes.get() + 1);
             state.now = wanted;
+            if self.has_box() && self.maker == Maker::Windows {
+                // The cursor goes to the box then.
+                state.cursor = self.stops().len();
+            }
         }
         wanted != now
     }
@@ -657,6 +672,7 @@ impl InLine for Played {
     }
 
     fn enter(&self) -> WinUseResult<()> {
+        self.clicks.set(self.clicks.get() + 1);
         if self.is_ticked.get() == Some(false) {
             return Ok(());
         }
