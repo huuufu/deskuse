@@ -1373,7 +1373,13 @@ pub fn focus_window(hwnd_val: isize) -> bool {
         if attached_fg {
             let _ = AttachThreadInput(cur_tid, fg_tid, false);
         }
-        if ok {
+        let noted = |came_up: bool| {
+            if came_up {
+                crate::input::note_window_came_up(hwnd.0 as isize);
+            }
+            came_up
+        };
+        if noted(ok) {
             return true;
         }
 
@@ -1396,14 +1402,14 @@ pub fn focus_window(hwnd_val: isize) -> bool {
         let take = || may_take && with_the_front(bring).unwrap_or(false);
         // Input does not reach a program with more rights.
         if rights == Rights::More {
-            return take();
+            return noted(take());
         }
 
         // 2. Fallback: light Alt key tap releases Windows foreground lock safely.
         let inputs = [vk_input(VK_MENU, false), vk_input(VK_MENU, true)];
         SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
         // 3. A setting of the session can hold the lock for ever.
-        bring() || take()
+        noted(bring() || take())
     }
 }
 

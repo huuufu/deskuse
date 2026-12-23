@@ -11,6 +11,8 @@ use winuse_common::{
 };
 
 #[cfg(windows)]
+use crate::behind::has_noticed_the_front;
+#[cfg(windows)]
 use crate::guards::aimed_at;
 #[cfg(windows)]
 use crate::rights::ensure_input_arrives;
@@ -19,6 +21,8 @@ use crate::rights::ensure_input_arrives;
 use windows::core::{PCWSTR, PWSTR};
 #[cfg(windows)]
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, WPARAM};
+#[cfg(windows)]
+use windows::Win32::Graphics::Dwm::DwmFlush;
 #[cfg(windows)]
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 #[cfg(windows)]
@@ -857,6 +861,41 @@ pub fn send_hotkey(
     Ok(())
 }
 
+/// The window that this server has last brought to the front, and when, for the next turn of the
+/// wheel.
+#[cfg(windows)]
+static CAME_UP: Mutex<Option<(isize, Instant)>> = Mutex::new(None);
+
+/// Call when another window is in front now.
+#[cfg(windows)]
+pub(crate) fn note_window_came_up(hwnd: isize) {
+    *CAME_UP.lock() = Some((hwnd, Instant::now()));
+}
+
+/// A window that has just come to the front does not get the wheel yet. Windows gives it to the one
+/// that is there in the last picture of the screen, and the program has to notice that it is in
+/// front. On a busy PC both can take a while, and what turns before that is lost.
+#[cfg(windows)]
+fn wait_until_it_gets_the_wheel() {
+    const LONGEST: Duration = Duration::from_millis(600);
+    let Some((hwnd, came_up)) = CAME_UP.lock().take() else {
+        return;
+    };
+    if came_up.elapsed() > LONGEST {
+        return;
+    }
+    while came_up.elapsed() < LONGEST && !has_noticed_the_front(hwnd) {
+        thread::sleep(Duration::from_millis(5));
+    }
+    // The first of these can be under way already.
+    for _ in 0..2 {
+        // SAFETY: waits for the next picture of the screen. Without one it is an error.
+        if unsafe { DwmFlush() }.is_err() {
+            thread::sleep(Duration::from_millis(16));
+        }
+    }
+}
+
 /// Scroll mouse wheel at `(x, y)` (or current cursor if omitted).
 #[cfg(windows)]
 pub fn send_mouse_scroll(
@@ -868,6 +907,7 @@ pub fn send_mouse_scroll(
     modifiers: &[String],
     restore_cursor: bool,
 ) -> WinUseResult<()> {
+    wait_until_it_gets_the_wheel();
     runtime.ensure_may_go_on()?;
     ensure_input_arrives()?;
     let keys = modifier_keys(modifiers)?;

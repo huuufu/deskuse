@@ -1121,17 +1121,24 @@ async fn what_the_last_action_brings_is_waited_for() {
 }
 
 /// The pointer is back over something else after every click, and Windows gives the wheel to
-/// whatever is under it. A program scrolled that nobody had asked for.
+/// whatever is under it. A program scrolled that nobody had asked for. Right after this window had
+/// come to the front, that was still the one before it.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "uses the mouse and the keyboard of the real desktop"]
 async fn the_wheel_turns_in_the_window_that_was_named() {
     use windows::Win32::UI::WindowsAndMessaging::SetCursorPos;
     let tools = tools(true);
-    // SAFETY: moves the pointer next to the window.
-    unsafe { SetCursorPos(form::LEFT - 60, form::TOP + 40) }.unwrap();
-    let turned = json!({"action": "scroll", "direction": "down", "amount": 2});
-    let done = tools.ok(turned).await;
-    assert!(tools.form.says("wheel").starts_with('-'), "{done}");
+    let turned =
+        json!({"action": "scroll", "direction": "down", "amount": 2, "return_screenshot": false});
+    for _ in 0..5 {
+        // SAFETY: moves the pointer next to the window.
+        unsafe { SetCursorPos(form::LEFT - 60, form::TOP + 40) }.unwrap();
+        let done = tools.ok(turned.clone()).await;
+        for _ in 0..2 {
+            assert!(tools.form.says("wheel").starts_with('-'), "{done}");
+        }
+        tokio::time::sleep(Duration::from_millis(400)).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

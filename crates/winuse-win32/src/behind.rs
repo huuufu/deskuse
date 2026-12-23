@@ -439,6 +439,13 @@ fn about_the_thread_of(hwnd: isize) -> Option<GUITHREADINFO> {
     }
 }
 
+/// Whether the program of a window that is in front has noticed that. Windows only tells it, and it
+/// gets to that with its next message.
+pub(crate) fn has_noticed_the_front(hwnd: isize) -> bool {
+    let is_active = |about: GUITHREADINFO| !about.hwndActive.0.is_null();
+    about_the_thread_of(hwnd).is_none_or(is_active) && is_window_answering(hwnd, ANSWER_LIMIT)
+}
+
 /// Send a window a message and wait for the answer. `None` when there is none in time.
 fn ask(hwnd: isize, message: u32, wparam: usize, lparam: isize) -> Option<usize> {
     ask_within(ANSWER_LIMIT, hwnd, message, wparam, lparam)
