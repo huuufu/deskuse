@@ -1773,7 +1773,12 @@ impl ToolRegistry {
         if let (Some(el), Some(rect)) = (&mut aimed.known, out.now_at) {
             el.rect = rect;
         }
-        if let Some(now) = self.what_it_shows(&aimed, &input).await {
+        // Whoever has looked at the field already says more than its text.
+        let now = match out.note {
+            Some(_) => None,
+            None => self.what_it_shows(&aimed, &input).await,
+        };
+        if let Some(now) = now {
             outcome["note"] = json!(match now.is_empty() {
                 true => "The field is empty now. It may have refused the text, or its program has taken it. A field for a number can still show a text that is none.",
                 false => "The field shows something else than the text that was typed, see 'shows'. It may have changed it, or not have taken all of it.",

@@ -305,16 +305,18 @@ impl MomentField {
         (!is_plain).then_some(Self::Page(field))
     }
 
-    /// What a click has made of a field of a page for text. Many pages show what a date is for in
-    /// one of these, and make a field for a date of it when it gets the cursor.
-    pub fn with_the_cursor(page: isize, text: &str) -> Option<Self> {
+    /// What a click has made of a field of a page for text, which was at `clicked`. Many pages show
+    /// what a date is for in one of these, and make a field for a date of it when it gets the
+    /// cursor.
+    pub fn with_the_cursor(page: isize, text: &str, clicked: Rect) -> Option<Self> {
         Moment::parse(text)?;
-        // A page that is covered goes on to tell which field had the cursor before.
-        if has_stopped_drawing(get_root_window_hwnd(page)) {
-            return None;
-        }
-        let field = date_with_the_cursor(page)?;
-        Self::of(Some(&field), page, text)
+        let field = Self::of(Some(&date_with_the_cursor(page)?), page, text)?;
+        let is_there = match field {
+            Self::Page(at) | Self::Part(at, _) => at.rect.intersection(clicked).is_some(),
+            Self::Line(_) => true,
+        };
+        // A page that is covered can go on to tell which field had the cursor before.
+        (is_there || !has_stopped_drawing(get_root_window_hwnd(page))).then_some(field)
     }
 
     /// What it shows now that it was filled in, wherever it is. A field of a page tells only
@@ -366,20 +368,32 @@ impl MomentField {
         hands: &impl Hands,
     ) -> WinUseResult<Option<&'static str>> {
         let on_page = |field| OnPage::new(field, hands);
-        let note = match *self {
-            Self::Page(field) => fill_in_page(&on_page(field), text, press_enter)?,
-            Self::Part(field, place) => fill_in_part(&on_page(field), place, text, press_enter)?,
-            Self::Line(line) => line.fill_in(text, hands).map(|()| None)?,
+        let (note, is_seen) = match *self {
+            Self::Page(field) => {
+                let note = fill_in_page(&on_page(field), text, press_enter)?;
+                (note, tells(field))
+            }
+            Self::Part(field, place) => {
+                let note = fill_in_part(&on_page(field), place, text, press_enter)?;
+                (note, tells(field))
+            }
+            Self::Line(line) => (line.fill_in(text, hands).map(|()| None)?, true),
         };
         match note {
-            Some(note) if press_enter => Err(WinUseError::NotSupported(format!(
-                "{note} Enter was not pressed."
-            ))),
-            None if press_enter => hands.press(&["enter"]).map(|()| None),
-            note => Ok(note),
+            Some(note) if press_enter => {
+                return Err(WinUseError::NotSupported(format!(
+                    "{note} Enter was not pressed."
+                )));
+            }
+            None if press_enter => hands.press(&["enter"])?,
+            _ => {}
         }
+        Ok(note.or((!is_seen).then_some(NOT_SEEN)))
     }
 }
+
+/// A page that is covered tells nothing of what has come of the keys.
+const NOT_SEEN: &str = "It cannot be seen whether the date or time is in this field now. A page that moves the cursor on to the next field by itself can have put some of the digits there.";
 
 /// How long a page may need to tell something that nobody has to know.
 const ANSWERS_AT_ONCE: Duration = Duration::from_millis(400);
@@ -960,7 +974,10 @@ fn write_parts(
     }
     let is_name = |n: usize| parts[n].is_word || kinds[n] == Part::Half;
     let tells = field.tells();
-    let takes_one_key = |n: usize| keys_to(&parts[n], is_name(n), numbers[n], tells).len() == 1;
+    let takes_one_key = |n: usize| {
+        let keys = keys_to(&parts[n], is_name(n), numbers[n], (tells, false));
+        keys.len() == 1
+    };
     // From the last one to the first: the name of a month moves what is behind it. Where the page
     // tells their places, another order is better: an empty field says a date with the first digit
     // of its last part, so that must not be the year, and best is one that has no other digit.
@@ -1000,8 +1017,17 @@ fn write_part(
 ) -> WinUseResult<bool> {
     let times_drawn = field.times_drawn();
     let write = |parts: &[NumberPart], is_quick: bool| -> WinUseResult<bool> {
+        let mut keeps_digits = !is_quick && may_keep_digits(field, parts, n);
+        let keys = keys_to(&parts[n], is_name(n), number, (field.tells(), false));
+        if keeps_digits && keys.iter().any(|(key, _)| matches!(key, Key::Digit(_))) {
+            if field.tells() && !parts[n].has_focus {
+                put_cursor(field, pickers, parts, n, &is_name)?;
+            }
+            keeps_digits = !leaves(field, parts, n)?;
+        }
         let parts = put_cursor(field, pickers, parts, n, &is_name)?;
-        write_number(field, pickers, (&parts, n), is_name(n), number, is_quick)
+        let how = (is_name(n), keeps_digits, is_quick);
+        write_number(field, pickers, (&parts, n), number, how)
     };
     if write(&parts, false)? {
         return Ok(true);
@@ -1010,6 +1036,31 @@ fn write_part(
     // on to the next field with it. One that is loaded again takes all digits until that is done.
     let parts = parts_now(field)?;
     write(&parts, field.times_drawn() != times_drawn)
+}
+
+/// Whether part `n` may add the next digit to those that it has got before. A browser does so
+/// until the cursor leaves the part, and a click on it changes nothing about that: 2026 and then
+/// 2027 make the year 202620.
+fn may_keep_digits(field: &impl InParts, parts: &[NumberPart], n: usize) -> bool {
+    let has_the_cursor = match field.typed().borrow().last() {
+        Some((last, _)) => *last == n,
+        // Before the first key nobody knows what the part has got.
+        None => !field.tells() || parts[n].has_focus,
+    };
+    has_the_cursor && !(field.tells() && parts[n].is_empty)
+}
+
+/// Lead the cursor out of part `n` into the one beside it. False when there is none, and when the
+/// page does not tell where the cursor is.
+fn leaves(field: &impl InParts, parts: &[NumberPart], n: usize) -> WinUseResult<bool> {
+    let is_there_one = |parts: &[NumberPart]| parts.iter().any(|part| part.is_enabled);
+    let way: &[&str] = match (is_there_one(&parts[n + 1..]), is_there_one(&parts[..n])) {
+        _ if !field.tells() => return Ok(false),
+        (true, _) => &["tab"],
+        (false, true) => &["shift", "tab"],
+        (false, false) => return Ok(false),
+    };
+    field.press(way).map(|()| true)
 }
 
 /// What goes to a part.
@@ -1021,12 +1072,13 @@ enum Key {
 
 /// What leads a part to a number, or empties it: each key, and the number that it says then. The
 /// arrow keys are taken where they need fewer keys than the digits, because everything that a part
-/// says on the way is a date for the page. `is_told` when it is known what is in the part now.
+/// says on the way is a date for the page. `is_told` when it is known what is in the part now, and
+/// `keeps_digits` when it adds a digit to those from before as long as it is not emptied.
 fn keys_to(
     part: &NumberPart,
     is_name: bool,
     number: Option<u32>,
-    is_told: bool,
+    (is_told, keeps_digits): (bool, bool),
 ) -> Vec<(Key, Option<u32>)> {
     /// There are as many names of months, and a number has fewer digits.
     const FAR: u32 = 12;
@@ -1043,7 +1095,8 @@ fn keys_to(
             so_far = so_far * 10 + digit.to_digit(10).unwrap_or(0);
             (Key::Digit(digit), Some(so_far))
         });
-        ways.push(digits.collect::<Vec<_>>());
+        let first = keeps_digits.then_some(empty).into_iter();
+        ways.push(first.chain(digits).collect::<Vec<_>>());
     }
     let steps = |from: u32| {
         let up = (from..number).map(|now| (Key::Press("up"), Some(now + 1)));
@@ -1076,13 +1129,12 @@ fn write_number(
     field: &impl InParts,
     pickers: &Pickers,
     (parts, n): (&[NumberPart], usize),
-    is_name: bool,
     number: Option<u32>,
-    is_quick: bool,
+    (is_name, keeps_digits, is_quick): (bool, bool, bool),
 ) -> WinUseResult<bool> {
     let tells = field.tells();
     let part = parts.get(n).ok_or_else(has_changed)?;
-    let keys = keys_to(part, is_name, number, tells);
+    let keys = keys_to(part, is_name, number, (tells, keeps_digits));
     if keys.is_empty() {
         return Ok(true);
     }
@@ -1843,7 +1895,7 @@ mod tests {
         pickers: Cell<isize>,
         /// Keys that the page itself got, and nothing in it.
         lost: Cell<usize>,
-        /// The digits that one part has got until now, as a number.
+        /// The digits that one part has got since the cursor came into it, as a number.
         typed: Cell<u32>,
         keys: RefCell<Vec<Typed>>,
         /// After the next change it answers late, and with what it said before that.
@@ -2041,7 +2093,9 @@ mod tests {
             let hit = parts.iter().position(|part| part.rect.contains(x, y));
             let hit = hit.expect("the click hits a part");
             self.clicks.set(self.clicks.get() + 1);
-            self.typed.set(0);
+            if hit != self.cursor.get() {
+                self.typed.set(0);
+            }
             self.picker.set(None);
             if self.is_covered_at == Some(hit) {
                 return Ok(());
@@ -2307,7 +2361,7 @@ mod tests {
             ..part(limits)
         };
         let keys = |part: &NumberPart, is_name, number, is_told| {
-            let keys = keys_to(part, is_name, number, is_told).into_iter();
+            let keys = keys_to(part, is_name, number, (is_told, false)).into_iter();
             let keys = keys.map(|(key, _)| match key {
                 Key::Digit(digit) => digit.to_string(),
                 Key::Press(key) => key.to_string(),
@@ -2335,12 +2389,57 @@ mod tests {
         let half = part(Some(1), HALVES);
         assert_eq!(keys(&half, true, Some(2), true), "up");
         // It says after each key what it was told to say.
-        let ends = keys_to(&month, true, Some(12), true);
+        let ends = keys_to(&month, true, Some(12), (true, false));
         assert_eq!(ends.last().unwrap().1, Some(12));
         assert_eq!(
-            keys_to(&day, false, Some(23), true),
+            keys_to(&day, false, Some(23), (true, false)),
             [(Key::Press("down"), Some(23))]
         );
+        // One that would add the 5 to digits from before is emptied first.
+        assert_eq!(
+            keys_to(&day, false, Some(5), (true, true)),
+            [(Key::Press("delete"), None), (Key::Digit('5'), Some(5))]
+        );
+    }
+
+    /// The cursor was still in the year from the call before, and 2035 and then 2046 made the
+    /// year 203520.
+    #[test]
+    fn digits_are_not_added_to_those_from_before() {
+        let american: &[(u32, u32)] = &[(1, 12), (1, 31), YEARS];
+        let japanese: &[(u32, u32)] = &[YEARS, (1, 12), (1, 31)];
+        for limits in [american, japanese] {
+            for is_covered in [false, true] {
+                let mut field = Played::new(limits, &[]);
+                fill_in_page(&field, "2026-05-06", false).unwrap();
+                field.when_covered = field.parts().filter(|_| is_covered);
+                field.said.borrow_mut().clear();
+                let dates = ["2035-05-06", "2046-05-06", "1990-05-06", "1990-05-17"];
+                for text in dates {
+                    field.keys.borrow_mut().clear();
+                    fill_in_page(&field, text, false).unwrap();
+                    assert_eq!(field.says(), text, "{is_covered}");
+                }
+                let is_long = |said: &String| said.find('-') > Some(4);
+                assert!(!field.said.borrow().iter().any(is_long));
+            }
+        }
+        // One part of it, also when it is the only one that can be changed.
+        for has_others in [true, false] {
+            for is_covered in [false, true] {
+                let mut field = Played::new(american, &[5, 6, 2026]);
+                for part in field.parts.borrow_mut().iter_mut().take(2) {
+                    part.is_enabled = has_others;
+                }
+                field.when_covered = field.parts().filter(|_| is_covered);
+                let year = field.parts.borrow()[2].rect;
+                for text in ["1990", "2035", "2041"] {
+                    field.keys.borrow_mut().clear();
+                    fill_in_part(&field, year, text, false).unwrap();
+                    assert_eq!(field.says()[..4], *text, "{has_others} {is_covered}");
+                }
+            }
+        }
     }
 
     /// The first answer after that is from before the key. The next digit went into the next field
@@ -2488,7 +2587,7 @@ mod tests {
     /// taken for one that has got only some of its digits, and wiped out.
     #[test]
     fn a_calendar_that_opens_with_the_last_digit_takes_nothing_away() {
-        for text in ["2026-04-03", "2026-12-24", "2027-10-10", ""] {
+        for text in ["2026-04-03", "2026-12-24", "2027-10-10", "1990-10-17", ""] {
             for is_word in [false, true] {
                 let mut field = Played::new(&[(1, 12), (1, 31), YEARS], &[5, 6, 2026]);
                 field.opens = Opens::EachDate;

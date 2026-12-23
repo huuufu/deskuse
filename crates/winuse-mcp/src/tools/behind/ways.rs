@@ -652,7 +652,11 @@ impl Typing {
             };
             is_new_cell = ensure_cursor_in_a_field(window, clicked.as_ref(), open_cell)?;
         }
-        if let Some(field) = at.and_then(|_| MomentField::with_the_cursor(window, &self.text)) {
+        let made_anew = |(x, y)| {
+            let clicked = meant.map_or(Rect::new(x, y, x + 1, y + 1), |el| el.rect);
+            MomentField::with_the_cursor(window, &self.text, clicked)
+        };
+        if let Some(field) = at.and_then(made_anew) {
             return self.fill_in(runtime, surface, window, field);
         }
         match (self.clear_first, &self.target) {

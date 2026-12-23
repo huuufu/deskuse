@@ -695,7 +695,12 @@ impl ToolRegistry {
             None => {}
         }
         if self.is_drawn_no_more(window.as_ref()).await {
-            payload["note"] = json!(OLD_PICTURE);
+            // What the action itself has to say comes first. A text that the field shows can be as
+            // old as the picture.
+            let own = payload["note"].as_str();
+            let own = own.filter(|_| payload["shows"].is_null());
+            let note = own.map_or(OLD_PICTURE.into(), |own| format!("{own} {OLD_PICTURE}"));
+            payload["note"] = json!(note);
         } else if settled.is_some_and(|s| s.changed.is_none()) && payload["note"].is_null() {
             payload["note"] = json!(
                 "The window looks the same as before. If this should have changed something, look at it once more, or call it again with background=false: some programs take only real input."

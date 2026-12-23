@@ -314,7 +314,10 @@ impl FoundField {
             self.called == now.called && is_followed_by(&self.parts, &now.parts, typed)
         };
         let Some(now) = self.asked_again(uia, questions, within)? else {
-            let anew = self.drawn_anew(uia, questions, is_it)?;
+            let may_be_it = |now: &Self| {
+                self.called == now.called && is_left_alone(&self.parts, &now.parts, typed)
+            };
+            let anew = self.drawn_anew(uia, questions, is_it, may_be_it)?;
             return Some(anew.map(|anew| (anew, true)));
         };
         let has_its_name = self.called == now.called;
@@ -346,22 +349,25 @@ impl FoundField {
     /// The one that the page has drawn in place of this one: at the same place, or anywhere when
     /// nothing else is called the same. `Some(None)` when there is none, and `None` when the page
     /// does not say. At its old place there can be the next row of a list, and that can be called
-    /// the same. But it says another date.
+    /// the same. But it says another date (`is_it`). The only one of the page may also say what it
+    /// said before the last keys (`may_be_it`): they are lost when the page is loaded again just
+    /// then.
     unsafe fn drawn_anew(
         &self,
         uia: &IUIAutomation,
         questions: &Questions,
         is_it: impl Fn(&Self) -> bool,
+        may_be_it: impl Fn(&Self) -> bool,
     ) -> Option<Option<Self>> {
         // Everything is asked once more, because a page that is loaded again names it only later.
         let of = |field| Self::of(uia, self.at, field).ok();
         let there = find_in_page_of(uia, questions, self.at)?;
-        let there = there.and_then(of).filter(&is_it);
+        let there = there.and_then(of).filter(is_it);
         if there.is_some() {
             return Some(there);
         }
         let all = <[_; 1]>::try_from(self.all_called_so(uia, questions)?);
-        Some(all.ok().and_then(|[it]| of(it)).filter(is_it))
+        Some(all.ok().and_then(|[it]| of(it)).filter(may_be_it))
     }
 
     /// All controls of the page that are called as it was, or none when it had neither a name nor
@@ -586,13 +592,13 @@ fn has_number_of(field: &[Option<u32>], typed: &[Typed]) -> bool {
     typed.any(|(part, says)| field.get(*part) == Some(says))
 }
 
-/// Whether nothing but the keys has changed a field. Unlike a field that was drawn anew, this one
-/// may still say what it said before them.
+/// Whether nothing but the keys has changed a field. It may still say what it said before them.
 fn is_left_alone(before: &[NumberPart], now: &[NumberPart], typed: &[Typed]) -> bool {
     let mut both = before.iter().zip(now).enumerate();
-    both.all(|(n, (before, now))| {
-        entered(now) == entered(before) || typed.contains(&(n, entered(now)))
-    })
+    before.len() == now.len()
+        && both.all(|(n, (before, now))| {
+            entered(now) == entered(before) || typed.contains(&(n, entered(now)))
+        })
 }
 
 /// The parts that a field of a page consists of, as they are shown. Only those for dates and
@@ -1233,7 +1239,8 @@ mod tests {
         assert!(!follows([12, 28, 2026], [12, 2, 2026], &day));
         assert!(!follows(before, [11, 28, 2026], &day) && !follows(before, [12, 2, 2026], &[]));
         assert!(!is_followed_by(&date(before), &[], &day));
-        // The same field may not have heard of the keys yet.
+        // The same field may not have heard of the keys yet, or has lost them.
+        assert!(!is_left_alone(&date(before), &[], &day));
         let is_left_alone = |now| is_left_alone(&date(before), &date(now), &day);
         assert!(is_left_alone(before) && is_left_alone([12, 2, 2026]));
         assert!(is_left_alone([12, 28, 2026]));

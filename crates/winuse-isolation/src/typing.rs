@@ -67,7 +67,12 @@ pub(crate) fn type_text(
         return Ok(done("uia_value"));
     }
     let cursor = field.click(rt, give_back)?;
-    let made_anew = |page| MomentField::with_the_cursor(page, &input.text);
+    let made_anew = |page| {
+        let (x, y) = point;
+        let clicked = Rect::new(x, y, x + 1, y + 1);
+        let clicked = input.element.as_ref().map_or(clicked, |el| el.rect);
+        MomentField::with_the_cursor(page, &input.text, clicked)
+    };
     if let Some(moment) = field.page.and_then(made_anew) {
         return fill_in(moment);
     }
